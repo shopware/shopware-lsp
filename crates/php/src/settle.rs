@@ -25,14 +25,16 @@
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use swlsp_indexer::{CancelToken, Error, Result};
-use swlsp_php_semantic::{Document, Flags, NameKind, WorkspaceGraph, WorkspaceGraphDetacher};
+use swlsp_php_semantic::{
+    Document, Flags, NameKind, WorkspaceGraph, WorkspaceGraphDetacher, WorkspaceGraphLoader,
+};
 use swlsp_textutil::lowercase;
 
-use crate::persistence::{PersistedWorkspaceGraph, encode_workspace_graph};
+use crate::persistence::{PersistedWorkspaceGraph, persist_encoded_workspace_graph};
 use crate::twig_context::{TwigTemplateContext, extract_twig_template_contexts};
 use crate::{PhpIndex, lock};
 
@@ -232,8 +234,9 @@ fn reanalyze_one(
     // Every index is complete now; the marker must not leak into the next
     // analysis on this thread.
     let _ = swlsp_php_inference::take_index_lookups();
-    let graph = WorkspaceGraph::project_borrowed(&document);
-    let storage = encode_workspace_graph(&graph).map_err(|err| {
+    let loader: Arc<dyn WorkspaceGraphLoader> = index.inner.loader.clone();
+    let (graph, encoded) = WorkspaceGraph::project_summary_and_encode(&document, loader);
+    let storage = persist_encoded_workspace_graph(graph.path(), &encoded).map_err(|err| {
         Error::msg(format!(
             "encode settled PHP workspace graph for {path}: {err}"
         ))

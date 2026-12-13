@@ -589,19 +589,38 @@ impl PackedDocument {
     pub fn pack(document: &Document, workspace_only: bool) -> PackedDocument {
         let generation = target_generation();
         with_generation(&generation.clone(), || {
-            PackedDocument::pack_in(document, workspace_only, generation)
+            PackedDocument::pack_in(document, workspace_only, None, generation)
+        })
+    }
+
+    /// Packs a workspace projection in summary form: declaration details are
+    /// deferred to `loader` instead of being allocated or interning parameter
+    /// names into the global atom table.
+    pub fn pack_summary(
+        document: &Document,
+        loader: Arc<dyn WorkspaceGraphLoader>,
+    ) -> PackedDocument {
+        let generation = target_generation();
+        with_generation(&generation.clone(), || {
+            PackedDocument::pack_in(document, true, Some(loader), generation)
         })
     }
 
     fn pack_in(
         document: &Document,
         workspace_only: bool,
+        lazy_loader: Option<Arc<dyn WorkspaceGraphLoader>>,
         generation: Arc<Generation>,
     ) -> PackedDocument {
         let mut builder = PackedBuilder::default();
+        let mut any_lazy = false;
         for symbol in &document.symbols {
             if !workspace_only || symbol.kind.is_workspace() {
-                builder.add(symbol);
+                if lazy_loader.is_some() {
+                    any_lazy |= builder.add_summary(symbol);
+                } else {
+                    builder.add(symbol);
+                }
             }
         }
         let references: Vec<&Reference> = document
@@ -609,6 +628,10 @@ impl PackedDocument {
             .iter()
             .filter(|reference| !workspace_only || reference.kind != NameKind::Variable)
             .collect();
+        let lazy = lazy_loader.filter(|_| any_lazy).map(|loader| LazyDetails {
+            loader,
+            pinned: OnceLock::new(),
+        });
         PackedDocument {
             path: if document.path.is_empty() {
                 empty_name()
@@ -629,7 +652,7 @@ impl PackedDocument {
             type_extras: builder.type_extras.into_boxed_slice(),
             references: PackedReferences::pack(references),
             call_contracts: clone_call_contracts(&document.call_contracts).into_boxed_slice(),
-            lazy: None,
+            lazy,
             generation,
         }
     }
@@ -709,10 +732,7 @@ pub(crate) struct PackedBuilder {
 
 impl PackedBuilder {
     pub fn add(&mut self, source: &Symbol) {
-        let detail = (!source.parameters.is_empty()
-            || source.signature.get().is_some()
-            || source.metadata.get().is_some())
-        .then(|| {
+        let detail = symbol_has_detail(source).then(|| {
             Arc::new(SymbolDetail {
                 parameters: source
                     .parameters
@@ -723,6 +743,23 @@ impl PackedBuilder {
                 metadata: source.metadata.clone(),
             })
         });
+        self.push_source(source, detail, false);
+    }
+
+    /// Packs `source` without allocating or interning its detail payload,
+    /// marking it lazy when details exist. Returns whether details exist.
+    pub fn add_summary(&mut self, source: &Symbol) -> bool {
+        let has_detail = symbol_has_detail(source);
+        self.push_source(source, None, has_detail);
+        has_detail
+    }
+
+    fn push_source(
+        &mut self,
+        source: &Symbol,
+        detail: Option<Arc<SymbolDetail>>,
+        lazy_detail: bool,
+    ) {
         self.push(PackedCore {
             id: PackedId::new(&source.id, source.kind, &source.fully_qualified),
             name: Atom::intern(&source.name),
@@ -747,7 +784,7 @@ impl PackedBuilder {
             has_write_visibility: source.has_write_visibility,
             hierarchy: source.hierarchy.arc().cloned(),
             detail,
-            lazy_detail: false,
+            lazy_detail,
         });
     }
 
@@ -840,6 +877,12 @@ impl PackedBuilder {
             derived,
         });
     }
+}
+
+pub(crate) fn symbol_has_detail(source: &Symbol) -> bool {
+    !source.parameters.is_empty()
+        || source.signature.get().is_some()
+        || source.metadata.get().is_some()
 }
 
 /// Unpacked core fields of one symbol, used by the packer and the decoder.

@@ -102,13 +102,27 @@ fn mutation_shares_prepared_statements_across_repositories() {
     second
         .batch_save_items_in(Some(&mutation), [("/b.php", [("b", "second".to_owned())])])
         .unwrap();
-    // Namespace registration, replacement delete and insert, shared by both
-    // repositories.
-    assert_eq!(mutation.prepared_statement_count(), 3);
+    // Namespace registration and insert, shared by both repositories; brand-new
+    // paths skip the replacement delete statement.
+    assert_eq!(mutation.prepared_statement_count(), 2);
     mutation.commit().unwrap();
     assert_eq!(mutation.prepared_statement_count(), 0);
     assert_eq!(first.get_values("a").unwrap(), ["first"]);
     assert_eq!(second.get_values("b").unwrap(), ["second"]);
+
+    // Subsequent replacements for existing paths share delete + insert without
+    // re-registering already known namespaces.
+    let mutation = store.begin_mutation(&CancelToken::new()).unwrap();
+    first
+        .batch_save_items_in(Some(&mutation), [("/a.php", [("a", "updated".to_owned())])])
+        .unwrap();
+    second
+        .batch_save_items_in(Some(&mutation), [("/b.php", [("b", "updated".to_owned())])])
+        .unwrap();
+    assert_eq!(mutation.prepared_statement_count(), 2);
+    mutation.commit().unwrap();
+    assert_eq!(first.get_values("a").unwrap(), ["updated"]);
+    assert_eq!(second.get_values("b").unwrap(), ["updated"]);
     store.close().unwrap();
 }
 
@@ -126,8 +140,9 @@ fn delete_only_replacement_skips_insert_statement() {
             [("/removed.php", Vec::<(&str, String)>::new())],
         )
         .unwrap();
-    // Namespace registration and the delete; no insert statement.
-    assert_eq!(mutation.prepared_statement_count(), 2);
+    // Only the delete statement; the namespace was registered on save_item and
+    // no insert statement is prepared.
+    assert_eq!(mutation.prepared_statement_count(), 1);
     mutation.commit().unwrap();
     assert!(
         repository
@@ -402,5 +417,70 @@ fn groups_commit_after_enough_mutations() {
         grouped_save(&store, &repository, &format!("/{index}.php"), "v", true);
     }
     assert_eq!(repository.get_values("key").unwrap().len(), 8);
+    store.close().unwrap();
+}
+
+#[test]
+fn new_path_optimizations_preserve_same_mutation_rewrites_and_rollbacks() {
+    let (_directory, store) = store();
+    let first = DataIndexer::<String>::in_store(&store, "first").unwrap();
+    let second = DataIndexer::<String>::in_store(&store, "second").unwrap();
+
+    // Empty writes for unknown paths insert neither paths nor statements.
+    let mutation = store.begin_mutation(&CancelToken::new()).unwrap();
+    first
+        .batch_save_items_in(
+            Some(&mutation),
+            [("/never.php", Vec::<(&str, String)>::new())],
+        )
+        .unwrap();
+    second
+        .batch_save_items_in(
+            Some(&mutation),
+            [("/never.php", Vec::<(&str, String)>::new())],
+        )
+        .unwrap();
+    assert_eq!(mutation.prepared_statement_count(), 0);
+    mutation.commit().unwrap();
+    let path_count: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM paths", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(path_count, 0);
+
+    // Rolled-back namespace registration must not be cached as registered.
+    let mutation = store.begin_mutation(&CancelToken::new()).unwrap();
+    first
+        .batch_save_items_in(Some(&mutation), [("/r.php", [("k", "v".to_owned())])])
+        .unwrap();
+    mutation.rollback().unwrap();
+    let ns_count: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM namespaces", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(ns_count, 0);
+
+    // Writing twice to a brand-new path in the same namespace within one
+    // mutation replaces the first write, while another namespace sees no rows
+    // to delete.
+    let mutation = store.begin_mutation(&CancelToken::new()).unwrap();
+    first
+        .batch_save_items_in(Some(&mutation), [("/same.php", [("k", "v1".to_owned())])])
+        .unwrap();
+    second
+        .batch_save_items_in(
+            Some(&mutation),
+            [("/same.php", Vec::<(&str, String)>::new())],
+        )
+        .unwrap();
+    first
+        .batch_save_items_in(Some(&mutation), [("/same.php", [("k", "v2".to_owned())])])
+        .unwrap();
+    mutation.commit().unwrap();
+
+    assert_eq!(first.get_values("k").unwrap(), ["v2"]);
+    assert!(second.get_all_file_paths().unwrap().is_empty());
+    let ns_count: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM namespaces", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(ns_count, 1);
     store.close().unwrap();
 }

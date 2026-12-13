@@ -75,6 +75,21 @@ impl WorkspaceGraph {
         }
     }
 
+    /// Projects `document` into a lazy summary graph backed by `loader` and
+    /// returns the complete encoded binary cache payload (including details)
+    /// without retaining symbol details in memory or interning parameter names.
+    ///
+    /// Persist the returned bytes before publishing the summary graph so
+    /// subsequent detail reads succeed through `loader`.
+    pub fn project_summary_and_encode(
+        document: &Document,
+        loader: Arc<dyn WorkspaceGraphLoader>,
+    ) -> (WorkspaceGraph, Vec<u8>) {
+        let packed = PackedDocument::pack_summary(document, loader);
+        let encoded = codec::encode_summary_with_source(&packed, document);
+        (WorkspaceGraph { document: packed }, encoded)
+    }
+
     pub fn path(&self) -> &str {
         &self.document.path
     }

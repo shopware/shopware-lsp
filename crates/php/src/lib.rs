@@ -461,8 +461,9 @@ impl PhpIndex {
             })?;
         let document = self.analyze_parsed_file(file);
         let index_lookups = swlsp_php_inference::take_index_lookups();
-        let graph = WorkspaceGraph::project_borrowed(&document);
-        let storage = encode_workspace_graph(&graph)
+        let loader: Arc<dyn WorkspaceGraphLoader> = self.inner.loader.clone();
+        let (graph, encoded) = WorkspaceGraph::project_summary_and_encode(&document, loader);
+        let storage = persistence::persist_encoded_workspace_graph(graph.path(), &encoded)
             .map_err(|err| Error::msg(format!("encode PHP workspace graph for {path}: {err}")))?;
         let settle =
             settle::Candidate::of(path, file.content(), &storage, &document, index_lookups);
@@ -676,12 +677,19 @@ fn workspace_symbols(file: &ParsedFile, graph: &WorkspaceGraph) -> Vec<Workspace
     let mut containers: HashMap<String, String> = HashMap::new();
     graph.visit_symbol_views(|view| {
         if workspace_symbol_is_container(view.kind()) {
-            let fully_qualified = view.fully_qualified();
-            let name = fully_qualified
-                .strip_prefix('\\')
-                .unwrap_or(fully_qualified);
-            let name = if name.is_empty() { view.name() } else { name };
-            containers.insert(view.id().to_owned(), name.to_owned());
+            let name = view.with_fully_qualified(|fully_qualified| {
+                let name = fully_qualified
+                    .strip_prefix('\\')
+                    .unwrap_or(fully_qualified);
+                if name.is_empty() {
+                    view.name().to_owned()
+                } else {
+                    name.to_owned()
+                }
+            });
+            view.with_id(|id| {
+                containers.insert(id.to_owned(), name);
+            });
         }
         true
     });
@@ -695,7 +703,8 @@ fn workspace_symbols(file: &ParsedFile, graph: &WorkspaceGraph) -> Vec<Workspace
     };
     let mut result = Vec::with_capacity(containers.len() * 2);
     graph.visit_symbol_views(|view| {
-        let Some((kind, priority)) = workspace_symbol_kind(view.kind()) else {
+        let symbol_kind = view.kind();
+        let Some((kind, priority)) = workspace_symbol_kind(symbol_kind) else {
             return true;
         };
         if view.name().is_empty() {
@@ -705,26 +714,28 @@ fn workspace_symbols(file: &ParsedFile, graph: &WorkspaceGraph) -> Vec<Workspace
         if range == Default::default() {
             range = view.range();
         }
-        let fully_qualified = view.fully_qualified();
-        let fully_qualified = fully_qualified
-            .strip_prefix('\\')
-            .unwrap_or(fully_qualified);
         let mut container = containers
             .get(view.container())
             .cloned()
             .unwrap_or_default();
-        if container.is_empty()
-            && workspace_symbol_is_container(view.kind())
-            && let Some(separator) = fully_qualified.rfind('\\')
-        {
-            container = fully_qualified[..separator].to_owned();
-        }
-        let aliases = if workspace_symbol_is_container(view.kind())
+        let is_container = workspace_symbol_is_container(symbol_kind);
+        let aliases = if is_container
             || matches!(
-                view.kind(),
+                symbol_kind,
                 SymbolKind::Function | SymbolKind::GlobalConstant
             ) {
-            vec![fully_qualified.to_owned()]
+            view.with_fully_qualified(|fully_qualified| {
+                let fully_qualified = fully_qualified
+                    .strip_prefix('\\')
+                    .unwrap_or(fully_qualified);
+                if container.is_empty()
+                    && is_container
+                    && let Some(separator) = fully_qualified.rfind('\\')
+                {
+                    container = fully_qualified[..separator].to_owned();
+                }
+                vec![fully_qualified.to_owned()]
+            })
         } else {
             Vec::new()
         };

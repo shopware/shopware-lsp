@@ -19,16 +19,16 @@ use crate::call_contract::{
     CallContract, CallMapEntry, CallReturnContract, CallReturnKind, CallTarget, CallTargetKind,
     CallValue, CallValueKind, ExpectedArgumentContract,
 };
-use crate::document::NameKind;
+use crate::document::{Document, NameKind};
 use crate::packed::{
     LazyDetails, PackedBuilder, PackedCore, PackedDocument, PackedId, PackedName, PackedParameter,
-    ParameterExtras, ParameterTypeSource, SymbolDetail,
+    ParameterExtras, ParameterTypeSource, SymbolDetail, derived_parameter_id, symbol_has_detail,
 };
 use crate::references::{PackedReferences, ReferenceRecord};
 use crate::symbol::{
     Attribute, AttributeArgument, AttributeArrayItem, AttributeValue, AttributeValueKind,
-    ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Shared, SignatureExtras,
-    SymbolHierarchy, SymbolId, SymbolKind, SymbolMetadata, TemplateParameter, TraitAlias,
+    ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Parameter, Shared, SignatureExtras,
+    Symbol, SymbolHierarchy, SymbolId, SymbolKind, SymbolMetadata, TemplateParameter, TraitAlias,
     TypeAssertion, Visibility,
 };
 use crate::workspace::{WorkspaceGraphDecoder, WorkspaceGraphLoader};
@@ -217,7 +217,23 @@ impl Encoder<'_> {
         for parameter in detail.parameters.iter() {
             self.parameter(parameter);
         }
-        match detail.signature.get() {
+        self.signature_and_metadata(&detail.signature, &detail.metadata);
+    }
+
+    fn source_detail(&mut self, symbol: &Symbol) {
+        self.w.len(symbol.parameters.len());
+        for parameter in &symbol.parameters {
+            self.source_parameter(parameter, &symbol.id);
+        }
+        self.signature_and_metadata(&symbol.signature, &symbol.metadata);
+    }
+
+    fn signature_and_metadata(
+        &mut self,
+        signature: &Shared<SignatureExtras>,
+        metadata: &Shared<SymbolMetadata>,
+    ) {
+        match signature.get() {
             None => self.w.bool(false),
             Some(signature) => {
                 self.w.bool(true);
@@ -252,7 +268,7 @@ impl Encoder<'_> {
                 }
             }
         }
-        match detail.metadata.get() {
+        match metadata.get() {
             None => self.w.bool(false),
             Some(metadata) => {
                 self.w.bool(true);
@@ -267,6 +283,64 @@ impl Encoder<'_> {
                 }
                 self.w.text(&metadata.doc_summary);
                 self.w.text(&metadata.deprecation);
+            }
+        }
+    }
+
+    fn source_parameter(&mut self, parameter: &Parameter, owner: &str) {
+        self.string(&parameter.name);
+        self.ty(&parameter.native_type);
+        self.ty(&parameter.doc_type);
+        for range in [
+            parameter.range,
+            parameter.selection_range,
+            parameter.default_range,
+        ] {
+            self.w.range(range);
+        }
+        self.w.uint(u64::from(parameter.flags.0 as u16));
+        let (source_kind, explicit_ty) = if parameter.ty == parameter.native_type {
+            (ParameterTypeSource::Native, None)
+        } else if parameter.ty == parameter.doc_type {
+            (ParameterTypeSource::Doc, None)
+        } else {
+            (ParameterTypeSource::Explicit, Some(&parameter.ty))
+        };
+        self.w
+            .u8(source_kind as u8 | u8::from(parameter.optional) << 2);
+        let explicit_id = (!parameter.id.is_empty()
+            && (owner.is_empty()
+                || parameter.name.is_empty()
+                || *parameter.id != derived_parameter_id(owner, &parameter.name)))
+        .then_some(&parameter.id);
+        let has_extras = explicit_id.is_some()
+            || explicit_ty.is_some_and(|ty| !ty.is_unknown())
+            || !parameter.assistant_tags.is_empty()
+            || !parameter.attributes.is_empty()
+            || parameter.default_value.is_some();
+        if !has_extras {
+            self.w.bool(false);
+            return;
+        }
+        self.w.bool(true);
+        match explicit_id {
+            None => self.w.bool(false),
+            Some(id) => {
+                self.w.bool(true);
+                self.w.text(id);
+            }
+        }
+        match explicit_ty {
+            Some(ty) => self.ty(ty),
+            None => self.w.uint(0),
+        }
+        self.strings(&parameter.assistant_tags);
+        self.attributes(&parameter.attributes);
+        match &parameter.default_value {
+            None => self.w.bool(false),
+            Some(value) => {
+                self.w.bool(true);
+                self.attribute_value(value);
             }
         }
     }
@@ -346,6 +420,23 @@ impl Encoder<'_> {
 
 /// Encodes `document`. Lazy summaries encode their loaded details.
 pub(crate) fn encode(document: &PackedDocument) -> Vec<u8> {
+    encode_document(document, None)
+}
+
+/// Encodes a summary `document` using the workspace declarations of `source`
+/// for each symbol's detail block, avoiding detail packing and parameter-name
+/// atom interning.
+pub(crate) fn encode_summary_with_source(document: &PackedDocument, source: &Document) -> Vec<u8> {
+    let source_symbols: Vec<&Symbol> = source
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind.is_workspace())
+        .collect();
+    debug_assert_eq!(source_symbols.len(), document.symbols.len());
+    encode_document(document, Some(&source_symbols))
+}
+
+fn encode_document(document: &PackedDocument, source_symbols: Option<&[&Symbol]>) -> Vec<u8> {
     let mut tables = Tables::default();
     let mut body = Encoder {
         w: Writer::default(),
@@ -380,18 +471,35 @@ pub(crate) fn encode(document: &PackedDocument) -> Vec<u8> {
                 body.hierarchy(hierarchy);
             }
         }
-        match document.detail(index) {
-            None => body.w.len(0),
-            Some(detail) => {
-                let mut nested = Encoder {
-                    w: Writer::default(),
-                    tables: body.tables,
-                };
-                nested.detail(&detail);
-                let bytes = nested.w.out;
-                body.w.len(bytes.len());
-                body.w.out.extend_from_slice(&bytes);
+        match source_symbols {
+            Some(symbols) => {
+                let source = symbols[index as usize];
+                if !symbol_has_detail(source) {
+                    body.w.len(0);
+                } else {
+                    let mut nested = Encoder {
+                        w: Writer::default(),
+                        tables: body.tables,
+                    };
+                    nested.source_detail(source);
+                    let bytes = nested.w.out;
+                    body.w.len(bytes.len());
+                    body.w.out.extend_from_slice(&bytes);
+                }
             }
+            None => match document.detail(index) {
+                None => body.w.len(0),
+                Some(detail) => {
+                    let mut nested = Encoder {
+                        w: Writer::default(),
+                        tables: body.tables,
+                    };
+                    nested.detail(&detail);
+                    let bytes = nested.w.out;
+                    body.w.len(bytes.len());
+                    body.w.out.extend_from_slice(&bytes);
+                }
+            },
         }
     }
     let references = &document.references;

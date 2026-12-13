@@ -269,21 +269,26 @@ impl Server {
             let force = lock(&server.workspace)
                 .as_ref()
                 .is_some_and(|workspace| workspace.initial_force_reindex());
-            if let Err(error) = server.index_all(&ctx, &scanner, force, Some(&suspension)) {
+            let watch = server.file_watching_enabled();
+            if let Err(error) = server.index_all(&ctx, &scanner, force, Some(&suspension), watch) {
                 log::warn!("Error indexing: {error}");
                 server.notify_indexing_failed(&error);
                 if ctx.is_cancelled() {
                     return;
                 }
-            }
-            drop(suspension);
-            if !ctx.is_cancelled() && server.file_watching_enabled() {
-                match scanner.start_watcher() {
-                    Ok(()) => log::info!("File watcher started successfully"),
-                    Err(error) => log::warn!("Error starting file watcher: {error}"),
+                if watch {
+                    server.start_file_watcher(&scanner);
                 }
             }
+            drop(suspension);
         });
+    }
+
+    fn start_file_watcher(&self, scanner: &FileScanner) {
+        match scanner.start_watcher() {
+            Ok(()) => log::info!("File watcher started successfully"),
+            Err(error) => log::warn!("Error starting file watcher: {error}"),
+        }
     }
 
     /// A one-shot command exits before the watcher registration pays for
@@ -309,17 +314,20 @@ impl Server {
 
     /// Builds or updates every index; `force` clears hashes first. A held
     /// `suspension` is resumed once the indexes are published and before
-    /// `shopware/indexingCompleted` is sent.
+    /// `shopware/indexingCompleted` is sent. When `start_watcher` is set, the
+    /// filesystem watcher is started before advertising completion so edits
+    /// made immediately afterwards cannot race watcher registration.
     pub(crate) fn index_all(
         &self,
         ctx: &Context,
         scanner: &FileScanner,
         force: bool,
         suspension: Option<&DiagnosticsSuspension>,
+        start_watcher: bool,
     ) -> Result<(), String> {
         let started = Instant::now();
         let finish = self.begin_indexing_progress(ctx, scanner);
-        let result = self.index_all_inner(ctx, scanner, force, started, suspension);
+        let result = self.index_all_inner(ctx, scanner, force, started, suspension, start_watcher);
         scanner.set_on_progress(None);
         finish(started.elapsed(), result.as_ref().err().map(String::as_str));
         result
@@ -332,6 +340,7 @@ impl Server {
         force: bool,
         started: Instant,
         suspension: Option<&DiagnosticsSuspension>,
+        start_watcher: bool,
     ) -> Result<(), String> {
         if let Some(conn) = self.connection() {
             conn.notify(
@@ -348,6 +357,9 @@ impl Server {
         scanner
             .index_all(&ctx.token().indexer_token())
             .map_err(|error| error.to_string())?;
+        if start_watcher && !ctx.is_cancelled() {
+            self.start_file_watcher(scanner);
+        }
         if let Some(suspension) = suspension {
             suspension.resume();
         }
@@ -444,7 +456,7 @@ impl Server {
         let server = self.clone();
         self.start_background(move |ctx| {
             if let Some(scanner) = server.scanner()
-                && let Err(error) = server.index_all(&ctx, &scanner, true, Some(&suspension))
+                && let Err(error) = server.index_all(&ctx, &scanner, true, Some(&suspension), false)
             {
                 log::warn!("Error force reindexing: {error}");
                 server.notify_indexing_failed(&error);

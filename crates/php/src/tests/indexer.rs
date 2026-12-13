@@ -533,3 +533,22 @@ fn ignores_non_php_files() {
     assert!(!idx.should_enter_directory("/project/tests"));
     idx.close().unwrap();
 }
+
+#[test]
+fn cold_indexed_graphs_stay_lazy_summaries() {
+    let config = tempfile::tempdir().unwrap();
+    let idx = open(config.path());
+    let path = "/project/ColdLazy.php";
+    let source = "<?php\nnamespace App;\nclass ColdLazy {\n    public function run(string $coldLazyParam): void {}\n}";
+    index(&idx, path, source);
+
+    let stats = idx.semantic_snapshot().workspace_storage_stats();
+    assert_eq!(stats.details, 0);
+    assert!(stats.lazy_details >= 1);
+
+    let methods = idx.find_methods("App\\ColdLazy", "run");
+    assert_eq!(methods.len(), 1);
+    assert_eq!(methods[0].parameters.len(), 1);
+    assert_eq!(&*methods[0].parameters[0].name, "$coldLazyParam");
+    idx.close().unwrap();
+}

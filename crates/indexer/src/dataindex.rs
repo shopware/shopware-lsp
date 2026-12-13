@@ -276,7 +276,8 @@ where
         self.write_standalone(|mutation| {
             mutation.with_connection(|connection| {
                 self.register_namespace(connection)?;
-                let path_id = connection.path_id(file_path)?;
+                let (path_id, _) =
+                    connection.path_id_for_namespace_write(self.namespace_id, file_path)?;
                 let mut statement = connection.prepare_cached(INSERT_SQL)?;
                 with_encoded(item, self.compress_values, |data| {
                     statement
@@ -358,19 +359,57 @@ where
         V: std::borrow::Borrow<T>,
     {
         mutation.with_connection(|connection| {
-            self.register_namespace(connection)?;
-            let mut delete = connection
-                .prepare_cached("DELETE FROM data WHERE namespace = ? AND path_id = ?")
-                .context("failed to prepare delete data statement")?;
-            // Deferred until an item actually needs encoding.
+            // Deferred until a path actually needs deleting or inserting.
+            let mut delete = None;
             let mut insert = None;
             let mut changed = false;
             for (file_path, file_items) in items {
-                let path_id = connection.path_id(file_path.as_ref())?;
-                changed |= delete
-                    .execute([self.namespace_id, path_id])
-                    .context("failed to delete existing data")?
-                    > 0;
+                let mut file_items = file_items.into_iter().peekable();
+                if file_items.peek().is_none() {
+                    let Some(path_id) = connection.lookup_existing_path_for_namespace(
+                        self.namespace_id,
+                        file_path.as_ref(),
+                    )?
+                    else {
+                        continue;
+                    };
+                    if delete.is_none() {
+                        delete = Some(
+                            connection
+                                .prepare_cached(
+                                    "DELETE FROM data WHERE namespace = ? AND path_id = ?",
+                                )
+                                .context("failed to prepare delete data statement")?,
+                        );
+                    }
+                    changed |= delete
+                        .as_mut()
+                        .expect("delete statement prepared above")
+                        .execute([self.namespace_id, path_id])
+                        .context("failed to delete existing data")?
+                        > 0;
+                    continue;
+                }
+                self.register_namespace(connection)?;
+                let (path_id, needs_delete) = connection
+                    .path_id_for_namespace_write(self.namespace_id, file_path.as_ref())?;
+                if needs_delete {
+                    if delete.is_none() {
+                        delete = Some(
+                            connection
+                                .prepare_cached(
+                                    "DELETE FROM data WHERE namespace = ? AND path_id = ?",
+                                )
+                                .context("failed to prepare delete data statement")?,
+                        );
+                    }
+                    changed |= delete
+                        .as_mut()
+                        .expect("delete statement prepared above")
+                        .execute([self.namespace_id, path_id])
+                        .context("failed to delete existing data")?
+                        > 0;
+                }
                 for (key, item) in file_items {
                     if insert.is_none() {
                         insert = Some(
@@ -400,11 +439,7 @@ where
 
     /// Records the namespace name for its id (inspection only).
     fn register_namespace(&self, connection: &mut MutationConnection<'_>) -> Result<()> {
-        connection
-            .prepare_cached("INSERT OR IGNORE INTO namespaces(id, name) VALUES (?, ?)")?
-            .execute(rusqlite::params![self.namespace_id, self.namespace])
-            .context("register index namespace")?;
-        Ok(())
+        connection.ensure_namespace(self.namespace_id, &self.namespace)
     }
 
     /// Deletes every item of `file_path`.
@@ -656,6 +691,16 @@ where
         })
     }
 
+    /// Decodes the values of one source path without populating the repository
+    /// cache, for callers that transfer ownership directly into another catalog.
+    pub fn load_values_by_path(&self, file_path: &str) -> Result<Vec<T>> {
+        self.query_values(
+            "SELECT value FROM data WHERE namespace = ? AND path_id = (SELECT id FROM paths WHERE path = ?)",
+            &[&self.namespace_id, &file_path],
+            false,
+        )
+    }
+
     /// Visits the encoded values of one source path without populating the
     /// path cache.
     pub fn visit_encoded_values_by_path(
@@ -731,9 +776,19 @@ where
         Ok(keys)
     }
 
-    /// Every source path currently represented in the repository.
+    /// Every source path currently represented in the repository, sorted.
+    ///
+    /// Reuses an already-populated path view if present, but does not populate
+    /// the cache itself so one-shot startup hydrations do not duplicate their
+    /// own path sets in memory.
     pub fn get_all_file_paths(&self) -> Result<Vec<String>> {
-        self.get_all_file_paths_view().map(|paths| paths.to_vec())
+        {
+            let cache = lock(&self.cache.state);
+            if let Some(paths) = &cache.paths {
+                return Ok(paths.to_vec());
+            }
+        }
+        self.query_file_paths()
     }
 
     /// Every source path currently represented in the repository, sorted
@@ -743,15 +798,19 @@ where
         if let Some(paths) = &cache.paths {
             return Ok(paths.clone());
         }
-        let paths: Arc<[String]> = self
-            .query_strings(
-                "SELECT p.path FROM paths p WHERE EXISTS
-                 (SELECT 1 FROM data d WHERE d.namespace = ? AND d.path_id = p.id) ORDER BY p.path",
-                &[&self.namespace_id],
-            )?
-            .into();
+        let paths: Arc<[String]> = self.query_file_paths()?.into();
         cache.paths = Some(paths.clone());
         Ok(paths)
+    }
+
+    fn query_file_paths(&self) -> Result<Vec<String>> {
+        self.query_strings(
+            "SELECT p.path
+             FROM (SELECT DISTINCT path_id FROM data INDEXED BY idx_data_namespace_path WHERE namespace = ?) d
+             JOIN paths p ON p.id = d.path_id
+             ORDER BY p.path",
+            &[&self.namespace_id],
+        )
     }
 
     /// A counter advanced after every committed change to this repository.

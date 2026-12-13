@@ -291,3 +291,62 @@ fn any_environment_container_is_used_preferring_development() {
     assert!(has("from.dev"));
     assert!(!has("from.test") && !has("from.static"));
 }
+
+#[test]
+fn compiled_container_falls_back_to_next_environment_on_removal() {
+    let root_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = root_dir.path().to_str().unwrap().to_owned();
+    let cache = cache_dir.path().to_path_buf();
+    let dev_path = format!("{root}/var/cache/dev_h1/Shopware_Core_KernelDevDebugContainer.xml");
+    let test_path = format!("{root}/var/cache/test_h1/Shopware_Core_KernelTestDebugContainer.xml");
+    std::fs::create_dir_all(format!("{root}/var/cache/dev_h1")).unwrap();
+    std::fs::create_dir_all(format!("{root}/var/cache/test_h1")).unwrap();
+    std::fs::write(
+        &dev_path,
+        r#"<container><services><service id="env.dev" class="App\Dev"/></services></container>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &test_path,
+        r#"<container><services><service id="env.test" class="App\Test"/></services></container>"#,
+    )
+    .unwrap();
+
+    let store = Store::open(cache.join("indexes.db")).unwrap();
+    let services = Arc::new(ServiceIndex::new(&root, &cache, Some(&store)).unwrap());
+    let generated = Arc::new(
+        services
+            .compiled_container_index(&cache, Some(&store))
+            .unwrap(),
+    );
+    let mut scanner =
+        FileScanner::new(&root, cache.join("scanner.db"), Some(store.clone())).unwrap();
+    scanner.add_indexer(generated.clone());
+    let cancel = CancelToken::new();
+
+    scanner.index_all(&cancel).unwrap();
+    assert!(services.get_service_by_id("env.dev").unwrap().is_some());
+    assert!(services.get_service_by_id("env.test").unwrap().is_none());
+
+    // Updating the non-winning environment must leave the active dev container intact.
+    std::fs::write(
+        &test_path,
+        r#"<container><services><service id="env.test.v2" class="App\Test"/></services></container>"#,
+    )
+    .unwrap();
+    scanner.index_files(&cancel, &[test_path.as_str()]).unwrap();
+    assert!(services.get_service_by_id("env.dev").unwrap().is_some());
+    assert!(services.get_service_by_id("env.test.v2").unwrap().is_none());
+
+    // Removing the winning dev container loads the persisted test container from SQLite.
+    std::fs::remove_file(&dev_path).unwrap();
+    scanner.index_all(&cancel).unwrap();
+    assert!(services.get_service_by_id("env.dev").unwrap().is_none());
+    assert!(services.get_service_by_id("env.test.v2").unwrap().is_some());
+
+    scanner.close().unwrap();
+    generated.close().unwrap();
+    services.close().unwrap();
+    store.close().unwrap();
+}

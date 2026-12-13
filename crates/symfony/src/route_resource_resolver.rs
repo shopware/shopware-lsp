@@ -165,23 +165,21 @@ impl RouteResourceResolver {
         }
         let snapshot = php.semantic_snapshot();
         let mut catalog = BundleCatalog::default();
-        for symbol in snapshot.global_symbols() {
-            if symbol.kind != SymbolKind::Class
-                || symbol.path.is_empty()
-                || symbol.flags.has(Flags::INTERNAL)
-                || !snapshot.is_subtype_of(&symbol.fully_qualified, SYMFONY_BUNDLE_INTERFACE)
+        for view in snapshot.global_class_views() {
+            if view.kind() != SymbolKind::Class
+                || view.path().is_empty()
+                || view.flags().has(Flags::INTERNAL)
+                || !snapshot.is_subtype_of(view.fully_qualified(), SYMFONY_BUNDLE_INTERFACE)
             {
                 continue;
             }
-            let key = swlsp_textutil::lowercase(&symbol.name);
-            catalog
-                .names
-                .insert(key.clone(), symbol.name.as_str().to_owned());
+            let key = swlsp_textutil::lowercase(view.name());
+            catalog.names.insert(key.clone(), view.name().to_owned());
             catalog
                 .roots
                 .entry(key)
                 .or_default()
-                .push(clean_path(&dir_path(&symbol.path)));
+                .push(clean_path(&dir_path(view.path())));
         }
         for roots in catalog.roots.values_mut() {
             *roots = unique_route_resource_paths(std::mem::take(roots));

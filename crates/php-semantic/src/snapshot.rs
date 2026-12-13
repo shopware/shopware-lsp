@@ -352,18 +352,22 @@ impl PackedIndex {
             documents,
             ..PackedIndex::default()
         };
-        let symbol_count: usize = index
-            .documents
-            .iter()
-            .map(|document| document.symbols.len())
-            .sum();
+        let mut doc_offsets = Vec::with_capacity(index.documents.len());
+        let mut symbol_count = 0usize;
+        for document in &index.documents {
+            doc_offsets.push(symbol_count);
+            symbol_count += document.symbols.len();
+        }
         index.symbols.reserve(symbol_count, |_| 0);
+        index.paths.reserve(index.documents.len(), |_| 0);
+        let mut is_winner = vec![false; symbol_count];
         // Declaration IDs: the last declaration wins, except that a function
         // without a native return type never replaces one that has it.
         // Duplicate functions are conditional alternatives (polyfills behind
         // `function_exists` for different PHP versions); the native
         // signature is enforced at runtime, a docblock or inferred one is not.
         for (document_index, document) in index.documents.iter().enumerate() {
+            let base = doc_offsets[document_index];
             for symbol_index in 0..document.symbols.len() as u32 {
                 let reference = SymRef {
                     document: document_index as u32,
@@ -383,7 +387,11 @@ impl PackedIndex {
                         if !(declares_native_return(current, existing.index)
                             && !declares_native_return(document, symbol_index))
                         {
+                            let old_flat =
+                                doc_offsets[existing.document as usize] + existing.index as usize;
+                            is_winner[old_flat] = false;
                             *existing = reference;
+                            is_winner[base + symbol_index as usize] = true;
                         }
                     }
                     None => {
@@ -392,6 +400,7 @@ impl PackedIndex {
                                 .symbol(candidate.index)
                                 .id_hash()
                         });
+                        is_winner[base + symbol_index as usize] = true;
                     }
                 }
             }
@@ -412,55 +421,57 @@ impl PackedIndex {
                 }
             }
         }
-        let winners: Vec<SymRef> = index
-            .documents
-            .iter()
-            .enumerate()
-            .flat_map(|(document_index, document)| {
-                (0..document.symbols.len() as u32).map(move |symbol| SymRef {
-                    document: document_index as u32,
-                    index: symbol,
-                })
-            })
-            .filter(|reference| index.find_ref(*reference) == Some(*reference))
-            .collect();
         let mut classes = NameTableBuilder::default();
         let mut functions = NameTableBuilder::default();
         let mut constants = NameTableBuilder::default();
-        let mut members = Vec::new();
-        for &reference in &winners {
-            let symbol = index.document(reference.document).symbol(reference.index);
-            let kind = symbol.kind();
-            if !symbol.container.is_empty() {
-                if kind.is_member() {
-                    members.push(reference);
+        let mut members: Vec<(SymRef, Atom, &'static str)> = Vec::new();
+        for (document_index, document) in index.documents.iter().enumerate() {
+            let base = doc_offsets[document_index];
+            for symbol_index in 0..document.symbols.len() as u32 {
+                if !is_winner[base + symbol_index as usize] {
+                    continue;
                 }
-                continue;
-            }
-            let fully_qualified = symbol.global_name();
-            let added = match kind {
-                SymbolKind::Class
-                | SymbolKind::Interface
-                | SymbolKind::Trait
-                | SymbolKind::Enum => classes.add(
-                    &index,
-                    NameIndexKind::Class,
-                    class_key(fully_qualified),
-                    reference,
-                ),
-                SymbolKind::Function => functions.add(
-                    &index,
-                    NameIndexKind::Function,
-                    class_key(fully_qualified),
-                    reference,
-                ),
-                SymbolKind::GlobalConstant => {
-                    constants.add(&index, NameIndexKind::Constant, fully_qualified, reference)
+                let reference = SymRef {
+                    document: document_index as u32,
+                    index: symbol_index,
+                };
+                let symbol = document.symbol(symbol_index);
+                let kind = symbol.kind();
+                if !symbol.container.is_empty() {
+                    if kind.is_member() {
+                        members.push((
+                            reference,
+                            symbol.container,
+                            trim_name(symbol.name.as_str(), true),
+                        ));
+                    }
+                    continue;
                 }
-                _ => false,
-            };
-            if added {
-                index.globals.push(reference);
+                let fully_qualified = symbol.global_name();
+                let added = match kind {
+                    SymbolKind::Class
+                    | SymbolKind::Interface
+                    | SymbolKind::Trait
+                    | SymbolKind::Enum => classes.add(
+                        &index,
+                        NameIndexKind::Class,
+                        class_key(fully_qualified),
+                        reference,
+                    ),
+                    SymbolKind::Function => functions.add(
+                        &index,
+                        NameIndexKind::Function,
+                        class_key(fully_qualified),
+                        reference,
+                    ),
+                    SymbolKind::GlobalConstant => {
+                        constants.add(&index, NameIndexKind::Constant, fully_qualified, reference)
+                    }
+                    _ => false,
+                };
+                if added {
+                    index.globals.push(reference);
+                }
             }
         }
         index.classes = classes.finish(&index, NameIndexKind::Class);
@@ -552,32 +563,77 @@ impl NameTableBuilder {
 }
 
 impl MemberTable {
-    fn build(index: &PackedIndex, mut members: Vec<SymRef>) -> MemberTable {
-        let container = |reference: &SymRef| {
-            index
-                .document(reference.document)
-                .symbol(reference.index)
-                .container
-        };
-        members.sort_by(|left, right| {
-            container(left)
-                .raw()
-                .cmp(&container(right).raw())
-                .then_with(|| cmp_lower(index.member_name(*left), index.member_name(*right)))
-        });
+    fn build(index: &PackedIndex, members: Vec<(SymRef, Atom, &'static str)>) -> MemberTable {
+        if members.is_empty() {
+            return MemberTable::default();
+        }
+        let mut bucket_map: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut containers: Vec<Atom> = Vec::new();
+        let mut counts: Vec<u32> = Vec::new();
+        let mut member_buckets: Vec<u32> = Vec::with_capacity(members.len());
+        let mut last_container: Option<(u32, u32)> = None;
+        for &(_, container, _) in &members {
+            let raw = container.raw();
+            let bucket = match last_container {
+                Some((last_raw, last_bucket)) if last_raw == raw => last_bucket,
+                _ => {
+                    let bucket = *bucket_map.entry(raw).or_insert_with(|| {
+                        let id = containers.len() as u32;
+                        containers.push(container);
+                        counts.push(0);
+                        id
+                    });
+                    last_container = Some((raw, bucket));
+                    bucket
+                }
+            };
+            counts[bucket as usize] += 1;
+            member_buckets.push(bucket);
+        }
+
+        let mut offsets = Vec::with_capacity(counts.len());
+        let mut total = 0usize;
+        for &count in &counts {
+            offsets.push(total);
+            total += count as usize;
+        }
+        let mut write_pos = offsets.clone();
+        let mut buckets: Vec<(SymRef, &'static str)> = vec![
+            (
+                SymRef {
+                    document: 0,
+                    index: 0
+                },
+                ""
+            );
+            total
+        ];
+        for ((reference, _, name), bucket) in members.into_iter().zip(member_buckets) {
+            let slot = &mut write_pos[bucket as usize];
+            buckets[*slot] = (reference, name);
+            *slot += 1;
+        }
+
         let mut table = MemberTable::default();
-        let mut position = 0;
-        while position < members.len() {
-            let current_container = container(&members[position]);
+        table.containers.reserve(containers.len(), |_| 0);
+        table.entries.reserve(total);
+        table.groups.reserve(total);
+        for (bucket_id, &current_container) in containers.iter().enumerate() {
+            let start = offsets[bucket_id];
+            let end = start + counts[bucket_id] as usize;
+            let slice = &mut buckets[start..end];
+            if slice.len() > 1 {
+                slice.sort_by(|left, right| cmp_lower(left.1, right.1));
+            }
             let groups_start = table.groups.len() as u32;
-            while position < members.len() && container(&members[position]) == current_container {
-                let name = index.member_name(members[position]);
+            let mut position = 0;
+            while position < slice.len() {
+                let name = slice[position].1;
                 let entries_start = table.entries.len() as u32;
-                while position < members.len()
-                    && container(&members[position]) == current_container
-                    && cmp_lower(index.member_name(members[position]), name).is_eq()
-                {
-                    let reference = members[position];
+                table.entries.push(slice[position].0);
+                position += 1;
+                while position < slice.len() && eq_lower(slice[position].1, name) {
+                    let reference = slice[position].0;
                     if !table.entries[entries_start as usize..]
                         .iter()
                         .any(|existing| index.same_id(*existing, reference))

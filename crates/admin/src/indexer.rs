@@ -882,9 +882,10 @@ impl swlsp_indexer::SupplementalPathIndexer for AdminComponentIndexer {
         let relative = filepath::to_slash(&relative);
         relative.is_empty()
             || relative == "@shopware-ag"
-            || relative == METEOR_PACKAGE_PATH
-            || relative == format!("{METEOR_PACKAGE_PATH}/dist")
-            || relative == format!("{METEOR_PACKAGE_PATH}/dist/esm")
+            || matches!(
+                relative.strip_prefix(METEOR_PACKAGE_PATH),
+                Some("" | "/dist" | "/dist/esm")
+            )
     }
 
     fn should_index_path(&self, file_path: &str) -> bool {
@@ -950,6 +951,9 @@ pub(crate) fn is_administration_source_path(file_path: &str) -> bool {
 }
 
 pub(crate) fn meteor_package_relative_path(file_path: &str) -> Option<String> {
+    if !file_path.contains("node_modules") {
+        return None;
+    }
     let normalized = filepath::to_slash(&filepath::clean(file_path));
     const MARKER: &str = "/Resources/app/administration/node_modules/";
     match normalized.find(MARKER) {
@@ -965,11 +969,17 @@ pub(crate) fn meteor_package_relative_path(file_path: &str) -> Option<String> {
 }
 
 pub(crate) fn is_meteor_declaration_path(file_path: &str) -> bool {
+    if !file_path.ends_with(".d.ts") || !file_path.contains("node_modules") {
+        return false;
+    }
     let Some(relative) = meteor_package_relative_path(file_path) else {
         return false;
     };
     let normalized = filepath::to_slash(&relative);
-    if !normalized.starts_with(&format!("{METEOR_PACKAGE_PATH}/dist/esm/")) {
+    if !normalized
+        .strip_prefix(METEOR_PACKAGE_PATH)
+        .is_some_and(|rest| rest.starts_with("/dist/esm/"))
+    {
         return false;
     }
     let base = filepath::base(&normalized);

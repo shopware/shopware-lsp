@@ -382,3 +382,25 @@ fn large_values_are_stored_compressed_and_read_back_through_every_api() {
     plain.close().unwrap();
     store.close().unwrap();
 }
+
+#[test]
+fn load_values_by_path_reads_without_caching() {
+    let (_directory, index) = open();
+    index.save_item("/a.php", "k1", &sample("one", 1)).unwrap();
+    index.save_item("/a.php", "k2", &sample("two", 2)).unwrap();
+    index
+        .save_item("/b.php", "k3", &sample("three", 3))
+        .unwrap();
+
+    assert_eq!(
+        index.load_values_by_path("/a.php").unwrap(),
+        [sample("one", 1), sample("two", 2)]
+    );
+    assert!(
+        index
+            .load_values_by_path("/missing.php")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(index.get_all_file_paths().unwrap(), ["/a.php", "/b.php"]);
+}

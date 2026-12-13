@@ -1,8 +1,8 @@
 //! Publication of immutable workspace generations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use crate::str::Str;
 
@@ -387,6 +387,86 @@ fn rehome_all(state: &mut BTreeMap<Str, Arc<PackedDocument>>, generation: &Arc<G
 /// Rows handed to a decoding thread at once, to keep channel traffic low.
 const DECODE_CHUNK_ROWS: usize = 64;
 
+/// Bounded MPMC queue for parallel restore chunks without holding a mutex
+/// across blocking receives.
+struct ChunkQueue {
+    state: Mutex<ChunkQueueState>,
+    not_empty: Condvar,
+    not_full: Condvar,
+    capacity: usize,
+}
+
+struct ChunkQueueState {
+    chunks: VecDeque<Vec<Vec<u8>>>,
+    closed: bool,
+}
+
+impl ChunkQueue {
+    fn new(capacity: usize) -> Self {
+        Self {
+            state: Mutex::new(ChunkQueueState {
+                chunks: VecDeque::with_capacity(capacity),
+                closed: false,
+            }),
+            not_empty: Condvar::new(),
+            not_full: Condvar::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn push(&self, chunk: Vec<Vec<u8>>) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        while !state.closed && state.chunks.len() >= self.capacity {
+            state = self
+                .not_full
+                .wait(state)
+                .unwrap_or_else(|poison| poison.into_inner());
+        }
+        if state.closed {
+            return false;
+        }
+        state.chunks.push_back(chunk);
+        drop(state);
+        self.not_empty.notify_one();
+        true
+    }
+
+    fn pop(&self) -> Option<Vec<Vec<u8>>> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        loop {
+            if let Some(chunk) = state.chunks.pop_front() {
+                drop(state);
+                self.not_full.notify_one();
+                return Some(chunk);
+            }
+            if state.closed {
+                return None;
+            }
+            state = self
+                .not_empty
+                .wait(state)
+                .unwrap_or_else(|poison| poison.into_inner());
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state.closed = true;
+        drop(state);
+        self.not_empty.notify_all();
+        self.not_full.notify_all();
+    }
+}
+
 /// Decodes the rows `feed` produces on `threads` threads. The first error
 /// wins; the order of the documents is unspecified.
 fn decode_rows<E: Send>(
@@ -394,40 +474,39 @@ fn decode_rows<E: Send>(
     feed: impl FnOnce(&mut dyn FnMut(Vec<u8>)) -> Result<(), E>,
     decode: &(impl Fn(&mut WorkspaceGraphDecoder, &[u8]) -> Result<WorkspaceGraph, E> + Sync),
 ) -> Result<Vec<PackedDocument>, E> {
-    let (rows, pending) = std::sync::mpsc::sync_channel::<Vec<Vec<u8>>>(threads * 2);
-    let pending = Mutex::new(pending);
+    let queue = ChunkQueue::new(threads * 2);
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
                     let mut decoder = WorkspaceGraphDecoder::new();
                     let mut documents = Vec::new();
-                    loop {
-                        let chunk = pending
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner())
-                            .recv();
-                        let Ok(chunk) = chunk else {
-                            return Ok(documents);
-                        };
+                    while let Some(chunk) = queue.pop() {
                         for row in chunk {
-                            documents.push(decode(&mut decoder, &row)?.document);
+                            match decode(&mut decoder, &row) {
+                                Ok(graph) => documents.push(graph.document),
+                                Err(error) => {
+                                    queue.close();
+                                    return Err(error);
+                                }
+                            }
                         }
                     }
+                    Ok(documents)
                 })
             })
             .collect();
         let mut chunk = Vec::with_capacity(DECODE_CHUNK_ROWS);
-        // A failed send means every decoder stopped on an error, which the
-        // joins below report.
         let fed = feed(&mut |row| {
             chunk.push(row);
             if chunk.len() == DECODE_CHUNK_ROWS {
-                let _ = rows.send(std::mem::take(&mut chunk));
+                let _ = queue.push(std::mem::take(&mut chunk));
             }
         });
-        let _ = rows.send(chunk);
-        drop(rows);
+        if !chunk.is_empty() {
+            let _ = queue.push(chunk);
+        }
+        queue.close();
         let mut documents = Vec::new();
         let mut error = fed.err();
         for worker in workers {

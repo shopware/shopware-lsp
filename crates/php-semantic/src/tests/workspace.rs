@@ -683,3 +683,80 @@ fn interner_grows_only_for_published_graphs() {
     );
     assert!(!crate::atom::is_interned("interner-bound-overlay-only"));
 }
+
+#[test]
+fn project_summary_and_encode_matches_full_encoding_without_interning_details() {
+    let mut class = symbol(
+        "1:app\\summaryprojunique",
+        SymbolKind::Class,
+        "SummaryProjUnique",
+        "App\\SummaryProjUnique",
+        "/summary_proj.php",
+    );
+    class.id = crate::new_symbol_id(
+        SymbolKind::Class,
+        &class.fully_qualified,
+        "/summary_proj.php",
+        0,
+    );
+    let mut method = symbol(
+        "",
+        SymbolKind::Method,
+        "summaryProjMethodUnique",
+        "App\\SummaryProjUnique::summaryProjMethodUnique",
+        "/summary_proj.php",
+    );
+    method.id = crate::new_symbol_id(
+        SymbolKind::Method,
+        &method.fully_qualified,
+        "/summary_proj.php",
+        10,
+    );
+    method.container = class.id.clone();
+    method.parameters = vec![Parameter {
+        name: "$summaryProjOnlyParamUnique".into(),
+        ty: swlsp_php_types::Type::string(),
+        native_type: swlsp_php_types::Type::string(),
+        ..Parameter::default()
+    }];
+    method.set_doc_summary("Summary projection test.");
+    let document = Document {
+        symbols: vec![class, method],
+        ..document("/summary_proj.php", Vec::new())
+    };
+    let loader = Arc::new(CountingLoader {
+        graph: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+    });
+    let (summary, encoded) = WorkspaceGraph::project_summary_and_encode(&document, loader.clone());
+    assert!(summary.is_summary());
+    assert!(summary.packed().symbols.iter().all(|s| s.detail.is_none()));
+    assert!(summary.packed().symbols[1].lazy_detail());
+    assert!(
+        !crate::atom::is_interned("$summaryProjOnlyParamUnique"),
+        "summary projection must not intern parameter names"
+    );
+    assert!(
+        !crate::atom::is_interned("App\\SummaryProjUnique::summaryProjMethodUnique"),
+        "summary projection must not intern derived member names"
+    );
+
+    // Non-interning SymbolView helpers must not intern derived IDs or member FQNs.
+    summary.visit_symbol_views(|view| {
+        view.with_id(|id| assert!(!id.is_empty()));
+        view.with_fully_qualified(|fqn| assert!(!fqn.is_empty()));
+        true
+    });
+    assert!(
+        !crate::atom::is_interned("App\\SummaryProjUnique::summaryProjMethodUnique"),
+        "with_fully_qualified must not intern derived member names"
+    );
+
+    let full_from_bytes = WorkspaceGraph::decode(&encoded).unwrap();
+    let expected = WorkspaceGraph::project_borrowed(&document);
+    assert_eq!(full_from_bytes.document(), expected.document());
+
+    *loader.graph.lock().unwrap() = Some(Arc::new(full_from_bytes));
+    assert_eq!(summary.document(), expected.document());
+    assert_eq!(loader.calls.load(Ordering::SeqCst), 1);
+}

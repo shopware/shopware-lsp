@@ -90,6 +90,15 @@ impl<'a> SymbolView<'a> {
         }
     }
 
+    /// Calls `use_id` with the declaration ID without interning a derived
+    /// packed ID into the global atom table.
+    pub fn with_id<R>(&self, use_id: impl FnOnce(&str) -> R) -> R {
+        match self.0 {
+            ViewRepr::Packed(document, index, _) => document.symbol(index).with_id(use_id),
+            ViewRepr::Expanded(symbol) => use_id(&symbol.id),
+        }
+    }
+
     /// The declaration ID as an owned handle. Packed declarations return
     /// a non-counted interned string, so this never allocates for them.
     /// [`SymbolView::id`] and this intern a derived packed ID on first use.
@@ -122,6 +131,17 @@ impl<'a> SymbolView<'a> {
                 document.symbol(index).fully_qualified().as_str()
             }
             ViewRepr::Expanded(symbol) => &symbol.fully_qualified,
+        }
+    }
+
+    /// Calls `use_name` with the fully qualified name without interning a
+    /// derived packed member name into the global atom table.
+    pub fn with_fully_qualified<R>(&self, use_name: impl FnOnce(&str) -> R) -> R {
+        match self.0 {
+            ViewRepr::Packed(document, index, _) => {
+                document.symbol(index).with_fully_qualified(use_name)
+            }
+            ViewRepr::Expanded(symbol) => use_name(&symbol.fully_qualified),
         }
     }
 

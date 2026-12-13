@@ -71,8 +71,9 @@ const FILE_STATE_PRAGMAS: &[&str] = &[
     "PRAGMA journal_mode=WAL",
     "PRAGMA busy_timeout=5000",
     "PRAGMA synchronous=NORMAL",
-    // File hash scans are sequential and do not benefit from a large cache.
-    "PRAGMA cache_size=-8192",
+    // File hash scans are sequential and run once per workspace scan; a small
+    // page cache avoids pinning ~9 MiB of SQLite pages while serving requests.
+    "PRAGMA cache_size=-512",
     "PRAGMA auto_vacuum=INCREMENTAL",
     "PRAGMA wal_autocheckpoint=1000",
 ];
@@ -619,6 +620,13 @@ impl Inner {
                 .set_ready(cancel, true)
                 .context("mark workspace symbol catalog ready")?;
         }
+        let _ = self.with_db(|connection| {
+            let _ = connection.execute_batch("PRAGMA shrink_memory");
+            Ok(())
+        });
+        if let Some(store) = &self.store {
+            store.shrink_writer_memory();
+        }
         log::info!("Indexing took {:?}", started.elapsed());
         Ok(())
     }
@@ -640,16 +648,39 @@ impl Inner {
             .follow_links(false)
             .threads(default_index_worker_count(available_cpus()))
             .build_parallel();
+        struct ThreadBatch<'a> {
+            files: Vec<String>,
+            archives: Vec<String>,
+            shared_files: &'a Mutex<Vec<String>>,
+            shared_archives: &'a Mutex<Vec<String>>,
+        }
+        impl Drop for ThreadBatch<'_> {
+            fn drop(&mut self) {
+                if !self.files.is_empty() {
+                    lock(self.shared_files).append(&mut self.files);
+                }
+                if !self.archives.is_empty() {
+                    lock(self.shared_archives).append(&mut self.archives);
+                }
+            }
+        }
         walker.run(|| {
-            Box::new(|entry| {
+            let mut batch = ThreadBatch {
+                files: Vec::new(),
+                archives: Vec::new(),
+                shared_files: &files,
+                shared_archives: &archives,
+            };
+            let failure = &failure;
+            Box::new(move |entry| {
                 if cancel.is_cancelled() {
-                    lock(&failure).get_or_insert(Error::Cancelled);
+                    lock(failure).get_or_insert(Error::Cancelled);
                     return ignore::WalkState::Quit;
                 }
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
-                        lock(&failure)
+                        lock(failure)
                             .get_or_insert(Error::other(error).context("access workspace path"));
                         return ignore::WalkState::Quit;
                     }
@@ -669,9 +700,9 @@ impl Inner {
                     };
                 }
                 if is_phar_archive_path(path) && !self.is_explicitly_excluded(path, false) {
-                    lock(&archives).push(path.to_owned());
+                    batch.archives.push(path.to_owned());
                 } else if self.should_index_path(path) {
-                    lock(&files).push(path.to_owned());
+                    batch.files.push(path.to_owned());
                 }
                 ignore::WalkState::Continue
             })

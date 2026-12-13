@@ -42,9 +42,19 @@ enum Target {
     Routes(Arc<CompiledRouteCatalog>),
 }
 
+#[derive(Default)]
+struct CatalogState {
+    /// Persisted compiled catalog paths -> modification timestamp (ns).
+    /// Only the single winning catalog is loaded into `target`.
+    entries: HashMap<String, i64>,
+    /// Path currently published into `target`, if any.
+    active: Option<String>,
+}
+
 struct Shared {
     target: Target,
-    records: Mutex<HashMap<String, CompiledCatalogRecord>>,
+    repository: DataIndexer<CompiledCatalogRecord>,
+    state: Mutex<CatalogState>,
 }
 
 pub struct CompiledCatalogIndex {
@@ -54,7 +64,6 @@ pub struct CompiledCatalogIndex {
     /// scanner asks about every workspace path that no language claims.
     caches: [String; 2],
     id: String,
-    repository: DataIndexer<CompiledCatalogRecord>,
     shared: Arc<Shared>,
 }
 
@@ -98,33 +107,43 @@ impl CompiledCatalogIndex {
         target: Target,
         store: Option<&Store>,
     ) -> Result<Self> {
-        let repository = DataIndexer::repository(cache.as_ref().join("compiled.db"), id, store)?;
-        let values: Vec<CompiledCatalogRecord> = match repository.get_all_values() {
-            Ok(values) => values,
-            Err(error) => {
-                let _ = repository.close();
-                return Err(error);
+        let repository: DataIndexer<CompiledCatalogRecord> =
+            DataIndexer::repository(cache.as_ref().join("compiled.db"), id, store)?;
+        let is_routes = matches!(target, Target::Routes(_));
+        let mut entries = HashMap::new();
+        let mut best: Option<CompiledCatalogRecord> = None;
+        if let Err(error) = repository.visit_all_values(|record| {
+            entries.insert(record.path.clone(), record.modified);
+            let better = match &best {
+                None => true,
+                Some(current) => compare_candidates(
+                    is_routes,
+                    &record.path,
+                    record.modified,
+                    &current.path,
+                    current.modified,
+                )
+                .is_lt(),
+            };
+            if better {
+                best = Some(record);
             }
-        };
-        let records: HashMap<String, CompiledCatalogRecord> = values
-            .into_iter()
-            .map(|record| (record.path.clone(), record))
-            .collect();
+            Ok(())
+        }) {
+            let _ = repository.close();
+            return Err(error);
+        }
+        let active = best.as_ref().map(|record| record.path.clone());
         let shared = Arc::new(Shared {
             target,
-            records: Mutex::new(records),
+            repository,
+            state: Mutex::new(CatalogState { entries, active }),
         });
-        shared.publish(
-            &shared
-                .records
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        shared.publish_record(best.unwrap_or_default());
         Ok(Self {
             bases: ["var", "app"].map(|parent| join_path(&[root, parent])),
             caches: ["var", "app"].map(|parent| join_path(&[root, parent, "cache"])),
             id: id.to_owned(),
-            repository,
             shared,
         })
     }
@@ -196,16 +215,12 @@ impl CompiledCatalogIndex {
     fn after(
         &self,
         mutation: Option<&Mutation>,
-        update: impl FnOnce(&mut HashMap<String, CompiledCatalogRecord>) + Send + 'static,
+        update: impl FnOnce(&Shared, &mut CatalogState) + Send + 'static,
     ) -> Result<()> {
         let shared = self.shared.clone();
         let publish = move || {
-            let mut records = shared
-                .records
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            update(&mut records);
-            shared.publish(&records);
+            let mut state = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
+            update(&shared, &mut state);
         };
         match mutation {
             Some(mutation) => mutation.after_commit(publish),
@@ -217,51 +232,91 @@ impl CompiledCatalogIndex {
     }
 }
 
+fn compare_candidates(
+    is_routes: bool,
+    a_path: &str,
+    a_modified: i64,
+    b_path: &str,
+    b_modified: i64,
+) -> std::cmp::Ordering {
+    let dev = |path: &str| base_name(&dir_path(path)).starts_with("dev");
+    if !is_routes {
+        // A development container, then the newest one: a project may only
+        // have compiled its test or static-analysis kernel.
+        dev(b_path)
+            .cmp(&dev(a_path))
+            .then_with(|| b_modified.cmp(&a_modified))
+            .then_with(|| a_path.cmp(b_path))
+    } else {
+        let modern = |path: &str| base_name(path) == "url_generating_routes.php";
+        dev(b_path)
+            .cmp(&dev(a_path))
+            .then_with(|| modern(b_path).cmp(&modern(a_path)))
+            .then_with(|| b_modified.cmp(&a_modified))
+            .then_with(|| a_path.cmp(b_path))
+    }
+}
+
 impl Shared {
-    fn publish(&self, records: &HashMap<String, CompiledCatalogRecord>) {
-        let mut sorted: Vec<&CompiledCatalogRecord> = records.values().collect();
-        let dev =
-            |record: &CompiledCatalogRecord| base_name(&dir_path(&record.path)).starts_with("dev");
-        match &self.target {
-            // A development container, then the newest one: a project may
-            // only have compiled its test or static-analysis kernel.
-            Target::Container(_) => sorted.sort_by(|a, b| {
-                dev(b)
-                    .cmp(&dev(a))
-                    .then_with(|| b.modified.cmp(&a.modified))
-                    .then_with(|| a.path.cmp(&b.path))
-            }),
-            Target::Routes(_) => sorted.sort_by(|a, b| {
-                let modern = |record: &CompiledCatalogRecord| {
-                    base_name(&record.path) == "url_generating_routes.php"
-                };
-                dev(b)
-                    .cmp(&dev(a))
-                    .then_with(|| modern(b).cmp(&modern(a)))
-                    .then_with(|| b.modified.cmp(&a.modified))
-                    .then_with(|| a.path.cmp(&b.path))
-            }),
+    fn best_path(&self, entries: &HashMap<String, i64>) -> Option<String> {
+        let is_routes = matches!(self.target, Target::Routes(_));
+        let mut best: Option<(&str, i64)> = None;
+        for (path, &modified) in entries {
+            let better = match best {
+                None => true,
+                Some((best_path, best_modified)) => {
+                    compare_candidates(is_routes, path, modified, best_path, best_modified).is_lt()
+                }
+            };
+            if better {
+                best = Some((path.as_str(), modified));
+            }
         }
-        let empty = CompiledCatalogRecord::default();
-        let record = sorted.first().copied().unwrap_or(&empty);
+        best.map(|(path, _)| path.to_owned())
+    }
+
+    fn publish_winner(&self, state: &mut CatalogState, winner: Option<String>) {
+        let Some(winner_path) = winner else {
+            state.active = None;
+            self.publish_record(CompiledCatalogRecord::default());
+            return;
+        };
+        match self.repository.load_values_by_path(&winner_path) {
+            Ok(mut records) => match records.pop() {
+                Some(record) => {
+                    state.active = Some(record.path.clone());
+                    self.publish_record(record);
+                }
+                None => {
+                    state.active = None;
+                    self.publish_record(CompiledCatalogRecord::default());
+                }
+            },
+            Err(error) => {
+                log::warn!("failed to load compiled catalog {winner_path}: {error}");
+            }
+        }
+    }
+
+    fn publish_record(&self, record: CompiledCatalogRecord) {
         match &self.target {
-            Target::Routes(catalog) => catalog.publish(&record.path, record.routes.clone()),
+            Target::Routes(catalog) => catalog.publish(&record.path, record.routes),
             Target::Container(catalog) => {
                 let mut state = catalog.write();
-                state.container_path = record.path.clone();
-                state.container_exists = !record.path.is_empty();
+                state.container_path = record.path;
+                state.container_exists = !state.container_path.is_empty();
                 state.services = record
                     .services
-                    .iter()
-                    .map(|service| (service.id.clone(), service.clone()))
+                    .into_iter()
+                    .map(|service| (service.id.clone(), service))
                     .collect();
                 state.parameters = record
                     .parameters
-                    .iter()
-                    .map(|parameter| (parameter.name.clone(), parameter.clone()))
+                    .into_iter()
+                    .map(|parameter| (parameter.name.clone(), parameter))
                     .collect();
-                state.twig_globals = record.globals.clone();
-                state.twig_components = record.components.clone();
+                state.twig_globals = record.globals;
+                state.twig_components = record.components;
                 state.revision += 1;
             }
         }
@@ -283,7 +338,7 @@ impl Indexer for CompiledCatalogIndex {
     }
 
     fn close(&self) -> Result<()> {
-        self.repository.close()
+        self.shared.repository.close()
     }
 
     fn clear(&self) -> Result<()> {
@@ -313,19 +368,27 @@ impl Indexer for CompiledCatalogIndex {
 
 impl CompiledCatalogIndex {
     fn remove(&self, paths: &[String], mutation: Option<&Mutation>) -> Result<()> {
-        self.repository
+        self.shared
+            .repository
             .batch_delete_by_file_paths_in(mutation, paths)?;
         let paths = paths.to_vec();
-        self.after(mutation, move |records| {
+        self.after(mutation, move |shared, state| {
             for path in &paths {
-                records.remove(path);
+                state.entries.remove(path);
+            }
+            let winner = shared.best_path(&state.entries);
+            if winner != state.active {
+                shared.publish_winner(state, winner);
             }
         })
     }
 
     fn clear_records(&self, mutation: Option<&Mutation>) -> Result<()> {
-        self.repository.clear_in(mutation)?;
-        self.after(mutation, |records| records.clear())
+        self.shared.repository.clear_in(mutation)?;
+        self.after(mutation, |shared, state| {
+            state.entries.clear();
+            shared.publish_winner(state, None);
+        })
     }
 }
 
@@ -342,13 +405,17 @@ impl PreparingIndexer for CompiledCatalogIndex {
             return Ok(());
         };
         let path = file.path().to_owned();
-        self.repository.batch_save_items_in(
+        self.shared.repository.batch_save_items_in(
             file.mutation(),
             [(path.as_str(), [(path.as_str(), record)])],
         )?;
-        let record = record.clone();
-        self.after(file.mutation(), move |records| {
-            records.insert(path, record);
+        let modified = record.modified;
+        self.after(file.mutation(), move |shared, state| {
+            state.entries.insert(path.clone(), modified);
+            let winner = shared.best_path(&state.entries);
+            if winner.as_deref() == Some(path.as_str()) || winner != state.active {
+                shared.publish_winner(state, winner);
+            }
         })
     }
 }

@@ -5,6 +5,7 @@
 //! filesystem access), so persisted paths and the scanner's root containment
 //! checks stay stable.
 
+use std::borrow::Cow;
 use std::path::MAIN_SEPARATOR;
 
 pub(crate) const SEPARATOR: char = MAIN_SEPARATOR;
@@ -35,10 +36,14 @@ fn is_clean_slash_path(path: &str) -> bool {
 /// above a root) and returns `.` for an empty result. Volume names are not
 /// interpreted.
 pub fn clean(path: &str) -> String {
+    clean_cow(path).into_owned()
+}
+
+fn clean_cow(path: &str) -> Cow<'_, str> {
     if SEPARATOR == '/' && is_clean_slash_path(path) {
-        return path.to_owned();
+        return Cow::Borrowed(path);
     }
-    clean_general(path)
+    Cow::Owned(clean_general(path))
 }
 
 fn clean_general(path: &str) -> String {
@@ -104,30 +109,32 @@ pub(crate) fn path_within(root: &str, candidate: &str) -> bool {
 
 /// The candidate's path relative to `root` when it is the root or a
 /// descendant on a path-component boundary.
-pub(crate) fn relative_path_within(root: &str, candidate: &str) -> Option<String> {
-    let root = clean(root);
-    let candidate = clean(candidate);
-    if root == candidate {
-        return Some(".".to_owned());
+pub(crate) fn relative_path_within<'a>(root: &str, candidate: &'a str) -> Option<Cow<'a, str>> {
+    let root = clean_cow(root);
+    let candidate = clean_cow(candidate);
+    if root.as_ref() == candidate.as_ref() {
+        return Some(Cow::Borrowed("."));
     }
     if candidate.len() > root.len()
-        && candidate.starts_with(&root)
+        && candidate.starts_with(root.as_ref())
         && (root.ends_with(SEPARATOR) || candidate[root.len()..].starts_with(SEPARATOR))
     {
-        let relative = &candidate[root.len()..];
-        return Some(
-            relative
-                .strip_prefix(SEPARATOR)
-                .unwrap_or(relative)
-                .to_owned(),
-        );
+        let start = if root.ends_with(SEPARATOR) {
+            root.len()
+        } else {
+            root.len() + SEPARATOR.len_utf8()
+        };
+        return Some(match candidate {
+            Cow::Borrowed(text) => Cow::Borrowed(&text[start..]),
+            Cow::Owned(text) => Cow::Owned(text[start..].to_owned()),
+        });
     }
     // A relative root of "." contains every relative path that does not
     // escape it.
-    if root == "."
+    if root.as_ref() == "."
         && !is_absolute(&candidate)
-        && candidate != ".."
-        && !candidate.starts_with(&format!("..{SEPARATOR}"))
+        && candidate.as_ref() != ".."
+        && !(candidate.starts_with("..") && candidate[2..].starts_with(SEPARATOR))
     {
         return Some(candidate);
     }

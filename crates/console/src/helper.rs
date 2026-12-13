@@ -71,13 +71,14 @@ pub fn helpers(index: &PhpIndex) -> Vec<Helper> {
     let snapshot = index.semantic_snapshot();
     let mut result = Vec::new();
     let mut seen = HashSet::new();
-    for class in snapshot.global_symbols() {
-        if class.kind != SymbolKind::Class
-            || class.flags.has(Flags::ABSTRACT)
-            || !snapshot.is_subtype_of(&class.fully_qualified, HELPER_INTERFACE)
+    for view in snapshot.global_class_views() {
+        if view.kind() != SymbolKind::Class
+            || view.flags().has(Flags::ABSTRACT)
+            || !snapshot.is_subtype_of(view.fully_qualified(), HELPER_INTERFACE)
         {
             continue;
         }
+        let class = view.materialize_stored();
         for method in index.find_methods(&class.fully_qualified, "getName") {
             // Inherited implementations do not define another helper key.
             if method.container != class.id {

@@ -19,8 +19,8 @@ use crate::{PhpIndex, lock};
 /// The source class-like catalog of one snapshot generation.
 pub(crate) struct ClassCatalog {
     snapshot: Arc<Snapshot>,
-    symbols: Arc<[Symbol]>,
-    names: Arc<[String]>,
+    symbols: Option<Arc<[Symbol]>>,
+    names: Option<Arc<[String]>>,
 }
 
 fn named_class(name: &str) -> Type {
@@ -262,7 +262,31 @@ impl PhpIndex {
     /// The generation-scoped immutable class catalog, shared between
     /// requests instead of rematerialized per document.
     pub fn class_symbols_view(&self) -> Arc<[Symbol]> {
-        self.class_catalog().0
+        let snapshot = self.semantic_snapshot();
+        let mut catalog = lock(&self.inner.class_catalog);
+        if let Some(current) = catalog.as_ref()
+            && Arc::ptr_eq(&current.snapshot, &snapshot)
+            && let Some(symbols) = &current.symbols
+        {
+            return symbols.clone();
+        }
+        let views = sorted_source_class_views(&snapshot);
+        let symbols: Arc<[Symbol]> = views
+            .iter()
+            .map(|view| view.materialize())
+            .collect::<Vec<_>>()
+            .into();
+        let names = match catalog.as_ref() {
+            Some(current) if Arc::ptr_eq(&current.snapshot, &snapshot) => current.names.clone(),
+            _ => None,
+        }
+        .unwrap_or_else(|| unique_class_names(&views));
+        *catalog = Some(ClassCatalog {
+            snapshot,
+            symbols: Some(symbols.clone()),
+            names: Some(names),
+        });
+        symbols
     }
 
     pub fn class_names(&self) -> Vec<String> {
@@ -270,50 +294,28 @@ impl PhpIndex {
     }
 
     pub fn class_names_view(&self) -> Arc<[String]> {
-        self.class_catalog().1
-    }
-
-    fn class_catalog(&self) -> (Arc<[Symbol]>, Arc<[String]>) {
         let snapshot = self.semantic_snapshot();
         let mut catalog = lock(&self.inner.class_catalog);
         if let Some(current) = catalog.as_ref()
             && Arc::ptr_eq(&current.snapshot, &snapshot)
+            && let Some(names) = &current.names
         {
-            return (current.symbols.clone(), current.names.clone());
+            return names.clone();
         }
-        let mut views: Vec<_> = snapshot
-            .global_class_views()
-            .into_iter()
-            .filter(|view| {
-                let flags = view.flags();
-                !(flags.has(Flags::INTERNAL)
-                    || flags.has(Flags::SYNTHETIC) && !flags.has(Flags::CLASS_ALIAS))
-            })
-            .collect();
-        // Declarations with the same name in the same file (e.g. an
-        // interface and its `class_alias`) are ordered by position, then ID.
-        views.sort_unstable_by(|left, right| {
-            compare_fold(left.fully_qualified(), right.fully_qualified())
-                .then_with(|| left.fully_qualified().cmp(right.fully_qualified()))
-                .then_with(|| left.path().cmp(right.path()))
-                .then_with(|| left.range().start().cmp(&right.range().start()))
-                .then_with(|| left.id().cmp(right.id()))
-        });
-        let symbols: Vec<Symbol> = views.iter().map(|view| view.materialize()).collect();
-        let mut seen = HashSet::with_capacity(symbols.len());
-        let names: Vec<String> = symbols
-            .iter()
-            .filter(|symbol| seen.insert(lowercase(&symbol.fully_qualified)))
-            .map(|symbol| symbol.fully_qualified.to_string())
-            .collect();
-        let symbols: Arc<[Symbol]> = symbols.into();
-        let names: Arc<[String]> = names.into();
+        // Only names are needed: keep symbol details lazy without loading
+        // persisted graphs from SQLite.
+        let views = sorted_source_class_views(&snapshot);
+        let names = unique_class_names(&views);
+        let symbols = match catalog.as_ref() {
+            Some(current) if Arc::ptr_eq(&current.snapshot, &snapshot) => current.symbols.clone(),
+            _ => None,
+        };
         *catalog = Some(ClassCatalog {
-            snapshot: snapshot.clone(),
-            symbols: symbols.clone(),
-            names: names.clone(),
+            snapshot,
+            symbols,
+            names: Some(names.clone()),
         });
-        (symbols, names)
+        names
     }
 
     /// Class-like declarations of one file.
@@ -324,6 +326,40 @@ impl PhpIndex {
             .filter(Symbol::is_class_like)
             .collect()
     }
+}
+
+fn sorted_source_class_views<'a>(
+    snapshot: &'a Snapshot,
+) -> Vec<swlsp_php_semantic::SymbolView<'a>> {
+    let mut views: Vec<_> = snapshot
+        .global_class_views()
+        .into_iter()
+        .filter(|view| {
+            let flags = view.flags();
+            !(flags.has(Flags::INTERNAL)
+                || flags.has(Flags::SYNTHETIC) && !flags.has(Flags::CLASS_ALIAS))
+        })
+        .collect();
+    // Declarations with the same name in the same file (e.g. an interface
+    // and its `class_alias`) are ordered by position, then ID.
+    views.sort_unstable_by(|left, right| {
+        compare_fold(left.fully_qualified(), right.fully_qualified())
+            .then_with(|| left.fully_qualified().cmp(right.fully_qualified()))
+            .then_with(|| left.path().cmp(right.path()))
+            .then_with(|| left.range().start().cmp(&right.range().start()))
+            .then_with(|| left.with_id(|l| right.with_id(|r| l.cmp(r))))
+    });
+    views
+}
+
+fn unique_class_names(views: &[swlsp_php_semantic::SymbolView<'_>]) -> Arc<[String]> {
+    let mut seen = HashSet::with_capacity(views.len());
+    views
+        .iter()
+        .filter(|view| seen.insert(lowercase(view.fully_qualified())))
+        .map(|view| view.fully_qualified().to_owned())
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn constant_display_name(snapshot: &Snapshot, symbol: &Symbol) -> String {

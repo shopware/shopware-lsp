@@ -64,22 +64,42 @@ pub(crate) fn namespace_id(namespace: &str) -> i64 {
     xxhash_rust::xxh3::xxh3_64(namespace.as_bytes()) as i64
 }
 
-/// The id of `path` in `paths`, inserting it when new.
-pub(crate) fn intern_path(connection: &Connection, path: &str) -> Result<i64> {
+/// The id of `path` in `paths`, inserting it when new. Returns `(id, inserted)`.
+pub(crate) fn intern_path_status(connection: &Connection, path: &str) -> Result<(i64, bool)> {
     let existing = connection
         .prepare_cached("SELECT id FROM paths WHERE path = ?")?
         .query_row([path], |row| row.get(0));
     match existing {
-        Ok(id) => Ok(id),
+        Ok(id) => Ok((id, false)),
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             connection
                 .prepare_cached("INSERT INTO paths(path) VALUES (?)")?
                 .execute([path])
                 .context("intern path")?;
-            Ok(connection.last_insert_rowid())
+            Ok((connection.last_insert_rowid(), true))
         }
         Err(error) => Err(Error::from(error).context("look up path id")),
     }
+}
+
+/// Looks up the id of `path` in `paths` without inserting it.
+fn find_path_id(connection: &Connection, path: &str) -> Result<Option<i64>> {
+    let existing = connection
+        .prepare_cached("SELECT id FROM paths WHERE path = ?")?
+        .query_row([path], |row| row.get(0));
+    match existing {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(Error::from(error).context("look up path id")),
+    }
+}
+
+fn insert_path(connection: &Connection, path: &str) -> Result<i64> {
+    connection
+        .prepare_cached("INSERT INTO paths(path) VALUES (?)")?
+        .execute([path])
+        .context("intern path")?;
+    Ok(connection.last_insert_rowid())
 }
 
 const READER_PRAGMAS: &[&str] = &[
@@ -121,6 +141,9 @@ struct WriterSlot {
     owner: Option<ThreadId>,
     /// Grouped mutations whose outer transaction is still open.
     group: Group,
+    /// Namespace ids present in `namespaces` in the writer's current view
+    /// (committed plus released savepoints of an open group).
+    known_namespaces: HashSet<i64>,
 }
 
 /// Group commit: indexing batches run as savepoints of one longer
@@ -136,6 +159,7 @@ struct Group {
     mutations: usize,
     touched: Vec<Arc<dyn MutationCache>>,
     after_commit: Vec<AfterCommit>,
+    registered_namespaces: Vec<i64>,
 }
 
 const GROUP_COMMIT_MUTATIONS: usize = 8;
@@ -281,6 +305,7 @@ impl Store {
         connection
             .execute_batch(STORE_SCHEMA)
             .context("initialize index database")?;
+        let known_namespaces = load_known_namespaces(&connection)?;
         let checkpointer = Checkpointer::start(&path);
         Ok(Self {
             inner: Arc::new(StoreInner {
@@ -291,6 +316,7 @@ impl Store {
                     closed: false,
                     owner: None,
                     group: Group::default(),
+                    known_namespaces,
                 }),
                 writer_released: Condvar::new(),
                 readers: Mutex::new(Vec::new()),
@@ -332,11 +358,13 @@ impl Store {
     }
 
     fn begin(&self, cancel: &CancelToken, grouped: bool) -> Result<Mutation> {
-        let (connection, pending) = self.acquire_writer(cancel, !grouped)?;
+        let (connection, mut known_namespaces, pending) = self.acquire_writer(cancel, !grouped)?;
         if let Some(pending) = pending
-            && let Err(error) = self.inner.commit_group(&connection, pending)
+            && let Err(error) = self
+                .inner
+                .commit_group(&connection, &mut known_namespaces, pending)
         {
-            self.inner.release_writer(connection);
+            self.inner.release_writer(connection, known_namespaces);
             return Err(error);
         }
         let group_open = lock(&self.inner.writer).group.open;
@@ -349,7 +377,7 @@ impl Store {
             if !group_open && !connection.is_autocommit() {
                 let _ = connection.execute_batch("ROLLBACK");
             }
-            self.inner.release_writer(connection);
+            self.inner.release_writer(connection, known_namespaces);
             return Err(Error::from(error).context("begin index mutation"));
         }
         if grouped {
@@ -364,6 +392,9 @@ impl Store {
                 after_commit: Vec::new(),
                 prepared: HashSet::new(),
                 path_ids: HashMap::new(),
+                written_new_paths: HashSet::new(),
+                known_namespaces,
+                new_namespaces: Vec::new(),
                 done: false,
             }),
         })
@@ -375,7 +406,7 @@ impl Store {
         &self,
         cancel: &CancelToken,
         take_group: bool,
-    ) -> Result<(Connection, Option<Group>)> {
+    ) -> Result<(Connection, HashSet<i64>, Option<Group>)> {
         let mut slot = lock(&self.inner.writer);
         loop {
             cancel.check()?;
@@ -401,10 +432,11 @@ impl Store {
             .connection
             .take()
             .ok_or_else(|| Error::msg("index store is closed"))?;
+        let known_namespaces = std::mem::take(&mut slot.known_namespaces);
         slot.busy = true;
         slot.owner = Some(std::thread::current().id());
         let group = (take_group && slot.group.open).then(|| std::mem::take(&mut slot.group));
-        Ok((connection, group))
+        Ok((connection, known_namespaces, group))
     }
 
     /// Commits grouped mutations that are still pending. Idempotent.
@@ -412,13 +444,29 @@ impl Store {
         if !lock(&self.inner.writer).group.open {
             return Ok(());
         }
-        let (connection, pending) = self.acquire_writer(&CancelToken::new(), true)?;
+        let (connection, mut known_namespaces, pending) =
+            self.acquire_writer(&CancelToken::new(), true)?;
         let result = match pending {
-            Some(pending) => self.inner.commit_group(&connection, pending),
+            Some(pending) => self
+                .inner
+                .commit_group(&connection, &mut known_namespaces, pending),
             None => Ok(()),
         };
-        self.inner.release_writer(connection);
+        self.inner.release_writer(connection, known_namespaces);
         result
+    }
+
+    /// Releases cached SQLite pages held by the idle writer connection (for
+    /// example after a bulk indexing run finishes). No-op while a mutation or
+    /// open group is active.
+    pub fn shrink_writer_memory(&self) {
+        let slot = lock(&self.inner.writer);
+        if slot.busy || slot.closed || slot.group.open {
+            return;
+        }
+        if let Some(connection) = slot.connection.as_ref() {
+            let _ = connection.execute_batch("PRAGMA shrink_memory");
+        }
     }
 
     /// Runs `operation` in its own mutation and commits it. This is the
@@ -490,12 +538,14 @@ impl Store {
         }
         slot.closed = true;
         let pending = std::mem::take(&mut slot.group);
+        let mut known_namespaces = std::mem::take(&mut slot.known_namespaces);
         self.inner.closed.store(true, Ordering::Release);
         self.inner.checkpointer.stop();
         lock(&self.inner.readers).clear();
         if let Some(connection) = slot.connection.take() {
             let committed = if pending.open {
-                self.inner.commit_group(&connection, pending)
+                self.inner
+                    .commit_group(&connection, &mut known_namespaces, pending)
             } else {
                 Ok(())
             };
@@ -518,11 +568,19 @@ impl StoreInner {
     /// Commits a group's outer transaction, then invalidates the touched
     /// caches and runs the deferred callbacks. On failure the group's
     /// mutations are rolled back together and their callbacks dropped.
-    fn commit_group(&self, connection: &Connection, group: Group) -> Result<()> {
+    fn commit_group(
+        &self,
+        connection: &Connection,
+        known_namespaces: &mut HashSet<i64>,
+        group: Group,
+    ) -> Result<()> {
         let result = connection.execute_batch("COMMIT");
         if result.is_err() {
             if !connection.is_autocommit() {
                 let _ = connection.execute_batch("ROLLBACK");
+            }
+            for id in group.registered_namespaces {
+                known_namespaces.remove(&id);
             }
             return result.context("commit grouped index mutations");
         }
@@ -536,9 +594,10 @@ impl StoreInner {
         Ok(())
     }
 
-    fn release_writer(&self, connection: Connection) {
+    fn release_writer(&self, connection: Connection, known_namespaces: HashSet<i64>) {
         let mut slot = lock(&self.writer);
         slot.connection = Some(connection);
+        slot.known_namespaces = known_namespaces;
         slot.busy = false;
         slot.owner = None;
         drop(slot);
@@ -596,6 +655,29 @@ pub(crate) fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn load_known_namespaces(connection: &Connection) -> Result<HashSet<i64>> {
+    let mut statement = connection
+        .prepare("SELECT id FROM namespaces")
+        .context("load registered namespaces")?;
+    let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
+    let mut ids = HashSet::new();
+    for id in rows {
+        ids.insert(id?);
+    }
+    Ok(ids)
+}
+
+#[derive(Clone, Copy)]
+enum PathEntry {
+    /// Confirmed absent from `paths` before and so far during this mutation.
+    Missing,
+    /// Inserted into `paths` during this mutation; had no rows in `data`
+    /// before this mutation began.
+    New(i64),
+    /// Already existed in `paths` before this mutation began.
+    Existing(i64),
+}
+
 type AfterCommit = Box<dyn FnOnce() + Send>;
 
 struct MutationState {
@@ -605,7 +687,15 @@ struct MutationState {
     prepared: HashSet<String>,
     /// Path ids resolved by this transaction; every repository of a batch
     /// writes the same paths.
-    path_ids: HashMap<String, i64>,
+    path_ids: HashMap<String, PathEntry>,
+    /// `(namespace_id, path_id)` pairs that already inserted rows into `data`
+    /// for a [`PathEntry::New`] path during this mutation, so a second write
+    /// to the same path and namespace still deletes its earlier rows.
+    written_new_paths: HashSet<(i64, i64)>,
+    /// Namespace ids already present in `namespaces` before this mutation.
+    known_namespaces: HashSet<i64>,
+    /// Namespace ids inserted into `namespaces` during this mutation.
+    new_namespaces: Vec<i64>,
     done: bool,
 }
 
@@ -633,7 +723,10 @@ impl fmt::Debug for Mutation {
 pub struct MutationConnection<'a> {
     connection: &'a Connection,
     prepared: &'a mut HashSet<String>,
-    path_ids: &'a mut HashMap<String, i64>,
+    path_ids: &'a mut HashMap<String, PathEntry>,
+    written_new_paths: &'a mut HashSet<(i64, i64)>,
+    known_namespaces: &'a HashSet<i64>,
+    new_namespaces: &'a mut Vec<i64>,
 }
 
 impl<'a> MutationConnection<'a> {
@@ -651,14 +744,104 @@ impl<'a> MutationConnection<'a> {
         self.connection
     }
 
+    /// Records `(id, name)` in `namespaces` once per store, skipping SQLite
+    /// when already registered in committed state or earlier in this mutation.
+    pub(crate) fn ensure_namespace(&mut self, id: i64, name: &str) -> Result<()> {
+        if self.known_namespaces.contains(&id) || self.new_namespaces.contains(&id) {
+            return Ok(());
+        }
+        self.prepare_cached("INSERT OR IGNORE INTO namespaces(id, name) VALUES (?, ?)")?
+            .execute(rusqlite::params![id, name])
+            .context("register index namespace")?;
+        self.new_namespaces.push(id);
+        Ok(())
+    }
+
     /// The interned id of `path`, created inside this transaction when new.
     pub fn path_id(&mut self, path: &str) -> Result<i64> {
-        if let Some(&id) = self.path_ids.get(path) {
-            return Ok(id);
+        match self.path_ids.get(path).copied() {
+            Some(PathEntry::New(id) | PathEntry::Existing(id)) => Ok(id),
+            Some(PathEntry::Missing) => {
+                let id = insert_path(self.connection, path)?;
+                self.path_ids.insert(path.to_owned(), PathEntry::New(id));
+                Ok(id)
+            }
+            None => {
+                let (id, inserted) = intern_path_status(self.connection, path)?;
+                let entry = if inserted {
+                    PathEntry::New(id)
+                } else {
+                    PathEntry::Existing(id)
+                };
+                self.path_ids.insert(path.to_owned(), entry);
+                Ok(id)
+            }
         }
-        let id = intern_path(self.connection, path)?;
-        self.path_ids.insert(path.to_owned(), id);
-        Ok(id)
+    }
+
+    /// Looks up `path` for a delete-only replacement in `namespace_id`, without
+    /// inserting a missing path into `paths` or deleting when the path was
+    /// created in this mutation and `namespace_id` has not written to it yet.
+    pub(crate) fn lookup_existing_path_for_namespace(
+        &mut self,
+        namespace_id: i64,
+        path: &str,
+    ) -> Result<Option<i64>> {
+        match self.path_ids.get(path).copied() {
+            Some(PathEntry::Missing) => Ok(None),
+            Some(PathEntry::New(id)) => Ok(self
+                .written_new_paths
+                .contains(&(namespace_id, id))
+                .then_some(id)),
+            Some(PathEntry::Existing(id)) => Ok(Some(id)),
+            None => match find_path_id(self.connection, path)? {
+                Some(id) => {
+                    self.path_ids
+                        .insert(path.to_owned(), PathEntry::Existing(id));
+                    Ok(Some(id))
+                }
+                None => {
+                    self.path_ids.insert(path.to_owned(), PathEntry::Missing);
+                    Ok(None)
+                }
+            },
+        }
+    }
+
+    /// Interns `path` for inserting rows in `namespace_id`, returning
+    /// `(path_id, needs_delete)` where `needs_delete` is `false` when `path`
+    /// is newly created in this mutation and `namespace_id` has not yet
+    /// written to it.
+    pub(crate) fn path_id_for_namespace_write(
+        &mut self,
+        namespace_id: i64,
+        path: &str,
+    ) -> Result<(i64, bool)> {
+        match self.path_ids.get(path).copied() {
+            Some(PathEntry::Existing(id)) => Ok((id, true)),
+            Some(PathEntry::New(id)) => {
+                let first_write = self.written_new_paths.insert((namespace_id, id));
+                Ok((id, !first_write))
+            }
+            Some(PathEntry::Missing) => {
+                let id = insert_path(self.connection, path)?;
+                self.path_ids.insert(path.to_owned(), PathEntry::New(id));
+                self.written_new_paths.insert((namespace_id, id));
+                Ok((id, false))
+            }
+            None => {
+                let (id, inserted) = intern_path_status(self.connection, path)?;
+                if inserted {
+                    self.path_ids.insert(path.to_owned(), PathEntry::New(id));
+                    self.written_new_paths.insert((namespace_id, id));
+                    Ok((id, false))
+                } else {
+                    self.path_ids
+                        .insert(path.to_owned(), PathEntry::Existing(id));
+                    Ok((id, true))
+                }
+            }
+        }
     }
 }
 
@@ -695,6 +878,9 @@ impl Mutation {
             connection,
             prepared: &mut state.prepared,
             path_ids: &mut state.path_ids,
+            written_new_paths: &mut state.written_new_paths,
+            known_namespaces: &state.known_namespaces,
+            new_namespaces: &mut state.new_namespaces,
         })
     }
 
@@ -741,18 +927,28 @@ impl Mutation {
         state.done = true;
         state.prepared.clear();
         state.path_ids.clear();
+        state.written_new_paths.clear();
         let connection = state
             .connection
             .take()
             .expect("active mutation owns the writer");
         let touched = std::mem::take(&mut state.touched);
         let callbacks = std::mem::take(&mut state.after_commit);
+        let mut known_namespaces = std::mem::take(&mut state.known_namespaces);
+        let new_namespaces = std::mem::take(&mut state.new_namespaces);
         drop(state);
         if self.grouped {
-            return self.commit_grouped(connection, touched, callbacks);
+            return self.commit_grouped(
+                connection,
+                known_namespaces,
+                new_namespaces,
+                touched,
+                callbacks,
+            );
         }
         let result = connection.execute_batch("COMMIT");
         if result.is_ok() {
+            known_namespaces.extend(new_namespaces);
             self.store.checkpointer.request();
             for cache in touched {
                 cache.invalidate_mutation_cache();
@@ -763,7 +959,7 @@ impl Mutation {
         } else if !connection.is_autocommit() {
             let _ = connection.execute_batch("ROLLBACK");
         }
-        self.store.release_writer(connection);
+        self.store.release_writer(connection, known_namespaces);
         result.context("commit index mutation")
     }
 
@@ -772,27 +968,39 @@ impl Mutation {
     fn commit_grouped(
         &self,
         connection: Connection,
+        mut known_namespaces: HashSet<i64>,
+        new_namespaces: Vec<i64>,
         touched: Vec<Arc<dyn MutationCache>>,
         callbacks: Vec<AfterCommit>,
     ) -> Result<()> {
         if let Err(error) = connection.execute_batch("RELEASE SAVEPOINT grouped") {
             let _ = connection.execute_batch(ROLLBACK_SAVEPOINT);
-            self.store.release_writer(connection);
+            if connection.is_autocommit() {
+                let group = std::mem::take(&mut lock(&self.store.writer).group);
+                for id in group.registered_namespaces {
+                    known_namespaces.remove(&id);
+                }
+            }
+            self.store.release_writer(connection, known_namespaces);
             return Err(Error::from(error).context("commit index mutation"));
         }
+        known_namespaces.extend(new_namespaces.iter().copied());
         let due = {
             let mut slot = lock(&self.store.writer);
             let group = &mut slot.group;
             group.mutations += 1;
             group.touched.extend(touched);
             group.after_commit.extend(callbacks);
+            group.registered_namespaces.extend(new_namespaces);
             (group.mutations >= GROUP_COMMIT_MUTATIONS).then(|| std::mem::take(group))
         };
         let result = match due {
-            Some(group) => self.store.commit_group(&connection, group),
+            Some(group) => self
+                .store
+                .commit_group(&connection, &mut known_namespaces, group),
             None => Ok(()),
         };
-        self.store.release_writer(connection);
+        self.store.release_writer(connection, known_namespaces);
         result
     }
 
@@ -805,25 +1013,38 @@ impl Mutation {
         state.done = true;
         state.prepared.clear();
         state.path_ids.clear();
+        state.written_new_paths.clear();
         state.touched.clear();
         state.after_commit.clear();
+        state.new_namespaces.clear();
         let connection = state
             .connection
             .take()
             .expect("active mutation owns the writer");
+        let mut known_namespaces = std::mem::take(&mut state.known_namespaces);
         drop(state);
         let result = if connection.is_autocommit() {
             if self.grouped {
                 // The group transaction is gone; so are its deferred effects.
-                lock(&self.store.writer).group = Group::default();
+                let group = std::mem::take(&mut lock(&self.store.writer).group);
+                for id in group.registered_namespaces {
+                    known_namespaces.remove(&id);
+                }
             }
             Ok(())
         } else if self.grouped {
-            connection.execute_batch(ROLLBACK_SAVEPOINT)
+            let result = connection.execute_batch(ROLLBACK_SAVEPOINT);
+            if connection.is_autocommit() {
+                let group = std::mem::take(&mut lock(&self.store.writer).group);
+                for id in group.registered_namespaces {
+                    known_namespaces.remove(&id);
+                }
+            }
+            result
         } else {
             connection.execute_batch("ROLLBACK")
         };
-        self.store.release_writer(connection);
+        self.store.release_writer(connection, known_namespaces);
         result.context("rollback index mutation")
     }
 }

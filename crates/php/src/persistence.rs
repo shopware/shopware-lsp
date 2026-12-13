@@ -173,10 +173,20 @@ pub fn encode_workspace_graph(
         return Err(PersistError::MissingGraph);
     }
     let encoded = graph.encode();
-    let payload = compress(&encoded);
+    persist_encoded_workspace_graph(graph.path(), &encoded)
+}
+
+/// Compresses already-encoded binary graph bytes into a repository envelope.
+pub(crate) fn persist_encoded_workspace_graph(
+    path: &str,
+    encoded: &[u8],
+) -> Result<PersistedWorkspaceGraph, PersistError> {
+    if path.is_empty() {
+        return Err(PersistError::MissingGraph);
+    }
     Ok(PersistedWorkspaceGraph {
         format: PERSISTED_WORKSPACE_GRAPH_FORMAT,
-        payload: Payload(payload),
+        payload: Payload(compress(encoded)),
     })
 }
 
