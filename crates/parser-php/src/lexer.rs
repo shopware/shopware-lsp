@@ -5,41 +5,35 @@
 //! follows a closing tag up to the next opening tag, and what a file that
 //! starts with markup (or an interpreter line) has before its first tag.
 
-use swlsp_syntax::{Kind, Token};
+use swlsp_syntax::{Kind, Tokens};
 
 use crate::syntax::*;
 
 /// Tokenizes `source` into a fresh token vector.
-pub fn lex(source: &str) -> Vec<Token<'_>> {
-    let mut tokens = Vec::new();
+pub fn lex(source: &str) -> Tokens<'_> {
+    let mut tokens = Tokens::default();
     lex_into(source, &mut tokens);
     tokens
 }
 
 /// Tokenizes `source` into `tokens`, reusing its allocation.
-pub fn lex_into<'a>(source: &'a str, tokens: &mut Vec<Token<'a>>) {
-    tokens.clear();
+pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
     // Production PHP averages about one token per five source bytes.
-    tokens.reserve(source.len() / 4 + 1);
+    tokens.reset(source, source.len() / 4 + 1);
     let bytes = source.as_bytes();
     let mut position = leading_markup(bytes);
     if position > 0 {
-        tokens.push(Token::new(TK_INLINE_HTML, source, 0, position as u32));
+        tokens.push(TK_INLINE_HTML, position);
     }
     while position < bytes.len() {
         let (kind, length) = next(bytes, position);
         let end = position + length.max(1);
-        tokens.push(Token::new(kind, source, position as u32, end as u32));
+        tokens.push(kind, end);
         position = end;
         if kind == TK_CLOSE_TAG {
             let markup = next_open_tag(bytes, position);
             if markup > position {
-                tokens.push(Token::new(
-                    TK_INLINE_HTML,
-                    source,
-                    position as u32,
-                    markup as u32,
-                ));
+                tokens.push(TK_INLINE_HTML, markup);
                 position = markup;
             }
         }
@@ -454,7 +448,7 @@ pub fn is_keyword(text: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    fn joined(tokens: &[Token<'_>]) -> String {
+    fn joined(tokens: &Tokens<'_>) -> String {
         tokens.iter().map(|token| token.text).collect()
     }
 
@@ -513,10 +507,10 @@ mod tests {
 
     #[test]
     fn lex_into_reuses_destination() {
-        let mut tokens = Vec::with_capacity(128);
-        let data = tokens.as_ptr();
+        let mut tokens = Tokens::with_capacity("", 128);
+        let capacity = tokens.capacity();
         lex_into("<?php $value = 1;", &mut tokens);
-        assert_eq!(tokens.as_ptr(), data);
+        assert_eq!(tokens.capacity(), capacity);
         assert!(!tokens.is_empty());
     }
 

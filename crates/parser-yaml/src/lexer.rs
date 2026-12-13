@@ -1,6 +1,6 @@
 //! Indentation-aware YAML lexer.
 
-use swlsp_syntax::{Kind, Token};
+use swlsp_syntax::{Kind, Tokens};
 
 use crate::syntax::*;
 
@@ -19,7 +19,7 @@ struct Scanner<'a> {
 }
 
 /// Splits `source` into lossless tokens.
-pub fn lex(source: &str) -> Vec<Token<'_>> {
+pub fn lex(source: &str) -> Tokens<'_> {
     let mut scanner = Scanner {
         source,
         bytes: source.as_bytes(),
@@ -30,7 +30,7 @@ pub fn lex(source: &str) -> Vec<Token<'_>> {
         line_content_start: true,
         after_json_node: false,
     };
-    let mut tokens = Vec::with_capacity(source.len() / 4 + 1);
+    let mut tokens = Tokens::with_capacity(source, source.len() / 4 + 1);
     while scanner.position < source.len() {
         let start = scanner.position;
         let (kind, end) = scanner.next();
@@ -45,7 +45,7 @@ pub fn lex(source: &str) -> Vec<Token<'_>> {
                         | TK_CLOSE_BRACE
                 );
         }
-        tokens.push(Token::new(kind, source, start as u32, end as u32));
+        tokens.push(kind, end);
         scanner.position = end;
     }
     tokens
@@ -364,7 +364,7 @@ mod tests {
 
     fn texts_of(source: &str, kind: Kind) -> Vec<&str> {
         lex(source)
-            .into_iter()
+            .iter()
             .filter(|token| token.kind == kind)
             .map(|token| token.text)
             .collect()

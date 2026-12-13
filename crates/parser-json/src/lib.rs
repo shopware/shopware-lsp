@@ -40,14 +40,13 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
     let source: &str = &shared;
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: JSON_DOCUMENT,
             general_recovery_set: &[],
             error_kind: ERROR,
         },
     );
-    let root = p.start();
     if p.at_end() {
         p.add_error(ErrorBuilder::new("JSON value"));
     } else {
@@ -57,7 +56,6 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
         p.add_error(ErrorBuilder::new("end of file"));
         p.recover(&[]);
     }
-    p.complete(root, JSON_DOCUMENT);
     let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
     Parse { tree, errors }
 }

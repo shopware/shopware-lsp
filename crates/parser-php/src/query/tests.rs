@@ -1,4 +1,39 @@
 #[test]
+fn declaration_lookahead_skips_nested_attributes_and_visibility_groups() {
+    use crate::syntax::{
+        PHP_CLASS_CONST_DECLARATION, PHP_FUNCTION_DECLARATION, PHP_PROPERTY_DECLARATION,
+    };
+    let source = r#"<?php
+#[Example(['π' => [1, 2]])] function /* comment */ &fetch() {}
+class Item {
+    #[Example([1])] public private(set) (A&B)|C $value;
+    public const string NAME = 'item';
+    #[Unfinished(["#;
+    let parse = crate::parse(source);
+    assert_eq!(parse.root().text().to_string(), source);
+    let declarations: Vec<_> = parse
+        .root()
+        .descendants()
+        .map(|node| node.kind())
+        .filter(|kind| {
+            matches!(
+                *kind,
+                PHP_FUNCTION_DECLARATION | PHP_PROPERTY_DECLARATION | PHP_CLASS_CONST_DECLARATION
+            )
+        })
+        .collect();
+    assert_eq!(
+        declarations,
+        [
+            PHP_FUNCTION_DECLARATION,
+            PHP_PROPERTY_DECLARATION,
+            PHP_CLASS_CONST_DECLARATION
+        ]
+    );
+    assert!(!parse.errors.is_empty());
+}
+
+#[test]
 fn clone_call_form_takes_arguments() {
     use crate::syntax::{PHP_ARGUMENT_LIST, PHP_CLONE_EXPRESSION, PHP_MEMBER_CALL};
     use swlsp_syntax::SyntaxNode;

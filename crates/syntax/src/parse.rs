@@ -1,56 +1,18 @@
-//! Language-agnostic event parser: a trivia-skipping token cursor, markers that record
-//! start/finish events, forward parents for left-recursive wrapping, a
-//! recovery loop, and a sink that replays events into a lossless green tree.
+//! Language-agnostic event parser. Token and node events go straight to
+//! rowan's builder. Checkpoints let a grammar choose a node kind after its
+//! children and wrap completed nodes without buffering a second event stream.
 
 use std::cell::Cell;
 use std::fmt;
 use std::sync::Arc;
 
-use rowan::{GreenNodeBuilder, TextRange, TextSize};
+use rowan::{Checkpoint, GreenNode, GreenNodeBuilder, SyntaxKind, TextRange};
 
+pub use crate::tokens::{Token, Tokens};
 use crate::{Kind, Tree};
 
-/// One lexeme. The text borrows the source being parsed.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Token<'a> {
-    pub kind: Kind,
-    pub start: u32,
-    pub text: &'a str,
-}
-
-impl<'a> Token<'a> {
-    #[inline]
-    pub fn new(kind: Kind, source: &'a str, start: u32, end: u32) -> Self {
-        Self {
-            kind,
-            start,
-            text: &source[start as usize..end as usize],
-        }
-    }
-
-    #[inline]
-    pub fn end(&self) -> u32 {
-        self.start + self.text.len() as u32
-    }
-
-    #[inline]
-    pub fn range(&self) -> TextRange {
-        TextRange::new(TextSize::from(self.start), TextSize::from(self.end()))
-    }
-}
-
-impl fmt::Debug for Token<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{:?}@{}..{} {:?}",
-            self.kind,
-            self.start,
-            self.end(),
-            self.text
-        )
-    }
-}
+#[cfg(test)]
+pub mod tests;
 
 /// A parse diagnostic. `found == Kind::NONE` means end of file.
 #[derive(Clone, PartialEq, Eq)]
@@ -127,6 +89,8 @@ impl ErrorBuilder {
 /// Language configuration for a [`Parser`].
 #[derive(Clone, Copy)]
 pub struct Config {
+    /// Document node, including any trailing trivia at EOF.
+    pub root_kind: Kind,
     /// Tokens that can begin a new top-level element; always a sync point.
     pub general_recovery_set: &'static [Kind],
     /// Node kind wrapping skipped garbage.
@@ -140,81 +104,59 @@ pub struct FollowingContent<'s> {
     pub text: Option<&'s str>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum EventKind {
-    Placeholder,
-    StartNode,
-    AddToken,
-    AddNextNTokensAs,
-    FinishNode,
-    ExplicitlyConsumeTrivia,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Event {
-    kind: EventKind,
-    node_kind: Kind,
-    /// Forward-parent offset for StartNode, token count for AddNextNTokensAs.
-    data: u32,
-}
-
-impl Event {
-    const PLACEHOLDER: Event = Event {
-        kind: EventKind::Placeholder,
-        node_kind: Kind::NONE,
-        data: 0,
-    };
-}
-
 /// An open node marker. Must be completed with [`Parser::complete`].
 #[derive(Debug)]
 #[must_use = "markers must be completed"]
 pub struct Marker {
-    pos: u32,
+    checkpoint: Checkpoint,
+    #[cfg(debug_assertions)]
+    depth: usize,
 }
 
 /// A completed node that may be wrapped later with [`Parser::precede`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct CompletedMarker {
-    pos: u32,
+    checkpoint: Checkpoint,
 }
 
 /// The event-based parser engine.
 pub struct Parser<'a> {
-    source: &'a str,
-    tokens: Vec<Token<'a>>,
+    tokens: Tokens<'a>,
     cursor: Cell<usize>,
-    events: Vec<Event>,
+    /// Lookahead skips trivia, but only consumption attaches it to the tree.
+    emitted: usize,
+    builder: GreenNodeBuilder<'static>,
     errors: Vec<ParseError>,
     config: Config,
     #[cfg(debug_assertions)]
-    open_markers: Vec<u32>,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(source: &'a str, tokens: Vec<Token<'a>>, config: Config) -> Self {
-        let events = Vec::with_capacity(tokens.len() * 2);
+    pub fn new(tokens: Tokens<'a>, config: Config) -> Self {
+        let mut builder = GreenNodeBuilder::new();
+        builder.start_node(SyntaxKind(config.root_kind.0));
         Self {
-            source,
             tokens,
             cursor: Cell::new(0),
-            events,
+            emitted: 0,
+            builder,
             errors: Vec::new(),
             config,
             #[cfg(debug_assertions)]
-            open_markers: Vec::new(),
+            depth: 0,
         }
     }
 
     #[inline]
     pub fn source(&self) -> &'a str {
-        self.source
+        self.tokens.source
     }
 
     #[inline]
     fn eat_trivia(&self) -> usize {
         let mut cursor = self.cursor.get();
-        while cursor < self.tokens.len() && self.tokens[cursor].kind.is_trivia() {
+        while self.tokens.kind(cursor).is_some_and(Kind::is_trivia) {
             cursor += 1;
         }
         self.cursor.set(cursor);
@@ -227,19 +169,19 @@ impl<'a> Parser<'a> {
     #[inline]
     pub fn peek(&self) -> Option<Kind> {
         let cursor = self.eat_trivia();
-        self.tokens.get(cursor).map(|token| token.kind)
+        self.tokens.kind(cursor)
     }
 
     /// The current non-trivia token, `None` at EOF.
     #[inline]
-    pub fn peek_token(&self) -> Option<&Token<'a>> {
+    pub fn peek_token(&self) -> Option<Token<'a>> {
         let cursor = self.eat_trivia();
         self.tokens.get(cursor)
     }
 
     /// Raw lookahead without skipping trivia between tokens.
     #[inline]
-    pub fn peek_nth_token(&self, n: usize) -> Option<&Token<'a>> {
+    pub fn peek_nth_token(&self, n: usize) -> Option<Token<'a>> {
         let cursor = self.eat_trivia();
         self.tokens.get(cursor + n)
     }
@@ -252,17 +194,21 @@ impl<'a> Parser<'a> {
 
     /// Kind of the next non-trivia token after the current one.
     pub fn peek_next_non_trivia_kind(&self) -> Option<Kind> {
-        let cursor = self.eat_trivia();
-        self.tokens
-            .get(cursor + 1..)?
-            .iter()
-            .map(|token| token.kind)
+        self.remaining_kinds()
+            .skip(1)
             .find(|kind| !kind.is_trivia())
     }
 
-    /// All lexer tokens (including trivia).
-    pub fn tokens(&self) -> &[Token<'a>] {
-        &self.tokens
+    /// Like [`Parser::remaining_tokens`] for lookahead that needs no text.
+    #[inline]
+    pub fn remaining_kinds(&self) -> impl Iterator<Item = Kind> {
+        self.tokens.kinds_from(self.eat_trivia())
+    }
+
+    /// Raw tokens starting at the current non-trivia token.
+    #[inline]
+    pub fn remaining_tokens(&self) -> impl Iterator<Item = Token<'a>> {
+        self.tokens.range(self.eat_trivia()..self.tokens.len())
     }
 
     // -- predicates -----------------------------------------------------------
@@ -289,11 +235,11 @@ impl<'a> Parser<'a> {
         if cursor == self.tokens.len() {
             return false;
         }
-        let mut upcoming = self.tokens[cursor..]
-            .iter()
-            .filter(|token| !token.kind.is_trivia());
-        set.iter()
-            .all(|kind| upcoming.next().is_some_and(|token| token.kind == *kind))
+        let mut upcoming = self
+            .tokens
+            .kinds_from(cursor)
+            .filter(|kind| !kind.is_trivia());
+        set.iter().all(|kind| upcoming.next() == Some(*kind))
     }
 
     /// Like [`Parser::at_following`] but optionally matching token text.
@@ -302,8 +248,9 @@ impl<'a> Parser<'a> {
         if cursor == self.tokens.len() {
             return false;
         }
-        let mut upcoming = self.tokens[cursor..]
-            .iter()
+        let mut upcoming = self
+            .tokens
+            .range(cursor..self.tokens.len())
             .filter(|token| !token.kind.is_trivia());
         set.iter().all(|want| {
             upcoming.next().is_some_and(|token| {
@@ -314,140 +261,101 @@ impl<'a> Parser<'a> {
 
     // -- consumption ----------------------------------------------------------
 
-    fn next_token(&self) -> Option<Token<'a>> {
-        let cursor = self.eat_trivia();
-        let token = *self.tokens.get(cursor)?;
-        self.cursor.set(cursor + 1);
-        Some(token)
-    }
-
     /// Consumes the next non-trivia token under its lexer kind.
     ///
     /// # Panics
     /// At EOF; the grammar must check [`Parser::at_end`] first.
     pub fn bump(&mut self) -> Token<'a> {
-        let token = self
-            .next_token()
-            .expect("parser: bump called, but there are no more tokens");
-        self.push(Event {
-            kind: EventKind::AddToken,
-            node_kind: token.kind,
-            data: 0,
-        });
-        token
+        self.bump_token(None)
     }
 
     /// Consumes one token, recording it under a different kind.
     pub fn bump_as(&mut self, kind: Kind) -> Token<'a> {
+        self.bump_token(Some(kind))
+    }
+
+    fn bump_token(&mut self, kind: Option<Kind>) -> Token<'a> {
+        self.explicitly_consume_trivia();
         let mut token = self
-            .next_token()
-            .expect("parser: bump_as called, but there are no more tokens");
-        self.push(Event {
-            kind: EventKind::AddToken,
-            node_kind: kind,
-            data: 0,
-        });
-        token.kind = kind;
+            .tokens
+            .get(self.emitted)
+            .expect("parser: bump called at EOF");
+        if let Some(kind) = kind {
+            token.kind = kind;
+        }
+        self.builder.token(SyntaxKind(token.kind.0), token.text);
+        self.emitted += 1;
+        self.cursor.set(self.emitted);
         token
     }
 
     /// Consumes `n` raw tokens and fuses them into one tree token of `kind`.
-    pub fn bump_next_n_as(&mut self, n: usize, kind: Kind) -> &[Token<'a>] {
-        let cursor = self.eat_trivia();
-        let end = cursor + n;
-        assert!(
-            end <= self.tokens.len(),
-            "parser: bump_next_n_as called, but there are not enough tokens"
-        );
+    pub fn bump_next_n_as(&mut self, n: usize, kind: Kind) {
+        assert!(n > 0, "parser: cannot fuse zero tokens");
+        self.explicitly_consume_trivia();
+        let start = self.emitted;
+        let end = start + n;
+        let text = self.tokens.text(start, end);
+        self.builder.token(SyntaxKind(kind.0), text);
+        self.emitted = end;
         self.cursor.set(end);
-        self.push(Event {
-            kind: EventKind::AddNextNTokensAs,
-            node_kind: kind,
-            data: n as u32,
-        });
-        &self.tokens[cursor..end]
     }
 
     /// Forces pending trivia inside the currently open node.
     pub fn explicitly_consume_trivia(&mut self) {
-        self.push(Event {
-            kind: EventKind::ExplicitlyConsumeTrivia,
-            node_kind: Kind::NONE,
-            data: 0,
-        });
-    }
-
-    #[inline]
-    fn push(&mut self, event: Event) {
-        self.events.push(event);
+        let cursor = self.eat_trivia();
+        for token in self.tokens.range(self.emitted..cursor) {
+            self.builder.token(SyntaxKind(token.kind.0), token.text);
+        }
+        self.emitted = cursor;
     }
 
     // -- markers --------------------------------------------------------------
 
     pub fn start(&mut self) -> Marker {
-        let pos = self.events.len() as u32;
-        self.push(Event::PLACEHOLDER);
+        self.open(self.builder.checkpoint())
+    }
+
+    fn open(&mut self, checkpoint: Checkpoint) -> Marker {
         #[cfg(debug_assertions)]
-        self.open_markers.push(pos);
-        Marker { pos }
+        {
+            self.depth += 1;
+        }
+        Marker {
+            checkpoint,
+            #[cfg(debug_assertions)]
+            depth: self.depth,
+        }
     }
 
     pub fn complete(&mut self, marker: Marker, kind: Kind) -> CompletedMarker {
+        let checkpoint = self.close(marker);
+        self.builder.start_node_at(checkpoint, SyntaxKind(kind.0));
+        self.builder.finish_node();
+        CompletedMarker { checkpoint }
+    }
+
+    /// The completed node now occupies the slot of its first child. Reusing
+    /// that checkpoint wraps the node and any following siblings.
+    pub fn precede(&mut self, completed: CompletedMarker) -> Marker {
+        self.open(completed.checkpoint)
+    }
+
+    /// Discards an open marker, leaving its children in the enclosing node.
+    pub fn abandon(&mut self, marker: Marker) {
+        self.close(marker);
+    }
+
+    fn close(&mut self, marker: Marker) -> Checkpoint {
         #[cfg(debug_assertions)]
         {
-            let open = self.open_markers.pop();
             assert_eq!(
-                open,
-                Some(marker.pos),
+                self.depth, marker.depth,
                 "parser: inner markers must be closed before outer markers"
             );
+            self.depth -= 1;
         }
-        let event = &mut self.events[marker.pos as usize];
-        assert_eq!(
-            event.kind,
-            EventKind::Placeholder,
-            "parser: complete called on a non-placeholder event"
-        );
-        *event = Event {
-            kind: EventKind::StartNode,
-            node_kind: kind,
-            data: 0,
-        };
-        self.push(Event {
-            kind: EventKind::FinishNode,
-            node_kind: Kind::NONE,
-            data: 0,
-        });
-        CompletedMarker { pos: marker.pos }
-    }
-
-    /// Opens a new marker that will wrap the already-completed node.
-    pub fn precede(&mut self, completed: CompletedMarker) -> Marker {
-        let marker = self.start();
-        let event = &mut self.events[completed.pos as usize];
-        assert_eq!(
-            event.kind,
-            EventKind::StartNode,
-            "parser: precede called on a non-StartNode event"
-        );
-        event.data = marker.pos - completed.pos;
-        marker
-    }
-
-    /// Discards an open marker without creating a node. Valid only when the
-    /// marker is the most recently started open marker.
-    pub fn abandon(&mut self, marker: Marker) {
-        #[cfg(debug_assertions)]
-        {
-            let open = self.open_markers.pop();
-            assert_eq!(
-                open,
-                Some(marker.pos),
-                "parser: abandoned marker is not the innermost"
-            );
-        }
-        // The placeholder stays in place and is skipped by the sink.
-        let _ = marker;
+        marker.checkpoint
     }
 
     // -- expect / recovery ----------------------------------------------------
@@ -520,7 +428,12 @@ impl<'a> Parser<'a> {
                 }
                 None => {
                     if range.is_none() {
-                        range = Some(self.tokens.last().map(Token::range).unwrap_or_default());
+                        range = Some(
+                            self.tokens
+                                .last()
+                                .map(|token| token.range())
+                                .unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -536,107 +449,39 @@ impl<'a> Parser<'a> {
         &self.errors
     }
 
-    /// Replays the events into a lossless tree.
+    /// Completes the document and returns its lossless tree.
     pub fn finish(self) -> (Tree, Vec<ParseError>) {
-        let source: Arc<str> = Arc::from(self.source);
+        let source: Arc<str> = Arc::from(self.tokens.source);
         self.finish_with_source(source)
     }
 
     /// Like [`Parser::finish`] but reuses an existing shared source.
     pub fn finish_with_source(self, source: Arc<str>) -> (Tree, Vec<ParseError>) {
-        debug_assert_eq!(&*source, self.source);
+        debug_assert_eq!(&*source, self.tokens.source);
+        let (green, errors) = self.finish_green();
+        (Tree::new(source, green), errors)
+    }
+
+    /// Finishes an embedded tree without copying its source into a separate snapshot.
+    pub fn finish_green(mut self) -> (GreenNode, Vec<ParseError>) {
         #[cfg(debug_assertions)]
-        assert!(
-            self.open_markers.is_empty(),
-            "parser: markers need to be completed"
-        );
-        let green = Sink::new(self.source, &self.tokens, self.events).finish();
-        (Tree::new(source, green), self.errors)
-    }
-}
-
-struct Sink<'t, 'a> {
-    source: &'a str,
-    tokens: &'t [Token<'a>],
-    cursor: usize,
-    events: Vec<Event>,
-    builder: GreenNodeBuilder<'static>,
-}
-
-impl<'t, 'a> Sink<'t, 'a> {
-    fn new(source: &'a str, tokens: &'t [Token<'a>], events: Vec<Event>) -> Self {
-        Self {
-            source,
-            tokens,
-            cursor: 0,
-            events,
-            builder: GreenNodeBuilder::new(),
-        }
-    }
-
-    fn finish(mut self) -> rowan::GreenNode {
-        let mut forward_kinds: Vec<Kind> = Vec::new();
-        let last = self.events.len().saturating_sub(1);
-        for index in 0..self.events.len() {
-            let event = std::mem::replace(&mut self.events[index], Event::PLACEHOLDER);
-            if matches!(
-                event.kind,
-                EventKind::AddToken | EventKind::AddNextNTokensAs
-            ) || index == last
-            {
-                self.consume_trivia();
-            }
-            match event.kind {
-                EventKind::StartNode => {
-                    forward_kinds.push(event.node_kind);
-                    let mut walk = index;
-                    let mut forward = event.data;
-                    while forward != 0 {
-                        walk += forward as usize;
-                        let parent = std::mem::replace(&mut self.events[walk], Event::PLACEHOLDER);
-                        assert_eq!(
-                            parent.kind,
-                            EventKind::StartNode,
-                            "sink: forward parent is not a StartNode"
-                        );
-                        forward_kinds.push(parent.node_kind);
-                        forward = parent.data;
-                    }
-                    for kind in forward_kinds.drain(..).rev() {
-                        self.builder.start_node(rowan::SyntaxKind(kind.0));
-                    }
-                }
-                EventKind::AddToken => self.token_as(event.node_kind, 1),
-                EventKind::AddNextNTokensAs => self.token_as(event.node_kind, event.data as usize),
-                EventKind::ExplicitlyConsumeTrivia => self.consume_trivia(),
-                EventKind::FinishNode => self.builder.finish_node(),
-                EventKind::Placeholder => {}
-            }
-        }
+        assert_eq!(self.depth, 0, "parser: markers need to be completed");
+        self.explicitly_consume_trivia();
         assert_eq!(
-            self.cursor,
+            self.emitted,
             self.tokens.len(),
-            "sink: parser did not consume all tokens; this is a bug in the grammar"
+            "parser: grammar did not consume all tokens"
         );
-        self.builder.finish()
-    }
-
-    fn consume_trivia(&mut self) {
-        while let Some(token) = self.tokens.get(self.cursor) {
-            if !token.kind.is_trivia() {
-                break;
-            }
-            self.builder
-                .token(rowan::SyntaxKind(token.kind.0), token.text);
-            self.cursor += 1;
-        }
-    }
-
-    fn token_as(&mut self, kind: Kind, count: usize) {
-        let first = self.tokens[self.cursor];
-        let last = self.tokens[self.cursor + count - 1];
-        let text = &self.source[first.start as usize..last.end() as usize];
-        self.builder.token(rowan::SyntaxKind(kind.0), text);
-        self.cursor += count;
+        // Release lexer storage before allocating the root's child array.
+        let source_len = self.tokens.source.len();
+        drop(self.tokens);
+        self.builder.finish_node();
+        let green = self.builder.finish();
+        assert_eq!(
+            usize::from(green.text_len()),
+            source_len,
+            "parser: tree did not cover the source"
+        );
+        (green, self.errors)
     }
 }

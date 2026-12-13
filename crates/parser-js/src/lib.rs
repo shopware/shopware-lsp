@@ -11,7 +11,8 @@ pub mod syntax;
 
 use std::sync::Arc;
 
-use swlsp_syntax::{CompletedMarker, Config, ErrorBuilder, Kind, Parse, Parser};
+use swlsp_syntax::rowan::GreenNode;
+use swlsp_syntax::{CompletedMarker, Config, ErrorBuilder, Kind, Parse, ParseError, Parser, Tree};
 
 use syntax::*;
 
@@ -23,17 +24,24 @@ pub fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
+    let (green, errors) = parse_green(&shared);
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
+    }
+}
+
+/// Parses an embedded section whose source is owned by the outer tree.
+pub fn parse_green(source: &str) -> (GreenNode, Vec<ParseError>) {
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: JS_PROGRAM,
             general_recovery_set: &[TK_SEMICOLON, TK_CLOSE_BRACE],
             error_kind: ERROR,
         },
     );
-    let root = p.start();
     while !p.at_end() {
         let position = p.get_pos();
         parse_statement(&mut p);
@@ -42,9 +50,7 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
             p.bump();
         }
     }
-    p.complete(root, JS_PROGRAM);
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
+    p.finish_green()
 }
 
 fn parse_statement(p: &mut P<'_>) {
@@ -215,19 +221,10 @@ fn is_name(text: &str) -> bool {
 
 /// The text of the `nth` token after the current one, skipping trivia.
 fn nth_non_trivia_text<'a>(p: &P<'a>, nth: usize) -> &'a str {
-    let mut seen = 0;
-    let mut offset = 0;
-    while let Some(token) = p.peek_nth_token(offset) {
-        offset += 1;
-        if token.kind.is_trivia() {
-            continue;
-        }
-        if seen == nth {
-            return token.text;
-        }
-        seen += 1;
-    }
-    ""
+    p.remaining_tokens()
+        .filter(|token| !token.kind.is_trivia())
+        .nth(nth)
+        .map_or("", |token| token.text)
 }
 
 /// A TypeScript declaration that holds types only: `type A = …`,
@@ -968,20 +965,7 @@ fn at_keyword(p: &P<'_>, words: &[&str]) -> bool {
 }
 
 fn next_non_trivia_text<'a>(p: &P<'a>) -> &'a str {
-    let mut current_seen = false;
-    let mut offset = 0;
-    while let Some(token) = p.peek_nth_token(offset) {
-        offset += 1;
-        if token.kind.is_trivia() {
-            continue;
-        }
-        if !current_seen {
-            current_seen = true;
-            continue;
-        }
-        return token.text;
-    }
-    ""
+    nth_non_trivia_text(p, 1)
 }
 
 fn at_stop(p: &P<'_>, stop: &[Kind]) -> bool {

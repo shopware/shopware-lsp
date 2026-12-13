@@ -5,19 +5,19 @@
 //! keyword tokens as words. Unlexable input becomes `TK_UNKNOWN`, one token per
 //! character.
 
-use swlsp_syntax::{Kind, Token};
+use swlsp_syntax::{Kind, Tokens};
 
 use crate::syntax::*;
 
 /// Tokenizes the whole source. Every byte ends up in exactly one token.
-pub fn lex(source: &str) -> Vec<Token<'_>> {
+pub fn lex(source: &str) -> Tokens<'_> {
     let bytes = source.as_bytes();
-    let mut tokens = Vec::with_capacity(source.len() / 4);
+    let mut tokens = Tokens::with_capacity(source, source.len() / 4);
     let mut position = 0;
     while position < bytes.len() {
         let (kind, length) = next(source, bytes, position);
         let end = position + length;
-        tokens.push(Token::new(kind, source, position as u32, end as u32));
+        tokens.push(kind, end);
         position = end;
     }
     tokens

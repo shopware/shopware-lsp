@@ -20,7 +20,7 @@ anchoring — is documented separately in
 - [Lexing](#lexing)
 - [Event-based parsing](#event-based-parsing)
 - [Error recovery](#error-recovery)
-- [The sink: events to tree](#the-sink-events-to-tree)
+- [Building the green tree](#building-the-green-tree)
 - [The CST](#the-cst)
 - [Positions, ranges, and LSP coordinates](#positions-ranges-and-lsp-coordinates)
 - [Language frontends](#language-frontends)
@@ -64,21 +64,18 @@ every language frontend:
         ▼
  swlsp_parser_<lang>::parse(source)   crates/parser-<lang>
         │
-        ├─► lexer::lex  ─────────────►  Vec<Token>   (flat, includes trivia)
+        ├─► lexer::lex  ─────────────►  Tokens (flat, includes trivia)
         │                               crates/parser-<lang>/src/lexer.rs
         │
-        ├─► Parser::new(source, tokens, Config)
-        │      grammar drives Parser:
+        ├─► Parser::new(tokens, Config)
+        │      grammar drives Parser
         │        start / bump / complete / precede / expect / recover
-        │      producing an event stream + Vec<ParseError>
+        │      streaming events to rowan GreenNodeBuilder
         │                               crates/syntax/src/parse.rs
         │
         └─► Parser::finish
-               sink replays events, re-attaches trivia,
-               resolves forward parents
-                    │
-                    ▼
-               rowan GreenNodeBuilder → Tree   crates/syntax/src/tree.rs
+               attach trailing trivia, close the root
+               → Tree + Vec<ParseError>   crates/syntax/src/tree.rs
         │
         ▼
  consumers
@@ -87,18 +84,18 @@ every language frontend:
    └─ <lang>::query, twig::ast  (semantic questions)
 ```
 
-The lexer sees the whole source including trivia. The grammar never sees
-trivia — the parser cursor skips it on every peek and bump — and the sink puts
-it back when building the tree. That split is why the grammar stays readable
-while the tree stays lossless.
+The lexer covers the whole source including trivia. Lookahead skips leading
+trivia without emitting it. The next bump adds it to the tree together with
+the token, so the grammar can open a node after looking ahead and still
+include that token's leading whitespace.
 
 ## Crate map
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/syntax` | Language-neutral `Kind` registry and `language!` macro, `Token`, trivia-skipping event/marker `Parser`, recovery, `ParseError`, the sink, `Tree` over rowan, `SyntaxNodeExt`, `LineIndex`, `debug_tree` |
+| `crates/syntax` | Language-neutral `Kind` registry and `language!` macro, `Tokens`, trivia-skipping event/marker `Parser`, recovery, `ParseError`, `Tree` over rowan, `SyntaxNodeExt`, `LineIndex`, `debug_tree` |
 | `crates/parser-<lang>/src/syntax.rs` | The language's kind inventory, declared with `swlsp_syntax::language!` |
-| `crates/parser-<lang>/src/lexer.rs` | `lex` (and, for hot languages, `lex_into`) producing `Vec<Token>` |
+| `crates/parser-<lang>/src/lexer.rs` | `lex` (and, for hot languages, `lex_into`) producing `Tokens` |
 | `crates/parser-<lang>/src/lib.rs` or `parser.rs` / `parser/` | The grammar; exposes `parse(source) -> Parse` and `parse_shared(Arc<str>)` |
 | `crates/parser-<lang>/src/query` | Semantic queries over that language's trees |
 | `crates/parser-twig/src/ast.rs` | Typed node wrappers for Twig (the only language with this layer) |
@@ -176,17 +173,15 @@ A lexer is a plain function over the source that emits a flat token vector.
 Every byte of the source is covered exactly once, in order, with no gaps:
 
 ```rust
-// crates/parser-php/src/lexer.rs
-pub fn lex_into<'a>(source: &'a str, tokens: &mut Vec<Token<'a>>) {
-    tokens.clear();
-    // Production PHP averages about one token per five source bytes.
-    tokens.reserve(source.len() / 4 + 1);
+// crates/parser-php/src/lexer.rs (simplified)
+pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
+    tokens.reset(source, source.len() / 4 + 1);
     let bytes = source.as_bytes();
     let mut position = 0;
     while position < bytes.len() {
         let (kind, length) = next(bytes, position);
         let end = position + length.max(1); // never stall
-        tokens.push(Token::new(kind, source, position as u32, end as u32));
+        tokens.push(kind, end);
         position = end;
     }
 }
@@ -214,25 +209,22 @@ line-start and indentation state.
 
 ### Token representation
 
-```rust
-// crates/syntax/src/parse.rs
-pub struct Token<'a> {
-    pub kind: Kind,
-    pub start: u32,
-    pub text: &'a str, // borrowed from the source being parsed
-}
-```
+[`Tokens`](../crates/syntax/src/tokens.rs) borrows the source once and
+stores an eight-byte record per lexeme. Each record contains its kind and
+exclusive end offset. The previous end gives the start, with zero for the
+first lexeme. This works because the lexer retains every byte, including
+comments, unknown characters and whitespace.
 
-Tokens borrow the source, so lexing never copies text. `range()` and `end()`
-are derived from `start` and the text length.
+`get`, `iter` and `range` produce `Token` views with a kind, start offset and
+borrowed text. `range` takes token indices and slices the records before
+constructing views. Kind-only lookahead can skip slicing the source entirely.
 
 ## Event-based parsing
 
-`swlsp_syntax::Parser` is the language-neutral engine. It does **not** build a
-tree. It walks the token cursor and appends to an event stream describing the
-tree shape; the sink materializes it afterwards. This indirection is what makes
-`precede` (retroactively wrapping an already-parsed node) possible without any
-tree surgery.
+`swlsp_syntax::Parser` streams token and node events directly to rowan's
+`GreenNodeBuilder`. Checkpoints record where a node's children begin. This
+lets the grammar choose the kind after parsing those children and wrap
+completed expressions with `precede`.
 
 ```rust
 // crates/parser-php/src/parser.rs
@@ -240,14 +232,13 @@ pub(crate) fn parse_shared(shared: Arc<str>) -> Parse {
     let source: &str = &shared;
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: PHP_PROGRAM,
             general_recovery_set: GENERAL_RECOVERY, // [TK_SEMICOLON, TK_CLOSE_BRACE]
             error_kind: ERROR,
         },
     );
-    let root = p.start();
     while !p.at_end() {
         let position = p.get_pos();
         parse_statement(&mut p, false);
@@ -258,7 +249,6 @@ pub(crate) fn parse_shared(shared: Arc<str>) -> Parse {
             p.bump();
         }
     }
-    p.complete(root, PHP_PROGRAM);
     let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
     Parse { tree, errors }
 }
@@ -268,6 +258,8 @@ pub(crate) fn parse_shared(shared: Arc<str>) -> Parse {
 
 ```rust
 pub struct Config {
+    /// Document node, including any trailing trivia at EOF.
+    pub root_kind: Kind,
     /// Tokens that can begin a new top-level element; always a sync point.
     pub general_recovery_set: &'static [Kind],
     /// Node kind wrapping skipped garbage.
@@ -283,12 +275,13 @@ non-trivia token stream:
 | Call | Meaning |
 | --- | --- |
 | `peek() -> Option<Kind>` | Kind of the current token; `None` at EOF |
-| `peek_token() -> Option<&Token>` | The current token, or `None` at EOF |
+| `peek_token() -> Option<Token>` | The current token, or `None` at EOF |
 | `peek_next_non_trivia_kind()` | Kind of the token after the current one |
 | `peek_nth_token(n)` | **Raw** lookahead — does *not* skip trivia between tokens; used to fuse adjacent lexemes |
 | `at(k)` / `at_set(set)` / `at_end()` | Predicates |
 | `at_following(&[Kind])` | The next *n* non-trivia kinds match a sequence |
 | `at_following_content(&[FollowingContent])` | Same, with optional exact token-text matching |
+| `remaining_tokens()` / `remaining_kinds()` | Iterate from the current token, keeping trivia between tokens |
 | `get_pos() -> usize` | Raw cursor index, for the progress checks shown above |
 
 ### Consumption
@@ -297,30 +290,27 @@ non-trivia token stream:
 | --- | --- |
 | `bump() -> Token` | Consume one token, emitting it under its lexer kind. Panics at EOF — the grammar must check `at_end` first |
 | `bump_as(kind) -> Token` | Consume one token but record a different kind (mode-less relabeling) |
-| `bump_next_n_as(n, kind) -> &[Token]` | Consume *n* raw tokens; the sink fuses them into one tree token spanning all of them |
+| `bump_next_n_as(n, kind)` | Fuse *n* consecutive raw tokens into one tree token of the given kind |
 | `explicitly_consume_trivia()` | Force pending trailing trivia *inside* the currently open node instead of letting it attach outside. Call just before `complete` in string-content parsers |
 
 ### Markers
 
-Node boundaries are markers, not recursive constructors:
+Use a marker to record where a node begins.
 
 ```rust
-let node = p.start();           // reserves a placeholder event
+let node = p.start();           // records a checkpoint
 p.bump();                       // ... children ...
 p.complete(node, PHP_NAMESPACE);
 ```
 
-`start` appends a placeholder event and returns a move-only `Marker`
-(`#[must_use]`); `complete` rewrites that slot into a start-node event with the
-chosen kind, appends a matching finish-node event, and returns a
-`CompletedMarker`. The kind is therefore decided *after* the children are
-parsed, which is what makes speculative parsing cheap. `abandon` discards the
-innermost open marker without creating a node.
+`start` returns a move-only `Marker` with the builder's current checkpoint.
+`complete` wraps all children added since that checkpoint in a node of the
+chosen kind. `abandon` leaves those children in place for the enclosing node.
 
-`precede` handles left-recursive constructs. Given an already-completed node it
-starts a new marker and records a *forward parent* offset on the completed
-node's start event, so completing the new marker retroactively wraps the old
-node:
+The new node occupies the same slot where its children started. Its
+`CompletedMarker` retains that checkpoint, so `precede` can reuse it to
+wrap the node together with any following siblings. For example, each
+operator in a left-associative expression wraps the previous result.
 
 ```rust
 let mut lhs = parse_unary(p);          // CompletedMarker
@@ -392,28 +382,23 @@ or from the last token's range at EOF. `ErrorBuilder::at_token(&token)` pins
 both explicitly, which is what you want when reporting about an *already
 consumed* token; `at_range` pins only the range.
 
-## The sink: events to tree
+## Building the green tree
 
-`Parser::finish` (or `finish_with_source`, which reuses an existing
-`Arc<str>`) hands the tokens and the event stream to the sink, which replays
-the events into a rowan `GreenNodeBuilder` in one pass, doing three jobs the
-parser could not:
+`Parser::new` opens the document node using `Config::root_kind`. The grammar
+can immediately begin parsing its children. The builder collects children in
+a reusable buffer. On completion, rowan drains the relevant suffix into an
+immutable green node with exactly that many children.
 
-- **Re-attaching trivia.** Before every token event, and before the final
-  event, the sink emits all pending trivia tokens with their original lexer
-  kinds into the currently open node. This is where the losslessness the
-  grammar ignored comes back.
-- **Resolving forward parents.** On a start-node event, the sink walks the
-  forward-parent chain, clears the visited events (so revisiting them is a
-  no-op), and starts the collected nodes in reverse order — outermost forward
-  parent first — so the `precede` wrapping materializes correctly.
-- **Fusing tokens.** A `bump_next_n_as` event becomes a single tree token
-  spanning from the first token's start to the *n*-th token's end.
+The parser tracks both the lookahead cursor and the number of raw tokens
+already emitted. A bump writes the pending trivia between them before
+emitting the next token. `explicitly_consume_trivia` lets the grammar flush
+that trivia earlier, for example inside a quoted string. Fused tokens take
+a single slice from the first boundary to the last.
 
-The sink asserts on structural impossibilities — a forward parent that is not a
-start-node event, or tokens left unconsumed at the end. Those are grammar bugs,
-and failing loudly beats silently producing a tree that does not reproduce the
-source.
+`finish_green` flushes trailing trivia into the document, releases the lexer
+buffer, and finishes the root. It checks that all tokens were consumed and
+the root covers the full source. `finish` pairs the root with a source
+snapshot and `finish_with_source` reuses an existing `Arc<str>`.
 
 ## The CST
 
@@ -538,14 +523,14 @@ for section in &sections {
     let body = &source[section.body_range];
     let base = section.body_range.start();
     let embedded = match section.kind {
-        SectionKind::Template => Some(swlsp_parser_twig::parse(body)),
-        SectionKind::Script => Some(swlsp_parser_js::parse(body)),
-        SectionKind::Style => Some(swlsp_parser_scss::parse(body)),
+        SectionKind::Template => Some(swlsp_parser_twig::parse_green(body)),
+        SectionKind::Script => Some(swlsp_parser_js::parse_green(body)),
+        SectionKind::Style => Some(swlsp_parser_scss::parse_green(body)),
         SectionKind::Custom => None,
     };
-    if let Some(parsed) = embedded {
-        section_children.push(NodeOrToken::Node(parsed.tree.green().clone()));
-        errors.extend(parsed.errors.into_iter().map(|mut error| {
+    if let Some((green, embedded_errors)) = embedded {
+        section_children.push(NodeOrToken::Node(green));
+        errors.extend(embedded_errors.into_iter().map(|mut error| {
             error.range += base;
             error
         }));
@@ -554,14 +539,15 @@ for section in &sections {
 }
 ```
 
-Green nodes are position-independent, so the embedded green tree is inserted
-as-is: once it sits under the section node, every red node computed from it
-has its exact absolute range in the `.vue` file. Parse errors are shifted by
-the section's base. The result is **one** tree whose ranges are all absolute
-offsets into the original file, so LSP positions need no offset map and the
-root text still equals the source. Vue's own kinds frame the sections; the
-interior nodes carry Twig, JavaScript, and SCSS kinds. `parse_sfc` additionally
-returns the section table.
+Each embedded parser borrows the section body from the Vue source and returns
+a position-independent green root. Vue reuses a short buffer for the opening
+tag, body and closing tag of each section. Once the root sits under the
+section node, every red node has its exact byte range in the `.vue` file.
+Vue shifts parse errors by the section's base. The result is **one** tree
+with absolute offsets into the original file, so LSP positions need no
+offset map and the root text still equals the source. Vue's own kinds frame
+the sections. The interior nodes carry Twig, JavaScript, and SCSS kinds.
+`parse_sfc` additionally returns the section table.
 
 The other embedding style parses on demand rather than inline. PHP string
 literals that hold JSON, CSS, or XPath are recognized by
@@ -858,12 +844,12 @@ across three files) is the smallest complete reference.
    `src/syntax.rs` invoking `swlsp_syntax::language!` with the next free
    multiple of 4096 as `base`, the trivia kinds, the token kinds, then the node
    kinds including an `ERROR` kind.
-2. **Write the lexer.** `src/lexer.rs` with `lex(source) -> Vec<Token>`. Cover
+2. **Write the lexer.** `src/lexer.rs` with `lex(source) -> Tokens`. Cover
    every byte, always make progress, never split a UTF-8 character, and emit
    an unknown kind rather than dropping input.
 3. **Write the grammar.** Expose `pub fn parse(source: &str) -> Parse` and
-   `parse_shared(Arc<str>)`. Build a `Config` with the language's general
-   recovery set and `error_kind`, drive `Parser` with
+   `parse_shared(Arc<str>)`. Build a `Config` with the language's `root_kind`,
+   general recovery set and `error_kind`, drive `Parser` with
    `start`/`bump`/`complete`/`precede`/`expect`, guard the top-level loop with
    a `get_pos()` progress check, and finish with `finish_with_source`.
 4. **Add a dump binary.** `src/bin/dump-cst-<lang>.rs` calling
@@ -917,10 +903,9 @@ Marker-discipline checks (LIFO completion, no abandoned outer markers, no open
 markers at `finish`) run only with `debug_assertions`, so the release server
 never panics on marker bookkeeping while `cargo test` catches grammar mistakes.
 
-Note the asymmetry: marker-discipline assertions are debug-only, but the sink's
-structural checks (unconsumed tokens, malformed forward parents) always panic.
-A tree that does not reproduce its source is worse than a crash, because it
-silently corrupts every rewrite built on top of it.
+All builds check for unconsumed tokens and mismatches between the root length
+and the source length. Both indicate a grammar or lexer bug that could
+corrupt a rewrite.
 
 ### Tests and benchmarks
 

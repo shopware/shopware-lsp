@@ -106,7 +106,7 @@ fn parser_predicates() {
         tokens.iter().map(|token| token.kind).collect::<Vec<_>>(),
         [TK_CURLY_PERCENT_MINUS, TK_WHITESPACE, TK_IF]
     );
-    let p = new_parser(source, tokens);
+    let p = new_parser(tokens);
     assert!(p.at_twig_block_open());
     assert!(!p.at_twig_var_open());
     assert!(!p.at_twig_comment_open());

@@ -6,7 +6,8 @@ pub mod syntax;
 
 use std::sync::Arc;
 
-use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser};
+use swlsp_syntax::rowan::GreenNode;
+use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, ParseError, Parser, Tree};
 
 use syntax::*;
 
@@ -18,17 +19,24 @@ pub fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
+    let (green, errors) = parse_green(&shared);
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
+    }
+}
+
+/// Parses an embedded section whose source is owned by the outer tree.
+pub fn parse_green(source: &str) -> (GreenNode, Vec<ParseError>) {
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: SCSS_STYLESHEET,
             general_recovery_set: CLOSE_RECOVERY,
             error_kind: ERROR,
         },
     );
-    let root = p.start();
     while !p.at_end() {
         if p.at(TK_CLOSE_BRACE) {
             p.add_error(ErrorBuilder::new("SCSS statement"));
@@ -37,9 +45,7 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
         }
         parse_statement(&mut p);
     }
-    p.complete(root, SCSS_STYLESHEET);
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
+    p.finish_green()
 }
 
 fn parse_statement(p: &mut Parser<'_>) {
@@ -82,10 +88,7 @@ fn statement_shape(p: &Parser<'_>) -> (Option<Kind>, bool, bool) {
     let mut first = None;
     let (mut paren, mut bracket, mut interpolation) = (0usize, 0usize, 0usize);
     let mut has_colon = false;
-    let mut offset = 0;
-    while let Some(token) = p.peek_nth_token(offset) {
-        offset += 1;
-        let kind = token.kind;
+    for kind in p.remaining_kinds() {
         if kind.is_trivia() {
             continue;
         }

@@ -16,7 +16,7 @@ use swlsp_php::{
     EmbeddedLanguage, EmbeddedPhpString, PhpIndex, embedded_css_selectors, embedded_json_literals,
     embedded_language_strings, embedded_xpath_expressions,
 };
-use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange, TextSize, Token};
+use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange, TextSize, Token, Tokens};
 
 use crate::semantic::{has_suffix_fold, sort_tokens, token};
 
@@ -348,17 +348,17 @@ fn json_string_content_range(node: &SyntaxNode) -> TextRange {
 
 // --- shared lexer helpers -------------------------------------------------
 
-fn previous_significant<'a>(tokens: &'a [Token<'a>], index: usize) -> (Kind, &'a str) {
-    tokens[..index]
-        .iter()
+fn previous_significant<'a>(tokens: &Tokens<'a>, index: usize) -> (Kind, &'a str) {
+    tokens
+        .range(0..index)
         .rev()
         .find(|token| !token.kind.is_trivia())
         .map_or((Kind::NONE, ""), |token| (token.kind, token.text))
 }
 
-fn next_significant<'a>(tokens: &'a [Token<'a>], index: usize) -> (Kind, &'a str) {
-    tokens[index + 1..]
-        .iter()
+fn next_significant<'a>(tokens: &Tokens<'a>, index: usize) -> (Kind, &'a str) {
+    tokens
+        .range(index + 1..tokens.len())
         .find(|token| !token.kind.is_trivia())
         .map_or((Kind::NONE, ""), |token| (token.kind, token.text))
 }
@@ -366,7 +366,7 @@ fn next_significant<'a>(tokens: &'a [Token<'a>], index: usize) -> (Kind, &'a str
 /// The token range, shrunk to the content when it is quoted on both ends.
 fn unquoted_range(token: &Token<'_>) -> (u32, u32) {
     let start = token.start;
-    let end = start + token.text.len() as u32;
+    let end = token.end();
     let bytes = token.text.as_bytes();
     if bytes.len() >= 2 && bytes[0] == bytes[bytes.len() - 1] {
         (start + 1, end - 1)
@@ -394,7 +394,7 @@ pub(crate) fn embedded_css_semantic_tokens(selector: &EmbeddedPhpString) -> Vec<
         let (previous_kind, previous_text) = previous_significant(&tokens, index);
         let (next_kind, _) = next_significant(&tokens, index);
         let mut start = current.start;
-        let mut end = start + current.text.len() as u32;
+        let mut end = current.end();
         let token_type = match current.kind {
             kind if kind == TK_OPEN_BRACKET => {
                 bracket_depth += 1;
@@ -420,7 +420,7 @@ pub(crate) fn embedded_css_semantic_tokens(selector: &EmbeddedPhpString) -> Vec<
                 SEMANTIC_TOKEN_TYPE
             }),
             kind if kind == TK_SINGLE_QUOTED_STRING || kind == TK_DOUBLE_QUOTED_STRING => {
-                (start, end) = unquoted_range(current);
+                (start, end) = unquoted_range(&current);
                 Some(SEMANTIC_TOKEN_STRING)
             }
             kind if kind == TK_NUMBER => Some(SEMANTIC_TOKEN_NUMBER),
@@ -461,7 +461,7 @@ pub(crate) fn embedded_xpath_semantic_tokens(expression: &EmbeddedPhpString) -> 
         let (previous_kind, _) = previous_significant(&tokens, index);
         let (next_kind, _) = next_significant(&tokens, index);
         let mut start = current.start;
-        let mut end = start + current.text.len() as u32;
+        let mut end = current.end();
         let token_type = match current.kind {
             kind if kind == TK_NAME => Some(if previous_kind == TK_DOLLAR {
                 SEMANTIC_TOKEN_VARIABLE
@@ -479,7 +479,7 @@ pub(crate) fn embedded_xpath_semantic_tokens(expression: &EmbeddedPhpString) -> 
                 SEMANTIC_TOKEN_TYPE
             }),
             kind if kind == TK_STRING => {
-                (start, end) = unquoted_range(current);
+                (start, end) = unquoted_range(&current);
                 Some(SEMANTIC_TOKEN_STRING)
             }
             kind if kind == TK_NUMBER => Some(SEMANTIC_TOKEN_NUMBER),

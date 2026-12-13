@@ -84,6 +84,8 @@ pub fn parse_sfc_shared(shared: Arc<str>) -> VueParse {
     let source: &str = &shared;
     let sections = sections(source);
     let mut children: Vec<NodeOrToken<GreenNode, GreenToken>> = Vec::new();
+    // Each section has an opening tag, an optional body and an optional close.
+    let mut section_children = Vec::with_capacity(3);
     let mut errors: Vec<ParseError> = Vec::new();
     let mut position = 0u32;
     for section in &sections {
@@ -91,24 +93,24 @@ pub fn parse_sfc_shared(shared: Arc<str>) -> VueParse {
         if position < open_start {
             children.push(token(source, TK_TEXT, position, open_start));
         }
-        let mut section_children = vec![token(
+        section_children.push(token(
             source,
             TK_SECTION_OPEN,
             section.open_range.start().into(),
             section.open_range.end().into(),
-        )];
+        ));
         let body = &source[section.body_range];
         let base = section.body_range.start();
         let embedded = match section.kind {
-            SectionKind::Template => Some(swlsp_parser_twig::parse(body)),
-            SectionKind::Script => Some(swlsp_parser_js::parse(body)),
-            SectionKind::Style => Some(swlsp_parser_scss::parse(body)),
+            SectionKind::Template => Some(swlsp_parser_twig::parse_green(body)),
+            SectionKind::Script => Some(swlsp_parser_js::parse_green(body)),
+            SectionKind::Style => Some(swlsp_parser_scss::parse_green(body)),
             SectionKind::Custom => None,
         };
         match embedded {
-            Some(parsed) => {
-                section_children.push(NodeOrToken::Node(parsed.tree.green().clone()));
-                errors.extend(parsed.errors.into_iter().map(|mut error| {
+            Some((green, embedded_errors)) => {
+                section_children.push(NodeOrToken::Node(green));
+                errors.extend(embedded_errors.into_iter().map(|mut error| {
                     error.range += base;
                     error
                 }));
@@ -137,7 +139,7 @@ pub fn parse_sfc_shared(shared: Arc<str>) -> VueParse {
         }
         children.push(NodeOrToken::Node(GreenNode::new(
             raw(section.kind.node_kind()),
-            section_children,
+            section_children.drain(..),
         )));
     }
     let len = source.len() as u32;
@@ -147,7 +149,7 @@ pub fn parse_sfc_shared(shared: Arc<str>) -> VueParse {
     let green = GreenNode::new(raw(VUE_DOCUMENT), children);
     VueParse {
         parse: Parse {
-            tree: Tree::new(Arc::clone(&shared), green),
+            tree: Tree::new(shared, green),
             errors,
         },
         sections,

@@ -12,8 +12,10 @@ mod twig;
 
 use std::sync::Arc;
 
+use swlsp_syntax::rowan::GreenNode;
 use swlsp_syntax::{
-    CompletedMarker, Config, ErrorBuilder, FollowingContent, Kind, Marker, Parse, Parser,
+    CompletedMarker, Config, ErrorBuilder, FollowingContent, Kind, Marker, Parse, ParseError,
+    Parser, Tree,
 };
 
 use crate::lexer;
@@ -76,19 +78,26 @@ pub fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
-    let tokens = lexer::lex(source);
-    let mut p = new_parser(source, tokens);
-    root(&mut p);
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
+    let (green, errors) = parse_green(&shared);
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
+    }
 }
 
-pub(crate) fn new_parser<'a>(source: &'a str, tokens: Vec<swlsp_syntax::Token<'a>>) -> Parser<'a> {
+/// Parses an embedded section whose source is owned by the outer tree.
+pub fn parse_green(source: &str) -> (GreenNode, Vec<ParseError>) {
+    let tokens = lexer::lex(source);
+    let mut p = new_parser(tokens);
+    root(&mut p);
+    p.finish_green()
+}
+
+pub(crate) fn new_parser(tokens: swlsp_syntax::Tokens<'_>) -> Parser<'_> {
     Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: ROOT,
             general_recovery_set: GENERAL_RECOVERY_SET,
             error_kind: ERROR,
         },
@@ -154,7 +163,6 @@ impl TwigParserExt for Parser<'_> {
 /// Parses the whole document into a `ROOT` node.
 fn root(p: &mut Parser<'_>) {
     html::reset_open_elements();
-    let m = p.start();
     parse_many(
         p,
         |_| false,
@@ -165,7 +173,6 @@ fn root(p: &mut Parser<'_>) {
             }
         },
     );
-    p.complete(m, ROOT);
 }
 
 /// The universal loop combinator: silently bumps `TK_UNKNOWN`, stops at EOF,

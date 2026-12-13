@@ -50,14 +50,13 @@ pub(crate) fn parse_shared(shared: Arc<str>) -> Parse {
     let source: &str = &shared;
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: PHP_PROGRAM,
             general_recovery_set: GENERAL_RECOVERY,
             error_kind: ERROR,
         },
     );
-    let root = p.start();
     while !p.at_end() {
         let position = p.get_pos();
         parse_statement(&mut p, false);
@@ -66,7 +65,6 @@ pub(crate) fn parse_shared(shared: Arc<str>) -> Parse {
             p.bump();
         }
     }
-    p.complete(root, PHP_PROGRAM);
     let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
     Parse { tree, errors }
 }
@@ -78,55 +76,34 @@ fn is_trivia(kind: Kind) -> bool {
     (TK_WHITESPACE.0..=TK_BLOCK_COMMENT.0).contains(&kind.0)
 }
 
-/// Raw tokens starting at the current non-trivia token.
+/// PHP lookahead skips whitespace and comments, but stops at inline HTML.
 #[inline]
-fn upcoming<'p, 'a>(p: &'p P<'a>) -> &'p [Token<'a>] {
-    p.peek();
-    &p.tokens()[p.get_pos()..]
-}
-
-/// Index of the first non-trivia token at or after `index`.
-#[inline]
-fn skip_trivia(tokens: &[Token<'_>], mut index: usize) -> Option<usize> {
-    while index < tokens.len() {
-        if !is_trivia(tokens[index].kind) {
-            return Some(index);
-        }
-        index += 1;
-    }
-    None
-}
-
-/// The `ordinal`-th non-trivia token from the current one.
-fn nth<'a>(p: &P<'a>, ordinal: usize) -> Option<Token<'a>> {
-    upcoming(p)
-        .iter()
-        .filter(|token| !is_trivia(token.kind))
-        .nth(ordinal)
-        .copied()
+fn upcoming<'a>(p: &P<'a>) -> impl Iterator<Item = Token<'a>> {
+    p.remaining_tokens().filter(|token| !is_trivia(token.kind))
 }
 
 fn next_kind(p: &P<'_>) -> Kind {
-    nth(p, 1).map_or(Kind::NONE, |token| token.kind)
+    upcoming(p).nth(1).map_or(Kind::NONE, |token| token.kind)
 }
 
 fn next_text_is(p: &P<'_>, word: &str) -> bool {
-    nth(p, 1).is_some_and(|token| eq_ignore_case_keyword(token.text, word))
+    upcoming(p)
+        .nth(1)
+        .is_some_and(|token| eq_ignore_case_keyword(token.text, word))
 }
 
-/// Skips an attribute group starting at `index` (a `#[` token); returns the
-/// index of its closing bracket.
-fn skip_attribute(tokens: &[Token<'_>], mut index: usize) -> Option<usize> {
+/// The opening `#[` has already been consumed. An unfinished group
+/// exhausts the lookahead.
+fn skip_attribute<'a>(tokens: &mut impl Iterator<Item = Token<'a>>) {
     let mut depth = 1;
-    while depth > 0 {
-        index = skip_trivia(tokens, index + 1)?;
-        match tokens[index].kind {
+    for token in tokens {
+        match token.kind {
             TK_OPEN_BRACKET | TK_ATTRIBUTE_OPEN => depth += 1,
+            TK_CLOSE_BRACKET if depth == 1 => break,
             TK_CLOSE_BRACKET => depth -= 1,
             _ => {}
         }
     }
-    Some(index)
 }
 
 /// Lowercased text of the current keyword token, or "" when the current
@@ -1088,10 +1065,7 @@ fn is_cast(p: &P<'_>) -> bool {
     if !p.at(TK_OPEN_PAREN) {
         return false;
     }
-    let mut ahead = upcoming(p)
-        .iter()
-        .filter(|token| !is_trivia(token.kind))
-        .skip(1);
+    let mut ahead = upcoming(p).skip(1);
     let (Some(type_token), Some(close)) = (ahead.next(), ahead.next()) else {
         return false;
     };
@@ -1553,24 +1527,25 @@ fn consume_modifiers(p: &mut P<'_>) {
         ],
     ) {
         let modifier = p.bump();
-        if is_visibility(modifier.text) && p.at(TK_OPEN_PAREN) {
-            let mut ahead = upcoming(p)
-                .iter()
-                .filter(|token| !is_trivia(token.kind))
-                .skip(1);
-            let set = ahead
-                .next()
-                .is_some_and(|token| eq_ignore_case_keyword(token.text, "set"));
-            let close = ahead
-                .next()
-                .is_some_and(|token| token.kind == TK_CLOSE_PAREN);
-            if set && close {
-                p.bump();
-                p.bump();
-                p.bump();
-            }
+        if is_visibility(modifier.text) && at_set_visibility(p) {
+            p.bump();
+            p.bump();
+            p.bump();
         }
     }
+}
+
+fn at_set_visibility(p: &P<'_>) -> bool {
+    if !p.at(TK_OPEN_PAREN) {
+        return false;
+    }
+    let mut ahead = upcoming(p).skip(1);
+    ahead
+        .next()
+        .is_some_and(|token| eq_ignore_case_keyword(token.text, "set"))
+        && ahead
+            .next()
+            .is_some_and(|token| token.kind == TK_CLOSE_PAREN)
 }
 
 fn starts_class_declaration(p: &P<'_>) -> bool {
@@ -1586,48 +1561,30 @@ fn starts_class_const_declaration(p: &P<'_>) -> bool {
 }
 
 fn starts_function_declaration(p: &P<'_>) -> bool {
-    let tokens = upcoming(p);
-    let mut index = 0;
-    loop {
-        let Some(at) = skip_trivia(tokens, index) else {
-            return false;
-        };
-        let token = tokens[at];
+    let mut tokens = upcoming(p);
+    while let Some(token) = tokens.next() {
         if token.kind == TK_ATTRIBUTE_OPEN {
-            let Some(close) = skip_attribute(tokens, at) else {
-                return false;
-            };
-            index = close + 1;
+            skip_attribute(&mut tokens);
             continue;
         }
         if !eq_ignore_case_keyword(token.text, "function") {
             return false;
         }
-        let mut next = skip_trivia(tokens, at + 1);
-        if let Some(ampersand) = next.filter(|&index| tokens[index].kind == TK_AMPERSAND) {
-            next = skip_trivia(tokens, ampersand + 1);
+        let mut next = tokens.next();
+        if next.is_some_and(|token| token.kind == TK_AMPERSAND) {
+            next = tokens.next();
         }
-        return next.is_some_and(|index| matches!(tokens[index].kind, TK_IDENTIFIER | TK_KEYWORD));
+        return next.is_some_and(|token| matches!(token.kind, TK_IDENTIFIER | TK_KEYWORD));
     }
+    false
 }
 
 fn typed_const_starts(p: &P<'_>) -> bool {
-    let tokens = upcoming(p);
+    let mut tokens = upcoming(p);
     let mut previous_name = false;
-    let mut index = 0;
-    loop {
-        let Some(at) = skip_trivia(tokens, index) else {
-            return false;
-        };
-        let token = tokens[at];
-        index = at + 1;
+    while let Some(token) = tokens.next() {
         match token.kind {
-            TK_ATTRIBUTE_OPEN => {
-                let Some(close) = skip_attribute(tokens, at) else {
-                    return false;
-                };
-                index = close + 1;
-            }
+            TK_ATTRIBUTE_OPEN => skip_attribute(&mut tokens),
             TK_EQUALS | TK_COMMA | TK_SEMICOLON | TK_CLOSE_BRACE => return false,
             TK_IDENTIFIER | TK_KEYWORD => {
                 if previous_name {
@@ -1638,6 +1595,7 @@ fn typed_const_starts(p: &P<'_>) -> bool {
             _ => previous_name = false,
         }
     }
+    false
 }
 
 fn starts_property_declaration(p: &P<'_>) -> bool {
@@ -1649,76 +1607,36 @@ fn starts_property_declaration(p: &P<'_>) -> bool {
     }
     // Class-level declarations with a variable before the next statement
     // delimiter are properties, including typed and multi-property forms.
-    let tokens = upcoming(p);
-    let mut previous: Option<usize> = None;
-    let mut index = 0;
-    loop {
-        let Some(at) = skip_trivia(tokens, index) else {
-            return false;
-        };
-        let token = tokens[at];
-        index = at + 1;
+    let mut tokens = upcoming(p);
+    while let Some(token) = tokens.next() {
         match token.kind {
-            TK_ATTRIBUTE_OPEN => {
-                let Some(close) = skip_attribute(tokens, at) else {
-                    return false;
-                };
-                index = close + 1;
-                previous = Some(close);
-                continue;
-            }
+            TK_ATTRIBUTE_OPEN => skip_attribute(&mut tokens),
             TK_VARIABLE => return true,
             TK_SEMICOLON | TK_OPEN_BRACE | TK_CLOSE_BRACE => return false,
+            // Skip balanced groups, including the `(set)` in asymmetric visibility.
             TK_OPEN_PAREN => {
-                let next = skip_trivia(tokens, at + 1);
-                let close = next.and_then(|next| skip_trivia(tokens, next + 1));
-                let asymmetric = previous
-                    .is_some_and(|previous| is_visibility(tokens[previous].text))
-                    && next.is_some_and(|next| eq_ignore_case_keyword(tokens[next].text, "set"))
-                    && close.is_some_and(|close| tokens[close].kind == TK_CLOSE_PAREN);
-                if let (true, Some(close)) = (asymmetric, close) {
-                    index = close + 1;
-                    previous = Some(close);
-                    continue;
-                }
                 let mut depth = 1;
-                let mut cursor = at;
-                while depth > 0 {
-                    let Some(next) = skip_trivia(tokens, cursor + 1) else {
-                        return false;
-                    };
-                    cursor = next;
-                    match tokens[cursor].kind {
+                for inner in tokens.by_ref() {
+                    match inner.kind {
                         TK_OPEN_PAREN => depth += 1,
+                        TK_CLOSE_PAREN if depth == 1 => break,
                         TK_CLOSE_PAREN => depth -= 1,
                         TK_SEMICOLON | TK_OPEN_BRACE | TK_CLOSE_BRACE => return false,
                         _ => {}
                     }
                 }
-                index = cursor + 1;
-                previous = Some(cursor);
-                continue;
             }
             _ => {}
         }
-        previous = Some(at);
     }
+    false
 }
 
 fn token_after_prefix(p: &P<'_>, words: &[&str]) -> bool {
-    let tokens = upcoming(p);
-    let mut index = 0;
-    loop {
-        let Some(at) = skip_trivia(tokens, index) else {
-            return false;
-        };
-        let token = tokens[at];
-        index = at + 1;
+    let mut tokens = upcoming(p);
+    while let Some(token) = tokens.next() {
         if token.kind == TK_ATTRIBUTE_OPEN {
-            let Some(close) = skip_attribute(tokens, at) else {
-                return false;
-            };
-            index = close + 1;
+            skip_attribute(&mut tokens);
             continue;
         }
         if token.kind == TK_KEYWORD && is_modifier(token.text) {
@@ -1728,6 +1646,7 @@ fn token_after_prefix(p: &P<'_>, words: &[&str]) -> bool {
             .iter()
             .any(|word| eq_ignore_case_keyword(token.text, word));
     }
+    false
 }
 
 fn static_starts_expression(p: &P<'_>) -> bool {

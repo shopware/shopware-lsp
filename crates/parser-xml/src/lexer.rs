@@ -6,7 +6,7 @@
 //! characters in tag mode and plain text in data mode), so tokens never split
 //! a UTF-8 character.
 
-use swlsp_syntax::{Kind, Token};
+use swlsp_syntax::{Kind, Tokens};
 
 use crate::syntax::*;
 
@@ -16,9 +16,9 @@ enum Mode {
     Tag,
 }
 
-pub fn lex(source: &str) -> Vec<Token<'_>> {
+pub fn lex(source: &str) -> Tokens<'_> {
     let bytes = source.as_bytes();
-    let mut tokens = Vec::with_capacity(source.len() / 4 + 1);
+    let mut tokens = Tokens::with_capacity(source, source.len() / 4 + 1);
     let mut mode = Mode::Data;
     let mut position = 0;
     while position < bytes.len() {
@@ -108,7 +108,7 @@ pub fn lex(source: &str) -> Vec<Token<'_>> {
                 }
             }
         }
-        tokens.push(Token::new(kind, source, start as u32, position as u32));
+        tokens.push(kind, position);
     }
     tokens
 }
@@ -178,7 +178,7 @@ fn is_name_continue(value: u8) -> bool {
 mod tests {
     use super::*;
 
-    fn kinds(tokens: &[Token<'_>]) -> Vec<Kind> {
+    fn kinds(tokens: &Tokens<'_>) -> Vec<Kind> {
         tokens.iter().map(|token| token.kind).collect()
     }
 
@@ -210,9 +210,9 @@ mod tests {
     #[test]
     fn doctype_internal_subset() {
         let tokens = lex("<!DOCTYPE root [<!ELEMENT root (#PCDATA)>]><root>ok</root>");
-        assert_eq!(tokens[0].kind, TK_DOCTYPE);
+        assert_eq!(tokens.get(0).unwrap().kind, TK_DOCTYPE);
         assert_eq!(
-            tokens[0].text,
+            tokens.get(0).unwrap().text,
             "<!DOCTYPE root [<!ELEMENT root (#PCDATA)>]>"
         );
     }
@@ -223,7 +223,7 @@ mod tests {
         let tokens = lex(source);
         let rebuilt: String = tokens.iter().map(|token| token.text).collect();
         assert_eq!(rebuilt, source);
-        assert_eq!(tokens[1].kind, TK_NAME);
-        assert_eq!(tokens[1].text, "äb");
+        assert_eq!(tokens.get(1).unwrap().kind, TK_NAME);
+        assert_eq!(tokens.get(1).unwrap().text, "äb");
     }
 }

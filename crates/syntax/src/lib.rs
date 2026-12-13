@@ -5,14 +5,16 @@ pub mod dump;
 mod kind;
 mod line_index;
 pub mod parse;
+mod tokens;
 mod tree;
 
 pub use debug::debug_tree;
 pub use kind::{Kind, LanguageSpec};
 pub use line_index::{LineIndex, utf16_len};
 pub use parse::{
-    CompletedMarker, Config, ErrorBuilder, FollowingContent, Marker, ParseError, Parser, Token,
+    CompletedMarker, Config, ErrorBuilder, FollowingContent, Marker, ParseError, Parser,
 };
+pub use tokens::{Token, Tokens};
 pub use tree::{
     Lang, SyntaxElement, SyntaxNode, SyntaxNodeExt, SyntaxToken, SyntaxTokenExt, TextRange,
     TextSize, Tree,

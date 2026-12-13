@@ -1,6 +1,6 @@
 //! HTML elements, attributes, comments, doctype and text.
 
-use swlsp_syntax::{CompletedMarker, ErrorBuilder, FollowingContent, Kind, Parser};
+use swlsp_syntax::{CompletedMarker, ErrorBuilder, FollowingContent, Kind, Parser, TextRange};
 
 use super::tags::at_twig_termination_tag;
 use super::twig::{parse_any_twig, parse_twig_var_statement};
@@ -77,7 +77,7 @@ thread_local! {
     /// that matches none of the elements opened in the current body is a
     /// stray one: `<div>{% if x %}</div>{% endif %}` closes nothing in the
     /// branch, and must not end the branch either.
-    static OPEN_ELEMENTS: std::cell::RefCell<Vec<Option<String>>> =
+    static OPEN_ELEMENTS: std::cell::RefCell<Vec<Option<TextRange>>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -103,8 +103,8 @@ pub(crate) fn end_twig_statement() {
     });
 }
 
-fn open_element(name: &str) {
-    OPEN_ELEMENTS.with(|elements| elements.borrow_mut().push(Some(name.to_lowercase())));
+fn open_element(name: TextRange) {
+    OPEN_ELEMENTS.with(|elements| elements.borrow_mut().push(Some(name)));
 }
 
 fn close_element() {
@@ -117,15 +117,22 @@ fn close_element() {
 }
 
 /// Whether no element opened in the current Twig body has `name`.
-fn closes_nothing_here(name: &str) -> bool {
-    let name = name.to_lowercase();
+fn closes_nothing_here(source: &str, name: &str) -> bool {
     OPEN_ELEMENTS.with(|elements| {
         !elements
             .borrow()
             .iter()
             .rev()
-            .take_while(|entry| entry.is_some())
-            .any(|entry| entry.as_deref() == Some(name.as_str()))
+            .map_while(|entry| *entry)
+            .any(|range| {
+                let open = &source[range];
+                if open.is_ascii() && name.is_ascii() {
+                    open.eq_ignore_ascii_case(name)
+                } else {
+                    // Preserve case folding even for malformed opening tags.
+                    open.to_lowercase() == name.to_lowercase()
+                }
+            })
     })
 }
 
@@ -133,10 +140,7 @@ fn closes_nothing_here(name: &str) -> bool {
 /// as an error node so the body goes on.
 fn parse_stray_ending_tag(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
-    let name = p
-        .peek_nth_token(1)
-        .map(|token| token.text.to_owned())
-        .unwrap_or_default();
+    let name = p.peek_nth_token(1).map_or("", |token| token.text);
     p.add_error(ErrorBuilder::new(format!(
         "an element to close; </{name}> closes no element opened in this block or branch"
     )));
@@ -154,7 +158,7 @@ pub(crate) fn parse_any_html(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if p.at(TK_LESS_THAN_SLASH)
         && let Some(name) = p.peek_nth_token(1)
         && (name.kind == TK_WORD || name.kind == TK_TWIG_COMPONENT_NAME)
-        && closes_nothing_here(name.text)
+        && closes_nothing_here(p.source(), name.text)
     {
         return Some(parse_stray_ending_tag(p));
     }
@@ -283,10 +287,8 @@ fn parse_html_element(p: &mut Parser<'_>) -> CompletedMarker {
     let starting_tag = p.start();
     p.bump();
 
-    let (tag_name, tag_kind) = p
-        .peek_token()
-        .map_or(("", TK_WORD), |token| (token.text, token.kind));
-    let tag_name_lowercase = tag_name.to_lowercase();
+    let tag = p.peek_token();
+    let (tag_name, tag_kind) = tag.map_or(("", TK_WORD), |token| (token.text, token.kind));
 
     if tag_kind == TK_TWIG_COMPONENT_NAME {
         p.bump();
@@ -322,7 +324,10 @@ fn parse_html_element(p: &mut Parser<'_>) -> CompletedMarker {
         );
         false
     };
-    if HTML_VOID_ELEMENTS.contains(&tag_name_lowercase.as_str()) {
+    if HTML_VOID_ELEMENTS
+        .iter()
+        .any(|name| tag_name.eq_ignore_ascii_case(name))
+    {
         is_self_closing = true;
     }
     p.complete(starting_tag, HTML_STARTING_TAG);
@@ -331,9 +336,12 @@ fn parse_html_element(p: &mut Parser<'_>) -> CompletedMarker {
         return p.complete(m, HTML_TAG);
     }
 
-    open_element(tag_name);
+    open_element(tag.map(|token| token.range()).unwrap_or_default());
     let body = p.start();
-    let matching_end_tag = if HTML_RAW_TEXT_ELEMENTS.contains(&tag_name_lowercase.as_str()) {
+    let matching_end_tag = if HTML_RAW_TEXT_ELEMENTS
+        .iter()
+        .any(|name| tag_name.eq_ignore_ascii_case(name))
+    {
         parse_html_raw_text(p, tag_kind, tag_name)
     } else {
         let mut matching = false;
@@ -391,26 +399,9 @@ fn parse_html_attribute_or_twig(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         return parse_any_twig(p, parse_html_attribute_or_twig);
     }
 
-    let (count, name) = html_attribute_name(p);
-    if count == 0 {
-        return None;
-    }
-
-    let attribute = if html_attribute_name_matches(&name) {
-        let m = p.start();
-        if count > 1 {
-            p.bump_next_n_as(count, TK_WORD);
-        } else {
-            p.bump_as(TK_WORD);
-        }
-        m
-    } else if p.at_twig_var_open() {
-        let m = p.start();
-        parse_twig_var_statement(p);
-        m
-    } else {
-        return parse_any_twig(p, parse_html_attribute_or_twig);
-    };
+    let count = html_attribute_name_len(p)?;
+    let attribute = p.start();
+    p.bump_next_n_as(count, TK_WORD);
 
     if p.at(TK_EQUAL) {
         p.bump();
@@ -419,42 +410,30 @@ fn parse_html_attribute_or_twig(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     Some(p.complete(attribute, HTML_ATTRIBUTE))
 }
 
-/// The raw-token count and text of an attribute name at the cursor
-/// (`:name`, `name`, plus `:arg` / `.modifier` segments).
-fn html_attribute_name(p: &Parser<'_>) -> (usize, String) {
-    let Some(first) = p.peek_token() else {
-        return (0, String::new());
-    };
-    let mut count = 1;
-    let mut name = String::new();
-    if first.kind == TK_COLON {
-        match p.peek_nth_token(1) {
-            Some(word) if html_attribute_name_segment_matches(word.text) => {
-                count = 2;
-                name.push(':');
-                name.push_str(word.text);
-            }
-            _ => return (0, String::new()),
-        }
+/// Validate the name one segment at a time. The parser can then emit
+/// `:name` or `v-bind:arg.modifier` directly from the original source.
+fn html_attribute_name_len(p: &Parser<'_>) -> Option<usize> {
+    let mut tokens = p.remaining_tokens();
+    let first = tokens.next()?;
+    let mut count = if first.kind == TK_COLON {
+        tokens
+            .next()
+            .filter(|word| html_attribute_name_segment_matches(word.text))?;
+        2
+    } else if html_attribute_name_matches(first.text) {
+        // Reserved words such as "style" or "for" are ordinary names here.
+        1
     } else {
-        // Reserved words such as "style" or "for" are ordinary name segments here.
-        if !html_attribute_name_matches(first.text) {
-            return (0, String::new());
-        }
-        name.push_str(first.text);
-    }
-    while let (Some(separator), Some(word)) = (p.peek_nth_token(count), p.peek_nth_token(count + 1))
+        return None;
+    };
+    while let Some(separator) = tokens.next()
+        && matches!(separator.kind, TK_COLON | TK_DOT)
+        && let Some(word) = tokens.next()
+        && html_attribute_name_segment_matches(word.text)
     {
-        if !html_attribute_name_segment_matches(word.text)
-            || (separator.kind != TK_COLON && separator.kind != TK_DOT)
-        {
-            break;
-        }
-        name.push_str(separator.text);
-        name.push_str(word.text);
         count += 2;
     }
-    (count, name)
+    Some(count)
 }
 
 fn parse_html_attribute_value_string(p: &mut Parser<'_>) -> CompletedMarker {

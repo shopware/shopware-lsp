@@ -105,10 +105,13 @@ fn custom_sections_and_attributes() {
 
 #[test]
 fn embedded_errors_are_shifted_to_absolute_ranges() {
-    let source = "<style>\n}\n</style>";
+    let source = "<template>π</template>\n<style>\n}\n</style>\n<style>\n}";
     let parsed = parse(source);
-    assert!(!parsed.errors.is_empty());
-    for error in &parsed.errors {
-        assert!(u32::from(error.range.start()) >= "<style>".len() as u32);
-    }
+    assert_eq!(parsed.root().text().to_string(), source);
+    let ranges: Vec<_> = parsed.errors.iter().map(|error| error.range).collect();
+    let expected: Vec<_> = source
+        .match_indices('}')
+        .map(|(start, _)| range(start, start + 1))
+        .collect();
+    assert_eq!(ranges, expected);
 }

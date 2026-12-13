@@ -21,18 +21,16 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
     let source: &str = &shared;
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: XML_DOCUMENT,
             general_recovery_set: TAG_RECOVERY,
             error_kind: ERROR,
         },
     );
-    let root = p.start();
     while !p.at_end() {
         parse_document_item(&mut p);
     }
-    p.complete(root, XML_DOCUMENT);
     let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
     Parse { tree, errors }
 }

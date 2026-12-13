@@ -35,14 +35,13 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
     let source: &str = &shared;
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: YAML_STREAM,
             general_recovery_set: &[TK_LINE_BREAK, TK_DOCUMENT_START, TK_DOCUMENT_END],
             error_kind: ERROR,
         },
     );
-    let root = p.start();
 
     while !p.at_end() {
         skip_blank_lines(&mut p);
@@ -88,7 +87,6 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
         p.complete(document, YAML_DOCUMENT);
     }
 
-    p.complete(root, YAML_STREAM);
     let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
     Parse { tree, errors }
 }
@@ -453,8 +451,7 @@ fn current_indent(p: &Parser<'_>) -> usize {
 /// The first non-trivia token on the current line, `None` at a line break or
 /// end of input.
 fn line_tokens<'p, 'a>(p: &'p Parser<'a>) -> impl Iterator<Item = Kind> + 'p {
-    (0..)
-        .map_while(move |offset| p.peek_nth_token(offset).map(|token| token.kind))
+    p.remaining_kinds()
         .take_while(|kind| *kind != TK_LINE_BREAK)
         .filter(|kind| !kind.is_trivia() && *kind != TK_INDENT)
 }

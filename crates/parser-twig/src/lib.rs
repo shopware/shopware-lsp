@@ -9,4 +9,4 @@ mod parser;
 pub mod query;
 pub mod syntax;
 
-pub use parser::{parse, parse_shared};
+pub use parser::{parse, parse_green, parse_shared};

@@ -3,18 +3,18 @@
 //! Non-ASCII bytes are identifier characters, so every token boundary falls
 //! on an ASCII byte (or the end of input) and never splits a UTF-8 character.
 
-use swlsp_syntax::{Kind, Token};
+use swlsp_syntax::{Kind, Tokens};
 
 use crate::syntax::*;
 
-pub fn lex(source: &str) -> Vec<Token<'_>> {
+pub fn lex(source: &str) -> Tokens<'_> {
     let bytes = source.as_bytes();
-    let mut tokens = Vec::with_capacity(source.len() / 3 + 1);
+    let mut tokens = Tokens::with_capacity(source, source.len() / 3 + 1);
     let mut position = 0;
     while position < bytes.len() {
         let (kind, length) = next(bytes, position);
         let end = position + length;
-        tokens.push(Token::new(kind, source, position as u32, end as u32));
+        tokens.push(kind, end);
         position = end;
     }
     tokens

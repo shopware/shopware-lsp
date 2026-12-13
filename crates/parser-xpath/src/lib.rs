@@ -21,20 +21,18 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
     let source: &str = &shared;
     let tokens = lexer::lex(source);
     let mut p = Parser::new(
-        source,
         tokens,
         Config {
+            root_kind: XPATH_DOCUMENT,
             general_recovery_set: &[],
             error_kind: ERROR,
         },
     );
-    let root = p.start();
     if p.at_end() {
         p.add_error(ErrorBuilder::new("XPath expression"));
     } else {
         parse_sequence(&mut p, None);
     }
-    p.complete(root, XPATH_DOCUMENT);
     let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
     Parse { tree, errors }
 }
