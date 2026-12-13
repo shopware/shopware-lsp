@@ -7,7 +7,10 @@
 use std::collections::HashMap;
 use swlsp_syntax::SyntaxNodeExt as _;
 
-use swlsp_syntax::{Kind, SyntaxNode, rowan::NodeOrToken};
+use swlsp_syntax::{
+    Kind, SyntaxNode,
+    rowan::{GreenNodeData, NodeOrToken, SyntaxKind},
+};
 
 use crate::syntax::*;
 
@@ -44,24 +47,38 @@ fn call_matches(call: &SyntaxNode, names: &[&str]) -> bool {
 #[derive(Clone, Debug)]
 pub struct NodeIndex {
     root: SyntaxNode,
-    by_kind: HashMap<Kind, Vec<SyntaxNode>>,
+    by_js_kind: Vec<Vec<SyntaxNode>>,
+    other: HashMap<Kind, Vec<SyntaxNode>>,
 }
 
 impl NodeIndex {
     pub fn new(root: &SyntaxNode) -> Self {
-        let mut by_kind: HashMap<Kind, Vec<SyntaxNode>> = HashMap::new();
+        let mut by_js_kind = vec![Vec::new(); usize::from(KIND_COUNT)];
+        let mut other: HashMap<Kind, Vec<SyntaxNode>> = HashMap::new();
         for node in root.descendants() {
-            by_kind.entry(node.kind()).or_default().push(node);
+            let kind = node.kind();
+            let offset = kind.0.wrapping_sub(KIND_BASE);
+            if offset < KIND_COUNT {
+                by_js_kind[usize::from(offset)].push(node);
+            } else {
+                other.entry(kind).or_default().push(node);
+            }
         }
         Self {
             root: root.clone(),
-            by_kind,
+            by_js_kind,
+            other,
         }
     }
 
     /// Nodes of one kind in preorder.
     pub fn nodes_of_kind(&self, kind: Kind) -> &[SyntaxNode] {
-        self.by_kind.get(&kind).map_or(&[], Vec::as_slice)
+        let offset = kind.0.wrapping_sub(KIND_BASE);
+        if offset < KIND_COUNT {
+            &self.by_js_kind[usize::from(offset)]
+        } else {
+            self.other.get(&kind).map_or(&[], Vec::as_slice)
+        }
     }
 
     /// Nodes of any of the given kinds in preorder.
@@ -182,14 +199,10 @@ pub fn string_value(node: &SyntaxNode) -> String {
     let Some(string) = string_at(node) else {
         return String::new();
     };
-    let Some(token) = string
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|token| matches!(token.kind(), TK_STRING | TK_TEMPLATE))
-    else {
+    let green = string.green();
+    let Some(text) = first_string_token_text(&green) else {
         return String::new();
     };
-    let text = token.text();
     let Some(quote @ ('\'' | '"' | '`')) = text.chars().next() else {
         return text.to_owned();
     };
@@ -327,6 +340,9 @@ pub fn member_expression_at(node: &SyntaxNode) -> Option<SyntaxNode> {
 /// The name is empty for an incomplete `this.`.
 pub fn this_member(node: &SyntaxNode) -> Option<String> {
     let member = member_expression_at(node)?;
+    if first_non_trivia_token_text(&member.green()) != Some("this") {
+        return None;
+    }
     let text = compact_node_expression(&member).replace("?.", ".");
     let name = text.strip_prefix("this.")?;
     if name.contains(['.', '[', '(', ')']) {
@@ -361,6 +377,9 @@ pub fn store_member(node: &SyntaxNode) -> Option<StoreMember> {
     if receiver.kind() != JS_CALL_EXPRESSION {
         return None;
     }
+    if !call_method_is(&receiver, "get") {
+        return None;
+    }
     let name = call_name(&receiver)?;
     if name != "Shopware.Store.get" && name != "Store.get" {
         return None;
@@ -384,14 +403,102 @@ pub fn identifier_text(node: &SyntaxNode) -> Option<String> {
 }
 
 fn identifier_token_text(identifier: &SyntaxNode) -> String {
-    identifier
-        .children_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|token| matches!(token.kind(), TK_IDENTIFIER | TK_KEYWORD))
-        .map_or_else(|| trimmed_text(identifier), |token| token.text().to_owned())
+    let ident_raw = SyntaxKind(TK_IDENTIFIER.0);
+    let keyword_raw = SyntaxKind(TK_KEYWORD.0);
+    let green = identifier.green();
+    for element in green.children() {
+        if let NodeOrToken::Token(token) = element
+            && (token.kind() == ident_raw || token.kind() == keyword_raw)
+        {
+            return token.text().to_owned();
+        }
+    }
+    trimmed_text(identifier)
 }
 
 // -- helpers --------------------------------------------------------------
+
+fn call_method_is(call: &SyntaxNode, expected: &str) -> bool {
+    let green = call.green();
+    let Some(NodeOrToken::Node(callee)) = green
+        .children()
+        .find(|element| matches!(element, NodeOrToken::Node(_)))
+    else {
+        return false;
+    };
+    let callee_kind = Kind(callee.kind().0);
+    if callee_kind == JS_IDENTIFIER {
+        return single_non_trivia_token_text(callee) == Some(expected);
+    }
+    if callee_kind == JS_MEMBER_EXPRESSION {
+        let ident_node = SyntaxKind(JS_IDENTIFIER.0);
+        let mut last_ident = callee.children().filter_map(|element| match element {
+            NodeOrToken::Node(child) if child.kind() == ident_node => Some(child),
+            _ => None,
+        });
+        if let Some(child) = last_ident.next_back() {
+            return single_non_trivia_token_text(child) == Some(expected);
+        }
+    }
+    false
+}
+
+fn first_string_token_text(node: &GreenNodeData) -> Option<&str> {
+    let string_raw = SyntaxKind(TK_STRING.0);
+    let template_raw = SyntaxKind(TK_TEMPLATE.0);
+    for element in node.children() {
+        match element {
+            NodeOrToken::Token(token)
+                if token.kind() == string_raw || token.kind() == template_raw =>
+            {
+                return Some(token.text());
+            }
+            NodeOrToken::Node(child) => {
+                if let Some(found) = first_string_token_text(child) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn first_non_trivia_token_text(node: &GreenNodeData) -> Option<&str> {
+    let mut stack = vec![node.children()];
+    while let Some(children) = stack.last_mut() {
+        match children.next() {
+            Some(NodeOrToken::Token(token)) => {
+                if !Kind(token.kind().0).is_trivia() {
+                    return Some(token.text());
+                }
+            }
+            Some(NodeOrToken::Node(child)) => stack.push(child.children()),
+            None => {
+                stack.pop();
+            }
+        }
+    }
+    None
+}
+
+fn single_non_trivia_token_text(node: &GreenNodeData) -> Option<&str> {
+    let mut found = None;
+    for element in node.children() {
+        match element {
+            NodeOrToken::Token(token) => {
+                if !Kind(token.kind().0).is_trivia() {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(token.text());
+                }
+            }
+            NodeOrToken::Node(_) => return None,
+        }
+    }
+    found
+}
 
 fn last_identifier_child(node: &SyntaxNode) -> Option<SyntaxNode> {
     node.children()
@@ -412,6 +519,10 @@ fn contains(parent: &SyntaxNode, child: &SyntaxNode) -> bool {
 }
 
 fn trimmed_text(node: &SyntaxNode) -> String {
+    let green = node.green();
+    if let Some(text) = single_non_trivia_token_text(&green) {
+        return text.trim().to_owned();
+    }
     node.text_string().trim().to_owned()
 }
 
@@ -424,33 +535,29 @@ fn has_identifier(node: &SyntaxNode, name: &str) -> bool {
             .any(|token| token.kind() == TK_IDENTIFIER && token.text() == name)
 }
 
-/// Node text without outer whitespace and, when it may contain trivia,
-/// without any trivia tokens.
+/// Node text without trivia tokens (whitespace and comments), preserving text
+/// inside string and template literals.
 fn compact_node_expression(node: &SyntaxNode) -> String {
-    let text = node.text_string();
-    let trimmed = text.trim();
-    if !may_contain_trivia(trimmed) {
-        return trimmed.to_owned();
+    let green = node.green();
+    if let Some(text) = single_non_trivia_token_text(&green) {
+        return text.to_owned();
     }
-    let mut result = String::with_capacity(trimmed.len());
-    for token in node
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-    {
-        if !token.kind().is_trivia() {
-            result.push_str(token.text());
+    let mut result = String::with_capacity(usize::from(green.text_len()));
+    let mut stack = vec![green.children()];
+    while let Some(children) = stack.last_mut() {
+        match children.next() {
+            Some(NodeOrToken::Node(child)) => stack.push(child.children()),
+            Some(NodeOrToken::Token(token)) => {
+                if !Kind(token.kind().0).is_trivia() {
+                    result.push_str(token.text());
+                }
+            }
+            None => {
+                stack.pop();
+            }
         }
     }
     result
-}
-
-fn may_contain_trivia(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.iter().enumerate().any(|(index, byte)| match byte {
-        b' ' | b'\t' | 0x0C | b'\r' | b'\n' => true,
-        b'/' => matches!(bytes.get(index + 1), Some(b'/' | b'*')),
-        _ => false,
-    })
 }
 
 #[cfg(test)]

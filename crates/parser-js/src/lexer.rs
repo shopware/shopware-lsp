@@ -8,8 +8,14 @@ use swlsp_syntax::{Kind, Tokens};
 use crate::syntax::*;
 
 pub fn lex(source: &str) -> Tokens<'_> {
+    let mut tokens = Tokens::default();
+    lex_into(source, &mut tokens);
+    tokens
+}
+
+pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
     let bytes = source.as_bytes();
-    let mut tokens = Tokens::with_capacity(source, source.len() / 3 + 1);
+    tokens.reset(source, source.len() / 3 + 1);
     let mut position = 0;
     while position < bytes.len() {
         let (kind, length) = next(bytes, position);
@@ -17,7 +23,6 @@ pub fn lex(source: &str) -> Tokens<'_> {
         tokens.push(kind, end);
         position = end;
     }
-    tokens
 }
 
 fn next(source: &[u8], position: usize) -> (Kind, usize) {
@@ -69,14 +74,12 @@ fn next(source: &[u8], position: usize) -> (Kind, usize) {
     }
 }
 
+#[inline]
 fn index_any2(source: &[u8], start: usize, first: u8, second: u8) -> usize {
-    source
-        .get(start..)
-        .and_then(|rest| {
-            rest.iter()
-                .position(|byte| *byte == first || *byte == second)
-        })
-        .map_or(source.len(), |offset| start + offset)
+    let Some(rest) = source.get(start..) else {
+        return source.len();
+    };
+    memchr::memchr2(first, second, rest).map_or(source.len(), |offset| start + offset)
 }
 
 fn scan_line_comment(source: &[u8], position: usize) -> usize {
@@ -86,7 +89,10 @@ fn scan_line_comment(source: &[u8], position: usize) -> usize {
 fn scan_block_comment(source: &[u8], position: usize) -> usize {
     let mut end = position + 2;
     while end + 1 < source.len() {
-        end = index_any2(source, end, b'*', b'*');
+        let Some(offset) = memchr::memchr(b'*', &source[end..]) else {
+            return source.len() - position;
+        };
+        end += offset;
         if end + 1 < source.len() && source[end + 1] == b'/' {
             return end - position + 2;
         }

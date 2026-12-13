@@ -138,6 +138,117 @@ fn string_value_of(node: Option<&SyntaxNode>) -> String {
     node.map(jsquery::string_value).unwrap_or_default()
 }
 
+pub(crate) struct AdminRuntimeRegistries {
+    pub(crate) services: Vec<AdminService>,
+    pub(crate) stores: Vec<AdminStore>,
+    pub(crate) store_factory: Option<AdminStoreFactory>,
+    pub(crate) directives: Vec<AdminDirective>,
+    pub(crate) filters: Vec<AdminFilter>,
+    pub(crate) cms_registrations: Vec<AdminCMSRegistration>,
+}
+
+pub(crate) fn parse_admin_runtime_all_with_analysis(
+    root: &SyntaxNode,
+    file_path: &str,
+    line_index: &LineIndex,
+    analysis: &JavaScriptDocumentAnalysis,
+) -> AdminRuntimeRegistries {
+    let mut services = Vec::new();
+    let mut stores = Vec::new();
+    let mut directives = Vec::new();
+    let mut filters = Vec::new();
+    let mut cms_registrations = Vec::new();
+
+    for call_info in analysis.call_infos() {
+        let call = &call_info.node;
+        let name = call_info.name.as_deref().unwrap_or("");
+        let method = call_info.method.as_deref().unwrap_or("");
+
+        if let Some(kind) = service_registration_kind_parts(name, method) {
+            let name_node = jsquery::string_argument(call, 0);
+            let service_name = string_value_of(name_node.as_ref());
+            if let (false, Some(name_node)) = (service_name.is_empty(), name_node) {
+                let mut service = AdminService {
+                    name: service_name,
+                    kind,
+                    file_path: file_path.to_owned(),
+                    line: node_line(&name_node, line_index),
+                    ..Default::default()
+                };
+                service.implementation_name = service_implementation_name(call);
+                if !service.implementation_name.is_empty()
+                    && let Some(import_path) =
+                        jsquery::import_path(root, &service.implementation_name)
+                    && !import_path.is_empty()
+                {
+                    service.implementation_path = resolve_import_path(file_path, &import_path);
+                }
+                services.push(service);
+            }
+        }
+        if matches!(name, "Shopware.Store.register" | "Store.register")
+            && let Some(store) = parse_store_registration_body(root, call, file_path, line_index)
+        {
+            stores.push(store);
+        }
+        if matches!(name, "Directive.register" | "Shopware.Directive.register")
+            && let Some(name_node) = jsquery::string_argument(call, 0)
+        {
+            let directive_name = jsquery::string_value(&name_node);
+            if !directive_name.is_empty() {
+                directives.push(AdminDirective {
+                    name: directive_name,
+                    file_path: file_path.to_owned(),
+                    line: node_line(&name_node, line_index),
+                    ..Default::default()
+                });
+            }
+        }
+        if matches!(name, "Filter.register" | "Shopware.Filter.register")
+            && let Some(name_node) = jsquery::string_argument(call, 0)
+        {
+            let filter_name = jsquery::string_value(&name_node);
+            if !filter_name.is_empty() {
+                let signature = jsquery::argument_expression(call, 1)
+                    .map(|expression| vue_method_signature(&expression, &HashMap::new()))
+                    .unwrap_or_default();
+                filters.push(AdminFilter {
+                    name: filter_name,
+                    file_path: file_path.to_owned(),
+                    line: node_line(&name_node, line_index),
+                    name_range: component_member_name_range(Some(&name_node), line_index),
+                    signature,
+                });
+            }
+        }
+        if let Some(kind) = match method {
+            "registerCmsElement" => Some(AdminCMSRegistrationKind::Element),
+            "registerCmsBlock" => Some(AdminCMSRegistrationKind::Block),
+            _ => None,
+        } && let Some(registration) =
+            parse_cms_registration_call(root, call, kind, file_path, line_index)
+        {
+            cms_registrations.push(registration);
+        }
+    }
+
+    let store_factory = parse_admin_store_factory_from_exports(
+        root,
+        analysis.nodes_of_kind(jssyntax::JS_EXPORT_DEFAULT),
+        file_path,
+        line_index,
+    );
+
+    AdminRuntimeRegistries {
+        services,
+        stores,
+        store_factory,
+        directives,
+        filters,
+        cms_registrations,
+    }
+}
+
 pub(crate) fn parse_admin_runtime_registries(
     root: &SyntaxNode,
     file_path: &str,
@@ -239,66 +350,79 @@ pub(crate) fn parse_admin_cms_registrations(
             Some("registerCmsBlock") => AdminCMSRegistrationKind::Block,
             _ => continue,
         };
-        let config = jsquery::object_argument(&call, 0);
-        let Some(name_node) = property_value_of(config.as_ref(), "name") else {
+        let Some(registration) =
+            parse_cms_registration_call(root, &call, kind, file_path, line_index)
+        else {
             continue;
         };
-        let mut name = jsquery::string_value(&name_node);
-        if name.is_empty() {
-            // `const NAME = 'stat-row'; … name: NAME`.
-            name = jsquery::identifier_text(&name_node)
-                .and_then(|identifier| constant_string_value(root, &identifier))
-                .unwrap_or_default();
-        }
-        if name.is_empty() {
-            continue;
-        }
-        let string_prop = |property: &str| {
-            config
-                .as_ref()
-                .map(|config| string_property(config, property))
-                .unwrap_or_default()
-        };
-        let mut registration = AdminCMSRegistration {
-            kind,
-            name,
-            file_path: file_path.to_owned(),
-            line: node_line(&name_node, line_index),
-            name_range: component_member_name_range(Some(&name_node), line_index),
-            label: string_prop("label"),
-            category: string_prop("category"),
-            component: string_prop("component"),
-            config_component: string_prop("configComponent"),
-            preview_component: string_prop("previewComponent"),
-            slots: Vec::new(),
-        };
-        if kind == AdminCMSRegistrationKind::Block
-            && let Some(slots) = property_value_of(config.as_ref(), "slots")
-            && slots.kind() == jssyntax::JS_OBJECT
-        {
-            for property in jsquery::properties(&slots) {
-                let mut reference = jsquery::property_value(&property);
-                if let Some(value) = reference.as_ref()
-                    && value.kind() == jssyntax::JS_OBJECT
-                {
-                    reference = property_value_of(Some(value), "type");
-                }
-                let Some(reference) = reference else {
-                    continue;
-                };
-                let name = jsquery::string_value(&reference);
-                if name.is_empty() {
-                    continue;
-                }
-                registration.slots.push(AdminCMSReference {
-                    name,
-                    range: component_member_name_range(Some(&reference), line_index),
-                });
-            }
-        }
         result.push(registration);
     }
     result
+}
+
+fn parse_cms_registration_call(
+    root: &SyntaxNode,
+    call: &SyntaxNode,
+    kind: AdminCMSRegistrationKind,
+    file_path: &str,
+    line_index: &LineIndex,
+) -> Option<AdminCMSRegistration> {
+    let config = jsquery::object_argument(call, 0);
+    let name_node = property_value_of(config.as_ref(), "name")?;
+    let mut name = jsquery::string_value(&name_node);
+    if name.is_empty() {
+        // `const NAME = 'stat-row'; … name: NAME`.
+        name = jsquery::identifier_text(&name_node)
+            .and_then(|identifier| constant_string_value(root, &identifier))
+            .unwrap_or_default();
+    }
+    if name.is_empty() {
+        return None;
+    }
+    let string_prop = |property: &str| {
+        config
+            .as_ref()
+            .map(|config| string_property(config, property))
+            .unwrap_or_default()
+    };
+    let mut registration = AdminCMSRegistration {
+        kind,
+        name,
+        file_path: file_path.to_owned(),
+        line: node_line(&name_node, line_index),
+        name_range: component_member_name_range(Some(&name_node), line_index),
+        label: string_prop("label"),
+        category: string_prop("category"),
+        component: string_prop("component"),
+        config_component: string_prop("configComponent"),
+        preview_component: string_prop("previewComponent"),
+        slots: Vec::new(),
+    };
+    if kind == AdminCMSRegistrationKind::Block
+        && let Some(slots) = property_value_of(config.as_ref(), "slots")
+        && slots.kind() == jssyntax::JS_OBJECT
+    {
+        for property in jsquery::properties(&slots) {
+            let mut reference = jsquery::property_value(&property);
+            if let Some(value) = reference.as_ref()
+                && value.kind() == jssyntax::JS_OBJECT
+            {
+                reference = property_value_of(Some(value), "type");
+            }
+            let Some(reference) = reference else {
+                continue;
+            };
+            let name = jsquery::string_value(&reference);
+            if name.is_empty() {
+                continue;
+            }
+            registration.slots.push(AdminCMSReference {
+                name,
+                range: component_member_name_range(Some(&reference), line_index),
+            });
+        }
+    }
+    Some(registration)
 }
 
 pub(crate) fn preferred_cms_registrations(
@@ -328,17 +452,25 @@ pub(crate) fn service_implementation_name(call: &SyntaxNode) -> String {
     String::new()
 }
 
-pub(crate) fn service_registration_kind(call: &SyntaxNode) -> Option<AdminServiceRegistrationKind> {
-    let name = jsquery::call_name(call).unwrap_or_default();
-    match jsquery::call_method_name(call).as_deref() {
-        Some("addServiceProvider") if name.ends_with(".addServiceProvider") => {
+fn service_registration_kind_parts(
+    name: &str,
+    method: &str,
+) -> Option<AdminServiceRegistrationKind> {
+    match method {
+        "addServiceProvider" if name.ends_with(".addServiceProvider") => {
             Some(AdminServiceRegistrationKind::Provider)
         }
-        Some("register") if name.ends_with("Service().register") => {
+        "register" if name.ends_with("Service().register") => {
             Some(AdminServiceRegistrationKind::Factory)
         }
         _ => None,
     }
+}
+
+pub(crate) fn service_registration_kind(call: &SyntaxNode) -> Option<AdminServiceRegistrationKind> {
+    let name = jsquery::call_name(call).unwrap_or_default();
+    let method = jsquery::call_method_name(call).unwrap_or_default();
+    service_registration_kind_parts(&name, &method)
 }
 
 pub(crate) fn parse_store_registration(
@@ -351,6 +483,15 @@ pub(crate) fn parse_store_registration(
     if name != "Shopware.Store.register" && name != "Store.register" {
         return None;
     }
+    parse_store_registration_body(root, call, file_path, line_index)
+}
+
+fn parse_store_registration_body(
+    root: &SyntaxNode,
+    call: &SyntaxNode,
+    file_path: &str,
+    line_index: &LineIndex,
+) -> Option<AdminStore> {
     let mut name_node = None;
     let mut options = None;
     let first = jsquery::argument_expression(call, 0);
@@ -399,8 +540,18 @@ pub(crate) fn parse_admin_store_factory(
     file_path: &str,
     line_index: &LineIndex,
 ) -> Option<AdminStoreFactory> {
-    for export in jsquery::export_defaults(root) {
-        let Some(function) = jsquery::export_default_expression(&export) else {
+    let exports = jsquery::export_defaults(root);
+    parse_admin_store_factory_from_exports(root, &exports, file_path, line_index)
+}
+
+fn parse_admin_store_factory_from_exports(
+    root: &SyntaxNode,
+    exports: &[SyntaxNode],
+    file_path: &str,
+    line_index: &LineIndex,
+) -> Option<AdminStoreFactory> {
+    for export in exports {
+        let Some(function) = jsquery::export_default_expression(export) else {
             continue;
         };
         if function.kind() != jssyntax::JS_FUNCTION

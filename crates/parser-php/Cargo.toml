@@ -7,3 +7,4 @@ publish.workspace = true
 
 [dependencies]
 swlsp-syntax.workspace = true
+memchr = "2"

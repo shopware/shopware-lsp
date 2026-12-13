@@ -107,6 +107,11 @@ fn tables() -> &'static Tables {
     TABLES.get_or_init(build_tables)
 }
 
+#[inline]
+pub(crate) fn trivia_table() -> &'static [bool] {
+    &tables().trivia
+}
+
 fn build_tables() -> Tables {
     let mut specs: Vec<&LanguageSpec> = inventory::iter::<LanguageSpec>.into_iter().collect();
     specs.sort_by_key(|spec| spec.base);

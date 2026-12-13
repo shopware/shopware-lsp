@@ -39,6 +39,15 @@ pub struct Analyzer {
     pub(crate) observe_function: Option<FunctionObserver>,
 }
 
+/// Analysis depth: full checks for editor/diagnostics, workspace indexing
+/// without issues or variable relinking, or return-type-only fixed point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnalysisMode {
+    Full,
+    Index,
+    ReturnsOnly,
+}
+
 impl Analyzer {
     pub fn new(snapshot: Option<Arc<Snapshot>>, extensions: Vec<Arc<dyn Extension>>) -> Self {
         Analyzer {
@@ -51,7 +60,7 @@ impl Analyzer {
     /// Analyzes a copy of `document`.
     pub fn analyze(&self, document: &Document, root: &SyntaxNode) -> Document {
         let source = root.text_string();
-        self.run(document.clone(), root, &source, false, true)
+        self.run(document.clone(), root, &source, false, AnalysisMode::Full)
     }
 
     /// Enriches a document exclusively owned by the caller. Use this in the
@@ -72,7 +81,21 @@ impl Analyzer {
         root: &SyntaxNode,
         source: &str,
     ) -> Document {
-        self.run(document, root, source, true, true)
+        self.run(document, root, source, true, AnalysisMode::Full)
+    }
+
+    /// Like [`Analyzer::analyze_owned_with_source`] for workspace indexing:
+    /// runs full symbol, return-type, expression, and top-level inference while
+    /// skipping diagnostic issues, suppression parsing, declaration validation,
+    /// and local variable relinking (none of which are persisted in workspace
+    /// graphs).
+    pub fn analyze_for_index_owned_with_source(
+        &self,
+        document: Document,
+        root: &SyntaxNode,
+        source: &str,
+    ) -> Document {
+        self.run(document, root, source, true, AnalysisMode::Index)
     }
 
     /// Infers only the return types of the document's function-like
@@ -85,7 +108,7 @@ impl Analyzer {
         root: &SyntaxNode,
         source: &str,
     ) -> Document {
-        self.run(document, root, source, true, false)
+        self.run(document, root, source, true, AnalysisMode::ReturnsOnly)
     }
 
     fn run(
@@ -94,10 +117,11 @@ impl Analyzer {
         root: &SyntaxNode,
         source: &str,
         live: bool,
-        complete: bool,
+        mode: AnalysisMode,
     ) -> Document {
         const MAXIMUM_INFERENCE_PASSES: usize = 8;
-        let mut state = AnalyzerState::new(self, document, source);
+        let collect_issues = mode == AnalysisMode::Full;
+        let mut state = AnalyzerState::new(self, document, source, collect_issues);
         let (functions, function_indices) = indexed_functions(&state.document, root);
         state.function_indices = function_indices;
 
@@ -144,13 +168,15 @@ impl Analyzer {
                 .collect();
             pass += 1;
         }
-        if !complete {
+        if mode == AnalysisMode::ReturnsOnly {
             return state.document;
         }
         let snapshot = state.snapshot.clone();
         state.analyze_top_level(&snapshot, root);
-        state.validate_declarations(&snapshot);
-        state.relink_variable_references();
+        if mode == AnalysisMode::Full {
+            state.validate_declarations(&snapshot);
+            state.relink_variable_references();
+        }
         state.document
     }
 }
@@ -250,6 +276,7 @@ pub(crate) struct AnalyzerState<'e> {
     pub(crate) snapshot: Arc<Snapshot>,
     pub(crate) document: Document,
     pub(crate) source: Source<'e>,
+    pub(crate) collect_issues: bool,
     issues: FxHashSet<String>,
     suppressions: swlsp_php_suppression::Set,
     pub(crate) function_indices: FxHashMap<SymbolId, usize>,
@@ -261,14 +288,24 @@ pub(crate) struct AnalyzerState<'e> {
 }
 
 impl<'e> AnalyzerState<'e> {
-    fn new(analyzer: &'e Analyzer, document: Document, source: &'e str) -> Self {
+    fn new(
+        analyzer: &'e Analyzer,
+        document: Document,
+        source: &'e str,
+        collect_issues: bool,
+    ) -> Self {
         AnalyzerState {
             extensions: &analyzer.extensions,
             observe_function: analyzer.observe_function.as_deref(),
             snapshot: analyzer.snapshot.clone(),
-            suppressions: swlsp_php_suppression::parse(source),
+            suppressions: if collect_issues {
+                swlsp_php_suppression::parse(source)
+            } else {
+                swlsp_php_suppression::Set::default()
+            },
             document,
             source: Source(source),
+            collect_issues,
             issues: FxHashSet::default(),
             function_indices: FxHashMap::default(),
             readonly_property_types: FxHashMap::default(),
@@ -413,10 +450,16 @@ impl<'e> AnalyzerState<'e> {
     }
 
     pub(crate) fn report(&mut self, node: &SyntaxNode, code: &str, message: String) {
+        if !self.collect_issues {
+            return;
+        }
         self.report_range(node.range_trimmed_trivia(), code, message);
     }
 
     pub(crate) fn report_range(&mut self, range: TextRange, code: &str, message: String) {
+        if !self.collect_issues {
+            return;
+        }
         let start: u32 = range.start().into();
         if self.suppressions.suppresses(start, code) {
             return;
@@ -862,7 +905,7 @@ impl<'a, 'e, 's> Fs<'a, 'e, 's> {
     }
 
     fn validate_return(&mut self, node: &SyntaxNode, value: &Type, has_expression: bool) {
-        if self.generator {
+        if !self.st.collect_issues || self.generator {
             return;
         }
         let expected = resolve_special_type(

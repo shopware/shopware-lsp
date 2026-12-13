@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use rowan::{GreenNode, NodeOrToken, WalkEvent};
+use rowan::{GreenNode, NodeOrToken};
 
 use crate::Kind;
 
@@ -161,17 +161,40 @@ impl SyntaxNodeExt for SyntaxNode {
 
     fn range_trimmed_trivia(&self) -> TextRange {
         let range = self.text_range();
+        let trivia = crate::kind::trivia_table();
         let mut start = range.start();
-        for event in self.preorder_with_tokens() {
-            let WalkEvent::Enter(NodeOrToken::Token(token)) = event else {
-                continue;
-            };
-            if !token.kind().is_trivia() {
-                break;
-            }
-            let end = token.text_range().end();
-            if end < range.end() {
-                start = end;
+        let mut offset = start;
+        let green = self.green();
+        let mut root_children = green.children();
+        while let Some(child) = root_children.next() {
+            match child {
+                NodeOrToken::Token(token) => {
+                    if !trivia
+                        .get(token.kind().0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        return TextRange::new(start, range.end());
+                    }
+                    offset += token.text_len();
+                    if offset < range.end() {
+                        start = offset;
+                    }
+                }
+                NodeOrToken::Node(node) => {
+                    if node.text_len() == TextSize::from(0) {
+                        continue;
+                    }
+                    let trimmed = trim_leading_trivia_nested(
+                        node.children(),
+                        root_children,
+                        start,
+                        offset,
+                        range.end(),
+                        trivia,
+                    );
+                    return TextRange::new(trimmed, range.end());
+                }
             }
         }
         TextRange::new(start, range.end())
@@ -253,5 +276,133 @@ pub trait SyntaxTokenExt {
 impl SyntaxTokenExt for SyntaxToken {
     fn ancestor_of_kind(&self, kind: Kind) -> Option<SyntaxNode> {
         self.parent_ancestors().find(|node| node.kind() == kind)
+    }
+}
+
+fn trim_leading_trivia_nested<'a>(
+    mut current: rowan::Children<'a>,
+    parent: rowan::Children<'a>,
+    mut start: TextSize,
+    mut offset: TextSize,
+    end: TextSize,
+    trivia: &[bool],
+) -> TextSize {
+    let mut stack: [Option<rowan::Children<'a>>; 16] = [const { None }; 16];
+    stack[0] = Some(parent);
+    let mut depth = 1usize;
+    let mut overflow: Vec<rowan::Children<'a>> = Vec::new();
+    loop {
+        match current.next() {
+            Some(NodeOrToken::Token(token)) => {
+                if !trivia
+                    .get(token.kind().0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    return start;
+                }
+                offset += token.text_len();
+                if offset < end {
+                    start = offset;
+                }
+            }
+            Some(NodeOrToken::Node(node)) => {
+                if node.text_len() == TextSize::from(0) {
+                    continue;
+                }
+                let next = node.children();
+                if depth < stack.len() {
+                    stack[depth] = Some(current);
+                    depth += 1;
+                } else {
+                    overflow.push(current);
+                }
+                current = next;
+            }
+            None => {
+                if let Some(parent) = overflow.pop() {
+                    current = parent;
+                } else if depth > 0 {
+                    depth -= 1;
+                    current = stack[depth].take().expect("stack slot occupied");
+                } else {
+                    return start;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rowan::{GreenNodeBuilder, SyntaxKind, WalkEvent};
+
+    use super::*;
+    use crate::parse::tests::{CALL, ROOT, SPACE, WORD};
+
+    fn reference_trimmed(node: &SyntaxNode) -> TextRange {
+        let range = node.text_range();
+        let mut start = range.start();
+        for event in node.preorder_with_tokens() {
+            let WalkEvent::Enter(NodeOrToken::Token(token)) = event else {
+                continue;
+            };
+            if !token.kind().is_trivia() {
+                break;
+            }
+            let end = token.text_range().end();
+            if end < range.end() {
+                start = end;
+            }
+        }
+        TextRange::new(start, range.end())
+    }
+
+    fn check_all_nodes(green: GreenNode) {
+        let root = SyntaxNode::new_root(green);
+        for node in root.descendants() {
+            assert_eq!(node.range_trimmed_trivia(), reference_trimmed(&node));
+        }
+    }
+
+    #[test]
+    fn range_trimmed_trivia_matches_preorder_across_shapes() {
+        let mut builder = GreenNodeBuilder::new();
+        builder.start_node(SyntaxKind(ROOT.0));
+        // Empty node before trivia
+        builder.start_node(SyntaxKind(CALL.0));
+        builder.finish_node();
+        builder.token(SyntaxKind(SPACE.0), "  ");
+        // Trivia-only child node
+        builder.start_node(SyntaxKind(CALL.0));
+        builder.token(SyntaxKind(SPACE.0), " ");
+        builder.token(SyntaxKind(SPACE.0), "\n");
+        builder.finish_node();
+        // Deeply nested left spine (> 16 levels) ending in trivia + word
+        for _ in 0..24 {
+            builder.start_node(SyntaxKind(CALL.0));
+        }
+        builder.token(SyntaxKind(SPACE.0), "\t");
+        builder.token(SyntaxKind(WORD.0), "foo");
+        for _ in 0..24 {
+            builder.finish_node();
+        }
+        builder.finish_node();
+        check_all_nodes(builder.finish());
+    }
+
+    #[test]
+    fn range_trimmed_trivia_handles_all_trivia_and_empty_nodes() {
+        let mut builder = GreenNodeBuilder::new();
+        builder.start_node(SyntaxKind(ROOT.0));
+        builder.token(SyntaxKind(SPACE.0), "  ");
+        builder.token(SyntaxKind(SPACE.0), "\n");
+        builder.finish_node();
+        check_all_nodes(builder.finish());
+
+        let mut empty = GreenNodeBuilder::new();
+        empty.start_node(SyntaxKind(ROOT.0));
+        empty.finish_node();
+        check_all_nodes(empty.finish());
     }
 }

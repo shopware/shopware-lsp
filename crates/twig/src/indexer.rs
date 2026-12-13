@@ -87,6 +87,7 @@ pub struct TwigIndexer {
     extension_usages: DataIndexer<ExtensionUsageCatalog>,
     dependencies: RwLock<Dependencies>,
     global_paths: Arc<RwLock<HashSet<String>>>,
+    php_paths: Arc<RwLock<HashSet<String>>>,
 }
 
 impl std::fmt::Debug for TwigIndexer {
@@ -121,6 +122,23 @@ struct PreparedPhp {
     globals: Option<Vec<Global>>,
     references: Records<TemplateReferenceCatalog>,
     symbols: Vec<WorkspaceSymbol>,
+}
+
+impl PreparedPhp {
+    fn has_non_global_records(&self) -> bool {
+        !self.functions.is_empty()
+            || !self.filters.is_empty()
+            || !self.tests.is_empty()
+            || !self.operators.is_empty()
+            || !self.tags.is_empty()
+            || !self.references.is_empty()
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.has_non_global_records()
+            && self.globals.as_ref().is_none_or(Vec::is_empty)
+            && self.symbols.is_empty()
+    }
 }
 
 enum PreparedFile {
@@ -202,9 +220,29 @@ impl TwigIndexer {
             )?,
             dependencies: RwLock::default(),
             global_paths: Arc::default(),
+            php_paths: Arc::default(),
         };
         let paths = indexer.globals.get_all_file_paths()?;
         *write(&indexer.global_paths) = paths.into_iter().collect();
+        let mut php_paths = HashSet::new();
+        for paths in [
+            indexer.functions.get_all_file_paths()?,
+            indexer.filters.get_all_file_paths()?,
+            indexer.tests.get_all_file_paths()?,
+            indexer.operators.get_all_file_paths()?,
+            indexer.tags.get_all_file_paths()?,
+            indexer.template_references.get_all_file_paths()?,
+        ] {
+            for path in paths {
+                if path
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("php"))
+                {
+                    php_paths.insert(path);
+                }
+            }
+        }
+        *write(&indexer.php_paths) = php_paths;
         Ok(indexer)
     }
 
@@ -320,7 +358,9 @@ impl TwigIndexer {
     fn prepare_file(&self, file: &ParsedFile) -> Option<PreparedFile> {
         match file.extension() {
             ".twig" => Some(self.prepare_twig(file)),
-            ".php" => Some(PreparedFile::Php(Box::new(self.prepare_php(file)))),
+            ".php" => self
+                .prepare_php(file)
+                .map(|php| PreparedFile::Php(Box::new(php))),
             ".yaml" | ".yml" => Some(PreparedFile::Yaml(prepare_yaml_configuration(file))),
             _ => prepare_template_asset(file).map(PreparedFile::Asset),
         }
@@ -499,9 +539,40 @@ impl TwigIndexer {
         PreparedFile::Template(Box::new(prepared))
     }
 
-    fn prepare_php(&self, file: &ParsedFile) -> PreparedPhp {
+    fn prepare_php(&self, file: &ParsedFile) -> Option<PreparedPhp> {
         let path = file.path();
         let content = file.source();
+        let callable_candidate = is_twig_callable_definition_candidate(content);
+        let operator_candidate =
+            content.contains("getOperators") || content.contains("getExpressionParsers");
+        let token_parser_candidate = is_twig_token_parser_candidate(content);
+        let has_get_globals = content.contains("getGlobals");
+        let render_parameters = crate::global::may_set_render_parameters(content);
+        let reference_candidate = crate::reference::is_php_template_reference_candidate(content);
+        let tracked = self.has_php_path(path) || self.has_global_path(path);
+
+        if !callable_candidate
+            && !operator_candidate
+            && !token_parser_candidate
+            && !has_get_globals
+            && !render_parameters
+            && !reference_candidate
+        {
+            if !tracked {
+                return None;
+            }
+            return Some(PreparedPhp {
+                functions: Records::new(),
+                filters: Records::new(),
+                tests: Records::new(),
+                operators: Records::new(),
+                tags: Records::new(),
+                globals: None,
+                references: Records::new(),
+                symbols: Vec::new(),
+            });
+        }
+
         let tree = file.syntax_tree();
         let root = tree.map(swlsp_syntax::Tree::root);
         let mut prepared = PreparedPhp {
@@ -515,9 +586,9 @@ impl TwigIndexer {
             symbols: Vec::new(),
         };
         let Some(root) = root else {
-            return prepared;
+            return tracked.then_some(prepared);
         };
-        if is_twig_callable_definition_candidate(content) {
+        if callable_candidate {
             let callables = parse_twig_extension_tree(path, &root, content, file.line_index());
             prepared.symbols =
                 extension_workspace_symbols(&callables.functions, &callables.filters);
@@ -531,19 +602,20 @@ impl TwigIndexer {
                 prepared.tests.insert(test.name.clone(), test);
             }
         }
-        for operator in parse_twig_operators(path, &root, content) {
-            prepared.operators.insert(operator.name.clone(), operator);
+        if operator_candidate {
+            for operator in parse_twig_operators(path, &root, content) {
+                prepared.operators.insert(operator.name.clone(), operator);
+            }
         }
-        if is_twig_token_parser_candidate(content) {
+        if token_parser_candidate {
             for tag in parse_twig_token_parsers(path, &root, content, file.line_index()) {
                 prepared.tags.insert(tag.name.clone(), tag);
             }
         }
-        let render_parameters = crate::global::may_set_render_parameters(content);
-        if content.contains("getGlobals") || render_parameters {
+        if has_get_globals || render_parameters {
             let document = self.php_index().map(|php| php.analyze_parsed_file(file));
             let mut globals = Vec::new();
-            if content.contains("getGlobals") {
+            if has_get_globals {
                 globals.extend(globals_in_php_extension(path, &root, document.as_deref()));
             }
             if render_parameters {
@@ -555,11 +627,16 @@ impl TwigIndexer {
             }
             prepared.globals = Some(globals);
         }
-        prepared.references = template_reference_records(
-            path,
-            crate::reference::php_template_references_uncached(path, &root),
-        );
-        prepared
+        if reference_candidate {
+            prepared.references = template_reference_records(
+                path,
+                crate::reference::php_template_references_uncached(path, &root),
+            );
+        }
+        if prepared.is_empty() && !tracked {
+            return None;
+        }
+        Some(prepared)
     }
 
     // --- persistence ---
@@ -624,7 +701,25 @@ impl TwigIndexer {
                 save(&self.tags, mutation, path, &php.tags)?;
                 file.add_workspace_symbols(php.symbols.iter().cloned());
                 self.save_globals_or_clear(file, php.globals.as_deref(), &[])?;
-                save(&self.template_references, mutation, path, &php.references)
+                save(&self.template_references, mutation, path, &php.references)?;
+                let has_php = php.has_non_global_records();
+                let php_paths = self.php_paths.clone();
+                let owned = path.to_owned();
+                let publish = move || {
+                    let mut php_paths = write(&php_paths);
+                    if has_php {
+                        php_paths.insert(owned);
+                    } else {
+                        php_paths.remove(&owned);
+                    }
+                };
+                match mutation {
+                    Some(mutation) => mutation.after_commit(publish),
+                    None => {
+                        publish();
+                        Ok(())
+                    }
+                }
             }
             PreparedFile::Yaml(configuration) => match configuration {
                 Some(configuration) => self.save_globals_or_clear(
@@ -704,6 +799,10 @@ impl TwigIndexer {
         read(&self.global_paths).contains(path)
     }
 
+    fn has_php_path(&self, path: &str) -> bool {
+        read(&self.php_paths).contains(path)
+    }
+
     fn remove(&self, paths: &[String], mutation: Option<&Mutation>) -> Result<()> {
         join_errors([
             self.files.batch_delete_by_file_paths_in(mutation, paths),
@@ -733,11 +832,14 @@ impl TwigIndexer {
                 .batch_delete_by_file_paths_in(mutation, paths),
         ])?;
         let global_paths = self.global_paths.clone();
+        let php_paths = self.php_paths.clone();
         let removed = paths.to_vec();
         let publish = move || {
             let mut global_paths = write(&global_paths);
+            let mut php_paths = write(&php_paths);
             for path in &removed {
                 global_paths.remove(path);
+                php_paths.remove(path);
             }
         };
         match mutation {
@@ -769,7 +871,11 @@ impl TwigIndexer {
             self.extension_usages.clear_in(mutation),
         ])?;
         let global_paths = self.global_paths.clone();
-        let publish = move || write(&global_paths).clear();
+        let php_paths = self.php_paths.clone();
+        let publish = move || {
+            write(&global_paths).clear();
+            write(&php_paths).clear();
+        };
         match mutation {
             Some(mutation) => mutation.after_commit(publish),
             None => {

@@ -42,11 +42,15 @@ pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
 
 /// The position of the next opening tag at or after `position`, or the end
 /// of the source.
-fn next_open_tag(source: &[u8], position: usize) -> usize {
-    source[position..]
-        .windows(2)
-        .position(|pair| pair == b"<?")
-        .map_or(source.len(), |found| position + found)
+fn next_open_tag(source: &[u8], mut position: usize) -> usize {
+    while let Some(offset) = memchr::memchr(b'<', &source[position..]) {
+        let found = position + offset;
+        if source.get(found + 1) == Some(&b'?') {
+            return found;
+        }
+        position = found + 1;
+    }
+    source.len()
 }
 
 /// The length of the markup a file starts with: it begins like markup
@@ -63,12 +67,11 @@ fn leading_markup(source: &[u8]) -> usize {
             && rest
                 .get(1)
                 .is_some_and(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'!' | b'/'));
-    let open = next_open_tag(source, start);
-    if markup && open < source.len() {
-        open
-    } else {
-        0
+    if !markup {
+        return 0;
     }
+    let open = next_open_tag(source, start);
+    if open < source.len() { open } else { 0 }
 }
 
 /// Returns the kind and byte length of the token starting at `position`.
@@ -172,10 +175,10 @@ pub(crate) fn next(source: &[u8], position: usize) -> (Kind, usize) {
 
 #[inline]
 fn index_any2(source: &[u8], start: usize, first: u8, second: u8) -> usize {
-    source[start.min(source.len())..]
-        .iter()
-        .position(|&b| b == first || b == second)
-        .map_or(source.len(), |offset| start + offset)
+    let Some(rest) = source.get(start..) else {
+        return source.len();
+    };
+    memchr::memchr2(first, second, rest).map_or(source.len(), |offset| start + offset)
 }
 
 fn scan_line_comment(source: &[u8], position: usize, prefix: usize) -> usize {
@@ -185,10 +188,10 @@ fn scan_line_comment(source: &[u8], position: usize, prefix: usize) -> usize {
 fn scan_block_comment(source: &[u8], position: usize) -> usize {
     let mut end = position + 2;
     while end + 1 < source.len() {
-        end = source[end..]
-            .iter()
-            .position(|&b| b == b'*')
-            .map_or(source.len(), |offset| end + offset);
+        let Some(offset) = memchr::memchr(b'*', &source[end..]) else {
+            return source.len() - position;
+        };
+        end += offset;
         if end + 1 < source.len() && source[end + 1] == b'/' {
             return end - position + 2;
         }

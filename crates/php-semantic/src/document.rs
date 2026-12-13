@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 use rustc_hash::FxHashMap;
 use swlsp_php_types::Type;
@@ -52,6 +53,8 @@ impl NameKind {
     }
 }
 
+static EMPTY_IMPORTS: LazyLock<Arc<ImportTable>> = LazyLock::new(Default::default);
+
 /// Imported names keyed by alias.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportTable {
@@ -60,9 +63,16 @@ pub struct ImportTable {
     pub constants: HashMap<Str, Str>,
 }
 
+impl ImportTable {
+    /// Shared empty import table (zero allocation).
+    pub fn empty() -> Arc<Self> {
+        Arc::clone(&EMPTY_IMPORTS)
+    }
+}
+
 /// A lexical scope. Declarations are document-local symbol indexes in
 /// insertion order; duplicates are allowed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scope {
     pub id: ScopeId,
     pub kind: ScopeKind,
@@ -70,9 +80,24 @@ pub struct Scope {
     pub range: TextRange,
     pub owner: SymbolId,
     pub namespace: Str,
-    pub imports: ImportTable,
+    pub imports: Arc<ImportTable>,
     /// Document-local symbol indexes in insertion order.
     pub symbols: Vec<u32>,
+}
+
+impl Default for Scope {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: ScopeKind::default(),
+            parent: 0,
+            range: TextRange::default(),
+            owner: SymbolId::default(),
+            namespace: Str::EMPTY,
+            imports: ImportTable::empty(),
+            symbols: Vec::new(),
+        }
+    }
 }
 
 impl Scope {

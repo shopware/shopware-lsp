@@ -72,6 +72,33 @@ impl PhpIndex {
         root: &SyntaxNode,
         source: &str,
     ) -> Document {
+        self.analyze_against_mode(base, path, version, root, source, false)
+    }
+
+    /// Indexing-only variant of [`PhpIndex::analyze_against`]: skips diagnostic
+    /// issues, suppression parsing, declaration validation, and variable
+    /// relinking while keeping all symbol, return-type, expression, and
+    /// non-variable reference analysis identical.
+    pub(crate) fn analyze_for_index_against(
+        &self,
+        base: &Arc<Snapshot>,
+        path: &str,
+        version: i64,
+        root: &SyntaxNode,
+        source: &str,
+    ) -> Document {
+        self.analyze_against_mode(base, path, version, root, source, true)
+    }
+
+    fn analyze_against_mode(
+        &self,
+        base: &Arc<Snapshot>,
+        path: &str,
+        version: i64,
+        root: &SyntaxNode,
+        source: &str,
+        for_index: bool,
+    ) -> Document {
         let mut document = Binder::new().bind_node(path, version, Some(root), source);
         let file_name = Path::new(path)
             .file_name()
@@ -83,8 +110,12 @@ impl PhpIndex {
         let snapshot = base.with_declarations(&document);
         document.workspace_revision = snapshot.revision;
         let document = swlsp_php_binder::link_owned(document, &snapshot);
-        let document = Analyzer::new(Some(snapshot.clone()), self.type_extensions())
-            .analyze_owned_with_source(document, root, source);
+        let analyzer = Analyzer::new(Some(snapshot.clone()), self.type_extensions());
+        let document = if for_index {
+            analyzer.analyze_for_index_owned_with_source(document, root, source)
+        } else {
+            analyzer.analyze_owned_with_source(document, root, source)
+        };
         link_members_owned(document, &snapshot, root)
     }
 
@@ -100,7 +131,7 @@ impl PhpIndex {
     pub fn analyze_parsed_file(&self, file: &ParsedFile) -> Arc<Document> {
         let key = self.identity();
         file.memoized(key, || match file.syntax_tree() {
-            Some(tree) => self.analyze_against(
+            Some(tree) => self.analyze_for_index_against(
                 &self.indexing_snapshot(),
                 file.path(),
                 0,

@@ -4,8 +4,9 @@
 //! extensions retain their source; the semantic index proves the effective
 //! subtype later. This keeps request paths off the disk.
 
+use std::collections::HashSet;
 use std::path::Path;
-use swlsp_syntax::SyntaxNodeExt as _;
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 use swlsp_indexer::{
@@ -14,12 +15,29 @@ use swlsp_indexer::{
 };
 use swlsp_parser_php::query as phpquery;
 use swlsp_syntax::SyntaxNode;
+use swlsp_textutil::FoldAsciiMatcher;
 
 use crate::model::short_class;
 use crate::util::{qualify, trim_backslash};
 use swlsp_uriutil::filepath;
 
 pub const SOURCE_INDEX_ID: &str = "shopware.entity_schema.sources";
+
+static SOURCE_CANDIDATE_MATCHER: LazyLock<FoldAsciiMatcher> = LazyLock::new(|| {
+    FoldAsciiMatcher::new(&[
+        "entitydefinition",
+        "entityextension",
+        "entity_name",
+        "definefields",
+        "getentityname",
+        "getdefinitionclass",
+        "extendfields",
+        "modifyfields",
+        "extendprotections",
+        "defineprotections",
+        "collect",
+    ])
+});
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -31,6 +49,7 @@ pub struct SourceDocument {
 
 pub struct SourceIndex {
     documents: DataIndexer<SourceDocument>,
+    paths: Arc<RwLock<HashSet<String>>>,
 }
 
 struct PreparedSource(Option<SourceDocument>);
@@ -42,18 +61,53 @@ impl SourceIndex {
             SOURCE_INDEX_ID,
             store,
         )?;
-        Ok(SourceIndex { documents })
+        let paths = documents
+            .get_all_file_paths()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        Ok(SourceIndex {
+            documents,
+            paths: Arc::new(RwLock::new(paths)),
+        })
+    }
+
+    fn has_path(&self, path: &str) -> bool {
+        self.paths
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(path)
+    }
+
+    fn publish_paths(
+        &self,
+        mutation: Option<&Mutation>,
+        update: impl FnOnce(&mut HashSet<String>) + Send + 'static,
+    ) -> swlsp_indexer::Result<()> {
+        let paths = self.paths.clone();
+        let publish = move || update(&mut paths.write().unwrap_or_else(PoisonError::into_inner));
+        match mutation {
+            None => {
+                publish();
+                Ok(())
+            }
+            Some(mutation) => mutation.after_commit(publish),
+        }
     }
 
     fn prepare_document(&self, file: &ParsedFile) -> Option<SourceDocument> {
         if file.extension() != ".php" {
             return None;
         }
+        let source = file.source();
+        if !SOURCE_CANDIDATE_MATCHER.contains_str(source) {
+            return None;
+        }
         let root = file.syntax_tree()?.root();
         let namespace = trim_backslash(&phpquery::namespace(&root)).to_owned();
         let classes: Vec<String> = phpquery::classes(&root)
             .iter()
-            .filter(|class| class_based_source_candidate(class))
+            .filter(|class| class_based_source_candidate(class, source))
             .map(phpquery::class_name)
             .filter(|name| !name.is_empty())
             .map(|name| qualify(&namespace, &name))
@@ -63,7 +117,7 @@ impl SourceIndex {
         }
         Some(SourceDocument {
             path: file.path().to_owned(),
-            source: file.source().to_owned(),
+            source: source.to_owned(),
             classes,
         })
     }
@@ -82,7 +136,7 @@ impl SourceIndex {
     }
 }
 
-pub(crate) fn class_based_source_candidate(class: &SyntaxNode) -> bool {
+pub(crate) fn class_based_source_candidate(class: &SyntaxNode, source: &str) -> bool {
     for parent in phpquery::class_extends(class) {
         if matches!(
             short_class(&parent),
@@ -95,7 +149,11 @@ pub(crate) fn class_based_source_candidate(class: &SyntaxNode) -> bool {
             return true;
         }
     }
-    if class.text_string().contains("ENTITY_NAME") {
+    let range = class.text_range();
+    if source
+        .get(usize::from(range.start())..usize::from(range.end()))
+        .is_some_and(|text| text.contains("ENTITY_NAME"))
+    {
         return true;
     }
     phpquery::methods(class).iter().any(|method| {
@@ -124,7 +182,13 @@ impl Indexer for SourceIndex {
     }
 
     fn removed_files(&self, paths: &[String]) -> swlsp_indexer::Result<()> {
-        self.documents.batch_delete_by_file_paths(paths)
+        self.documents.batch_delete_by_file_paths(paths)?;
+        let removed = paths.to_vec();
+        self.publish_paths(None, move |set| {
+            for path in &removed {
+                set.remove(path);
+            }
+        })
     }
 
     fn close(&self) -> swlsp_indexer::Result<()> {
@@ -132,7 +196,8 @@ impl Indexer for SourceIndex {
     }
 
     fn clear(&self) -> swlsp_indexer::Result<()> {
-        self.documents.clear()
+        self.documents.clear()?;
+        self.publish_paths(None, HashSet::clear)
     }
 
     fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
@@ -150,7 +215,14 @@ impl Indexer for SourceIndex {
 
 impl PreparingIndexer for SourceIndex {
     fn prepare(&self, file: &ParsedFile) -> swlsp_indexer::Result<Option<Prepared>> {
-        Ok(Some(Box::new(PreparedSource(self.prepare_document(file)))))
+        if file.extension() != ".php" {
+            return Ok(None);
+        }
+        let document = self.prepare_document(file);
+        if document.is_none() && !self.has_path(file.path()) {
+            return Ok(None);
+        }
+        Ok(Some(Box::new(PreparedSource(document))))
     }
 
     fn index_prepared(
@@ -158,32 +230,47 @@ impl PreparingIndexer for SourceIndex {
         file: &ParsedFile,
         prepared: Option<&Prepared>,
     ) -> swlsp_indexer::Result<()> {
-        if file.extension() != ".php" {
+        let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedSource>())
+        else {
             return Ok(());
-        }
-        let document = prepared
-            .and_then(|value| value.downcast_ref::<PreparedSource>())
-            .and_then(|prepared| prepared.0.as_ref());
+        };
+        let document = prepared.0.as_ref();
+        let present = document.is_some();
         let path = file.path();
         // Saving an empty set clears records of a file that stopped being a
         // candidate.
         self.documents.batch_save_items_in(
             file.mutation(),
             [(path, document.into_iter().map(|document| (path, document)))],
-        )
+        )?;
+        let owned = path.to_owned();
+        self.publish_paths(file.mutation(), move |set| {
+            if present {
+                set.insert(owned);
+            } else {
+                set.remove(&owned);
+            }
+        })
     }
 }
 
 impl TransactionalRemover for SourceIndex {
     fn removed_files_in(&self, paths: &[String], mutation: &Mutation) -> swlsp_indexer::Result<()> {
         self.documents
-            .batch_delete_by_file_paths_in(Some(mutation), paths)
+            .batch_delete_by_file_paths_in(Some(mutation), paths)?;
+        let removed = paths.to_vec();
+        self.publish_paths(Some(mutation), move |set| {
+            for path in &removed {
+                set.remove(path);
+            }
+        })
     }
 }
 
 impl TransactionalClearer for SourceIndex {
     fn clear_in(&self, mutation: &Mutation) -> swlsp_indexer::Result<()> {
-        self.documents.clear_in(Some(mutation))
+        self.documents.clear_in(Some(mutation))?;
+        self.publish_paths(Some(mutation), HashSet::clear)
     }
 }
 

@@ -3903,6 +3903,7 @@ dependencies = [
 name = "swlsp-parser-js"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "swlsp-syntax",
 ]
 
@@ -3917,6 +3918,7 @@ dependencies = [
 name = "swlsp-parser-php"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "swlsp-syntax",
 ]
 
@@ -4449,6 +4451,7 @@ name = "swlsp-syntax"
 version = "0.1.0"
 dependencies = [
  "inventory",
+ "memchr",
  "rowan",
 ]
 
@@ -4467,6 +4470,9 @@ dependencies = [
 [[package]]
 name = "swlsp-textutil"
 version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+]
 
 [[package]]
 name = "swlsp-theme"

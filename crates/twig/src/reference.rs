@@ -1,13 +1,18 @@
 //! Statically known template references in Twig and PHP.
 
+use std::sync::LazyLock;
+
 use serde::{Deserialize, Serialize};
 use swlsp_parser_php::query as phpquery;
-use swlsp_parser_php::syntax::PHP_STRING;
+use swlsp_parser_php::syntax::{
+    PHP_ATTRIBUTE, PHP_FUNCTION_CALL, PHP_MEMBER_CALL, PHP_SCOPED_CALL, PHP_STRING, TK_STRING,
+};
 use swlsp_parser_twig::ast::{AstNode, TwigBinaryExpression};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
-use swlsp_syntax::rowan::NodeOrToken;
+use swlsp_syntax::rowan::{NodeOrToken, SyntaxKind};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
+use swlsp_textutil::FoldAsciiMatcher;
 
 use crate::path::base;
 
@@ -33,6 +38,17 @@ const PHP_TEMPLATE_CALL_NAMES: [&str; 8] = [
     "htmlTemplate",
     "textTemplate",
 ];
+
+static PHP_TEMPLATE_CALL_MATCHER: LazyLock<FoldAsciiMatcher> =
+    LazyLock::new(|| FoldAsciiMatcher::new(&["render", "stream", "htmltemplate", "texttemplate"]));
+
+static PHP_TEMPLATE_ATTR_MATCHER: LazyLock<FoldAsciiMatcher> =
+    LazyLock::new(|| FoldAsciiMatcher::new(&["template"]));
+
+pub(crate) fn is_php_template_reference_candidate(source: &str) -> bool {
+    PHP_TEMPLATE_CALL_MATCHER.contains_str(source)
+        || (source.contains("#[") && PHP_TEMPLATE_ATTR_MATCHER.contains_str(source))
+}
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
@@ -650,27 +666,78 @@ pub(crate) fn php_template_references_uncached(
     root: &SyntaxNode,
 ) -> Vec<TemplateReference> {
     let mut result = Vec::new();
-    phpquery::visit(root, &[PHP_STRING], |literal| {
-        if !is_php_template_string(literal) {
-            return true;
+    let mut push_literal = |literal: &SyntaxNode, kind: TemplateReferenceKind| {
+        if literal.kind() != PHP_STRING || !php_string_is_static(literal) {
+            return;
         }
         let template = phpquery::string_value(literal);
         if template.is_empty() {
-            return true;
+            return;
         }
-        let kind = if phpquery::attribute_at(literal).is_some() {
-            TemplateReferenceKind::Attribute
-        } else {
-            TemplateReferenceKind::Render
-        };
         result.push(TemplateReference {
             template: normalize_template_reference(&template),
             file_path: path.to_owned(),
-            range: string_content_range(&literal.text_string(), literal.text_range()),
+            range: php_string_content_range(literal),
             kind,
         });
-        true
-    });
+    };
+    phpquery::visit(
+        root,
+        &[
+            PHP_MEMBER_CALL,
+            PHP_FUNCTION_CALL,
+            PHP_SCOPED_CALL,
+            PHP_ATTRIBUTE,
+        ],
+        |node| {
+            if node.kind() == PHP_ATTRIBUTE {
+                if !swlsp_textutil::eq_ignore_case(
+                    base(&phpquery::attribute_name(node).replace('\\', "/")),
+                    "Template",
+                ) {
+                    return true;
+                }
+                for (index, argument) in phpquery::arguments(node).enumerate() {
+                    let name = phpquery::argument_name(&argument);
+                    if !(name.is_empty() && index == 0
+                        || swlsp_textutil::eq_ignore_case(&name, "template"))
+                    {
+                        continue;
+                    }
+                    if let Some(expr) = phpquery::argument_expression(node, index) {
+                        push_literal(&expr, TemplateReferenceKind::Attribute);
+                    }
+                }
+                return true;
+            }
+            let method = phpquery::call_method_name(node);
+            if !PHP_TEMPLATE_CALL_NAMES
+                .iter()
+                .any(|name| swlsp_textutil::eq_ignore_case(name, &method))
+            {
+                return true;
+            }
+            for (index, argument) in phpquery::arguments(node).enumerate() {
+                let name = phpquery::argument_name(&argument);
+                if !(index == 0
+                    || swlsp_textutil::eq_ignore_case(&name, "view")
+                    || swlsp_textutil::eq_ignore_case(&name, "name")
+                    || swlsp_textutil::eq_ignore_case(&name, "template"))
+                {
+                    continue;
+                }
+                if let Some(expr) = phpquery::argument_expression(node, index) {
+                    let kind = if phpquery::attribute_at(&expr).is_some() {
+                        TemplateReferenceKind::Attribute
+                    } else {
+                        TemplateReferenceKind::Render
+                    };
+                    push_literal(&expr, kind);
+                }
+            }
+            true
+        },
+    );
     unique_template_references(result)
 }
 
@@ -714,11 +781,44 @@ fn php_template_call_reference(literal: &SyntaxNode) -> bool {
 }
 
 pub(crate) fn php_string_is_static(literal: &SyntaxNode) -> bool {
-    let text = literal.text_string();
-    let text = text.trim().as_bytes();
+    let raw_kind = SyntaxKind(TK_STRING.0);
+    let green = literal.green();
+    let Some(token) = green.children().find_map(|element| match element {
+        NodeOrToken::Token(token) if token.kind() == raw_kind => Some(token),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let text = token.text().as_bytes();
     text.len() >= 2
         && matches!(text[0], b'\'' | b'"' | b'`')
         && (text[0] == b'\'' || !text[1..text.len() - 1].contains(&b'$'))
+}
+
+fn php_string_content_range(literal: &SyntaxNode) -> TextRange {
+    let raw_kind = SyntaxKind(TK_STRING.0);
+    let range = literal.text_range();
+    let mut offset = range.start();
+    let green = literal.green();
+    for element in green.children() {
+        match element {
+            NodeOrToken::Token(token) if token.kind() == raw_kind => {
+                let bytes = token.text().as_bytes();
+                if bytes.len() >= 2
+                    && matches!(bytes[0], b'\'' | b'"' | b'`')
+                    && bytes[bytes.len() - 1] == bytes[0]
+                {
+                    let start = offset + TextSize::from(1);
+                    let end = offset + TextSize::from((bytes.len() - 1) as u32);
+                    return TextRange::new(start, end);
+                }
+                break;
+            }
+            NodeOrToken::Token(token) => offset += token.text_len(),
+            NodeOrToken::Node(node) => offset += node.text_len(),
+        }
+    }
+    range
 }
 
 pub(crate) fn string_content_range(text: &str, range: TextRange) -> TextRange {

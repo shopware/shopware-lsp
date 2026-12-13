@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use swlsp_indexer::{
-    DataIndexer, Error, Indexer, Mutation, ParsedFile, Result, ResultExt, Store,
-    TransactionalClearer, TransactionalRemover,
+    DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result,
+    ResultExt, Store, TransactionalClearer, TransactionalRemover,
 };
 
 use crate::{Feature, MissingFeatures, parse_feature_tree};
@@ -34,18 +34,20 @@ impl FeatureIndexer {
     }
 }
 
-impl Indexer for FeatureIndexer {
-    fn id(&self) -> &str {
-        "feature.indexer"
-    }
+struct PreparedFeatures(Vec<Feature>);
 
-    fn index(&self, file: &ParsedFile) -> Result<()> {
+impl FeatureIndexer {
+    fn extract(file: &ParsedFile) -> Result<Option<PreparedFeatures>> {
         let path = file.path();
         if !path.ends_with(".yaml") && !path.ends_with(".yml") {
-            return Ok(());
+            return Ok(None);
         }
-        if !path.to_lowercase().contains("feature") {
-            return Ok(());
+        if !path
+            .as_bytes()
+            .windows(7)
+            .any(|window| window.eq_ignore_ascii_case(b"feature"))
+        {
+            return Ok(None);
         }
         let features = match file.syntax_tree() {
             Some(tree) => parse_feature_tree(tree, file.line_index(), path),
@@ -55,16 +57,46 @@ impl Indexer for FeatureIndexer {
         }
         .map_err(|error| Error::other(error).context("parsing feature file"))?;
         // Later duplicates replace earlier ones.
-        let mut items: Vec<(&str, &Feature)> = Vec::with_capacity(features.len());
-        for feature in &features {
-            match items.iter_mut().find(|(name, _)| *name == feature.name) {
-                Some(existing) => existing.1 = feature,
-                None => items.push((&feature.name, feature)),
+        let mut items: Vec<Feature> = Vec::with_capacity(features.len());
+        for feature in features {
+            match items
+                .iter_mut()
+                .find(|existing| existing.name == feature.name)
+            {
+                Some(existing) => *existing = feature,
+                None => items.push(feature),
             }
         }
+        Ok(Some(PreparedFeatures(items)))
+    }
+
+    fn persist(&self, file: &ParsedFile, prepared: &PreparedFeatures) -> Result<()> {
+        let path = file.path();
         self.features
-            .batch_save_items_in(file.mutation(), [(path, items)])
+            .batch_save_items_in(
+                file.mutation(),
+                [(
+                    path,
+                    prepared
+                        .0
+                        .iter()
+                        .map(|feature| (feature.name.as_str(), feature)),
+                )],
+            )
             .context("saving features")
+    }
+}
+
+impl Indexer for FeatureIndexer {
+    fn id(&self) -> &str {
+        "feature.indexer"
+    }
+
+    fn index(&self, file: &ParsedFile) -> Result<()> {
+        let Some(prepared) = Self::extract(file)? else {
+            return Ok(());
+        };
+        self.persist(file, &prepared)
     }
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
@@ -81,12 +113,30 @@ impl Indexer for FeatureIndexer {
         self.features.clear()
     }
 
+    fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
+        Some(self)
+    }
+
     fn as_transactional_remover(&self) -> Option<&dyn TransactionalRemover> {
         Some(self)
     }
 
     fn as_transactional_clearer(&self) -> Option<&dyn TransactionalClearer> {
         Some(self)
+    }
+}
+
+impl PreparingIndexer for FeatureIndexer {
+    fn prepare(&self, file: &ParsedFile) -> Result<Option<Prepared>> {
+        Ok(Self::extract(file)?.map(|prepared| Box::new(prepared) as Prepared))
+    }
+
+    fn index_prepared(&self, file: &ParsedFile, prepared: Option<&Prepared>) -> Result<()> {
+        let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedFeatures>())
+        else {
+            return Ok(());
+        };
+        self.persist(file, prepared)
     }
 }
 

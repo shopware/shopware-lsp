@@ -20,8 +20,10 @@ use crate::{PhpIndex, lock};
 
 const MAX_TWIG_CONTEXT_DEPTH: usize = 2;
 
-static CANDIDATE_MATCHER: LazyLock<FoldAsciiMatcher> =
-    LazyLock::new(|| FoldAsciiMatcher::new(&["render", "template", "stream"]));
+static TWIG_EXT_MATCHER: LazyLock<FoldAsciiMatcher> =
+    LazyLock::new(|| FoldAsciiMatcher::new(&[".twig"]));
+static TEMPLATE_MATCHER: LazyLock<FoldAsciiMatcher> =
+    LazyLock::new(|| FoldAsciiMatcher::new(&["template"]));
 
 /// A persisted byte range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -78,7 +80,9 @@ pub(crate) fn extract_twig_template_contexts(
     source: &str,
     document: &Document,
 ) -> Vec<TwigTemplateContext> {
-    if !CANDIDATE_MATCHER.contains_str(source) {
+    let has_twig_ext = TWIG_EXT_MATCHER.contains_str(source);
+    let has_template_attr = source.contains("#[") && TEMPLATE_MATCHER.contains_str(source);
+    if !has_twig_ext && !has_template_attr {
         return Vec::new();
     }
     let mut contexts: HashMap<String, Collector<'_>> = HashMap::new();
@@ -108,38 +112,40 @@ pub(crate) fn extract_twig_template_contexts(
         )
     }
 
-    query::visit(root, &[PHP_MEMBER_CALL, PHP_FUNCTION_CALL], |call| {
-        let Some((template, context)) = twig_render_arguments(call) else {
+    let kinds: &[swlsp_syntax::Kind] = match (has_twig_ext, has_template_attr) {
+        (true, true) => &[PHP_MEMBER_CALL, PHP_FUNCTION_CALL, PHP_METHOD_DECLARATION],
+        (true, false) => &[PHP_MEMBER_CALL, PHP_FUNCTION_CALL],
+        (false, true) => &[PHP_METHOD_DECLARATION],
+        (false, false) => return Vec::new(),
+    };
+
+    query::visit(root, kinds, |node| {
+        if node.kind() == PHP_METHOD_DECLARATION {
+            for template in method_template_names(root, node) {
+                let Some(collector) =
+                    collector_for(&mut contexts, &template, path, document, Some(node.clone()))
+                else {
+                    continue;
+                };
+                collector.scope = Some(node.clone());
+                query::visit(node, &[PHP_RETURN_STATEMENT], |statement| {
+                    if query::function_like_at(statement).as_ref() == Some(node) {
+                        collector.collect(statement.first_child().as_ref(), 0);
+                    }
+                    true
+                });
+            }
+            return true;
+        }
+        let Some((template, context)) = twig_render_arguments(node) else {
             return true;
         };
-        let scope = query::function_like_at(call);
+        let scope = query::function_like_at(node);
         if let Some(collector) =
             collector_for(&mut contexts, &template, path, document, scope.clone())
         {
             collector.scope = scope;
             collector.collect(Some(&context), 0);
-        }
-        true
-    });
-
-    query::visit(root, &[PHP_METHOD_DECLARATION], |method| {
-        for template in method_template_names(root, method) {
-            let Some(collector) = collector_for(
-                &mut contexts,
-                &template,
-                path,
-                document,
-                Some(method.clone()),
-            ) else {
-                continue;
-            };
-            collector.scope = Some(method.clone());
-            query::visit(method, &[PHP_RETURN_STATEMENT], |statement| {
-                if query::function_like_at(statement).as_ref() == Some(method) {
-                    collector.collect(statement.first_child().as_ref(), 0);
-                }
-                true
-            });
         }
         true
     });

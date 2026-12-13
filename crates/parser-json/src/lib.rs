@@ -5,7 +5,7 @@ pub mod syntax;
 
 use std::sync::Arc;
 
-use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser};
+use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser, Tree, parse_green_cached};
 
 use syntax::*;
 
@@ -37,27 +37,30 @@ pub fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
-    let tokens = lexer::lex(source);
-    let mut p = Parser::new(
-        tokens,
+    let (green, errors) = parse_green_cached(
+        &shared,
         Config {
             root_kind: JSON_DOCUMENT,
             general_recovery_set: &[],
             error_kind: ERROR,
         },
+        lexer::lex_into,
+        |p| {
+            if p.at_end() {
+                p.add_error(ErrorBuilder::new("JSON value"));
+            } else {
+                parse_value(p);
+            }
+            if !p.at_end() {
+                p.add_error(ErrorBuilder::new("end of file"));
+                p.recover(&[]);
+            }
+        },
     );
-    if p.at_end() {
-        p.add_error(ErrorBuilder::new("JSON value"));
-    } else {
-        parse_value(&mut p);
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
     }
-    if !p.at_end() {
-        p.add_error(ErrorBuilder::new("end of file"));
-        p.recover(&[]);
-    }
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
 }
 
 fn parse_value(p: &mut Parser<'_>) -> bool {

@@ -5,8 +5,14 @@ use swlsp_syntax::{Kind, Tokens};
 use crate::syntax::*;
 
 pub fn lex(source: &str) -> Tokens<'_> {
+    let mut tokens = Tokens::default();
+    lex_into(source, &mut tokens);
+    tokens
+}
+
+pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
     let bytes = source.as_bytes();
-    let mut tokens = Tokens::with_capacity(source, source.len() / 3 + 1);
+    tokens.reset(source, source.len() / 3 + 1);
     let mut position = 0;
     while position < bytes.len() {
         let (kind, length) = next(bytes, position);
@@ -14,7 +20,6 @@ pub fn lex(source: &str) -> Tokens<'_> {
         tokens.push(kind, end);
         position = end;
     }
-    tokens
 }
 
 fn next(source: &[u8], position: usize) -> (Kind, usize) {

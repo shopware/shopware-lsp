@@ -1,6 +1,7 @@
 //! Document construction: top-level statements and declarations.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
@@ -97,17 +98,50 @@ pub(crate) struct Builder<'s> {
 
 impl<'s> Builder<'s> {
     fn finish(mut self) -> Document {
-        let empty = HashMap::new();
-        let map = |id: Option<u32>| id.map_or(&empty, |id| &self.import_maps[id as usize]);
+        let mut unique_ids: Vec<ImportMapIds> = Vec::new();
+        for &ids in &self.scope_imports {
+            if ids.iter().any(Option::is_some) && !unique_ids.contains(&ids) {
+                unique_ids.push(ids);
+            }
+        }
+        if unique_ids.is_empty() {
+            return self.doc;
+        }
+        let mut map_uses = vec![0u32; self.import_maps.len()];
+        for ids in &unique_ids {
+            for id in ids.iter().flatten() {
+                map_uses[*id as usize] += 1;
+            }
+        }
+        let mut take_or_clone = |id: Option<u32>| -> HashMap<Str, Str> {
+            let Some(id) = id else {
+                return HashMap::new();
+            };
+            let slot = id as usize;
+            if map_uses[slot] == 1 {
+                std::mem::take(&mut self.import_maps[slot])
+            } else {
+                self.import_maps[slot].clone()
+            }
+        };
+        let tables: Vec<(ImportMapIds, Arc<ImportTable>)> = unique_ids
+            .into_iter()
+            .map(|ids| {
+                let table = Arc::new(ImportTable {
+                    classes: take_or_clone(ids[0]),
+                    functions: take_or_clone(ids[1]),
+                    constants: take_or_clone(ids[2]),
+                });
+                (ids, table)
+            })
+            .collect();
         for (scope, ids) in self.doc.scopes.iter_mut().zip(&self.scope_imports) {
             if ids.iter().all(Option::is_none) {
                 continue;
             }
-            scope.imports = ImportTable {
-                classes: map(ids[0]).clone(),
-                functions: map(ids[1]).clone(),
-                constants: map(ids[2]).clone(),
-            };
+            if let Some((_, table)) = tables.iter().find(|(candidate, _)| candidate == ids) {
+                scope.imports = Arc::clone(table);
+            }
         }
         self.doc
     }
@@ -1021,7 +1055,7 @@ impl<'s> Builder<'s> {
             range,
             owner,
             namespace: context.namespace.clone(),
-            imports: ImportTable::default(),
+            imports: ImportTable::empty(),
             symbols: Vec::new(),
         });
         self.scope_imports.push(self.current_imports);

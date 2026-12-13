@@ -139,11 +139,15 @@ pub(crate) fn application_container_const_alias_names(
     analysis: Option<&JavaScriptDocumentAnalysis>,
 ) -> HashSet<String> {
     let mut result = HashSet::new();
-    let declarations = match analysis {
-        Some(analysis) => analysis.nodes(&[jssyntax::JS_VARIABLE_DECLARATION]),
-        None => jsquery::nodes(root, &[jssyntax::JS_VARIABLE_DECLARATION]),
+    let owned;
+    let declarations: &[SyntaxNode] = match analysis {
+        Some(analysis) => analysis.nodes_of_kind(jssyntax::JS_VARIABLE_DECLARATION),
+        None => {
+            owned = jsquery::nodes(root, &[jssyntax::JS_VARIABLE_DECLARATION]);
+            &owned
+        }
     };
-    for declaration in &declarations {
+    for declaration in declarations {
         let initializer = match analysis {
             Some(analysis) => analysis.const_initializer(declaration),
             None => direct_component_const_initializer(&declaration.text_string()),
@@ -179,7 +183,8 @@ pub(crate) fn potential_application_container_member(
             &jsquery::call_name(&receiver).unwrap_or_default(),
         );
     }
-    receiver.kind() == jssyntax::JS_IDENTIFIER
+    !aliases.is_empty()
+        && receiver.kind() == jssyntax::JS_IDENTIFIER
         && aliases.contains(&jsquery::identifier_text(&receiver).unwrap_or_default())
 }
 

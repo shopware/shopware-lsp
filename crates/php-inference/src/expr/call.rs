@@ -88,7 +88,11 @@ impl Fs<'_, '_, '_> {
             if results.is_empty() && !generated_fallbacks.is_empty() {
                 return join_types(relations, &generated_fallbacks);
             }
-            if candidate_count > 0 && results.is_empty() && !uncertain_unpack {
+            if self.st.collect_issues
+                && candidate_count > 0
+                && results.is_empty()
+                && !uncertain_unpack
+            {
                 self.report(
                     node,
                     "php.arguments",
@@ -156,7 +160,7 @@ impl Fs<'_, '_, '_> {
         if results.is_empty() && !generated_fallbacks.is_empty() {
             results = generated_fallbacks;
         }
-        if has_members && results.is_empty() && !uncertain_unpack {
+        if self.st.collect_issues && has_members && results.is_empty() && !uncertain_unpack {
             self.report(
                 node,
                 "php.arguments",
@@ -245,7 +249,7 @@ impl Fs<'_, '_, '_> {
         accepted: bool,
         mismatches: &[String],
     ) {
-        if !accepted && !mismatches.is_empty() {
+        if self.st.collect_issues && !accepted && !mismatches.is_empty() {
             self.report(
                 node,
                 "php.arguments",

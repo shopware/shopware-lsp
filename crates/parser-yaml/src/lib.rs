@@ -6,7 +6,7 @@ pub mod syntax;
 
 use std::sync::Arc;
 
-use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser};
+use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser, Tree, parse_green_cached};
 
 use syntax::*;
 
@@ -32,63 +32,65 @@ pub fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
-    let tokens = lexer::lex(source);
-    let mut p = Parser::new(
-        tokens,
+    let (green, errors) = parse_green_cached(
+        &shared,
         Config {
             root_kind: YAML_STREAM,
             general_recovery_set: &[TK_LINE_BREAK, TK_DOCUMENT_START, TK_DOCUMENT_END],
             error_kind: ERROR,
         },
+        lexer::lex_into,
+        |p| {
+            while !p.at_end() {
+                skip_blank_lines(p);
+                while p.at(TK_DIRECTIVE) {
+                    p.bump();
+                    consume_line_end(p);
+                    skip_blank_lines(p);
+                }
+                if p.at_end() {
+                    break;
+                }
+
+                let document = p.start();
+                if p.at(TK_DOCUMENT_START) {
+                    p.bump();
+                    consume_line_end(p);
+                    skip_blank_lines(p);
+                }
+
+                if !at_document_boundary(p)
+                    && !{
+                        let indent = current_indent(p);
+                        parse_block(p, indent)
+                    }
+                {
+                    p.add_error(ErrorBuilder::new("YAML mapping, sequence, or scalar"));
+                    recover_line(p);
+                }
+
+                while !at_document_boundary(p) {
+                    skip_blank_lines(p);
+                    if at_document_boundary(p) {
+                        break;
+                    }
+                    p.add_error(ErrorBuilder::new("end of YAML document"));
+                    recover_line(p);
+                }
+
+                if p.at(TK_DOCUMENT_END) {
+                    p.bump();
+                    consume_line_end(p);
+                }
+                p.complete(document, YAML_DOCUMENT);
+            }
+        },
     );
 
-    while !p.at_end() {
-        skip_blank_lines(&mut p);
-        while p.at(TK_DIRECTIVE) {
-            p.bump();
-            consume_line_end(&mut p);
-            skip_blank_lines(&mut p);
-        }
-        if p.at_end() {
-            break;
-        }
-
-        let document = p.start();
-        if p.at(TK_DOCUMENT_START) {
-            p.bump();
-            consume_line_end(&mut p);
-            skip_blank_lines(&mut p);
-        }
-
-        if !at_document_boundary(&p)
-            && !{
-                let indent = current_indent(&p);
-                parse_block(&mut p, indent)
-            }
-        {
-            p.add_error(ErrorBuilder::new("YAML mapping, sequence, or scalar"));
-            recover_line(&mut p);
-        }
-
-        while !at_document_boundary(&p) {
-            skip_blank_lines(&mut p);
-            if at_document_boundary(&p) {
-                break;
-            }
-            p.add_error(ErrorBuilder::new("end of YAML document"));
-            recover_line(&mut p);
-        }
-
-        if p.at(TK_DOCUMENT_END) {
-            p.bump();
-            consume_line_end(&mut p);
-        }
-        p.complete(document, YAML_DOCUMENT);
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
     }
-
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
 }
 
 /// End of input or a `---` / `...` marker.

@@ -2,8 +2,202 @@
 
 use crate::*;
 
-fn string_in_call(node: &SyntaxNode, names: &[&str]) -> bool {
-    jsquery::string_in_call(node, 0, names)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrivilegeAncestor {
+    None,
+    Privilege,
+    Dependencies,
+}
+
+struct StringContext<'a> {
+    call_info: Option<&'a CallInfo>,
+    is_arg0: bool,
+    nearest_prop_name: Option<String>,
+    has_inject: bool,
+    privilege_ancestor: PrivilegeAncestor,
+    dependencies_call_ok: bool,
+    has_redirect: bool,
+    has_navigation: bool,
+    has_settings_item: bool,
+}
+
+impl<'a> StringContext<'a> {
+    fn of(literal: &SyntaxNode, analysis: &'a JavaScriptDocumentAnalysis) -> Self {
+        let mut call_info = None;
+        let mut is_arg0 = false;
+        let mut pending_arg: Option<SyntaxNode> = None;
+        let mut nearest_prop_name = None;
+        let mut has_inject = false;
+        let mut privilege_ancestor = PrivilegeAncestor::None;
+        let mut dependencies_call_ok = false;
+        let mut has_redirect = false;
+        let mut has_navigation = false;
+        let mut has_settings_item = false;
+
+        for current in literal.ancestors() {
+            let kind = current.kind();
+            if call_info.is_none() {
+                if kind == jssyntax::JS_ARGUMENT {
+                    pending_arg = Some(current.clone());
+                } else if kind == jssyntax::JS_CALL_EXPRESSION {
+                    call_info = analysis.call_info(&current);
+                    if let Some(arg) = pending_arg.take()
+                        && let Some(list) = arg.parent()
+                        && list.kind() == jssyntax::JS_ARGUMENT_LIST
+                        && list.parent().as_ref() == Some(&current)
+                    {
+                        is_arg0 = list
+                            .children()
+                            .find(|child| child.kind() == jssyntax::JS_ARGUMENT)
+                            == Some(arg);
+                    }
+                }
+            }
+            if kind == jssyntax::JS_PROPERTY
+                && let Some(name) = jsquery::property_name(&current)
+            {
+                if nearest_prop_name.is_none() {
+                    nearest_prop_name = Some(name.clone());
+                }
+                match name.as_str() {
+                    "inject" => has_inject = true,
+                    "privilege" if privilege_ancestor == PrivilegeAncestor::None => {
+                        privilege_ancestor = PrivilegeAncestor::Privilege;
+                    }
+                    "dependencies" if privilege_ancestor == PrivilegeAncestor::None => {
+                        privilege_ancestor = PrivilegeAncestor::Dependencies;
+                        dependencies_call_ok = jsquery::call_at(&current)
+                            .and_then(|call| analysis.call_info(&call))
+                            .is_some_and(|info| {
+                                info.method.as_deref() == Some("addPrivilegeMappingEntry")
+                                    && info
+                                        .name
+                                        .as_deref()
+                                        .is_some_and(|n| n.ends_with(".addPrivilegeMappingEntry"))
+                            });
+                    }
+                    "redirect" => has_redirect = true,
+                    "navigation" => has_navigation = true,
+                    "settingsItem" => has_settings_item = true,
+                    _ => {}
+                }
+            }
+        }
+
+        Self {
+            call_info,
+            is_arg0,
+            nearest_prop_name,
+            has_inject,
+            privilege_ancestor,
+            dependencies_call_ok,
+            has_redirect,
+            has_navigation,
+            has_settings_item,
+        }
+    }
+
+    fn call_name(&self) -> Option<&str> {
+        self.call_info.and_then(|info| info.name.as_deref())
+    }
+
+    fn call_method(&self) -> Option<&str> {
+        self.call_info.and_then(|info| info.method.as_deref())
+    }
+
+    fn is_service_reference(&self) -> bool {
+        (self.is_arg0
+            && matches!(
+                self.call_name(),
+                Some(
+                    "Shopware.Service"
+                        | "Service"
+                        | "Application.addServiceProviderMiddleware"
+                        | "Shopware.Application.addServiceProviderMiddleware"
+                        | "Application.addServiceProviderDecorator"
+                        | "Shopware.Application.addServiceProviderDecorator"
+                )
+            ))
+            || self.has_inject
+    }
+
+    fn is_store_reference(&self) -> bool {
+        self.is_arg0
+            && matches!(
+                self.call_name(),
+                Some(
+                    "Shopware.Store.get"
+                        | "Store.get"
+                        | "Shopware.Store.unregister"
+                        | "Store.unregister"
+                )
+            )
+    }
+
+    fn is_privilege_reference(&self) -> bool {
+        if self.is_arg0
+            && let Some(call_name) = self.call_name()
+            && (call_name == "acl.can"
+                || call_name.ends_with(".acl.can")
+                || call_name.ends_with("Service('acl').can")
+                || call_name.ends_with("Service(\"acl\").can")
+                || call_name.ends_with("Service('privileges').getPrivileges")
+                || call_name.ends_with("Service(\"privileges\").getPrivileges"))
+        {
+            return true;
+        }
+        match self.privilege_ancestor {
+            PrivilegeAncestor::Privilege => true,
+            PrivilegeAncestor::Dependencies => self.dependencies_call_ok,
+            PrivilegeAncestor::None => false,
+        }
+    }
+
+    fn registry_reference_kind(&self) -> Option<AdminSymbolKind> {
+        if !self.is_arg0 {
+            return None;
+        }
+        match self.call_name()? {
+            "Shopware.Component.getComponentRegistry().get"
+            | "Component.getComponentRegistry().get"
+            | "Shopware.Component.getComponentRegistry().has"
+            | "Component.getComponentRegistry().has" => Some(AdminSymbolKind::Component),
+            "Shopware.Module.getModuleRegistry().get"
+            | "Module.getModuleRegistry().get"
+            | "Shopware.Module.getModuleRegistry().has"
+            | "Module.getModuleRegistry().has" => Some(AdminSymbolKind::Module),
+            "Shopware.Directive.getByName" | "Directive.getByName" => {
+                Some(AdminSymbolKind::Directive)
+            }
+            "Shopware.Filter.getByName" | "Filter.getByName" => Some(AdminSymbolKind::Filter),
+            _ => None,
+        }
+    }
+
+    fn is_module_route_reference(&self) -> bool {
+        match self.nearest_prop_name.as_deref() {
+            Some("parentPath") => true,
+            Some("name") => {
+                matches!(
+                    self.call_name(),
+                    Some(
+                        "router.push"
+                            | "this.$router.push"
+                            | "$router.push"
+                            | "router.replace"
+                            | "this.$router.replace"
+                            | "$router.replace"
+                            | "router.resolve"
+                            | "this.$router.resolve"
+                            | "$router.resolve"
+                    )
+                ) || self.has_redirect
+            }
+            Some("path") => self.has_navigation,
+            Some("to") => self.has_settings_item,
+            _ => false,
+        }
+    }
 }
 
 pub(crate) fn parse_admin_javascript_usages(
@@ -11,9 +205,20 @@ pub(crate) fn parse_admin_javascript_usages(
     file_path: &str,
     line_index: &LineIndex,
 ) -> Vec<AdminUsageSet> {
-    let mut collector = AdminUsageCollector::new(file_path, line_index);
     let analysis = JavaScriptDocumentAnalysis::new(root);
-    let component_objects = component_usage_objects(&analysis);
+    parse_admin_javascript_usages_with_analysis(root, None, file_path, line_index, &analysis, None)
+}
+
+pub(crate) fn parse_admin_javascript_usages_with_analysis(
+    root: &SyntaxNode,
+    source: Option<&str>,
+    file_path: &str,
+    line_index: &LineIndex,
+    analysis: &JavaScriptDocumentAnalysis,
+    default_definition: Option<&ComponentDefinition>,
+) -> Vec<AdminUsageSet> {
+    let mut collector = AdminUsageCollector::new(file_path, line_index);
+    let component_objects = component_usage_objects(analysis);
     for object in &component_objects {
         if object.events {
             collect_component_event_object_usages(&object.node, file_path, &mut collector);
@@ -22,67 +227,94 @@ pub(crate) fn parse_admin_javascript_usages(
     for object in &component_objects {
         collect_component_member_object_usages(&object.node, file_path, &mut collector);
     }
-    for literal in analysis.nodes(&[jssyntax::JS_STRING]) {
-        if let Some((_, event_name)) = analysis.shopware_event_bus_event_at(&literal)
+
+    let may_have_event_bus = source.is_none_or(|s| s.contains("EventBus"));
+    for literal in analysis.nodes_of_kind(jssyntax::JS_STRING) {
+        let context = StringContext::of(literal, analysis);
+        if context.is_arg0
+            && may_have_event_bus
+            && let Some((_, event_name)) = analysis.shopware_event_bus_event_at(literal)
             && !event_name.is_empty()
         {
-            collector.add_js_string(AdminSymbolKind::EventBusEvent, "", Some(&literal), false);
+            collector.add_js_string(AdminSymbolKind::EventBusEvent, "", Some(literal), false);
         }
-        if let Some(reference) = javascript_cms_reference_at(&literal) {
+        let call_method = context.call_method();
+        if matches!(
+            call_method,
+            Some(
+                "getCmsElementConfigByName"
+                    | "getCmsBlockConfigByName"
+                    | "registerCmsElement"
+                    | "registerCmsBlock"
+            )
+        ) && let Some(reference) = javascript_cms_reference_at(literal)
+        {
             collector.add_js_string(
                 reference.target.kind,
                 "",
-                Some(&literal),
+                Some(literal),
                 reference.operation == "register",
             );
         }
-        if let Some(reference) = javascript_registry_reference_at(&literal) {
-            collector.add_js_string(reference.target.kind, "", Some(&literal), false);
+        if let Some(kind) = context.registry_reference_kind() {
+            collector.add_js_string(kind, "", Some(literal), false);
         }
-        if is_service_reference(&literal) {
-            collector.add_js_string(AdminSymbolKind::Service, "", Some(&literal), false);
-        } else if is_store_reference(&literal) {
-            collector.add_js_string(AdminSymbolKind::Store, "", Some(&literal), false);
-        } else if is_privilege_reference(&literal) {
-            collector.add_js_string(AdminSymbolKind::Privilege, "", Some(&literal), false);
-        } else if string_in_call(&literal, &["Mixin.getByName", "Shopware.Mixin.getByName"]) {
-            collector.add_js_string(AdminSymbolKind::Mixin, "", Some(&literal), false);
-        } else if string_in_call(
-            &literal,
-            &["Directive.getByName", "Shopware.Directive.getByName"],
-        ) {
-            collector.add_js_string(AdminSymbolKind::Directive, "", Some(&literal), false);
-        } else if string_in_call(&literal, &["Filter.getByName", "Shopware.Filter.getByName"]) {
-            collector.add_js_string(AdminSymbolKind::Filter, "", Some(&literal), false);
-        }
-        let property = jsquery::property_at(&literal);
-        if is_javascript_module_route_reference(&literal) {
-            collector.add_js_string(AdminSymbolKind::ModuleRoute, "", Some(&literal), false);
-        }
-        if let Some(target) = javascript_cms_component_reference_at(&literal) {
-            collector.add_js_string(target.kind, &target.owner, Some(&literal), false);
-        }
-        if property
-            .as_ref()
-            .and_then(jsquery::property_name)
-            .as_deref()
-            == Some("component")
+        if context.is_service_reference() {
+            collector.add_js_string(AdminSymbolKind::Service, "", Some(literal), false);
+        } else if context.is_store_reference() {
+            collector.add_js_string(AdminSymbolKind::Store, "", Some(literal), false);
+        } else if context.is_privilege_reference() {
+            collector.add_js_string(AdminSymbolKind::Privilege, "", Some(literal), false);
+        } else if context.is_arg0
+            && matches!(
+                context.call_name(),
+                Some("Mixin.getByName" | "Shopware.Mixin.getByName")
+            )
         {
-            let call_name = jsquery::call_at(&literal).and_then(|call| jsquery::call_name(&call));
-            if matches!(
-                call_name.as_deref(),
+            collector.add_js_string(AdminSymbolKind::Mixin, "", Some(literal), false);
+        } else if context.is_arg0
+            && matches!(
+                context.call_name(),
+                Some("Directive.getByName" | "Shopware.Directive.getByName")
+            )
+        {
+            collector.add_js_string(AdminSymbolKind::Directive, "", Some(literal), false);
+        } else if context.is_arg0
+            && matches!(
+                context.call_name(),
+                Some("Filter.getByName" | "Shopware.Filter.getByName")
+            )
+        {
+            collector.add_js_string(AdminSymbolKind::Filter, "", Some(literal), false);
+        }
+        if context.is_module_route_reference() {
+            collector.add_js_string(AdminSymbolKind::ModuleRoute, "", Some(literal), false);
+        }
+        if matches!(call_method, Some("registerCmsElement" | "registerCmsBlock"))
+            && matches!(
+                context.nearest_prop_name.as_deref(),
+                Some("component" | "configComponent" | "previewComponent")
+            )
+            && let Some(target) = javascript_cms_component_reference_at(literal)
+        {
+            collector.add_js_string(target.kind, &target.owner, Some(literal), false);
+        }
+        if context.nearest_prop_name.as_deref() == Some("component")
+            && matches!(
+                context.call_name(),
                 Some("Module.register" | "Shopware.Module.register")
-            ) {
-                collector.add_js_string(AdminSymbolKind::Component, "", Some(&literal), false);
-            }
+            )
+        {
+            collector.add_js_string(AdminSymbolKind::Component, "", Some(literal), false);
         }
     }
 
-    for call in analysis.iterate_calls(&[]) {
-        let name = jsquery::call_name(call).unwrap_or_default();
-        let method = jsquery::call_method_name(call).unwrap_or_default();
+    for call_info in analysis.call_infos() {
+        let call = &call_info.node;
+        let name = call_info.name.as_deref().unwrap_or("");
+        let method = call_info.method.as_deref().unwrap_or("");
         let argument = |index| jsquery::string_argument(call, index);
-        match name.as_str() {
+        match name {
             "Component.register" | "Shopware.Component.register" => {
                 collector.add_js_string(AdminSymbolKind::Component, "", argument(0).as_ref(), true);
             }
@@ -123,53 +355,80 @@ pub(crate) fn parse_admin_javascript_usages(
         if method == "addServiceProvider" {
             collector.add_js_string(AdminSymbolKind::Service, "", argument(0).as_ref(), true);
         }
-        if method == "register" && call.text_string().contains("Service()") {
-            collector.add_js_string(AdminSymbolKind::Service, "", argument(0).as_ref(), true);
+        if method == "register" {
+            let has_service_call = match source.and_then(|s| {
+                let range = call.text_range();
+                s.get(usize::from(range.start())..usize::from(range.end()))
+            }) {
+                Some(slice) => slice.contains("Service()"),
+                None => call.text_string().contains("Service()"),
+            };
+            if has_service_call {
+                collector.add_js_string(AdminSymbolKind::Service, "", argument(0).as_ref(), true);
+            }
         }
     }
 
-    let application_container_aliases =
-        application_container_const_alias_names(root, Some(&analysis));
-    let members = analysis.nodes(&[jssyntax::JS_MEMBER_EXPRESSION]);
-    for member in &members {
-        let container =
-            if potential_application_container_member(member, &application_container_aliases) {
+    let may_have_container = source.is_none_or(|s| s.contains("getContainer"));
+    let may_have_store = source.is_none_or(|s| s.contains("Store"));
+    let members = analysis.nodes_of_kind(jssyntax::JS_MEMBER_EXPRESSION);
+    if may_have_container || may_have_store {
+        let application_container_aliases = if may_have_container {
+            application_container_const_alias_names(root, Some(analysis))
+        } else {
+            HashSet::new()
+        };
+        for member in members {
+            let container = if may_have_container
+                && potential_application_container_member(member, &application_container_aliases)
+            {
                 analysis.application_container_member(member)
             } else {
                 None
             };
-        if let Some((container_name, member_name)) = container
-            && container_name == "service"
-            && !member_name.is_empty()
-        {
+            if let Some((container_name, member_name)) = container
+                && container_name == "service"
+                && !member_name.is_empty()
+            {
+                collector.add_node(
+                    AdminSymbolKind::Service,
+                    "",
+                    &member_name,
+                    last_js_identifier(member).as_ref(),
+                    false,
+                );
+                continue;
+            }
+            if !may_have_store {
+                continue;
+            }
+            let Some(store_member) = jsquery::store_member(member) else {
+                continue;
+            };
+            if store_member.member.is_empty() {
+                continue;
+            }
             collector.add_node(
-                AdminSymbolKind::Service,
-                "",
-                &member_name,
+                AdminSymbolKind::StoreMember,
+                &store_member.store,
+                &store_member.member,
                 last_js_identifier(member).as_ref(),
                 false,
             );
-            continue;
         }
-        let Some(store_member) = jsquery::store_member(member) else {
-            continue;
-        };
-        if store_member.member.is_empty() {
-            continue;
-        }
-        collector.add_node(
-            AdminSymbolKind::StoreMember,
-            &store_member.store,
-            &store_member.member,
-            last_js_identifier(member).as_ref(),
-            false,
-        );
     }
 
-    let definition = parse_component_definition_with_line_index(root, line_index);
+    let owned_definition;
+    let definition = match default_definition {
+        Some(definition) => definition,
+        None => {
+            owned_definition = parse_component_definition_with_line_index(root, line_index);
+            &owned_definition
+        }
+    };
     if !definition.injected.is_empty() {
         let injected: HashSet<&str> = definition.injected.iter().map(String::as_str).collect();
-        for member in &members {
+        for member in members {
             let Some(name) = jsquery::this_member(member) else {
                 continue;
             };
@@ -223,27 +482,33 @@ pub(crate) fn component_usage_objects(
             events,
         });
     };
-    for export in analysis.nodes(&[jssyntax::JS_EXPORT_DEFAULT]) {
+    for export in analysis.nodes_of_kind(jssyntax::JS_EXPORT_DEFAULT) {
         add_object(
-            jsquery::export_default_expression(&export)
+            jsquery::export_default_expression(export)
                 .and_then(|expression| component_definition_object(&expression)),
             true,
         );
     }
-    for call in analysis.iterate_calls(&[
-        "Component.register",
-        "Shopware.Component.register",
-        "Component.extend",
-        "Shopware.Component.extend",
-        "Component.override",
-        "Shopware.Component.override",
-        "Mixin.register",
-        "Shopware.Mixin.register",
-    ]) {
-        let call_name = jsquery::call_name(call).unwrap_or_default();
+    for call_info in analysis.call_infos() {
+        let Some(call_name) = call_info.name.as_deref() else {
+            continue;
+        };
+        if !matches!(
+            call_name,
+            "Component.register"
+                | "Shopware.Component.register"
+                | "Component.extend"
+                | "Shopware.Component.extend"
+                | "Component.override"
+                | "Shopware.Component.override"
+                | "Mixin.register"
+                | "Shopware.Mixin.register"
+        ) {
+            continue;
+        }
         let argument = if call_name.ends_with(".extend") { 2 } else { 1 };
         add_object(
-            jsquery::argument_expression(call, argument)
+            jsquery::argument_expression(&call_info.node, argument)
                 .and_then(|expression| component_definition_object(&expression)),
             call_name != "Mixin.register" && call_name != "Shopware.Mixin.register",
         );

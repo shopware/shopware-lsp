@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use swlsp_indexer::{
-    DataIndexer, Indexer, Mutation, ParsedFile, Result, ResultExt, Store, TransactionalClearer,
-    TransactionalRemover,
+    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, ResultExt,
+    Store, TransactionalClearer, TransactionalRemover,
 };
 use swlsp_parser_js::query as jsquery;
 use swlsp_parser_js::syntax::{
@@ -346,15 +346,13 @@ impl ApiRequestIndex {
     }
 }
 
-impl Indexer for ApiRequestIndex {
-    fn id(&self) -> &str {
-        "admin.api_requests"
-    }
+struct PreparedApiRequests(Vec<ApiRequestUsage>);
 
-    fn index(&self, file: &ParsedFile) -> Result<()> {
+impl ApiRequestIndex {
+    fn extract(file: &ParsedFile) -> Option<PreparedApiRequests> {
         let path = file.path();
         if !is_api_request_file(path) {
-            return Ok(());
+            return None;
         }
         let mut requests: Vec<ApiRequestUsage> = Vec::new();
         if file.source().contains("httpClient")
@@ -379,13 +377,34 @@ impl Indexer for ApiRequestIndex {
                 });
             }
         }
+        Some(PreparedApiRequests(requests))
+    }
+
+    fn persist(&self, file: &ParsedFile, prepared: &PreparedApiRequests) -> Result<()> {
+        let path = file.path();
         // Saving an empty list drops what the file held before.
         self.requests
             .batch_save_items_in(
                 file.mutation(),
-                [(path, requests.iter().map(|request| (REQUEST_KEY, request)))],
+                [(
+                    path,
+                    prepared.0.iter().map(|request| (REQUEST_KEY, request)),
+                )],
             )
             .context("saving administration API requests")
+    }
+}
+
+impl Indexer for ApiRequestIndex {
+    fn id(&self) -> &str {
+        "admin.api_requests"
+    }
+
+    fn index(&self, file: &ParsedFile) -> Result<()> {
+        let Some(prepared) = Self::extract(file) else {
+            return Ok(());
+        };
+        self.persist(file, &prepared)
     }
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
@@ -402,12 +421,30 @@ impl Indexer for ApiRequestIndex {
         self.requests.clear()
     }
 
+    fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
+        Some(self)
+    }
+
     fn as_transactional_remover(&self) -> Option<&dyn TransactionalRemover> {
         Some(self)
     }
 
     fn as_transactional_clearer(&self) -> Option<&dyn TransactionalClearer> {
         Some(self)
+    }
+}
+
+impl PreparingIndexer for ApiRequestIndex {
+    fn prepare(&self, file: &ParsedFile) -> Result<Option<Prepared>> {
+        Ok(Self::extract(file).map(|prepared| Box::new(prepared) as Prepared))
+    }
+
+    fn index_prepared(&self, file: &ParsedFile, prepared: Option<&Prepared>) -> Result<()> {
+        let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedApiRequests>())
+        else {
+            return Ok(());
+        };
+        self.persist(file, prepared)
     }
 }
 

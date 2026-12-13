@@ -56,11 +56,13 @@ impl Fs<'_, '_, '_> {
         }
         let result = self.named_type(&class_name);
         if query::is_partial_application(node) {
-            self.report(
-                node,
-                "php.arguments",
-                "A constructor cannot be partially applied".to_owned(),
-            );
+            if self.st.collect_issues {
+                self.report(
+                    node,
+                    "php.arguments",
+                    "A constructor cannot be partially applied".to_owned(),
+                );
+            }
             return result;
         }
         let (arguments, uncertain_unpack) = self.infer_arguments(node, env);
@@ -120,7 +122,8 @@ impl Fs<'_, '_, '_> {
         if permissive_constructor {
             return result;
         }
-        if !uncertain_unpack && (has_constructor || !arguments.is_empty()) {
+        if self.st.collect_issues && !uncertain_unpack && (has_constructor || !arguments.is_empty())
+        {
             self.report(
                 node,
                 "php.arguments",

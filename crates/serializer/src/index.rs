@@ -4,8 +4,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 use swlsp_indexer::{
-    DataIndexer, Indexer, Mutation, ParsedFile, Result, Store, TransactionalClearer,
-    TransactionalRemover,
+    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
+    TransactionalClearer, TransactionalRemover,
 };
 use swlsp_syntax::TextRange;
 use swlsp_textutil::{eq_ignore_case, lowercase};
@@ -139,31 +139,34 @@ impl Index {
     }
 }
 
-impl Indexer for Index {
-    fn id(&self) -> &str {
-        "symfony.serializer"
-    }
+struct PreparedRecord(Option<Record>);
 
-    fn index(&self, file: &ParsedFile) -> Result<()> {
+impl Index {
+    fn extract(&self, file: &ParsedFile) -> Option<PreparedRecord> {
         if file.extension() != ".php" {
-            return Ok(());
+            return None;
         }
         let path = file.path();
         if !file.source().contains("deserialize") && !self.has_path(path) {
-            return Ok(());
+            return None;
         }
         let usages = file
             .syntax_tree()
             .map(|tree| usages_in_document(path, &tree.root()))
             .unwrap_or_default();
-        let present = !usages.is_empty();
-        let record = present.then(|| Record {
+        let record = (!usages.is_empty()).then(|| Record {
             file: path.to_owned(),
             usages,
         });
+        Some(PreparedRecord(record))
+    }
+
+    fn persist(&self, file: &ParsedFile, prepared: &PreparedRecord) -> Result<()> {
+        let path = file.path();
+        let present = prepared.0.is_some();
         self.records.batch_save_items_in(
             file.mutation(),
-            [(path, record.iter().map(|record| ("serializer", record)))],
+            [(path, prepared.0.iter().map(|record| ("serializer", record)))],
         )?;
         let path = path.to_owned();
         self.publish(file.mutation(), move |set| {
@@ -173,6 +176,19 @@ impl Indexer for Index {
                 set.remove(&path);
             }
         })
+    }
+}
+
+impl Indexer for Index {
+    fn id(&self) -> &str {
+        "symfony.serializer"
+    }
+
+    fn index(&self, file: &ParsedFile) -> Result<()> {
+        let Some(prepared) = self.extract(file) else {
+            return Ok(());
+        };
+        self.persist(file, &prepared)
     }
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
@@ -189,12 +205,32 @@ impl Indexer for Index {
         self.publish(None, HashSet::clear)
     }
 
+    fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
+        Some(self)
+    }
+
     fn as_transactional_remover(&self) -> Option<&dyn TransactionalRemover> {
         Some(self)
     }
 
     fn as_transactional_clearer(&self) -> Option<&dyn TransactionalClearer> {
         Some(self)
+    }
+}
+
+impl PreparingIndexer for Index {
+    fn prepare(&self, file: &ParsedFile) -> Result<Option<Prepared>> {
+        Ok(self
+            .extract(file)
+            .map(|prepared| Box::new(prepared) as Prepared))
+    }
+
+    fn index_prepared(&self, file: &ParsedFile, prepared: Option<&Prepared>) -> Result<()> {
+        let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedRecord>())
+        else {
+            return Ok(());
+        };
+        self.persist(file, prepared)
     }
 }
 

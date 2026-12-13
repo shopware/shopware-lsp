@@ -6,7 +6,7 @@ pub mod syntax;
 
 use std::sync::Arc;
 
-use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser};
+use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser, Tree, parse_green_cached};
 
 use syntax::*;
 
@@ -18,21 +18,24 @@ pub fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
-    let tokens = lexer::lex(source);
-    let mut p = Parser::new(
-        tokens,
+    let (green, errors) = parse_green_cached(
+        &shared,
         Config {
             root_kind: XML_DOCUMENT,
             general_recovery_set: TAG_RECOVERY,
             error_kind: ERROR,
         },
+        lexer::lex_into,
+        |p| {
+            while !p.at_end() {
+                parse_document_item(p);
+            }
+        },
     );
-    while !p.at_end() {
-        parse_document_item(&mut p);
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
     }
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
 }
 
 /// Node kind for a leaf token that may appear both at document level and

@@ -239,6 +239,7 @@ impl Inner {
             }
         }
         clear_message_pack_buffers();
+        swlsp_syntax::clear_parser_caches();
         let published = lock(&run.results).published_files;
         if published > 0 {
             self.notify_update();
@@ -470,6 +471,7 @@ impl Run<'_> {
             if self.cancel.is_cancelled() {
                 self.record_error(Error::Cancelled);
                 self.process_batch(std::mem::take(&mut batch), prepared);
+                swlsp_syntax::clear_parser_caches();
                 return;
             }
             let candidate = match receiver.recv_timeout(CHANNEL_POLL) {
@@ -477,6 +479,7 @@ impl Run<'_> {
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     self.process_batch(std::mem::take(&mut batch), prepared);
+                    swlsp_syntax::clear_parser_caches();
                     return;
                 }
             };
@@ -579,20 +582,29 @@ impl Run<'_> {
     }
 
     fn prepare_batch(&self, items: Vec<FileWork>) -> Vec<PreparedFileWork> {
+        let release_after_prepare = self
+            .scanner
+            .indexers
+            .iter()
+            .all(|indexer| indexer.as_preparing().is_some());
         let mut prepared = Vec::with_capacity(items.len());
         for item in items {
             if self.cancel.is_cancelled() {
                 self.record_error(Error::Cancelled);
                 break;
             }
-            let file = ParsedFile::new(item.path, item.content);
+            let mut file = ParsedFile::new(item.path, item.content);
             if self.scanner.should_preparse_path(file.path()) {
                 let _ = file.syntax_tree();
             }
             let values = self
                 .prepare_file(&file)
                 .and_then(|values| Ok((self.contributed_symbols(&file, &values)?, values)));
-            file.clear_memoized();
+            if release_after_prepare {
+                file.release_parsed_data();
+            } else {
+                file.clear_memoized();
+            }
             match values {
                 Ok((symbols, values)) => prepared.push(PreparedFileWork {
                     file,

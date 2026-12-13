@@ -1,10 +1,24 @@
 //! The Administration indexer and its repositories.
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use swlsp_indexer::Store;
 
 use crate::*;
+
+const REPO_COMPONENT: u16 = 1 << 0;
+const REPO_DEFINITION: u16 = 1 << 1;
+const REPO_MIXIN: u16 = 1 << 2;
+const REPO_DIRECTIVE: u16 = 1 << 3;
+const REPO_FILTER: u16 = 1 << 4;
+const REPO_CMS: u16 = 1 << 5;
+const REPO_MODULE: u16 = 1 << 6;
+const REPO_SERVICE: u16 = 1 << 7;
+const REPO_STORE: u16 = 1 << 8;
+const REPO_STORE_FACTORY: u16 = 1 << 9;
+const REPO_PRIVILEGE: u16 = 1 << 10;
+const REPO_USAGE: u16 = 1 << 11;
+const REPO_TYPE: u16 = 1 << 12;
 
 /// Indexes Administration components, registries, usages and TypeScript
 /// types into namespaced repositories of the workspace store.
@@ -22,6 +36,9 @@ pub struct AdminComponentIndexer {
     pub(crate) privilege_index: DataIndexer<AdminPrivilege>,
     pub(crate) usage_index: DataIndexer<AdminUsageSet>,
     pub(crate) type_index: DataIndexer<AdminTypeFile>,
+    /// Per-file bitmask of repositories currently holding rows for that path,
+    /// so empty writes to untouched repositories skip SQLite on cold indexing.
+    indexed_repos: Arc<RwLock<HashMap<String, u16>>>,
     /// Template path → component name, plus whether the catalog is built.
     pub(crate) template_cache: RwLock<TemplateComponentCache>,
     /// Effective components by name, tagged with the index epoch.
@@ -108,7 +125,7 @@ impl AdminComponentIndexer {
                 store,
             )
         }
-        Ok(Self {
+        let indexer = Self {
             component_index: open(config_dir, store, "admin_component.db", "admin.components")?,
             definition_index: open(
                 config_dir,
@@ -132,13 +149,50 @@ impl AdminComponentIndexer {
             privilege_index: open(config_dir, store, "admin_privilege.db", "admin.privileges")?,
             usage_index: open(config_dir, store, "admin_usage.db", "admin.usages")?,
             type_index: open(config_dir, store, "admin_type.db", "admin.types")?,
+            indexed_repos: Arc::default(),
             template_cache: RwLock::default(),
             effective_cache: RwLock::default(),
             live: RwLock::default(),
             live_revision: std::sync::atomic::AtomicU64::new(0),
             merged_components: std::sync::Mutex::default(),
             definition_paths: std::sync::Mutex::default(),
-        })
+        };
+        let mut repos: HashMap<String, u16> = HashMap::new();
+        let mut hydrate = |paths: Vec<String>, bit: u16| {
+            for path in paths {
+                *repos.entry(path).or_default() |= bit;
+            }
+        };
+        hydrate(
+            indexer.component_index.get_all_file_paths()?,
+            REPO_COMPONENT,
+        );
+        hydrate(
+            indexer.definition_index.get_all_file_paths()?,
+            REPO_DEFINITION,
+        );
+        hydrate(indexer.mixin_index.get_all_file_paths()?, REPO_MIXIN);
+        hydrate(
+            indexer.directive_index.get_all_file_paths()?,
+            REPO_DIRECTIVE,
+        );
+        hydrate(indexer.filter_index.get_all_file_paths()?, REPO_FILTER);
+        hydrate(indexer.cms_index.get_all_file_paths()?, REPO_CMS);
+        hydrate(indexer.module_index.get_all_file_paths()?, REPO_MODULE);
+        hydrate(indexer.service_index.get_all_file_paths()?, REPO_SERVICE);
+        hydrate(indexer.store_index.get_all_file_paths()?, REPO_STORE);
+        hydrate(
+            indexer.store_factory_index.get_all_file_paths()?,
+            REPO_STORE_FACTORY,
+        );
+        hydrate(
+            indexer.privilege_index.get_all_file_paths()?,
+            REPO_PRIVILEGE,
+        );
+        hydrate(indexer.usage_index.get_all_file_paths()?, REPO_USAGE);
+        hydrate(indexer.type_index.get_all_file_paths()?, REPO_TYPE);
+        *crate::indexer_components::write_lock(&indexer.indexed_repos) = repos;
+        Ok(indexer)
     }
 }
 
@@ -159,14 +213,32 @@ pub(crate) fn template_from_file(path: &str) -> Option<TemplateParseResult> {
     parse_template_from_file(path).ok()
 }
 
-/// One path with no items: a delete-only batch update.
-fn empty_batch<T>(file_path: &str) -> [(&str, Vec<(String, T)>); 1] {
-    [(file_path, Vec::new())]
-}
-
 impl AdminComponentIndexer {
-    pub(crate) fn save_type_file(
-        writes: &mut AdminWrites,
+    fn repo_mask(&self, file_path: &str) -> u16 {
+        crate::indexer_components::read_lock(&self.indexed_repos)
+            .get(file_path)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn publish_repo_mask(
+        &self,
+        mutation: Option<&Mutation>,
+        update: impl FnOnce(&mut HashMap<String, u16>) + Send + 'static,
+    ) -> IndexResult<()> {
+        let repos = self.indexed_repos.clone();
+        let publish = move || update(&mut crate::indexer_components::write_lock(&repos));
+        match mutation {
+            Some(mutation) => mutation.after_commit(publish),
+            None => {
+                publish();
+                Ok(())
+            }
+        }
+    }
+
+    fn save_type_file(
+        prepared: &mut PreparedAdminFile,
         file_path: &str,
         source: &str,
         line_index: &LineIndex,
@@ -176,94 +248,76 @@ impl AdminComponentIndexer {
         if !type_file.declarations.is_empty() || !type_file.imports.is_empty() {
             items.push((file_path.to_owned(), type_file));
         }
-        let file_path = file_path.to_owned();
-        writes.push(move |indexer, mutation| {
-            indexer
-                .type_index
-                .batch_save_items_in(mutation, [(file_path, items)])
-        });
+        prepared.types = Some(items);
     }
 
-    pub(crate) fn save_usages(
-        writes: &mut AdminWrites,
-        file_path: &str,
-        usages: Vec<AdminUsageSet>,
-    ) {
-        let mut batch: HashMap<String, AdminUsageSet> = HashMap::new();
+    fn save_usages(prepared: &mut PreparedAdminFile, usages: Vec<AdminUsageSet>) {
+        let mut batch: HashMap<String, AdminUsageSet> = HashMap::with_capacity(usages.len());
         for usage in usages {
             batch.insert(
                 admin_usage_key(usage.kind, &usage.owner, &usage.name),
                 usage,
             );
         }
-        let file_path = file_path.to_owned();
-        writes.push(move |indexer, mutation| {
-            indexer
-                .usage_index
-                .batch_save_items_in(mutation, [(file_path, batch)])
-        });
+        prepared.usages = Some(batch);
     }
 
     fn index_file(&self, file: &ParsedFile) -> IndexResult<()> {
-        self.prepare_writes(file).apply(self, file)
+        self.prepare_file(file).apply(self, file)
     }
 
-    /// Parses `file` and records every repository write it implies, without
+    /// Parses `file` and records every repository update it implies, without
     /// touching the database. The scanner runs this outside the shared write
-    /// transaction (in parallel); [`AdminWrites::apply`] replays the writes.
-    pub(crate) fn prepare_writes(&self, file: &ParsedFile) -> AdminWrites {
-        let mut writes = AdminWrites::default();
+    /// transaction (in parallel); [`PreparedAdminFile::apply`] replays the
+    /// updates and skips empty writes for untouched repositories.
+    pub(crate) fn prepare_file(&self, file: &ParsedFile) -> PreparedAdminFile {
+        let mut prepared = PreparedAdminFile::default();
         let file_path = file.path();
         if is_meteor_declaration_path(file_path) {
-            writes.invalidate_caches();
-            Self::save_type_file(&mut writes, file_path, file.source(), file.line_index());
-            let component = parse_meteor_declaration(file_path, file.source());
-            let mut items = Vec::new();
-            if let Some(component) = component {
+            prepared.invalidate_caches = true;
+            Self::save_type_file(&mut prepared, file_path, file.source(), file.line_index());
+            let mut components = HashMap::new();
+            if let Some(component) = parse_meteor_declaration(file_path, file.source()) {
                 add_admin_component_workspace_symbols(
-                    &mut writes,
+                    &mut prepared,
                     std::slice::from_ref(&component),
                 );
-                items.push((component.name.clone(), component));
+                components.insert(component.name.clone(), component);
             }
-            let path = file_path.to_owned();
-            writes.push(move |indexer, mutation| {
-                indexer
-                    .component_index
-                    .batch_save_items_in(mutation, [(path, items)])
-            });
-            Self::save_usages(&mut writes, file_path, Vec::new());
-            return writes;
+            prepared.components = Some(components);
+            Self::save_usages(&mut prepared, Vec::new());
+            return prepared;
         }
         let ext = file.extension();
         if ext == ".twig" && is_administration_source_path(file_path) {
-            writes.invalidate_caches();
+            prepared.invalidate_caches = true;
             let Some(tree) = file.syntax_tree() else {
-                Self::save_usages(&mut writes, file_path, Vec::new());
-                return writes;
+                Self::save_usages(&mut prepared, Vec::new());
+                return prepared;
             };
             let usages = parse_admin_twig_usages(&tree.root(), file_path, file.line_index());
-            Self::save_usages(&mut writes, file_path, usages);
-            return writes;
+            Self::save_usages(&mut prepared, usages);
+            return prepared;
         }
         if ext != ".js" && ext != ".ts" && ext != ".vue" {
-            return writes;
+            return prepared;
         }
         // Generated Vite, Storybook and test bundles repeat registry-looking
         // strings without declaring project symbols.
         if !is_administration_source_path(file_path) {
-            return writes;
+            return prepared;
         }
-        writes.invalidate_caches();
+        prepared.invalidate_caches = true;
         let Some(tree) = file.syntax_tree() else {
-            return writes;
+            return prepared;
         };
         let root = tree.root();
+        let source = file.source();
         let line_index = file.line_index();
         let mut vue_sections = Vec::new();
         let mut vue_uses_typescript = false;
         if ext == ".vue" {
-            vue_sections = swlsp_parser_vue::sections(file.source());
+            vue_sections = swlsp_parser_vue::sections(source);
             vue_uses_typescript = vue_sections.iter().any(|section| {
                 section.kind == swlsp_parser_vue::SectionKind::Script
                     && section.language.eq_ignore_ascii_case("ts")
@@ -271,185 +325,150 @@ impl AdminComponentIndexer {
         }
         if ext == ".ts" || vue_uses_typescript {
             if ext == ".vue" {
-                let type_source = vue_script_type_source(file.source(), &vue_sections);
-                Self::save_type_file(&mut writes, file_path, &type_source, line_index);
+                let type_source = vue_script_type_source(source, &vue_sections);
+                Self::save_type_file(&mut prepared, file_path, &type_source, line_index);
             } else {
-                Self::save_type_file(&mut writes, file_path, file.source(), line_index);
+                Self::save_type_file(&mut prepared, file_path, source, line_index);
             }
         }
-        let mut usages = parse_admin_javascript_usages(&root, file_path, line_index);
+
+        let analysis = JavaScriptDocumentAnalysis::new_with_source(&root, Some(source));
+        let exports = analysis.nodes_of_kind(jssyntax::JS_EXPORT_DEFAULT);
+        let default_definition = (!exports.is_empty())
+            .then(|| parse_component_definition_with_line_index(&root, line_index));
+
+        let mut usages = parse_admin_javascript_usages_with_analysis(
+            &root,
+            Some(source),
+            file_path,
+            line_index,
+            &analysis,
+            default_definition.as_ref(),
+        );
         if ext == ".vue" {
             usages.extend(parse_admin_twig_usages(&root, file_path, line_index));
         }
-        Self::save_usages(&mut writes, file_path, usages);
-        let path = file_path.to_owned();
-        writes.push(move |indexer, mutation| {
-            indexer
-                .component_index
-                .batch_save_items_in(mutation, empty_batch::<VueComponent>(&path))?;
-            indexer
-                .definition_index
-                .batch_save_items_in(mutation, empty_batch::<ComponentDefinition>(&path))?;
-            indexer
-                .mixin_index
-                .batch_save_items_in(mutation, empty_batch::<AdminMixin>(&path))?;
-            indexer
-                .module_index
-                .batch_save_items_in(mutation, empty_batch::<AdminModule>(&path))
-        });
-        Self::index_registrations(&mut writes, file_path, &root, line_index);
-        Self::index_mixins_and_modules(&mut writes, file_path, &root, line_index);
-        Self::index_runtime_registries(&mut writes, file_path, &root, line_index);
-        let handled_by_wrap =
-            Self::index_wrapped_components(&mut writes, file_path, &root, line_index);
-        if !handled_by_wrap {
-            if ext == ".vue" {
-                Self::index_vue_definition(
-                    &mut writes,
-                    file_path,
-                    &root,
-                    file.source(),
-                    line_index,
-                    &vue_sections,
-                );
-            } else {
-                Self::index_definition(&mut writes, file_path, &root, line_index);
-            }
-        }
-        writes
-    }
+        Self::save_usages(&mut prepared, usages);
 
-    pub(crate) fn index_runtime_registries(
-        writes: &mut AdminWrites,
-        file_path: &str,
-        root: &SyntaxNode,
-        line_index: &LineIndex,
-    ) {
-        let (services, stores) = parse_admin_runtime_registries(root, file_path, line_index);
+        let mut components: HashMap<String, VueComponent> = HashMap::new();
+        let mut definitions: HashMap<String, ComponentDefinition> = HashMap::new();
+
+        let registered = parse_component_registrations_with_analysis(
+            &root,
+            Some(source),
+            file_path,
+            line_index,
+            &analysis,
+        );
+        if !registered.is_empty() {
+            for component in &registered {
+                components.insert(component.name.clone(), component.clone());
+                if let Some(definition) = &component.inline_definition {
+                    definitions.insert(component.name.clone(), (**definition).clone());
+                }
+            }
+            add_admin_component_workspace_symbols(&mut prepared, &registered);
+        }
+
+        let (mixins, modules) =
+            parse_mixins_and_modules_with_analysis(&root, file_path, line_index, &analysis);
+        prepared.mixins = Some(keyed(&mixins, |mixin| mixin.name.clone()));
+        prepared.modules = Some(keyed(&modules, |module| module.name.clone()));
+        add_admin_mixins_and_modules_workspace_symbols(&mut prepared, &mixins, &modules);
+
+        let runtime =
+            parse_admin_runtime_all_with_analysis(&root, file_path, line_index, &analysis);
+        let privileges = parse_admin_privileges_with_analysis(file_path, line_index, &analysis);
         let mut factories = Vec::new();
-        if let Some(factory) = parse_admin_store_factory(root, file_path, line_index) {
+        if let Some(factory) = runtime.store_factory {
             factories.push((normalize_definition_path(file_path), factory));
         }
-        let directives = parse_admin_directives(root, file_path, line_index);
-        let filters = parse_admin_filters(root, file_path, line_index);
-        let cms_registrations = parse_admin_cms_registrations(root, file_path, line_index);
-        let privileges = parse_admin_privileges(root, file_path, line_index);
-        let services_batch = keyed(&services, |service| service.name.clone());
-        let stores_batch = keyed(&stores, |store| store.name.clone());
-        let directives_batch = keyed(&directives, |directive| directive.name.clone());
-        let filters_batch = keyed(&filters, |filter| filter.name.clone());
-        let cms_batch = keyed(&cms_registrations, |registration| {
+        prepared.services = Some(keyed(&runtime.services, |service| service.name.clone()));
+        prepared.stores = Some(keyed(&runtime.stores, |store| store.name.clone()));
+        prepared.store_factories = Some(factories);
+        prepared.directives = Some(keyed(&runtime.directives, |directive| {
+            directive.name.clone()
+        }));
+        prepared.filters = Some(keyed(&runtime.filters, |filter| filter.name.clone()));
+        prepared.cms = Some(keyed(&runtime.cms_registrations, |registration| {
             admin_cms_key(registration.kind, &registration.name)
-        });
-        let privileges_batch = keyed(&privileges, |privilege| privilege.name.clone());
-        let path = file_path.to_owned();
-        writes.push(move |indexer, mutation| {
-            let path = path.as_str();
-            indexer
-                .service_index
-                .batch_save_items_in(mutation, [(path, services_batch)])?;
-            indexer
-                .store_index
-                .batch_save_items_in(mutation, [(path, stores_batch)])?;
-            indexer
-                .store_factory_index
-                .batch_save_items_in(mutation, [(path, factories)])?;
-            indexer
-                .directive_index
-                .batch_save_items_in(mutation, [(path, directives_batch)])?;
-            indexer
-                .filter_index
-                .batch_save_items_in(mutation, [(path, filters_batch)])?;
-            indexer
-                .cms_index
-                .batch_save_items_in(mutation, [(path, cms_batch)])?;
-            indexer
-                .privilege_index
-                .batch_save_items_in(mutation, [(path, privileges_batch)])
-        });
+        }));
+        prepared.privileges = Some(keyed(&privileges, |privilege| privilege.name.clone()));
         add_admin_runtime_workspace_symbols(
-            writes,
-            &services,
-            &stores,
-            &directives,
-            &filters,
-            &cms_registrations,
+            &mut prepared,
+            &runtime.services,
+            &runtime.stores,
+            &runtime.directives,
+            &runtime.filters,
+            &runtime.cms_registrations,
             &privileges,
         );
-    }
 
-    pub(crate) fn index_mixins_and_modules(
-        writes: &mut AdminWrites,
-        file_path: &str,
-        root: &SyntaxNode,
-        line_index: &LineIndex,
-    ) {
-        let (mixins, modules) = parse_mixins_and_modules(root, file_path, line_index);
-        let mixins_batch = keyed(&mixins, |mixin| mixin.name.clone());
-        let modules_batch = keyed(&modules, |module| module.name.clone());
-        let path = file_path.to_owned();
-        writes.push(move |indexer, mutation| {
-            indexer
-                .mixin_index
-                .batch_save_items_in(mutation, [(path.as_str(), mixins_batch)])?;
-            indexer
-                .module_index
-                .batch_save_items_in(mutation, [(path.as_str(), modules_batch)])
-        });
-        add_admin_mixins_and_modules_workspace_symbols(writes, &mixins, &modules);
-    }
-
-    /// Indexes `Shopware.Component.register/extend/override` calls.
-    pub(crate) fn index_registrations(
-        writes: &mut AdminWrites,
-        file_path: &str,
-        root: &SyntaxNode,
-        line_index: &LineIndex,
-    ) {
-        let components = parse_component_registrations_with_line_index(root, file_path, line_index);
-        if components.is_empty() {
-            return;
-        }
-        let mut batch: BTreeMap<String, HashMap<String, VueComponent>> = BTreeMap::new();
-        let mut definitions: BTreeMap<String, HashMap<String, ComponentDefinition>> =
-            BTreeMap::new();
-        for component in &components {
-            batch
-                .entry(component.file_path.clone())
-                .or_default()
-                .insert(component.name.clone(), component.clone());
-            if let Some(definition) = &component.inline_definition {
-                definitions
-                    .entry(component.file_path.clone())
-                    .or_default()
-                    .insert(component.name.clone(), (**definition).clone());
+        let handled_by_wrap = Self::extract_wrapped_component(
+            &mut prepared,
+            &mut components,
+            &mut definitions,
+            file_path,
+            &root,
+            line_index,
+            exports,
+        );
+        if !handled_by_wrap {
+            if ext == ".vue" {
+                if let Some(definition) = parse_vue_definition_with_base(
+                    file_path,
+                    &root,
+                    source,
+                    line_index,
+                    &vue_sections,
+                    default_definition,
+                    !exports.is_empty(),
+                ) {
+                    definitions.clear();
+                    definitions.insert(normalize_definition_path(file_path), definition);
+                }
+            } else if let Some(first) = exports.first()
+                && let Some(expression) = jsquery::export_default_expression(first)
+                && component_definition_object(&expression).is_some()
+                && let Some(mut definition) = default_definition
+            {
+                set_definition_file_path(&mut definition, file_path);
+                if !definition.template_path.is_empty() {
+                    let mut template_abs_path = definition.template_path.clone();
+                    if !filepath::is_abs(&template_abs_path) {
+                        template_abs_path =
+                            resolve_template_path(file_path, &definition.template_path);
+                        definition.template_path = template_abs_path.clone();
+                    }
+                    if let Some(result) = template_from_file(&template_abs_path) {
+                        definition.slots = result.slots;
+                        definition.blocks = result.blocks;
+                    }
+                }
+                definitions.clear();
+                definitions.insert(normalize_definition_path(file_path), definition);
             }
         }
-        writes.push(move |indexer, mutation| {
-            indexer
-                .component_index
-                .batch_save_items_in(mutation, batch)?;
-            if !definitions.is_empty() {
-                indexer
-                    .definition_index
-                    .batch_save_items_in(mutation, definitions)?;
-            }
-            Ok(())
-        });
-        add_admin_component_workspace_symbols(writes, &components);
+
+        prepared.components = Some(components);
+        prepared.definitions = Some(definitions);
+        prepared
     }
 
-    /// Indexes `export default Shopware.Component.wrapComponentConfig(...)`.
+    /// Extracts `export default Shopware.Component.wrapComponentConfig(...)`.
     /// Returns whether the file was such a wrapper.
-    pub(crate) fn index_wrapped_components(
-        writes: &mut AdminWrites,
+    fn extract_wrapped_component(
+        prepared: &mut PreparedAdminFile,
+        components: &mut HashMap<String, VueComponent>,
+        definitions: &mut HashMap<String, ComponentDefinition>,
         file_path: &str,
         root: &SyntaxNode,
         line_index: &LineIndex,
+        exports: &[SyntaxNode],
     ) -> bool {
         let mut found = None;
-        for candidate in jsquery::export_defaults(root) {
-            let Some(expression) = jsquery::export_default_expression(&candidate) else {
+        for candidate in exports {
+            let Some(expression) = jsquery::export_default_expression(candidate) else {
                 continue;
             };
             if matches!(
@@ -473,7 +492,7 @@ impl AdminComponentIndexer {
         let mut definition =
             parse_inline_definition(Some(root), &config_object, file_path, line_index);
         if let Some(definition) = definition.as_mut() {
-            definition.deprecated = javascript_deprecation(&export_node);
+            definition.deprecated = javascript_deprecation(export_node);
             set_definition_file_path(definition, file_path);
             if let Some(template_path) = jsquery::import_path(root, "template")
                 && !template_path.is_empty()
@@ -515,89 +534,14 @@ impl AdminComponentIndexer {
             component.template_path = definition.template_path.clone();
             component.inline_definition = Some(Box::new(definition.clone()));
         }
-        add_admin_component_workspace_symbols(writes, std::slice::from_ref(&component));
-        let path = file_path.to_owned();
-        let symbol_position = writes.ops.len() - 1;
-        writes.insert(symbol_position, move |indexer, mutation| {
-            indexer.component_index.batch_save_items_in(
-                mutation,
-                [(path.as_str(), [(component_name.as_str(), &component)])],
-            )?;
-            if let Some(definition) = &definition {
-                indexer.definition_index.batch_save_items_in(
-                    mutation,
-                    [(path.as_str(), [(component_name.as_str(), definition)])],
-                )?;
-            }
-            Ok(())
-        });
+        add_admin_component_workspace_symbols(prepared, std::slice::from_ref(&component));
+        components.clear();
+        components.insert(component_name.clone(), component);
+        if let Some(definition) = definition {
+            definitions.clear();
+            definitions.insert(component_name, definition);
+        }
         true
-    }
-
-    pub(crate) fn index_vue_definition(
-        writes: &mut AdminWrites,
-        file_path: &str,
-        root: &SyntaxNode,
-        source: &str,
-        line_index: &LineIndex,
-        sections: &[swlsp_parser_vue::Section],
-    ) {
-        let Some(definition) = parse_vue_definition(file_path, root, source, line_index, sections)
-        else {
-            return;
-        };
-        let path = file_path.to_owned();
-        writes.push(move |indexer, mutation| {
-            indexer.definition_index.batch_save_items_in(
-                mutation,
-                [(
-                    path.as_str(),
-                    [(normalize_definition_path(&path), definition)],
-                )],
-            )
-        });
-    }
-
-    /// Indexes component definition files (`export default { ... }`).
-    pub(crate) fn index_definition(
-        writes: &mut AdminWrites,
-        file_path: &str,
-        root: &SyntaxNode,
-        line_index: &LineIndex,
-    ) {
-        let exports = jsquery::export_defaults(root);
-        let Some(first) = exports.first() else {
-            return;
-        };
-        let Some(expression) = jsquery::export_default_expression(first) else {
-            return;
-        };
-        if component_definition_object(&expression).is_none() {
-            return;
-        }
-        let mut definition = parse_component_definition_with_line_index(root, line_index);
-        set_definition_file_path(&mut definition, file_path);
-        if !definition.template_path.is_empty() {
-            let mut template_abs_path = definition.template_path.clone();
-            if !filepath::is_abs(&template_abs_path) {
-                template_abs_path = resolve_template_path(file_path, &definition.template_path);
-                definition.template_path = template_abs_path.clone();
-            }
-            if let Some(result) = template_from_file(&template_abs_path) {
-                definition.slots = result.slots;
-                definition.blocks = result.blocks;
-            }
-        }
-        let path = file_path.to_owned();
-        writes.push(move |indexer, mutation| {
-            indexer.definition_index.batch_save_items_in(
-                mutation,
-                [(
-                    path.as_str(),
-                    [(normalize_definition_path(&path), definition)],
-                )],
-            )
-        });
     }
 
     pub(crate) fn removed_files_impl(
@@ -633,7 +577,13 @@ impl AdminComponentIndexer {
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.type_index
                 .batch_delete_by_file_paths_in(mutation, paths),
-        ])
+        ])?;
+        let removed = paths.to_vec();
+        self.publish_repo_mask(mutation, move |repos| {
+            for path in &removed {
+                repos.remove(path);
+            }
+        })
     }
 
     pub(crate) fn clear_impl(&self, mutation: Option<&Mutation>) -> IndexResult<()> {
@@ -652,7 +602,8 @@ impl AdminComponentIndexer {
             self.privilege_index.clear_in(mutation),
             self.usage_index.clear_in(mutation),
             self.type_index.clear_in(mutation),
-        ])
+        ])?;
+        self.publish_repo_mask(mutation, HashMap::clear)
     }
 
     fn close_all(&self) -> IndexResult<()> {
@@ -693,8 +644,30 @@ pub(crate) fn parse_vue_definition(
     line_index: &LineIndex,
     sections: &[swlsp_parser_vue::Section],
 ) -> Option<ComponentDefinition> {
-    let mut definition = parse_component_definition_with_line_index(root, line_index);
-    let mut has_definition = !jsquery::export_defaults(root).is_empty();
+    let has_export_default = !jsquery::export_defaults(root).is_empty();
+    let base =
+        has_export_default.then(|| parse_component_definition_with_line_index(root, line_index));
+    parse_vue_definition_with_base(
+        file_path,
+        root,
+        source,
+        line_index,
+        sections,
+        base,
+        has_export_default,
+    )
+}
+
+fn parse_vue_definition_with_base(
+    file_path: &str,
+    root: &SyntaxNode,
+    source: &str,
+    line_index: &LineIndex,
+    sections: &[swlsp_parser_vue::Section],
+    base: Option<ComponentDefinition>,
+    mut has_definition: bool,
+) -> Option<ComponentDefinition> {
+    let mut definition = base.unwrap_or_default();
     let mut has_template = false;
     for section in sections {
         match section.kind {
@@ -776,9 +749,11 @@ impl swlsp_indexer::Indexer for AdminComponentIndexer {
 
 impl swlsp_indexer::PreparingIndexer for AdminComponentIndexer {
     fn prepare(&self, file: &ParsedFile) -> IndexResult<Option<swlsp_indexer::Prepared>> {
-        Ok(Some(Box::new(std::sync::Mutex::new(Some(
-            self.prepare_writes(file),
-        )))))
+        let prepared = self.prepare_file(file);
+        if prepared.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Box::new(prepared)))
     }
 
     fn index_prepared(
@@ -786,89 +761,251 @@ impl swlsp_indexer::PreparingIndexer for AdminComponentIndexer {
         file: &ParsedFile,
         prepared: Option<&swlsp_indexer::Prepared>,
     ) -> IndexResult<()> {
-        let writes = prepared
-            .and_then(|prepared| prepared.downcast_ref::<std::sync::Mutex<Option<AdminWrites>>>())
-            .and_then(|slot| {
-                slot.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take()
-            });
-        match writes {
-            Some(writes) => writes.apply(self, file),
-            None => self.index_file(file),
-        }
+        let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedAdminFile>())
+        else {
+            return Ok(());
+        };
+        prepared.apply(self, file)
     }
 }
 
-type AdminWrite =
-    Box<dyn FnOnce(&AdminComponentIndexer, Option<&Mutation>) -> IndexResult<()> + Send + Sync>;
-
-/// Repository writes and workspace symbols recorded while parsing one file,
-/// replayed in order by [`AdminWrites::apply`].
+/// Prepared repository updates and workspace symbols extracted from one file,
+/// replayed at most once per repository by [`PreparedAdminFile::apply`].
 #[derive(Default)]
-pub(crate) struct AdminWrites {
-    ops: Vec<AdminWrite>,
-    symbols: Vec<(usize, Vec<swlsp_indexer::WorkspaceSymbol>)>,
-    invalidate: Vec<usize>,
+pub(crate) struct PreparedAdminFile {
+    invalidate_caches: bool,
+    symbols: Vec<swlsp_indexer::WorkspaceSymbol>,
+    components: Option<HashMap<String, VueComponent>>,
+    definitions: Option<HashMap<String, ComponentDefinition>>,
+    mixins: Option<HashMap<String, AdminMixin>>,
+    directives: Option<HashMap<String, AdminDirective>>,
+    filters: Option<HashMap<String, AdminFilter>>,
+    cms: Option<HashMap<String, AdminCMSRegistration>>,
+    modules: Option<HashMap<String, AdminModule>>,
+    services: Option<HashMap<String, AdminService>>,
+    stores: Option<HashMap<String, AdminStore>>,
+    store_factories: Option<Vec<(String, AdminStoreFactory)>>,
+    privileges: Option<HashMap<String, AdminPrivilege>>,
+    usages: Option<HashMap<String, AdminUsageSet>>,
+    types: Option<Vec<(String, AdminTypeFile)>>,
 }
 
-impl AdminWrites {
-    fn push(
-        &mut self,
-        write: impl FnOnce(&AdminComponentIndexer, Option<&Mutation>) -> IndexResult<()>
-        + Send
-        + Sync
-        + 'static,
-    ) {
-        self.ops.push(Box::new(write));
+impl PreparedAdminFile {
+    fn is_empty(&self) -> bool {
+        !self.invalidate_caches
+            && self.symbols.is_empty()
+            && self.components.is_none()
+            && self.definitions.is_none()
+            && self.mixins.is_none()
+            && self.directives.is_none()
+            && self.filters.is_none()
+            && self.cms.is_none()
+            && self.modules.is_none()
+            && self.services.is_none()
+            && self.stores.is_none()
+            && self.store_factories.is_none()
+            && self.privileges.is_none()
+            && self.usages.is_none()
+            && self.types.is_none()
     }
 
-    /// Inserts a write before the operation at `position`.
-    fn insert(
-        &mut self,
-        position: usize,
-        write: impl FnOnce(&AdminComponentIndexer, Option<&Mutation>) -> IndexResult<()>
-        + Send
-        + Sync
-        + 'static,
-    ) {
-        self.ops.insert(position, Box::new(write));
-        for (at, _) in &mut self.symbols {
-            if *at >= position {
-                *at += 1;
-            }
-        }
-        for at in &mut self.invalidate {
-            if *at >= position {
-                *at += 1;
-            }
-        }
-    }
-
-    /// Records workspace symbols published at this point of the replay.
+    /// Records workspace symbols published when this file is persisted.
     pub(crate) fn add_workspace_symbols(&mut self, symbols: Vec<swlsp_indexer::WorkspaceSymbol>) {
-        self.symbols.push((self.ops.len(), symbols));
-        self.ops.push(Box::new(|_, _| Ok(())));
+        self.symbols.extend(symbols);
     }
 
-    fn invalidate_caches(&mut self) {
-        self.invalidate.push(self.ops.len());
-        self.ops.push(Box::new(|_, _| Ok(())));
-    }
-
-    /// Replays the recorded writes against `file`'s mutation.
-    fn apply(self, indexer: &AdminComponentIndexer, file: &ParsedFile) -> IndexResult<()> {
+    fn apply(&self, indexer: &AdminComponentIndexer, file: &ParsedFile) -> IndexResult<()> {
+        if self.invalidate_caches {
+            indexer.invalidate_template_component_cache();
+        }
+        let path = file.path();
         let mutation = file.mutation();
-        let mut symbols = self.symbols.into_iter().peekable();
-        let mut invalidate = self.invalidate.into_iter().peekable();
-        for (position, write) in self.ops.into_iter().enumerate() {
-            if invalidate.next_if_eq(&position).is_some() {
-                indexer.invalidate_template_component_cache();
+        let prev_mask = indexer.repo_mask(path);
+        let mut next_mask = prev_mask;
+
+        fn save_map<T>(
+            repo: &DataIndexer<T>,
+            mutation: Option<&Mutation>,
+            path: &str,
+            items: Option<&HashMap<String, T>>,
+            bit: u16,
+            prev_mask: u16,
+            next_mask: &mut u16,
+        ) -> IndexResult<()>
+        where
+            T: Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+        {
+            let Some(items) = items else {
+                return Ok(());
+            };
+            if !items.is_empty() {
+                repo.batch_save_items_in(mutation, [(path, items)])?;
+                *next_mask |= bit;
+            } else if prev_mask & bit != 0 {
+                repo.batch_save_items_in(mutation, [(path, items)])?;
+                *next_mask &= !bit;
             }
-            if let Some((_, symbols)) = symbols.next_if(|(at, _)| *at == position) {
-                file.add_workspace_symbols(symbols);
+            Ok(())
+        }
+
+        fn save_pairs<T>(
+            repo: &DataIndexer<T>,
+            mutation: Option<&Mutation>,
+            path: &str,
+            items: Option<&[(String, T)]>,
+            bit: u16,
+            prev_mask: u16,
+            next_mask: &mut u16,
+        ) -> IndexResult<()>
+        where
+            T: Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+        {
+            let Some(items) = items else {
+                return Ok(());
+            };
+            if !items.is_empty() {
+                repo.batch_save_items_in(
+                    mutation,
+                    [(path, items.iter().map(|(key, item)| (key.as_str(), item)))],
+                )?;
+                *next_mask |= bit;
+            } else if prev_mask & bit != 0 {
+                repo.batch_save_items_in(mutation, [(path, std::iter::empty::<(&str, &T)>())])?;
+                *next_mask &= !bit;
             }
-            write(indexer, mutation)?;
+            Ok(())
+        }
+
+        save_pairs(
+            &indexer.type_index,
+            mutation,
+            path,
+            self.types.as_deref(),
+            REPO_TYPE,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.usage_index,
+            mutation,
+            path,
+            self.usages.as_ref(),
+            REPO_USAGE,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.component_index,
+            mutation,
+            path,
+            self.components.as_ref(),
+            REPO_COMPONENT,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.definition_index,
+            mutation,
+            path,
+            self.definitions.as_ref(),
+            REPO_DEFINITION,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.mixin_index,
+            mutation,
+            path,
+            self.mixins.as_ref(),
+            REPO_MIXIN,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.module_index,
+            mutation,
+            path,
+            self.modules.as_ref(),
+            REPO_MODULE,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.service_index,
+            mutation,
+            path,
+            self.services.as_ref(),
+            REPO_SERVICE,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.store_index,
+            mutation,
+            path,
+            self.stores.as_ref(),
+            REPO_STORE,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_pairs(
+            &indexer.store_factory_index,
+            mutation,
+            path,
+            self.store_factories.as_deref(),
+            REPO_STORE_FACTORY,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.directive_index,
+            mutation,
+            path,
+            self.directives.as_ref(),
+            REPO_DIRECTIVE,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.filter_index,
+            mutation,
+            path,
+            self.filters.as_ref(),
+            REPO_FILTER,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.cms_index,
+            mutation,
+            path,
+            self.cms.as_ref(),
+            REPO_CMS,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.privilege_index,
+            mutation,
+            path,
+            self.privileges.as_ref(),
+            REPO_PRIVILEGE,
+            prev_mask,
+            &mut next_mask,
+        )?;
+
+        if !self.symbols.is_empty() {
+            file.add_workspace_symbols(self.symbols.iter().cloned());
+        }
+        if next_mask != prev_mask {
+            let owned = path.to_owned();
+            indexer.publish_repo_mask(mutation, move |repos| {
+                if next_mask == 0 {
+                    repos.remove(&owned);
+                } else {
+                    repos.insert(owned, next_mask);
+                }
+            })?;
         }
         Ok(())
     }

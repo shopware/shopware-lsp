@@ -2,14 +2,92 @@
 //! rowan's builder. Checkpoints let a grammar choose a node kind after its
 //! children and wrap completed nodes without buffering a second event stream.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::sync::Arc;
 
-use rowan::{Checkpoint, GreenNode, GreenNodeBuilder, SyntaxKind, TextRange};
+use rowan::{Checkpoint, GreenNode, GreenNodeBuilder, NodeCache, SyntaxKind, TextRange};
 
+use crate::tokens::Lexeme;
 pub use crate::tokens::{Token, Tokens};
 use crate::{Kind, Tree};
+
+const NODE_CACHE_MAX_PARSES: usize = 128;
+const NODE_CACHE_MAX_TOKENS: usize = 262_144;
+const TOKENS_POOL_MAX_CAPACITY: usize = 65_536;
+
+#[derive(Default)]
+struct CachedNodes {
+    cache: NodeCache,
+    parses: usize,
+    tokens: usize,
+}
+
+impl CachedNodes {
+    fn clear(&mut self) {
+        self.cache = NodeCache::default();
+        self.parses = 0;
+        self.tokens = 0;
+    }
+}
+
+thread_local! {
+    static NODE_CACHE: RefCell<CachedNodes> = RefCell::new(CachedNodes::default());
+    static TOKENS_POOL: Cell<Vec<Lexeme>> = const { Cell::new(Vec::new()) };
+}
+
+/// Releases thread-local parser caches (`rowan::NodeCache` and reusable token
+/// storage) on the calling thread.
+pub fn clear_parser_caches() {
+    let _ = NODE_CACHE.try_with(|cell| {
+        if let Ok(mut cached) = cell.try_borrow_mut() {
+            cached.clear();
+        }
+    });
+    let _ = TOKENS_POOL.try_with(|cell| {
+        cell.set(Vec::new());
+    });
+}
+
+/// Lexes and parses `source` using bounded thread-local token storage and
+/// `rowan::NodeCache` reuse.
+pub fn parse_green_cached<'a>(
+    source: &'a str,
+    config: Config,
+    lex: impl FnOnce(&'a str, &mut Tokens<'a>),
+    parse: impl FnOnce(&mut Parser<'_>),
+) -> (GreenNode, Vec<ParseError>) {
+    let buffer = TOKENS_POOL.with(Cell::take);
+    let mut tokens = Tokens::from_buffer(source, buffer);
+    lex(source, &mut tokens);
+    let token_count = tokens.len();
+
+    let (green, errors, buffer) = NODE_CACHE.with(|cell| {
+        if let Ok(mut cached) = cell.try_borrow_mut() {
+            if cached.parses >= NODE_CACHE_MAX_PARSES || cached.tokens >= NODE_CACHE_MAX_TOKENS {
+                cached.clear();
+            }
+            let mut parser = Parser::with_cache(tokens, config, &mut cached.cache);
+            parse(&mut parser);
+            let result = parser.finish_green_into_buffer();
+            cached.parses += 1;
+            cached.tokens += token_count;
+            if cached.tokens >= NODE_CACHE_MAX_TOKENS {
+                cached.clear();
+            }
+            result
+        } else {
+            let mut parser = Parser::new(tokens, config);
+            parse(&mut parser);
+            parser.finish_green_into_buffer()
+        }
+    });
+
+    if buffer.capacity() <= TOKENS_POOL_MAX_CAPACITY {
+        TOKENS_POOL.with(|cell| cell.set(buffer));
+    }
+    (green, errors)
+}
 
 #[cfg(test)]
 pub mod tests;
@@ -125,16 +203,24 @@ pub struct Parser<'a> {
     cursor: Cell<usize>,
     /// Lookahead skips trivia, but only consumption attaches it to the tree.
     emitted: usize,
-    builder: GreenNodeBuilder<'static>,
+    builder: GreenNodeBuilder<'a>,
     errors: Vec<ParseError>,
     config: Config,
+    trivia: &'static [bool],
     #[cfg(debug_assertions)]
     depth: usize,
 }
 
 impl<'a> Parser<'a> {
     pub fn new(tokens: Tokens<'a>, config: Config) -> Self {
-        let mut builder = GreenNodeBuilder::new();
+        Self::from_builder(tokens, config, GreenNodeBuilder::new())
+    }
+
+    pub fn with_cache(tokens: Tokens<'a>, config: Config, cache: &'a mut NodeCache) -> Self {
+        Self::from_builder(tokens, config, GreenNodeBuilder::with_cache(cache))
+    }
+
+    fn from_builder(tokens: Tokens<'a>, config: Config, mut builder: GreenNodeBuilder<'a>) -> Self {
         builder.start_node(SyntaxKind(config.root_kind.0));
         Self {
             tokens,
@@ -143,6 +229,7 @@ impl<'a> Parser<'a> {
             builder,
             errors: Vec::new(),
             config,
+            trivia: crate::kind::trivia_table(),
             #[cfg(debug_assertions)]
             depth: 0,
         }
@@ -153,10 +240,20 @@ impl<'a> Parser<'a> {
         self.tokens.source
     }
 
+    #[inline(always)]
+    fn is_trivia(&self, kind: Kind) -> bool {
+        self.trivia.get(kind.0 as usize).copied().unwrap_or(false)
+    }
+
     #[inline]
     fn eat_trivia(&self) -> usize {
         let mut cursor = self.cursor.get();
-        while self.tokens.kind(cursor).is_some_and(Kind::is_trivia) {
+        let entries = self.tokens.entries_slice();
+        let trivia = self.trivia;
+        while let Some(entry) = entries.get(cursor) {
+            if !trivia.get(entry.kind.0 as usize).copied().unwrap_or(false) {
+                break;
+            }
             cursor += 1;
         }
         self.cursor.set(cursor);
@@ -196,7 +293,7 @@ impl<'a> Parser<'a> {
     pub fn peek_next_non_trivia_kind(&self) -> Option<Kind> {
         self.remaining_kinds()
             .skip(1)
-            .find(|kind| !kind.is_trivia())
+            .find(|kind| !self.is_trivia(*kind))
     }
 
     /// Like [`Parser::remaining_tokens`] for lookahead that needs no text.
@@ -238,7 +335,7 @@ impl<'a> Parser<'a> {
         let mut upcoming = self
             .tokens
             .kinds_from(cursor)
-            .filter(|kind| !kind.is_trivia());
+            .filter(|kind| !self.is_trivia(*kind));
         set.iter().all(|kind| upcoming.next() == Some(*kind))
     }
 
@@ -251,7 +348,7 @@ impl<'a> Parser<'a> {
         let mut upcoming = self
             .tokens
             .range(cursor..self.tokens.len())
-            .filter(|token| !token.kind.is_trivia());
+            .filter(|token| !self.is_trivia(token.kind));
         set.iter().all(|want| {
             upcoming.next().is_some_and(|token| {
                 token.kind == want.kind && want.text.is_none_or(|text| token.text == text)
@@ -463,7 +560,12 @@ impl<'a> Parser<'a> {
     }
 
     /// Finishes an embedded tree without copying its source into a separate snapshot.
-    pub fn finish_green(mut self) -> (GreenNode, Vec<ParseError>) {
+    pub fn finish_green(self) -> (GreenNode, Vec<ParseError>) {
+        let (green, errors, _buffer) = self.finish_green_into_buffer();
+        (green, errors)
+    }
+
+    fn finish_green_into_buffer(mut self) -> (GreenNode, Vec<ParseError>, Vec<Lexeme>) {
         #[cfg(debug_assertions)]
         assert_eq!(self.depth, 0, "parser: markers need to be completed");
         self.explicitly_consume_trivia();
@@ -474,7 +576,7 @@ impl<'a> Parser<'a> {
         );
         // Release lexer storage before allocating the root's child array.
         let source_len = self.tokens.source.len();
-        drop(self.tokens);
+        let buffer = self.tokens.into_buffer();
         self.builder.finish_node();
         let green = self.builder.finish();
         assert_eq!(
@@ -482,6 +584,6 @@ impl<'a> Parser<'a> {
             source_len,
             "parser: tree did not cover the source"
         );
-        (green, self.errors)
+        (green, self.errors, buffer)
     }
 }

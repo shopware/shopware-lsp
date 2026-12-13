@@ -2,7 +2,7 @@
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use swlsp_language::LanguageId;
 use swlsp_syntax::{LineIndex, Tree};
@@ -13,6 +13,8 @@ use crate::workspace_symbols::WorkspaceSymbol;
 use crate::{Mutation, paths};
 
 type MemoizedSlot = Arc<OnceLock<Arc<dyn Any + Send + Sync>>>;
+
+static EMPTY_SOURCE: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
 
 /// One source file prepared for indexing. Syntax and line data are built
 /// lazily and at most once, so multiple indexers never repeat the same
@@ -143,6 +145,20 @@ impl ParsedFile {
     /// Releases cross-indexer analysis after the read-only preparation phase.
     pub(crate) fn clear_memoized(&self) {
         lock(&self.memoized).clear();
+    }
+
+    /// Releases source text, syntax tree, line index, and memoized values once
+    /// every indexer has completed its read-only preparation phase.
+    ///
+    /// Metadata used during persistence (`path`, `extension`, `mutation`, and
+    /// `workspace_symbols`) stays intact; clearing `language` prevents a later
+    /// `syntax_tree()` call from reparsing empty text.
+    pub(crate) fn release_parsed_data(&mut self) {
+        self.source = Arc::clone(&EMPTY_SOURCE);
+        self.language = None;
+        self.syntax = OnceLock::new();
+        self.line_index = OnceLock::new();
+        self.memoized = Mutex::new(HashMap::new());
     }
 
     /// The workspace-store transaction assigned by the scanner; `None`
@@ -279,5 +295,23 @@ mod tests {
             *file.memoized(1, || "first after clear".to_owned()),
             "first after clear"
         );
+    }
+
+    #[test]
+    fn release_parsed_data_drops_source_syntax_and_line_index() {
+        let mut file = ParsedFile::new("/project/src/Example.php", b"<?php\nclass A {}\n".to_vec());
+        assert!(file.syntax_tree().is_some());
+        assert!(file.has_syntax_tree());
+        assert_eq!(file.line_index().line_count(), 3);
+        let _ = file.memoized(1, || 42_u64);
+
+        file.release_parsed_data();
+
+        assert_eq!(file.path(), "/project/src/Example.php");
+        assert_eq!(file.extension(), ".php");
+        assert_eq!(file.source(), "");
+        assert!(!file.has_syntax_tree());
+        assert!(file.syntax_tree().is_none());
+        assert!(file.language().is_none());
     }
 }

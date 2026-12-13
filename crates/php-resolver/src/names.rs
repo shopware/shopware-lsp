@@ -43,12 +43,12 @@ impl NameContext {
         }
     }
 
-    /// A context with a copy of `imports` (typically a scope's table). The
+    /// A context sharing `imports` (typically a scope's table). The
     /// namespace is used verbatim (not trimmed).
-    pub fn with_imports(namespace: impl Into<Str>, imports: &ImportTable) -> Self {
+    pub fn with_imports(namespace: impl Into<Str>, imports: &Arc<ImportTable>) -> Self {
         NameContext {
             namespace: namespace.into(),
-            imports: Arc::new(imports.clone()),
+            imports: Arc::clone(imports),
             phpdoc_aliases: EMPTY_ALIASES.clone(),
         }
     }

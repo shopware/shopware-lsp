@@ -844,7 +844,12 @@ fn prepares_before_workspace_mutation() {
         *indexer.indexed_value.lock().unwrap(),
         format!("{path}:prepared")
     );
-    assert!(indexer.syntax_available_during_index.load(Ordering::SeqCst));
+    assert!(
+        indexer
+            .syntax_available_during_prepare
+            .load(Ordering::SeqCst)
+    );
+    assert!(!indexer.syntax_available_during_index.load(Ordering::SeqCst));
     scanner.close().unwrap();
     store.close().unwrap();
 }

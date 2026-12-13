@@ -10,3 +10,4 @@ name = "swlsp_parser_js"
 
 [dependencies]
 swlsp-syntax.workspace = true
+memchr = "2"

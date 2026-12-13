@@ -31,17 +31,34 @@ pub(crate) fn parse_component_registrations_with_line_index(
     file_path: &str,
     line_index: &LineIndex,
 ) -> Vec<VueComponent> {
+    let analysis = JavaScriptDocumentAnalysis::new(root);
+    parse_component_registrations_with_analysis(root, None, file_path, line_index, &analysis)
+}
+
+pub(crate) fn parse_component_registrations_with_analysis(
+    root: &SyntaxNode,
+    source: Option<&str>,
+    file_path: &str,
+    line_index: &LineIndex,
+    analysis: &JavaScriptDocumentAnalysis,
+) -> Vec<VueComponent> {
     let mut components: Vec<VueComponent> = Vec::new();
-    for call in jsquery::iter_calls(root, COMPONENT_REGISTRATION_CALLS) {
-        let name = jsquery::call_name(&call).unwrap_or_default();
+    for call_info in analysis.call_infos() {
+        let Some(name) = call_info.name.as_deref() else {
+            continue;
+        };
+        if !COMPONENT_REGISTRATION_CALLS.contains(&name) {
+            continue;
+        }
+        let call = &call_info.node;
         let mut component = VueComponent {
             file_path: file_path.to_owned(),
-            line: definition_node_line(line_index, &call),
+            line: definition_node_line(line_index, call),
             kind: ComponentRegistrationKind::Register,
             ..Default::default()
         };
-        component.deprecated = component_registration_deprecation(&call);
-        component.name = string_argument_value(&call, 0);
+        component.deprecated = component_registration_deprecation(call);
+        component.name = string_argument_value(call, 0);
         if component.name.is_empty() {
             continue;
         }
@@ -49,14 +66,14 @@ pub(crate) fn parse_component_registrations_with_line_index(
         let mut definition_index = 1;
         if name.ends_with(".extend") {
             component.kind = ComponentRegistrationKind::Extend;
-            component.extends_component = string_argument_value(&call, 1);
+            component.extends_component = string_argument_value(call, 1);
             component.target_component = component.extends_component.clone();
             definition_index = 2;
         } else if name.ends_with(".override") {
             component.kind = ComponentRegistrationKind::Override;
             component.target_component = component.name.clone();
         }
-        if let Some(definition) = jsquery::argument_expression(&call, definition_index) {
+        if let Some(definition) = jsquery::argument_expression(call, definition_index) {
             match definition.kind() {
                 jssyntax::JS_OBJECT => {
                     component.inline_definition =
@@ -85,12 +102,20 @@ pub(crate) fn parse_component_registrations_with_line_index(
         }
         components.push(component);
     }
-    for component in parse_vue_application_component_collections(root, file_path, line_index) {
-        if !components
-            .iter()
-            .any(|existing| existing.name == component.name)
-        {
-            components.push(component);
+    if source.is_none_or(|s| s.contains("kebabCase(")) {
+        for component in parse_vue_application_component_collections_with_source(
+            root,
+            source,
+            file_path,
+            line_index,
+            Some(analysis),
+        ) {
+            if !components
+                .iter()
+                .any(|existing| existing.name == component.name)
+            {
+                components.push(component);
+            }
         }
     }
     components
@@ -111,16 +136,26 @@ pub(crate) fn component_registration_deprecation(call: &SyntaxNode) -> String {
 
 /// Static component maps registered on the Vue application after
 /// normalizing their keys to kebab-case (eager and lazy Meteor components).
-pub(crate) fn parse_vue_application_component_collections(
+fn parse_vue_application_component_collections_with_source(
     root: &SyntaxNode,
+    source: Option<&str>,
     file_path: &str,
     line_index: &LineIndex,
+    analysis: Option<&JavaScriptDocumentAnalysis>,
 ) -> Vec<VueComponent> {
     let mut result: Vec<VueComponent> = Vec::new();
-    for declaration in jsquery::nodes(root, &[jssyntax::JS_VARIABLE_DECLARATION]) {
+    let owned_decls;
+    let declarations: &[SyntaxNode] = match analysis {
+        Some(analysis) => analysis.nodes_of_kind(jssyntax::JS_VARIABLE_DECLARATION),
+        None => {
+            owned_decls = jsquery::nodes(root, &[jssyntax::JS_VARIABLE_DECLARATION]);
+            &owned_decls
+        }
+    };
+    for declaration in declarations {
         let (Some(name_node), Some(object)) = (
-            first_direct_identifier(&declaration),
-            first_object(&declaration),
+            first_direct_identifier(declaration),
+            first_object(declaration),
         ) else {
             continue;
         };
@@ -164,7 +199,9 @@ pub(crate) fn parse_vue_application_component_collections(
             });
         }
     }
-    for component in parse_raw_vue_application_component_collections(root, file_path, line_index) {
+    for component in parse_raw_vue_application_component_collections_with_source(
+        root, source, file_path, line_index,
+    ) {
         if !result
             .iter()
             .any(|existing| existing.name == component.name)
@@ -182,13 +219,21 @@ pub(crate) fn parse_vue_application_component_collections(
 
 /// Scans the strongly identified registration shape textually when
 /// TypeScript recovery kept a body without nested expression nodes.
-pub(crate) fn parse_raw_vue_application_component_collections(
+fn parse_raw_vue_application_component_collections_with_source(
     root: &SyntaxNode,
+    source: Option<&str>,
     file_path: &str,
     line_index: &LineIndex,
 ) -> Vec<VueComponent> {
-    let source = root.text_string();
-    let collections = raw_vue_application_component_collections(&source);
+    let owned;
+    let source = match source {
+        Some(source) => source,
+        None => {
+            owned = root.text_string();
+            owned.as_str()
+        }
+    };
+    let collections = raw_vue_application_component_collections(source);
     let mut result = Vec::new();
     // The caller sorts the combined result.
     for (collection_name, loop_offset) in collections {
@@ -197,7 +242,7 @@ pub(crate) fn parse_raw_vue_application_component_collections(
         else {
             continue;
         };
-        let Some(close) = balanced_brace_end(&source, open) else {
+        let Some(close) = balanced_brace_end(source, open) else {
             continue;
         };
         if close <= open || close > loop_offset {
@@ -432,60 +477,78 @@ pub(crate) fn parse_mixins_and_modules(
     file_path: &str,
     line_index: &LineIndex,
 ) -> (Vec<AdminMixin>, Vec<AdminModule>) {
-    let mut mixins = Vec::new();
-    for call in jsquery::iter_calls(root, &["Shopware.Mixin.register", "Mixin.register"]) {
-        let name = string_argument_value(&call, 0);
-        if name.is_empty() {
-            continue;
-        }
-        let mut mixin = AdminMixin {
-            name,
-            file_path: file_path.to_owned(),
-            line: definition_node_line(line_index, &call),
-            ..Default::default()
-        };
-        if let Some(object) = jsquery::argument_expression(&call, 1)
-            .and_then(|expression| component_definition_object_impl(&expression))
-            && let Some(definition) =
-                parse_inline_definition(Some(root), &object, file_path, line_index)
-        {
-            mixin.definition = definition;
-        }
-        mixins.push(mixin);
-    }
+    let analysis = JavaScriptDocumentAnalysis::new(root);
+    parse_mixins_and_modules_with_analysis(root, file_path, line_index, &analysis)
+}
 
+pub(crate) fn parse_mixins_and_modules_with_analysis(
+    root: &SyntaxNode,
+    file_path: &str,
+    line_index: &LineIndex,
+    analysis: &JavaScriptDocumentAnalysis,
+) -> (Vec<AdminMixin>, Vec<AdminModule>) {
+    let mut mixins = Vec::new();
     let mut modules = Vec::new();
-    for call in jsquery::iter_calls(root, &["Shopware.Module.register", "Module.register"]) {
-        let name = string_argument_value(&call, 0);
-        let config = resolve_admin_module_config(root, &call);
-        let Some(config) = config.filter(|_| !name.is_empty()) else {
+    for call_info in analysis.call_infos() {
+        let Some(call_name) = call_info.name.as_deref() else {
             continue;
         };
-        let mut module = AdminModule {
-            file_path: file_path.to_owned(),
-            line: definition_node_line(line_index, &call),
-            display_name: string_property(&config, "name"),
-            type_: string_property(&config, "type"),
-            title: string_property(&config, "title"),
-            description: string_property(&config, "description"),
-            ..Default::default()
-        };
-        if let Some(routes_property) = jsquery::property(&config, "routes") {
-            let routes_object = resolve_admin_route_object(
-                root,
-                jsquery::property_value(&routes_property).as_ref(),
-            );
-            append_admin_module_routes(
-                &mut module.routes,
-                root,
-                routes_object.as_ref(),
-                &name.replace('-', "."),
-                line_index,
-            );
+        let call = &call_info.node;
+        match call_name {
+            "Shopware.Mixin.register" | "Mixin.register" => {
+                let name = string_argument_value(call, 0);
+                if name.is_empty() {
+                    continue;
+                }
+                let mut mixin = AdminMixin {
+                    name,
+                    file_path: file_path.to_owned(),
+                    line: definition_node_line(line_index, call),
+                    ..Default::default()
+                };
+                if let Some(object) = jsquery::argument_expression(call, 1)
+                    .and_then(|expression| component_definition_object_impl(&expression))
+                    && let Some(definition) =
+                        parse_inline_definition(Some(root), &object, file_path, line_index)
+                {
+                    mixin.definition = definition;
+                }
+                mixins.push(mixin);
+            }
+            "Shopware.Module.register" | "Module.register" => {
+                let name = string_argument_value(call, 0);
+                let config = resolve_admin_module_config(root, call);
+                let Some(config) = config.filter(|_| !name.is_empty()) else {
+                    continue;
+                };
+                let mut module = AdminModule {
+                    file_path: file_path.to_owned(),
+                    line: definition_node_line(line_index, call),
+                    display_name: string_property(&config, "name"),
+                    type_: string_property(&config, "type"),
+                    title: string_property(&config, "title"),
+                    description: string_property(&config, "description"),
+                    ..Default::default()
+                };
+                if let Some(routes_property) = jsquery::property(&config, "routes") {
+                    let routes_object = resolve_admin_route_object(
+                        root,
+                        jsquery::property_value(&routes_property).as_ref(),
+                    );
+                    append_admin_module_routes(
+                        &mut module.routes,
+                        root,
+                        routes_object.as_ref(),
+                        &name.replace('-', "."),
+                        line_index,
+                    );
+                }
+                append_admin_route_middleware_routes(&mut module.routes, root, &config, line_index);
+                module.name = name;
+                modules.push(module);
+            }
+            _ => {}
         }
-        append_admin_route_middleware_routes(&mut module.routes, root, &config, line_index);
-        module.name = name;
-        modules.push(module);
     }
     (mixins, modules)
 }

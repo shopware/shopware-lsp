@@ -20,6 +20,13 @@ struct Scanner<'a> {
 
 /// Splits `source` into lossless tokens.
 pub fn lex(source: &str) -> Tokens<'_> {
+    let mut tokens = Tokens::default();
+    lex_into(source, &mut tokens);
+    tokens
+}
+
+/// Splits `source` into `tokens`, reusing its allocation.
+pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
     let mut scanner = Scanner {
         source,
         bytes: source.as_bytes(),
@@ -30,7 +37,7 @@ pub fn lex(source: &str) -> Tokens<'_> {
         line_content_start: true,
         after_json_node: false,
     };
-    let mut tokens = Tokens::with_capacity(source, source.len() / 4 + 1);
+    tokens.reset(source, source.len() / 4 + 1);
     while scanner.position < source.len() {
         let start = scanner.position;
         let (kind, end) = scanner.next();
@@ -48,7 +55,6 @@ pub fn lex(source: &str) -> Tokens<'_> {
         tokens.push(kind, end);
         scanner.position = end;
     }
-    tokens
 }
 
 impl Scanner<'_> {

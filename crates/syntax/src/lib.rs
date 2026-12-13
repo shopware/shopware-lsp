@@ -13,6 +13,7 @@ pub use kind::{Kind, LanguageSpec};
 pub use line_index::{LineIndex, utf16_len};
 pub use parse::{
     CompletedMarker, Config, ErrorBuilder, FollowingContent, Marker, ParseError, Parser,
+    clear_parser_caches, parse_green_cached,
 };
 pub use tokens::{Token, Tokens};
 pub use tree::{

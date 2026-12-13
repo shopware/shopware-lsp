@@ -87,12 +87,19 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
 
 /// Parses an embedded section whose source is owned by the outer tree.
 pub fn parse_green(source: &str) -> (GreenNode, Vec<ParseError>) {
-    let tokens = lexer::lex(source);
-    let mut p = new_parser(tokens);
-    root(&mut p);
-    p.finish_green()
+    swlsp_syntax::parse_green_cached(
+        source,
+        Config {
+            root_kind: ROOT,
+            general_recovery_set: GENERAL_RECOVERY_SET,
+            error_kind: ERROR,
+        },
+        lexer::lex_into,
+        root,
+    )
 }
 
+#[cfg(test)]
 pub(crate) fn new_parser(tokens: swlsp_syntax::Tokens<'_>) -> Parser<'_> {
     Parser::new(
         tokens,

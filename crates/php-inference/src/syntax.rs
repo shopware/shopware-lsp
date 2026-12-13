@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::*;
 use swlsp_php_types::Type;
-use swlsp_syntax::rowan::NodeOrToken;
+use swlsp_syntax::rowan::{GreenNodeData, NodeOrToken, SyntaxKind};
 use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
@@ -54,11 +54,11 @@ pub(crate) fn direct_nodes(node: &SyntaxNode) -> Vec<SyntaxNode> {
 /// The first direct operator token (assignment, binary, unary or keyword
 /// operator).
 pub(crate) fn direct_operator(node: &SyntaxNode) -> String {
-    for element in node.children_with_tokens() {
+    for element in node.green().children() {
         let NodeOrToken::Token(token) = element else {
             continue;
         };
-        let kind = token.kind();
+        let kind = Kind(token.kind().0);
         if kind.is_trivia() {
             continue;
         }
@@ -82,15 +82,18 @@ pub(crate) fn direct_operator(node: &SyntaxNode) -> String {
 }
 
 pub(crate) fn has_direct_token(node: &SyntaxNode, kind: Kind) -> bool {
-    node.children_with_tokens()
-        .any(|element| element.as_token().is_some_and(|token| token.kind() == kind))
+    let raw = SyntaxKind(kind.0);
+    node.green()
+        .children()
+        .any(|element| matches!(element, NodeOrToken::Token(token) if token.kind() == raw))
 }
 
 pub(crate) fn has_direct_token_text(node: &SyntaxNode, text: &str) -> bool {
-    node.children_with_tokens().any(|element| {
-        element
-            .as_token()
-            .is_some_and(|token| eq_ignore_case(token.text(), text))
+    node.green().children().any(|element| {
+        matches!(
+            element,
+            NodeOrToken::Token(token) if eq_ignore_case(token.text(), text)
+        )
     })
 }
 
@@ -305,17 +308,25 @@ pub(crate) fn direct_foreach_variables(
 }
 
 pub(crate) fn contains_direct_yield(node: &SyntaxNode) -> bool {
-    for child in node.children() {
-        if child.kind() == PHP_YIELD_EXPRESSION {
+    green_contains_direct_yield(&node.green())
+}
+
+fn green_contains_direct_yield(node: &GreenNodeData) -> bool {
+    for element in node.children() {
+        let NodeOrToken::Node(child) = element else {
+            continue;
+        };
+        let kind = Kind(child.kind().0);
+        if kind == PHP_YIELD_EXPRESSION {
             return true;
         }
         if matches!(
-            child.kind(),
+            kind,
             PHP_METHOD_DECLARATION | PHP_FUNCTION_DECLARATION | PHP_CLOSURE | PHP_ARROW_FUNCTION
         ) {
             continue;
         }
-        if contains_direct_yield(&child) {
+        if green_contains_direct_yield(child) {
             return true;
         }
     }
@@ -323,10 +334,11 @@ pub(crate) fn contains_direct_yield(node: &SyntaxNode) -> bool {
 }
 
 pub(crate) fn match_arm_is_default(node: &SyntaxNode) -> bool {
-    node.children_with_tokens().any(|element| {
-        element
-            .as_token()
-            .is_some_and(|token| eq_ignore_case(token.text().trim(), "default"))
+    node.green().children().any(|element| {
+        matches!(
+            element,
+            NodeOrToken::Token(token) if eq_ignore_case(token.text().trim(), "default")
+        )
     })
 }
 

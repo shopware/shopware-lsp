@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use swlsp_indexer::{
-    DataIndexer, Error, Indexer, Mutation, ParsedFile, Result, Store, TransactionalClearer,
-    TransactionalRemover,
+    DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
+    TransactionalClearer, TransactionalRemover,
 };
 
 use crate::{SystemConfigEntry, index_system_config_tree, is_system_config_xml};
@@ -37,31 +37,26 @@ impl SystemConfigIndexer {
     }
 }
 
-impl Indexer for SystemConfigIndexer {
-    fn id(&self) -> &str {
-        "systemconfig.indexer"
-    }
+struct PreparedSystemConfig(Vec<SystemConfigEntry>);
 
-    fn index(&self, file: &ParsedFile) -> Result<()> {
+impl SystemConfigIndexer {
+    fn extract(file: &ParsedFile) -> Result<Option<PreparedSystemConfig>> {
         let path = file.path();
         if !path.ends_with(".xml") || path.contains("/_fixtures/") || path.contains("/_fixture/") {
-            return Ok(());
+            return Ok(None);
         }
         // Replacing with an empty set clears entries when a file stops being
         // a system-config document but keeps the same path.
         if !is_system_config_xml(file.source()) {
-            return self.entries.batch_save_items_in(
-                file.mutation(),
-                [(path, std::iter::empty::<(&str, &SystemConfigEntry)>())],
-            );
+            return Ok(Some(PreparedSystemConfig(Vec::new())));
         }
         let tree = file
             .syntax_tree()
             .ok_or_else(|| Error::msg("not a system config file"))?;
         let entries = index_system_config_tree(path, tree, file.line_index())?;
         // A repeated key keeps its last entry.
-        let mut items: Vec<&SystemConfigEntry> = Vec::with_capacity(entries.len());
-        for entry in &entries {
+        let mut items: Vec<SystemConfigEntry> = Vec::with_capacity(entries.len());
+        for entry in entries {
             match items
                 .iter_mut()
                 .find(|existing| existing.name == entry.name)
@@ -70,13 +65,31 @@ impl Indexer for SystemConfigIndexer {
                 None => items.push(entry),
             }
         }
+        Ok(Some(PreparedSystemConfig(items)))
+    }
+
+    fn persist(&self, file: &ParsedFile, prepared: &PreparedSystemConfig) -> Result<()> {
+        let path = file.path();
         self.entries.batch_save_items_in(
             file.mutation(),
             [(
                 path,
-                items.into_iter().map(|entry| (entry.name.as_str(), entry)),
+                prepared.0.iter().map(|entry| (entry.name.as_str(), entry)),
             )],
         )
+    }
+}
+
+impl Indexer for SystemConfigIndexer {
+    fn id(&self) -> &str {
+        "systemconfig.indexer"
+    }
+
+    fn index(&self, file: &ParsedFile) -> Result<()> {
+        let Some(prepared) = Self::extract(file)? else {
+            return Ok(());
+        };
+        self.persist(file, &prepared)
     }
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
@@ -91,12 +104,31 @@ impl Indexer for SystemConfigIndexer {
         self.entries.clear()
     }
 
+    fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
+        Some(self)
+    }
+
     fn as_transactional_remover(&self) -> Option<&dyn TransactionalRemover> {
         Some(self)
     }
 
     fn as_transactional_clearer(&self) -> Option<&dyn TransactionalClearer> {
         Some(self)
+    }
+}
+
+impl PreparingIndexer for SystemConfigIndexer {
+    fn prepare(&self, file: &ParsedFile) -> Result<Option<Prepared>> {
+        Ok(Self::extract(file)?.map(|prepared| Box::new(prepared) as Prepared))
+    }
+
+    fn index_prepared(&self, file: &ParsedFile, prepared: Option<&Prepared>) -> Result<()> {
+        let Some(prepared) =
+            prepared.and_then(|value| value.downcast_ref::<PreparedSystemConfig>())
+        else {
+            return Ok(());
+        };
+        self.persist(file, prepared)
     }
 }
 

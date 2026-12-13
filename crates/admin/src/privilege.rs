@@ -47,16 +47,27 @@ pub(crate) fn parse_admin_privileges(
     file_path: &str,
     line_index: &LineIndex,
 ) -> Vec<AdminPrivilege> {
+    let analysis = JavaScriptDocumentAnalysis::new(root);
+    parse_admin_privileges_with_analysis(file_path, line_index, &analysis)
+}
+
+pub(crate) fn parse_admin_privileges_with_analysis(
+    file_path: &str,
+    line_index: &LineIndex,
+    analysis: &JavaScriptDocumentAnalysis,
+) -> Vec<AdminPrivilege> {
     let mut privileges = Vec::new();
-    for call in jsquery::iter_calls(root, &[]) {
-        if jsquery::call_method_name(&call).as_deref() != Some("addPrivilegeMappingEntry")
-            || !jsquery::call_name(&call)
-                .unwrap_or_default()
-                .ends_with(".addPrivilegeMappingEntry")
+    for call_info in analysis.call_infos() {
+        if call_info.method.as_deref() != Some("addPrivilegeMappingEntry")
+            || !call_info
+                .name
+                .as_deref()
+                .is_some_and(|name| name.ends_with(".addPrivilegeMappingEntry"))
         {
             continue;
         }
-        let config = jsquery::object_argument(&call, 0);
+        let call = &call_info.node;
+        let config = jsquery::object_argument(call, 0);
         let mapping_key = string_property_of(config.as_ref(), "key");
         let roles = config
             .as_ref()

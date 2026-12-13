@@ -1,8 +1,10 @@
-//! Cheap byte-level screening of files that may register DBAL types: an ASCII case-folding Aho-Corasick automaton.
+//! Cheap byte-level screening of files that may register DBAL types: an ASCII
+//! case-folding SIMD Aho-Corasick matcher with early exit.
 
 use std::sync::LazyLock;
 
 use swlsp_indexer::ParsedFile;
+use swlsp_textutil::FoldAsciiFlagMatcher;
 
 pub(crate) type Flags = u16;
 
@@ -13,86 +15,12 @@ const DBAL_MARKER: Flags = 1 << 3;
 const TYPES_MARKER: Flags = 1 << 4;
 const TYPE_TAG_MARKER: Flags = 1 << 5;
 
-#[derive(Clone)]
-struct State {
-    next: [u16; 128],
-    flags: Flags,
-}
+const PHP_EXTENSION_MARKERS: Flags = EXTENSION_MARKER | NAME_MARKER | DBAL_MARKER | TYPES_MARKER;
+const YAML_MARKERS: Flags = NAME_MARKER | DBAL_MARKER | TYPES_MARKER;
+const XML_MARKERS: Flags = DBAL_MARKER | TYPE_TAG_MARKER;
 
-impl Default for State {
-    fn default() -> Self {
-        State {
-            next: [0; 128],
-            flags: 0,
-        }
-    }
-}
-
-struct Matcher {
-    states: Vec<State>,
-}
-
-impl Matcher {
-    fn new(patterns: &[(&str, Flags)]) -> Self {
-        let mut states = vec![State::default()];
-        for (text, flags) in patterns {
-            let mut state = 0usize;
-            for &byte in text.as_bytes() {
-                let value = byte.to_ascii_lowercase();
-                assert!(value < 128, "Doctrine candidate patterns must be ASCII");
-                let mut next = states[state].next[value as usize];
-                if next == 0 {
-                    states.push(State::default());
-                    next = u16::try_from(states.len() - 1).expect("too many states");
-                    states[state].next[value as usize] = next;
-                }
-                state = next as usize;
-            }
-            states[state].flags |= flags;
-        }
-        let mut failures = vec![0u16; states.len()];
-        let mut queue: Vec<u16> = (0..128)
-            .map(|value| states[0].next[value])
-            .filter(|&state| state != 0)
-            .collect();
-        let mut head = 0;
-        while head < queue.len() {
-            let state = queue[head] as usize;
-            head += 1;
-            let failure = failures[state] as usize;
-            for value in 0..128 {
-                let next = states[state].next[value];
-                if next == 0 {
-                    states[state].next[value] = states[failure].next[value];
-                    continue;
-                }
-                queue.push(next);
-                failures[next as usize] = states[failure].next[value];
-                let inherited = states[failures[next as usize] as usize].flags;
-                states[next as usize].flags |= inherited;
-            }
-        }
-        Matcher { states }
-    }
-
-    fn matches(&self, content: &[u8]) -> Flags {
-        let mut result = 0;
-        let mut state = 0usize;
-        for &byte in content {
-            let value = byte.to_ascii_lowercase();
-            if value >= 128 {
-                state = 0;
-                continue;
-            }
-            state = self.states[state].next[value as usize] as usize;
-            result |= self.states[state].flags;
-        }
-        result
-    }
-}
-
-static PHP: LazyLock<Matcher> = LazyLock::new(|| {
-    Matcher::new(&[
+static PHP: LazyLock<FoldAsciiFlagMatcher> = LazyLock::new(|| {
+    FoldAsciiFlagMatcher::new(&[
         ("addtype", TYPE_CANDIDATE),
         ("overridetype", TYPE_CANDIDATE),
         ("gettyperegistry", TYPE_CANDIDATE),
@@ -103,16 +31,16 @@ static PHP: LazyLock<Matcher> = LazyLock::new(|| {
     ])
 });
 
-static YAML: LazyLock<Matcher> = LazyLock::new(|| {
-    Matcher::new(&[
+static YAML: LazyLock<FoldAsciiFlagMatcher> = LazyLock::new(|| {
+    FoldAsciiFlagMatcher::new(&[
         ("doctrine:", NAME_MARKER),
         ("dbal:", DBAL_MARKER),
         ("types:", TYPES_MARKER),
     ])
 });
 
-static XML: LazyLock<Matcher> = LazyLock::new(|| {
-    Matcher::new(&[
+static XML: LazyLock<FoldAsciiFlagMatcher> = LazyLock::new(|| {
+    FoldAsciiFlagMatcher::new(&[
         ("dbal", DBAL_MARKER),
         ("<doctrine:type", TYPE_TAG_MARKER),
         ("<type", TYPE_TAG_MARKER),
@@ -128,27 +56,24 @@ pub(crate) fn doctrine_candidates(file: &ParsedFile) -> Flags {
     let content = file.content();
     let mut markers = match file.extension() {
         ".php" => {
-            let mut markers = PHP.matches(content);
-            if markers & TYPE_CANDIDATE == 0
-                && all(
-                    markers,
-                    EXTENSION_MARKER | NAME_MARKER | DBAL_MARKER | TYPES_MARKER,
-                )
-            {
+            let mut markers = PHP.matches_until(content, |found| {
+                found & TYPE_CANDIDATE != 0 || all(found, PHP_EXTENSION_MARKERS)
+            });
+            if markers & TYPE_CANDIDATE == 0 && all(markers, PHP_EXTENSION_MARKERS) {
                 markers |= TYPE_CANDIDATE;
             }
             markers
         }
         ".yaml" | ".yml" => {
-            let mut markers = YAML.matches(content);
-            if all(markers, NAME_MARKER | DBAL_MARKER | TYPES_MARKER) {
+            let mut markers = YAML.matches_until(content, |found| all(found, YAML_MARKERS));
+            if all(markers, YAML_MARKERS) {
                 markers |= TYPE_CANDIDATE;
             }
             markers
         }
         ".xml" => {
-            let mut markers = XML.matches(content);
-            if all(markers, DBAL_MARKER | TYPE_TAG_MARKER) {
+            let mut markers = XML.matches_until(content, |found| all(found, XML_MARKERS));
+            if all(markers, XML_MARKERS) {
                 markers |= TYPE_CANDIDATE;
             }
             markers

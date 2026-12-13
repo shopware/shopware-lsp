@@ -9,8 +9,8 @@ use rowan::{TextRange, TextSize};
 use crate::Kind;
 
 #[derive(Clone, Copy, Debug)]
-struct Lexeme {
-    kind: Kind,
+pub(crate) struct Lexeme {
+    pub(crate) kind: Kind,
     end: u32,
 }
 
@@ -30,6 +30,21 @@ impl<'a> Tokens<'a> {
             source,
             entries: Vec::with_capacity(capacity),
         }
+    }
+
+    pub(crate) fn from_buffer(source: &'a str, mut entries: Vec<Lexeme>) -> Self {
+        entries.clear();
+        Self { source, entries }
+    }
+
+    pub(crate) fn into_buffer(mut self) -> Vec<Lexeme> {
+        self.entries.clear();
+        self.entries
+    }
+
+    #[inline]
+    pub(crate) fn entries_slice(&self) -> &[Lexeme] {
+        &self.entries
     }
 
     /// Starts a new stream, reusing the existing allocation.

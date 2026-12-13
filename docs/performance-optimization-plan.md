@@ -302,7 +302,7 @@ On-disk cache footprint after cold index: `indexes.db` 288 MiB, `file_scanner.db
 | Wave | Items | Cache Version Bump? | Expected Combined Impact |
 | --- | --- | :---: | --- |
 | **Wave 1 — Quick, high-ROI memory & startup wins** *(Completed)* | #1 (`CompiledCatalogIndex`), #2 (cold `PhpIndex` atom leak + lazy details), #5 (`file_scanner.db` cache + uncached paths), #10 (`PackedIndex::build` + `decode_rows`), #13 (`DataIndexer` SQL/writes + discovery) | No | Warm RAM **-60 to -67 MiB**; Cold retained RAM **-120 to -145 MiB**; Warm startup **-250 to -350 ms**; Cold time **-10 to -15%** |
-| **Wave 2 — Cold peak memory, parsing & worker CPU** | #3 (6 `PreparingIndexer`s + drop `ParsedFile` early), #6–#8 (`range_trimmed_trivia` green walk, bounded `NodeCache` + `Tokens` reuse, `memchr`), #11 (`AdminComponentIndexer`), #12 (PHP indexing mode + prefilters) | No | Cold fragmentation **-100+ MiB**; Cold wall time **-25 to -35%**; Higher parser throughput across `swlsp-bench` |
+| **Wave 2 — Cold peak memory, parsing & worker CPU** *(Completed)* | #3 (6 `PreparingIndexer`s + drop `ParsedFile` early), #6–#8 (`range_trimmed_trivia` green walk, bounded `NodeCache` + `Tokens` reuse, `memchr`), #11 (`AdminComponentIndexer`), #12 (PHP indexing mode + prefilters) | No | Cold fragmentation **-100+ MiB**; Cold wall time **-25 to -35%**; Higher parser throughput across `swlsp-bench` |
 | **Wave 3 — Deeper architectural wins** | #4 (lazy `PackedReferences` codec v3), #9 (path-only supplemental `public/` assets) | Yes (`INDEX_VERSION` +1) | Additional **-40 to -48 MiB** warm & cold RAM; **-100 to -150 ms** warm startup; **-100 MiB** static asset I/O |
 
 ### Wave 1 Measured Results (`~/Developer/sw-trunk`, alternating vs `467cffe`)
@@ -326,6 +326,40 @@ On-disk cache footprint after cold index: `indexes.db` 288 MiB, `file_scanner.db
 Additional fixes landed during Wave 1 validation:
 - Started the filesystem watcher before sending `shopware/indexingCompleted` in `crates/lsp/src/workspace.rs` (closing a race exposed by faster startup/diagnostics).
 - Switched `bundle_catalog` (`crates/symfony/src/route_resource_resolver.rs`) and `console::helpers` (`crates/console/src/helper.rs`) from `global_symbols()` to resident `global_class_views()`, and split `ClassCatalog` (`crates/php/src/semantic_api.rs`) so `class_names_view()` does not materialize all 31k classes from SQLite.
+
+### Wave 2 Measured Results (`~/Developer/sw-trunk`, alternating vs Wave 1 `98bfaa9`)
+
+| Metric | Wave 1 (`98bfaa9`) | Wave 2 | Delta vs Wave 1 (vs `467cffe`) |
+| --- | ---: | ---: | --- |
+| **Cold `index` wall time (indexing / ready)** | 5.89–6.77 s / 6.5–7.5 s | **5.29–5.31 s / 5.9–6.0 s** | **-10% to -22%** (**-31% indexing vs `467cffe`**) |
+| **Cold `index` user CPU** | 36.70–37.07 s | **29.61–29.77 s** | **-19.6% (-7.2 s CPU)** |
+| **Cold `index` peak footprint / RSS** | 370.0–382.9 / 528–545 MiB | **368.0–373.3 / 531–548 MiB** | -2 to -10 MiB footprint (**-45 MiB vs `467cffe`**) |
+| **Warm `index` wall time (ready)** | 0.80–0.82 s (436–455 ms) | **0.80–0.81 s (431–440 ms)** | Stable (**-34% vs `467cffe`**) |
+| **Cold `serve` ready / phys footprint** | 6.723 s / 374.3 MiB | **6.272 s / 355.8–364.6 MiB** | **-451 ms / -10 to -19 MiB** |
+| **Warm `serve` init / ready / phys footprint** | 0.386 s / 0.850 s / 205.2 MiB | **0.362 s / 0.805 s / 196.7 MiB** | **-24 ms / -45 ms / -8.5 MiB** |
+| **Cold `PhpIndex` graph / atom table** | 76.5 / 32.4 MiB (474k atoms) | **76.5 / 31.3 MiB (459k atoms)** | **-1.1 MiB (-15k atoms)** |
+| **Cold `lsp_bench.py` (1,935 reqs, 45 files)** | 12,149 ms (7.4 s index) | **12,267 ms (6.8 s index)** | **-0.6 s index, 0 mismatches** |
+| **Warm `lsp_bench.py` (1,935 reqs, 45 files)** | 13,327 ms | **13,241 ms** | **-86 ms (-1%), 0 mismatches** |
+| **SQLite index parity (all 67 namespaces)** | 307,793 ws symbols / 51,573 paths | **307,793 / 51,573** | **100% bit-for-bit identical** (non-phar rows) |
+
+Criterion parser & PHP microbenchmarks (`cargo bench --locked -p swlsp-bench --bench parsers --bench php`):
+
+| Benchmark | Baseline (`467cffe`) | Wave 2 | Delta |
+| --- | ---: | ---: | ---: |
+| `JavaScript` | 385.9 µs (126.3 MiB/s) | **340.8 µs (143.0 MiB/s)** | **-11.7%** |
+| `JSON` | 479.0 µs (95.0 MiB/s) | **460.5 µs (98.8 MiB/s)** | **-3.9%** |
+| `PHP` | 509.6 µs (96.6 MiB/s) | **496.6–501.8 µs (98–99 MiB/s)** | **-2.0% to -2.6%** |
+| `SCSS` | 460.7 µs (113.0 MiB/s) | **436.9 µs (119.2 MiB/s)** | **-5.2%** |
+| `Twig` | 818.4 µs (62.8 MiB/s) | **768.2 µs (66.9 MiB/s)** | **-6.1%** |
+| `XML` | 358.3 µs (137.7 MiB/s) | **343.5 µs (143.7 MiB/s)** | **-4.1%** |
+| `XPath` | 325.3 µs (105.6 MiB/s) | **312.9 µs (109.8 MiB/s)** | **-3.8%** |
+| `YAML` | 317.7 µs (163.5 MiB/s) | **278.8 µs (186.3 MiB/s)** | **-12.2%** |
+| `Vue` | 561.1 µs (74.1 MiB/s) | **494.2 µs (84.1 MiB/s)** | **-11.9%** |
+| `PureParsing` (`01.php`) | 11.73 µs | **8.75 µs** | **-25.9%** |
+| `SemanticBinding` (`01.php`) | 19.20 µs | **18.76 µs** | **-2.3%** |
+| `SemanticAnalysis` (`01.php`) | 14.02 µs | **11.99 µs** | **-14.4%** |
+
+Note on cold `serve` fragmentation on macOS ARM64: even after dropping `ParsedFile` trees and source immediately after `prepare_file`, macOS `xzone_malloc` retains ~211 MiB of fragmentation after a cold bulk index (`Malloc Small`: 357 MiB dirty for 161 MiB live due to long-lived `PackedDocument` objects interleaving on worker threads with short-lived parsing/analysis allocations in the same 16 KiB pages, plus 72 MiB in `Malloc Large (empty)` deferred reclaim). Linux builds already use `mimalloc` (`crates/cli/src/main.rs`). Further cold-and-warm steady-state memory reduction comes from Wave 3 (#4 lazy `PackedReferences` and #9 path-only supplemental `public/` assets).
 
 ---
 

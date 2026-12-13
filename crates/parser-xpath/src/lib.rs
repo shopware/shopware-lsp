@@ -8,7 +8,7 @@ pub mod syntax;
 
 use std::sync::Arc;
 
-use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser};
+use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, Parser, Tree, parse_green_cached};
 
 use syntax::*;
 
@@ -18,23 +18,26 @@ pub fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
-    let tokens = lexer::lex(source);
-    let mut p = Parser::new(
-        tokens,
+    let (green, errors) = parse_green_cached(
+        &shared,
         Config {
             root_kind: XPATH_DOCUMENT,
             general_recovery_set: &[],
             error_kind: ERROR,
         },
+        lexer::lex_into,
+        |p| {
+            if p.at_end() {
+                p.add_error(ErrorBuilder::new("XPath expression"));
+            } else {
+                parse_sequence(p, None);
+            }
+        },
     );
-    if p.at_end() {
-        p.add_error(ErrorBuilder::new("XPath expression"));
-    } else {
-        parse_sequence(&mut p, None);
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
     }
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
 }
 
 fn parse_sequence(p: &mut Parser<'_>, closing: Option<Kind>) {

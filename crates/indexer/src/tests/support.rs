@@ -232,6 +232,7 @@ pub(crate) struct PreparingControlledIndexer {
     pub prepare_had_mutation: AtomicBool,
     pub index_had_mutation: AtomicBool,
     pub indexed_value: Mutex<String>,
+    pub syntax_available_during_prepare: AtomicBool,
     pub syntax_available_during_index: AtomicBool,
 }
 
@@ -258,6 +259,8 @@ impl PreparingIndexer for PreparingControlledIndexer {
         self.prepare_calls.fetch_add(1, Ordering::SeqCst);
         self.prepare_had_mutation
             .store(file.mutation().is_some(), Ordering::SeqCst);
+        self.syntax_available_during_prepare
+            .store(file.syntax_tree().is_some(), Ordering::SeqCst);
         if let Some(message) = &self.prepare_error {
             return Err(Error::msg(message.clone()));
         }

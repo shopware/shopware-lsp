@@ -230,7 +230,8 @@ fn reanalyze_one(
     let source = String::from_utf8_lossy(&content);
     let parsed = swlsp_parser_php::parse(&source);
     let root = parsed.root();
-    let document = index.analyze_against(&index.indexing_snapshot(), path, 0, &root, &source);
+    let document =
+        index.analyze_for_index_against(&index.indexing_snapshot(), path, 0, &root, &source);
     // Every index is complete now; the marker must not leak into the next
     // analysis on this thread.
     let _ = swlsp_php_inference::take_index_lookups();

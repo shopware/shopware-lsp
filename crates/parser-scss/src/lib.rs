@@ -7,7 +7,9 @@ pub mod syntax;
 use std::sync::Arc;
 
 use swlsp_syntax::rowan::GreenNode;
-use swlsp_syntax::{Config, ErrorBuilder, Kind, Parse, ParseError, Parser, Tree};
+use swlsp_syntax::{
+    Config, ErrorBuilder, Kind, Parse, ParseError, Parser, Tree, parse_green_cached,
+};
 
 use syntax::*;
 
@@ -28,24 +30,25 @@ pub fn parse_shared(shared: Arc<str>) -> Parse {
 
 /// Parses an embedded section whose source is owned by the outer tree.
 pub fn parse_green(source: &str) -> (GreenNode, Vec<ParseError>) {
-    let tokens = lexer::lex(source);
-    let mut p = Parser::new(
-        tokens,
+    parse_green_cached(
+        source,
         Config {
             root_kind: SCSS_STYLESHEET,
             general_recovery_set: CLOSE_RECOVERY,
             error_kind: ERROR,
         },
-    );
-    while !p.at_end() {
-        if p.at(TK_CLOSE_BRACE) {
-            p.add_error(ErrorBuilder::new("SCSS statement"));
-            p.bump();
-            continue;
-        }
-        parse_statement(&mut p);
-    }
-    p.finish_green()
+        lexer::lex_into,
+        |p| {
+            while !p.at_end() {
+                if p.at(TK_CLOSE_BRACE) {
+                    p.add_error(ErrorBuilder::new("SCSS statement"));
+                    p.bump();
+                    continue;
+                }
+                parse_statement(p);
+            }
+        },
+    )
 }
 
 fn parse_statement(p: &mut Parser<'_>) {

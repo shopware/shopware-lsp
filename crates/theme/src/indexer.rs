@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use swlsp_indexer::{
-    DataIndexer, Error, Indexer, Mutation, ParsedFile, Result, Store, TransactionalClearer,
-    TransactionalRemover,
+    DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
+    TransactionalClearer, TransactionalRemover,
 };
 
 use crate::parser::parse_theme_config_tree;
@@ -51,15 +51,13 @@ impl ThemeConfigIndexer {
     }
 }
 
-impl Indexer for ThemeConfigIndexer {
-    fn id(&self) -> &str {
-        "theme.indexer"
-    }
+struct PreparedThemeFields(BTreeMap<String, ThemeConfigField>);
 
-    fn index(&self, file: &ParsedFile) -> Result<()> {
+impl ThemeConfigIndexer {
+    fn extract(file: &ParsedFile) -> Result<Option<PreparedThemeFields>> {
         let path = file.path();
         if !is_theme_file(path) {
-            return Ok(());
+            return Ok(None);
         }
         let Some(tree) = file.syntax_tree() else {
             return Err(Error::msg("JSON root is not an object"));
@@ -67,12 +65,34 @@ impl Indexer for ThemeConfigIndexer {
         let fields = parse_theme_config_tree(tree, file.line_index(), path)
             .map_err(|error| Error::msg(error.to_string()))?;
         // Later duplicates of a key replace earlier ones.
-        let fields: BTreeMap<&str, &ThemeConfigField> = fields
-            .iter()
-            .map(|field| (field.key.as_str(), field))
+        let fields: BTreeMap<String, ThemeConfigField> = fields
+            .into_iter()
+            .map(|field| (field.key.clone(), field))
             .collect();
-        self.repository
-            .batch_save_items_in(file.mutation(), [(path, fields)])
+        Ok(Some(PreparedThemeFields(fields)))
+    }
+
+    fn persist(&self, file: &ParsedFile, prepared: &PreparedThemeFields) -> Result<()> {
+        self.repository.batch_save_items_in(
+            file.mutation(),
+            [(
+                file.path(),
+                prepared.0.iter().map(|(key, field)| (key.as_str(), field)),
+            )],
+        )
+    }
+}
+
+impl Indexer for ThemeConfigIndexer {
+    fn id(&self) -> &str {
+        "theme.indexer"
+    }
+
+    fn index(&self, file: &ParsedFile) -> Result<()> {
+        let Some(prepared) = Self::extract(file)? else {
+            return Ok(());
+        };
+        self.persist(file, &prepared)
     }
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
@@ -87,12 +107,30 @@ impl Indexer for ThemeConfigIndexer {
         self.repository.clear()
     }
 
+    fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
+        Some(self)
+    }
+
     fn as_transactional_remover(&self) -> Option<&dyn TransactionalRemover> {
         Some(self)
     }
 
     fn as_transactional_clearer(&self) -> Option<&dyn TransactionalClearer> {
         Some(self)
+    }
+}
+
+impl PreparingIndexer for ThemeConfigIndexer {
+    fn prepare(&self, file: &ParsedFile) -> Result<Option<Prepared>> {
+        Ok(Self::extract(file)?.map(|prepared| Box::new(prepared) as Prepared))
+    }
+
+    fn index_prepared(&self, file: &ParsedFile, prepared: Option<&Prepared>) -> Result<()> {
+        let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedThemeFields>())
+        else {
+            return Ok(());
+        };
+        self.persist(file, prepared)
     }
 }
 

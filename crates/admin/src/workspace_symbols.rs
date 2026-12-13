@@ -28,7 +28,7 @@ fn at_line(line: u32) -> WorkspaceSymbolRange {
 }
 
 pub(crate) fn add_admin_component_workspace_symbols(
-    file: &mut AdminWrites,
+    file: &mut PreparedAdminFile,
     components: &[VueComponent],
 ) {
     let mut result = Vec::new();
@@ -112,7 +112,7 @@ pub(crate) fn add_admin_component_workspace_symbols(
 }
 
 pub(crate) fn add_admin_mixins_and_modules_workspace_symbols(
-    file: &mut AdminWrites,
+    file: &mut PreparedAdminFile,
     mixins: &[AdminMixin],
     modules: &[AdminModule],
 ) {
@@ -161,7 +161,7 @@ pub(crate) fn add_admin_mixins_and_modules_workspace_symbols(
 }
 
 pub(crate) fn add_admin_runtime_workspace_symbols(
-    file: &mut AdminWrites,
+    file: &mut PreparedAdminFile,
     services: &[AdminService],
     stores: &[AdminStore],
     directives: &[AdminDirective],

@@ -138,10 +138,7 @@ pub fn utf16_len(text: &str) -> u32 {
 }
 
 fn memchr_newlines(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    bytes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, byte)| (*byte == b'\n').then_some(index))
+    memchr::memchr_iter(b'\n', bytes)
 }
 
 #[cfg(test)]

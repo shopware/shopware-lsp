@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use aho_corasick::AhoCorasick;
+
 pub mod case;
 pub mod number;
 
@@ -36,26 +38,12 @@ pub fn compact_whitespace(source: &str) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
-#[derive(Clone)]
-struct FoldAsciiState {
-    next: [u16; 128],
-    terminal: bool,
-}
-
-impl Default for FoldAsciiState {
-    fn default() -> Self {
-        Self {
-            next: [0; 128],
-            terminal: false,
-        }
-    }
-}
-
 /// Searches case-insensitively for any of a fixed set of ASCII patterns
-/// without normalizing or allocating a copy of the source (Aho-Corasick).
+/// without normalizing or allocating a copy of the source (SIMD-accelerated
+/// Aho-Corasick).
 #[derive(Clone, Default)]
 pub struct FoldAsciiMatcher {
-    states: Vec<FoldAsciiState>,
+    automaton: Option<AhoCorasick>,
     matches_empty: bool,
 }
 
@@ -63,15 +51,9 @@ impl FoldAsciiMatcher {
     /// Builds a matcher.
     ///
     /// # Panics
-    /// Panics when a pattern contains non-ASCII bytes or the automaton would
-    /// exceed 65 536 states.
+    /// Panics when a pattern contains non-ASCII bytes.
     pub fn new<S: AsRef<str>>(patterns: &[S]) -> Self {
-        let capacity = 1 + patterns
-            .iter()
-            .map(|value| value.as_ref().len())
-            .sum::<usize>();
-        let mut states = Vec::with_capacity(capacity);
-        states.push(FoldAsciiState::default());
+        let mut filtered: Vec<&str> = Vec::with_capacity(patterns.len());
         let mut matches_empty = false;
         for pattern in patterns {
             let pattern = pattern.as_ref();
@@ -79,53 +61,20 @@ impl FoldAsciiMatcher {
                 matches_empty = true;
                 continue;
             }
-            let mut state = 0usize;
-            for &byte in pattern.as_bytes() {
-                let value = byte.to_ascii_lowercase();
-                assert!(value < 128, "folded ASCII matcher patterns must be ASCII");
-                let mut next = states[state].next[value as usize];
-                if next == 0 {
-                    assert!(
-                        states.len() < 1 << 16,
-                        "folded ASCII matcher has too many states"
-                    );
-                    states.push(FoldAsciiState::default());
-                    next = (states.len() - 1) as u16;
-                    states[state].next[value as usize] = next;
-                }
-                state = next as usize;
-            }
-            states[state].terminal = true;
+            assert!(
+                pattern.is_ascii(),
+                "folded ASCII matcher patterns must be ASCII"
+            );
+            filtered.push(pattern);
         }
-
-        let mut failures = vec![0u16; states.len()];
-        let mut queue: Vec<u16> = Vec::with_capacity(states.len().saturating_sub(1));
-        for value in 0..128 {
-            let state = states[0].next[value];
-            if state != 0 {
-                queue.push(state);
-            }
-        }
-        let mut head = 0;
-        while head < queue.len() {
-            let state = queue[head] as usize;
-            head += 1;
-            let failure = failures[state] as usize;
-            for value in 0..128 {
-                let next = states[state].next[value];
-                if next == 0 {
-                    states[state].next[value] = states[failure].next[value];
-                    continue;
-                }
-                queue.push(next);
-                let next_failure = states[failure].next[value];
-                failures[next as usize] = next_failure;
-                let inherited = states[next_failure as usize].terminal;
-                states[next as usize].terminal |= inherited;
-            }
-        }
+        let automaton = (!filtered.is_empty()).then(|| {
+            AhoCorasick::builder()
+                .ascii_case_insensitive(true)
+                .build(&filtered)
+                .expect("valid ASCII Aho-Corasick patterns")
+        });
         Self {
-            states,
+            automaton,
             matches_empty,
         }
     }
@@ -140,21 +89,51 @@ impl FoldAsciiMatcher {
         if self.matches_empty {
             return true;
         }
-        if self.states.is_empty() {
-            return false;
+        self.automaton
+            .as_ref()
+            .is_some_and(|automaton| automaton.is_match(source))
+    }
+}
+
+/// Searches case-insensitively for a fixed set of ASCII patterns, combining
+/// each matched pattern's bitmask until `stop` returns `true` or input ends.
+#[derive(Clone)]
+pub struct FoldAsciiFlagMatcher {
+    automaton: AhoCorasick,
+    flags: Box<[u16]>,
+}
+
+impl FoldAsciiFlagMatcher {
+    /// Builds a flag matcher from `(pattern, flag_bits)` pairs.
+    ///
+    /// # Panics
+    /// Panics when any pattern is empty or contains non-ASCII bytes.
+    pub fn new(patterns: &[(&str, u16)]) -> Self {
+        for (pattern, _) in patterns {
+            assert!(
+                !pattern.is_empty() && pattern.is_ascii(),
+                "folded ASCII flag patterns must be non-empty ASCII"
+            );
         }
-        let mut state = 0usize;
-        for &value in source {
-            if value >= 128 {
-                state = 0;
-                continue;
-            }
-            state = self.states[state].next[value.to_ascii_lowercase() as usize] as usize;
-            if self.states[state].terminal {
-                return true;
+        let automaton = AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .build(patterns.iter().map(|(pattern, _)| *pattern))
+            .expect("valid ASCII Aho-Corasick flag patterns");
+        let flags = patterns.iter().map(|(_, flag)| *flag).collect();
+        Self { automaton, flags }
+    }
+
+    /// Scans `source` for non-overlapping matches, accumulating pattern flags
+    /// and returning early as soon as `stop(flags)` becomes `true`.
+    pub fn matches_until(&self, source: &[u8], stop: impl Fn(u16) -> bool) -> u16 {
+        let mut result = 0u16;
+        for matched in self.automaton.find_iter(source) {
+            result |= self.flags[matched.pattern().as_usize()];
+            if stop(result) {
+                return result;
             }
         }
-        false
+        result
     }
 }
 

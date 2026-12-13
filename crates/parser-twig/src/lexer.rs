@@ -11,8 +11,15 @@ use crate::syntax::*;
 
 /// Tokenizes the whole source. Every byte ends up in exactly one token.
 pub fn lex(source: &str) -> Tokens<'_> {
+    let mut tokens = Tokens::default();
+    lex_into(source, &mut tokens);
+    tokens
+}
+
+/// Tokenizes `source` into `tokens`, reusing its allocation.
+pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
     let bytes = source.as_bytes();
-    let mut tokens = Tokens::with_capacity(source, source.len() / 4);
+    tokens.reset(source, source.len() / 4);
     let mut position = 0;
     while position < bytes.len() {
         let (kind, length) = next(source, bytes, position);
@@ -20,7 +27,6 @@ pub fn lex(source: &str) -> Tokens<'_> {
         tokens.push(kind, end);
         position = end;
     }
-    tokens
 }
 
 fn next(source: &str, bytes: &[u8], pos: usize) -> (Kind, usize) {

@@ -17,8 +17,14 @@ enum Mode {
 }
 
 pub fn lex(source: &str) -> Tokens<'_> {
+    let mut tokens = Tokens::default();
+    lex_into(source, &mut tokens);
+    tokens
+}
+
+pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
     let bytes = source.as_bytes();
-    let mut tokens = Tokens::with_capacity(source, source.len() / 4 + 1);
+    tokens.reset(source, source.len() / 4 + 1);
     let mut mode = Mode::Data;
     let mut position = 0;
     while position < bytes.len() {
@@ -110,7 +116,6 @@ pub fn lex(source: &str) -> Tokens<'_> {
         }
         tokens.push(kind, position);
     }
-    tokens
 }
 
 fn scan_until(source: &[u8], position: usize, closing: &[u8]) -> usize {

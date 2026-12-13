@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use swlsp_syntax::{CompletedMarker, Config, ErrorBuilder, Kind, Parse, Parser, Token};
+use swlsp_syntax::{
+    CompletedMarker, Config, ErrorBuilder, Kind, Parse, Parser, Token, Tree, parse_green_cached,
+};
 
 use crate::syntax::*;
 use crate::{eq_ignore_case_keyword, lexer};
@@ -47,26 +49,29 @@ pub(crate) fn parse(source: &str) -> Parse {
 
 /// Like [`parse`], but the tree shares `shared` instead of copying it.
 pub(crate) fn parse_shared(shared: Arc<str>) -> Parse {
-    let source: &str = &shared;
-    let tokens = lexer::lex(source);
-    let mut p = Parser::new(
-        tokens,
+    let (green, errors) = parse_green_cached(
+        &shared,
         Config {
             root_kind: PHP_PROGRAM,
             general_recovery_set: GENERAL_RECOVERY,
             error_kind: ERROR,
         },
+        lexer::lex_into,
+        |p| {
+            while !p.at_end() {
+                let position = p.get_pos();
+                parse_statement(p, false);
+                if p.get_pos() == position {
+                    p.add_error(ErrorBuilder::new("PHP statement"));
+                    p.bump();
+                }
+            }
+        },
     );
-    while !p.at_end() {
-        let position = p.get_pos();
-        parse_statement(&mut p, false);
-        if p.get_pos() == position {
-            p.add_error(ErrorBuilder::new("PHP statement"));
-            p.bump();
-        }
+    Parse {
+        tree: Tree::new(shared, green),
+        errors,
     }
-    let (tree, errors) = p.finish_with_source(Arc::clone(&shared));
-    Parse { tree, errors }
 }
 
 // -- token helpers ------------------------------------------------------------
