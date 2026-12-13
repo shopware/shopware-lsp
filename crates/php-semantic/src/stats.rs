@@ -42,6 +42,7 @@ pub struct WorkspaceStorageStats {
     pub reference_types: usize,
     pub reference_values: usize,
     pub reference_full_records: usize,
+    pub lazy_references: usize,
 
     pub reverse_reference_targets: usize,
     pub reverse_reference_locations: usize,
@@ -131,16 +132,24 @@ impl Snapshot {
                     }
                 }
             }
-            let references = &document.references;
-            stats.reference_strings += references.strings().len();
-            stats.reference_types += references.types().len();
-            stats.reference_values += references.value_indexes().len();
-            stats.reference_full_records += references.full_count();
-            bytes += references.len() * 16
-                + references.full_count() * 32
-                + (references.strings().len() + 1) * 4
-                + (references.types().len() + 1) * 8
-                + references.value_indexes().len() * 4;
+            if let Some(references) = document.references.inline() {
+                stats.reference_strings += references.strings().len();
+                stats.reference_types += references.types().len();
+                stats.reference_values += references.value_indexes().len();
+                stats.reference_full_records += references.full_count();
+                bytes += references.len() * 16
+                    + references.full_count() * 32
+                    + (references.strings().len() + 1) * 4
+                    + (references.types().len() + 1) * 8
+                    + references.value_indexes().len() * 4;
+            } else if document.references.is_lazy() {
+                stats.lazy_references += document.references.len();
+                if let Some(words) = document.references.bloom_words()
+                    && words.len() > 8
+                {
+                    bytes += words.len() * 8;
+                }
+            }
         }
         stats.symbol_index_entries = packed.symbol_count();
         stats.path_index_entries = packed.documents.len();

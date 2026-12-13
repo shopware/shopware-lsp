@@ -21,11 +21,31 @@ pub(crate) fn write(path: &Path, content: &str) -> PathBuf {
 #[derive(Default)]
 pub(crate) struct MockIndexer {
     pub indexed: Mutex<HashSet<String>>,
+    pub contents: Mutex<HashMap<String, String>>,
+    pub calls: Mutex<HashMap<String, usize>>,
 }
 
 impl MockIndexer {
     pub fn has(&self, path: &Path) -> bool {
         self.indexed.lock().unwrap().contains(&text(path))
+    }
+
+    pub fn content(&self, path: &Path) -> String {
+        self.contents
+            .lock()
+            .unwrap()
+            .get(&text(path))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn index_calls(&self, path: &Path) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .get(&text(path))
+            .copied()
+            .unwrap_or_default()
     }
 }
 
@@ -34,7 +54,13 @@ impl Indexer for MockIndexer {
         "mock"
     }
     fn index(&self, file: &ParsedFile) -> Result<()> {
-        self.indexed.lock().unwrap().insert(file.path().to_owned());
+        let path = file.path().to_owned();
+        self.indexed.lock().unwrap().insert(path.clone());
+        self.contents
+            .lock()
+            .unwrap()
+            .insert(path.clone(), file.source().to_owned());
+        *self.calls.lock().unwrap().entry(path).or_default() += 1;
         Ok(())
     }
     fn removed_files(&self, paths: &[String]) -> Result<()> {
@@ -54,6 +80,7 @@ pub(crate) struct SupplementalMockIndexer {
     pub mock: MockIndexer,
     pub public_build: String,
     pub syntax_prepared: AtomicBool,
+    pub path_only: bool,
 }
 
 impl SupplementalMockIndexer {
@@ -62,6 +89,14 @@ impl SupplementalMockIndexer {
             mock: MockIndexer::default(),
             public_build: text(public_build),
             syntax_prepared: AtomicBool::new(false),
+            path_only: false,
+        }
+    }
+
+    pub fn path_only(public_build: &Path) -> Self {
+        Self {
+            path_only: true,
+            ..Self::new(public_build)
         }
     }
 }
@@ -102,6 +137,9 @@ impl SupplementalPathIndexer for SupplementalMockIndexer {
     fn should_index_path(&self, path: &str) -> bool {
         crate::paths::clean(path)
             .starts_with(&format!("{}/", crate::paths::clean(&self.public_build)))
+    }
+    fn is_path_only(&self, path: &str) -> bool {
+        self.path_only && self.should_index_path(path)
     }
 }
 

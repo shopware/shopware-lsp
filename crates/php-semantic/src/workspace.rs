@@ -37,13 +37,28 @@ impl LoadError {
     }
 }
 
-/// Resolves one persisted graph by source path. Warm cache restoration keeps
-/// declaration cores and hierarchy edges resident and loads signatures and
-/// metadata through this loader only when requested. The loader is called on
+/// Resolves one persisted graph by source path. Warm cache restoration and
+/// cold indexing summaries keep declaration cores, hierarchy edges, and
+/// reference Bloom filters resident, loading signatures, metadata, and
+/// references through this loader only when requested. The loader is called on
 /// every detail access of an unpinned summary, so implementations should
 /// cache recently used graphs.
 pub trait WorkspaceGraphLoader: Send + Sync {
     fn load_workspace_graph(&self, path: &str) -> Result<Arc<WorkspaceGraph>, LoadError>;
+
+    /// Optional fast path: visits decompressed binary codec bytes for each
+    /// requested `path` (skipping missing paths). Lets [`crate::Snapshot`]
+    /// stream references without decoding symbols, interning reference
+    /// strings, or evicting cached detail graphs.
+    ///
+    /// Return `Ok(false)` to fall back to [`Self::load_workspace_graph`].
+    fn visit_encoded_graphs(
+        &self,
+        _paths: &[&str],
+        _visit: &mut dyn FnMut(&str, &[u8]),
+    ) -> Result<bool, LoadError> {
+        Ok(false)
+    }
 }
 
 impl WorkspaceGraph {
@@ -186,8 +201,8 @@ impl WorkspaceGraphDecoder {
         Ok(WorkspaceGraph { document })
     }
 
-    /// Decodes declaration cores, hierarchy edges, and references while
-    /// deferring signatures and metadata to `loader`.
+    /// Decodes declaration cores, hierarchy edges, and reference Bloom filters
+    /// while deferring signatures, metadata, and references to `loader`.
     pub fn decode_summary(
         &mut self,
         bytes: &[u8],

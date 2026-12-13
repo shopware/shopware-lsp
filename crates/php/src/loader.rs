@@ -167,4 +167,22 @@ impl WorkspaceGraphLoader for WorkspaceGraphRepositoryLoader {
         pending.done.notify_all();
         result
     }
+
+    fn visit_encoded_graphs(
+        &self,
+        paths: &[&str],
+        visit: &mut dyn FnMut(&str, &[u8]),
+    ) -> Result<bool, LoadError> {
+        self.repository
+            .visit_encoded_values_by_paths(paths, |path, encoded| {
+                let persisted = decode_persisted_workspace_graph_borrowed(encoded)
+                    .map_err(swlsp_indexer::Error::other)?;
+                persisted
+                    .with_decompressed(|bytes| visit(path, bytes))
+                    .map_err(swlsp_indexer::Error::other)?;
+                Ok(())
+            })
+            .map_err(|err| LoadError::new(format!("stream PHP workspace graphs: {err}")))?;
+        Ok(true)
+    }
 }

@@ -19,12 +19,15 @@ use crate::call_contract::{
     CallContract, CallMapEntry, CallReturnContract, CallReturnKind, CallTarget, CallTargetKind,
     CallValue, CallValueKind, ExpectedArgumentContract,
 };
-use crate::document::{Document, NameKind};
+use crate::document::{Document, NameKind, Reference};
 use crate::packed::{
-    LazyDetails, PackedBuilder, PackedCore, PackedDocument, PackedId, PackedName, PackedParameter,
-    ParameterExtras, ParameterTypeSource, SymbolDetail, derived_parameter_id, symbol_has_detail,
+    DocumentReferences, LazyDetails, PackedBuilder, PackedCore, PackedDocument, PackedId,
+    PackedName, PackedParameter, ParameterExtras, ParameterTypeSource, SymbolDetail,
+    derived_parameter_id, symbol_has_detail,
 };
-use crate::references::{PackedReferences, ReferenceRecord};
+use crate::references::{
+    PackedReferences, ReferenceBloom, ReferenceRecord, ReferenceView, STATIC_FLAG, WRITE_FLAG,
+};
 use crate::symbol::{
     Attribute, AttributeArgument, AttributeArrayItem, AttributeValue, AttributeValueKind,
     ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Parameter, Shared, SignatureExtras,
@@ -33,7 +36,7 @@ use crate::symbol::{
 };
 use crate::workspace::{WorkspaceGraphDecoder, WorkspaceGraphLoader};
 
-const FORMAT_VERSION: u8 = 2;
+const FORMAT_VERSION: u8 = 3;
 const MAX_COLLECTION: u64 = 1 << 24;
 const MAX_STRING: u64 = 128 << 20;
 const MAX_ATTRIBUTE_DEPTH: usize = 64;
@@ -90,6 +93,13 @@ impl Writer {
         self.uint(u64::from(start));
         self.uint(u64::from(end - start));
     }
+
+    fn bloom_words(&mut self, words: &[u64]) {
+        self.len(words.len());
+        for &word in words {
+            self.out.extend_from_slice(&word.to_le_bytes());
+        }
+    }
 }
 
 /// Per-graph string and type tables. Strings are keyed by value so that
@@ -113,6 +123,20 @@ impl Tables {
         self.strings.push(value.clone());
         let index = self.strings.len() as u64;
         self.string_index.insert(value.clone(), index);
+        index
+    }
+
+    fn string_str(&mut self, value: &str) -> u64 {
+        if value.is_empty() {
+            return 0;
+        }
+        if let Some(index) = self.string_index.get(value) {
+            return *index;
+        }
+        let owned = Str::from(value);
+        self.strings.push(owned.clone());
+        let index = self.strings.len() as u64;
+        self.string_index.insert(owned, index);
         index
     }
 
@@ -416,111 +440,220 @@ impl Encoder<'_> {
         self.w.bool(contract.exit_point);
         self.expected(&contract.exit_arguments);
     }
+    fn packed_references(&mut self, references: &PackedReferences) {
+        for record in references.records() {
+            self.w.range(record.range);
+            self.atom(references.string_atom(record.name));
+            self.atom(references.string_atom(record.resolved));
+            self.ty(references.ty(record.receiver));
+            self.w.uint(u64::from(record.value_start));
+            self.w.uint(u64::from(record.qualified));
+            self.w.uint(u64::from(record.candidates));
+            self.w.u8(record.kind as u8);
+            self.w.u8(record.target_kind as u8);
+            self.w.u8(record.flags as u8);
+        }
+        let values = references.value_indexes();
+        self.w.len(values.len());
+        for &value in values {
+            self.atom(references.string_atom(value));
+        }
+    }
+
+    fn source_references(&mut self, references: &[&Reference]) {
+        let mut values: Vec<u64> = Vec::new();
+        for reference in references {
+            let value_start = values.len() as u32;
+            let qualified =
+                &reference.qualified_names()[..reference.qualified_name_count().min(255)];
+            for name in qualified {
+                values.push(self.tables.string(name));
+            }
+            let candidates = &reference.candidate_ids()[..reference.candidate_ids().len().min(255)];
+            for candidate in candidates {
+                values.push(self.tables.string_str(candidate));
+            }
+            self.w.range(reference.range);
+            self.string(&reference.name);
+            let resolved = self.tables.string_str(&reference.resolved);
+            self.w.uint(resolved);
+            self.ty(&reference.receiver);
+            self.w.uint(u64::from(value_start));
+            self.w.uint(qualified.len() as u64);
+            self.w.uint(candidates.len() as u64);
+            self.w.u8(reference.kind as u8);
+            self.w.u8(reference.target_kind as u8);
+            let mut flags = 0u8;
+            if reference.is_static {
+                flags |= STATIC_FLAG as u8;
+            }
+            if reference.write {
+                flags |= WRITE_FLAG as u8;
+            }
+            self.w.u8(flags);
+        }
+        self.w.len(values.len());
+        for value in values {
+            self.w.uint(value);
+        }
+    }
 }
 
-/// Encodes `document`. Lazy summaries encode their loaded details.
+/// Encodes `document`. Lazy summaries encode their loaded details and references.
 pub(crate) fn encode(document: &PackedDocument) -> Vec<u8> {
     encode_document(document, None)
 }
 
-/// Encodes a summary `document` using the workspace declarations of `source`
-/// for each symbol's detail block, avoiding detail packing and parameter-name
+/// Encodes a summary `document` using the workspace declarations and
+/// references of `source`, avoiding detail/reference packing and global
 /// atom interning.
 pub(crate) fn encode_summary_with_source(document: &PackedDocument, source: &Document) -> Vec<u8> {
-    let source_symbols: Vec<&Symbol> = source
-        .symbols
-        .iter()
-        .filter(|symbol| symbol.kind.is_workspace())
-        .collect();
-    debug_assert_eq!(source_symbols.len(), document.symbols.len());
-    encode_document(document, Some(&source_symbols))
+    encode_document(document, Some(source))
 }
 
-fn encode_document(document: &PackedDocument, source_symbols: Option<&[&Symbol]>) -> Vec<u8> {
+fn encode_document(document: &PackedDocument, source: Option<&Document>) -> Vec<u8> {
+    let source_symbols: Option<Vec<&Symbol>> = source.map(|source| {
+        let symbols: Vec<&Symbol> = source
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind.is_workspace())
+            .collect();
+        debug_assert_eq!(symbols.len(), document.symbols.len());
+        symbols
+    });
+
     let mut tables = Tables::default();
-    let mut body = Encoder {
+    let mut symbols_encoder = Encoder {
         w: Writer::default(),
         tables: &mut tables,
     };
-    body.w.len(document.symbols.len());
+    symbols_encoder.w.len(document.symbols.len());
     for index in 0..document.symbols.len() as u32 {
         let symbol = document.symbol(index);
         let id = symbol.id_value();
-        let id_index = body.tables.string(&id);
-        body.w.uint(id_index);
-        body.atom(symbol.name);
+        let id_index = symbols_encoder.tables.string(&id);
+        symbols_encoder.w.uint(id_index);
+        symbols_encoder.atom(symbol.name);
         let fully_qualified = symbol.fully_qualified_value();
-        let fully_qualified_index = body.tables.string(&fully_qualified);
-        body.w.uint(fully_qualified_index);
-        body.atom(symbol.container);
+        let fully_qualified_index = symbols_encoder.tables.string(&fully_qualified);
+        symbols_encoder.w.uint(fully_qualified_index);
+        symbols_encoder.atom(symbol.container);
         for range in document.ranges(index) {
-            body.w.range(range);
+            symbols_encoder.w.range(range);
         }
         for value in document.types(index) {
-            body.ty(&value);
+            symbols_encoder.ty(&value);
         }
-        body.w.uint(u64::from(symbol.flags().0));
-        body.w.u8(symbol.kind() as u8);
-        body.w
+        symbols_encoder.w.uint(u64::from(symbol.flags().0));
+        symbols_encoder.w.u8(symbol.kind() as u8);
+        symbols_encoder
+            .w
             .u8(symbol.visibility() as u8 | (symbol.write_visibility() as u8) << 2);
-        body.w.bool(symbol.has_write_visibility());
+        symbols_encoder.w.bool(symbol.has_write_visibility());
         match &symbol.hierarchy {
-            None => body.w.bool(false),
+            None => symbols_encoder.w.bool(false),
             Some(hierarchy) => {
-                body.w.bool(true);
-                body.hierarchy(hierarchy);
+                symbols_encoder.w.bool(true);
+                symbols_encoder.hierarchy(hierarchy);
             }
         }
-        match source_symbols {
+        match &source_symbols {
             Some(symbols) => {
                 let source = symbols[index as usize];
                 if !symbol_has_detail(source) {
-                    body.w.len(0);
+                    symbols_encoder.w.len(0);
                 } else {
                     let mut nested = Encoder {
                         w: Writer::default(),
-                        tables: body.tables,
+                        tables: symbols_encoder.tables,
                     };
                     nested.source_detail(source);
                     let bytes = nested.w.out;
-                    body.w.len(bytes.len());
-                    body.w.out.extend_from_slice(&bytes);
+                    symbols_encoder.w.len(bytes.len());
+                    symbols_encoder.w.out.extend_from_slice(&bytes);
                 }
             }
             None => match document.detail(index) {
-                None => body.w.len(0),
+                None => symbols_encoder.w.len(0),
                 Some(detail) => {
                     let mut nested = Encoder {
                         w: Writer::default(),
-                        tables: body.tables,
+                        tables: symbols_encoder.tables,
                     };
                     nested.detail(&detail);
                     let bytes = nested.w.out;
-                    body.w.len(bytes.len());
-                    body.w.out.extend_from_slice(&bytes);
+                    symbols_encoder.w.len(bytes.len());
+                    symbols_encoder.w.out.extend_from_slice(&bytes);
                 }
             },
         }
     }
-    let references = &document.references;
-    body.w.len(references.len());
-    for record in references.records() {
-        body.w.range(record.range);
-        body.atom(references.string_atom(record.name));
-        body.atom(references.string_atom(record.resolved));
-        body.ty(references.ty(record.receiver));
-        body.w.uint(u64::from(record.value_start));
-        body.w.uint(u64::from(record.qualified));
-        body.w.uint(u64::from(record.candidates));
-        body.w.u8(record.kind as u8);
-        body.w.u8(record.target_kind as u8);
-        body.w.u8(record.flags as u8);
+    let symbols_bytes = symbols_encoder.w.out;
+
+    let mut body = Encoder {
+        w: Writer::default(),
+        tables: &mut tables,
+    };
+    body.w.len(symbols_bytes.len());
+    body.w.out.extend_from_slice(&symbols_bytes);
+
+    match source {
+        Some(source) => {
+            let filtered: Vec<&Reference> = source
+                .references
+                .iter()
+                .filter(|reference| reference.kind != NameKind::Variable)
+                .collect();
+            body.w.len(filtered.len());
+            if !filtered.is_empty() {
+                if let Some(words) = document.references.bloom_words() {
+                    body.w.bloom_words(words);
+                } else {
+                    let (_, bloom) = ReferenceBloom::from_document(source, true);
+                    body.w.bloom_words(bloom.words());
+                }
+                let mut refs_encoder = Encoder {
+                    w: Writer::default(),
+                    tables: body.tables,
+                };
+                refs_encoder.source_references(&filtered);
+                let refs_bytes = refs_encoder.w.out;
+                body.w.len(refs_bytes.len());
+                body.w.out.extend_from_slice(&refs_bytes);
+            }
+        }
+        None => {
+            let loaded_full;
+            let references = match &document.references {
+                DocumentReferences::Empty => None,
+                DocumentReferences::Inline(packed) => Some(packed.as_ref()),
+                DocumentReferences::LazySmall { .. } | DocumentReferences::LazyLarge { .. } => {
+                    loaded_full = document.full_graph().ok();
+                    loaded_full
+                        .as_ref()
+                        .and_then(|full| full.packed().references.inline())
+                }
+            };
+            match references {
+                None => body.w.len(0),
+                Some(references) => {
+                    body.w.len(references.len());
+                    if !references.is_empty() {
+                        body.w.bloom_words(references.bloom.words());
+                        let mut refs_encoder = Encoder {
+                            w: Writer::default(),
+                            tables: body.tables,
+                        };
+                        refs_encoder.packed_references(references);
+                        let refs_bytes = refs_encoder.w.out;
+                        body.w.len(refs_bytes.len());
+                        body.w.out.extend_from_slice(&refs_bytes);
+                    }
+                }
+            }
+        }
     }
-    let values = references.value_indexes();
-    body.w.len(values.len());
-    for &value in values {
-        body.atom(references.string_atom(value));
-    }
+
     body.w.len(document.call_contracts.len());
     for contract in document.call_contracts.iter() {
         body.call_contract(contract);
@@ -639,14 +772,46 @@ impl<'a> Reader<'a> {
         };
         Ok(TextRange::new(start.into(), end.into()))
     }
+
+    fn bloom(&mut self) -> Result<ReferenceBloom, DecodeError> {
+        let word_count = self.len("reference bloom")?;
+        if !word_count.is_power_of_two() || !(8..=512).contains(&word_count) {
+            return error(format!("invalid reference bloom size {word_count}"));
+        }
+        let slice = self.bytes(word_count * 8)?;
+        let (chunks, _) = slice.as_chunks::<8>();
+        if word_count == 8 {
+            let mut words = [0u64; 8];
+            for (word, &bytes) in words.iter_mut().zip(chunks) {
+                *word = u64::from_le_bytes(bytes);
+            }
+            return Ok(ReferenceBloom::Small(words));
+        }
+        let mut words = Vec::with_capacity(word_count);
+        for &bytes in chunks {
+            words.push(u64::from_le_bytes(bytes));
+        }
+        Ok(ReferenceBloom::Large(words.into_boxed_slice()))
+    }
+
+    fn skip_bloom(&mut self) -> Result<(), DecodeError> {
+        let word_count = self.len("reference bloom")?;
+        if !word_count.is_power_of_two() || !(8..=512).contains(&word_count) {
+            return error(format!("invalid reference bloom size {word_count}"));
+        }
+        self.bytes(word_count * 8)?;
+        Ok(())
+    }
 }
 
 struct Decoder<'a, 'd> {
     r: Reader<'a>,
     /// The graph's string table; entries are interned on first use, so
-    /// derivable IDs and skipped lazy details never enter the atom table.
+    /// derivable IDs and skipped lazy details/references never enter the atom table.
     strings: Vec<(&'a str, Option<Atom>)>,
-    types: &'a [Type],
+    /// The graph's type table; entries are parsed on first use, so types only
+    /// referenced by skipped lazy details or references are never parsed.
+    types: Vec<(&'a str, Option<Type>)>,
     context: &'d mut WorkspaceGraphDecoder,
 }
 
@@ -698,10 +863,27 @@ impl<'a> Decoder<'a, '_> {
         if index == 0 {
             return Ok(Type::unknown());
         }
-        match self.types.get(index as usize - 1) {
-            Some(value) => Ok(value.clone()),
-            None => error(format!("type index {index} out of range")),
+        let Some((text, slot)) = self.types.get_mut(index as usize - 1) else {
+            return error(format!("type index {index} out of range"));
+        };
+        if let Some(value) = slot {
+            return Ok(value.clone());
         }
+        let value = match self.context.type_cache.get(*text) {
+            Some(value) => value.clone(),
+            None => {
+                let parsed = swlsp_php_types::parse_persisted(text).map_err(|parse| {
+                    DecodeError(format!("parse persisted PHP type {text:?}: {parse}"))
+                })?;
+                let canonical = self.context.canon.ty(&parsed);
+                self.context
+                    .type_cache
+                    .insert((*text).into(), canonical.clone());
+                canonical
+            }
+        };
+        *slot = Some(value.clone());
+        Ok(value)
     }
 
     fn names(&mut self) -> Result<Vec<Str>, DecodeError> {
@@ -1068,26 +1250,21 @@ fn decode_in(
     let count = reader.len("types")?;
     let mut types = Vec::with_capacity(count);
     for _ in 0..count {
-        let text = reader.text()?;
-        let value = match context.type_cache.get(text) {
-            Some(value) => value.clone(),
-            None => {
-                let parsed = swlsp_php_types::parse_persisted(text).map_err(|parse| {
-                    DecodeError(format!("parse persisted PHP type {text:?}: {parse}"))
-                })?;
-                let canonical = context.canon.ty(&parsed);
-                context.type_cache.insert(text.into(), canonical.clone());
-                canonical
-            }
-        };
-        types.push(value);
+        types.push((reader.text()?, None));
     }
     let mut decoder = Decoder {
         r: reader,
         strings,
-        types: &types,
+        types,
         context,
     };
+    let symbols_bytes_len = decoder.r.len("symbols block")?;
+    let symbols_end = decoder
+        .r
+        .position
+        .checked_add(symbols_bytes_len)
+        .filter(|&end| end <= decoder.r.bytes.len())
+        .ok_or_else(|| DecodeError("unexpected end of input".to_owned()))?;
     let count = decoder.r.len("symbols")?;
     let mut builder = PackedBuilder::default();
     builder.symbols.reserve(count);
@@ -1167,71 +1344,91 @@ fn decode_in(
             lazy_detail,
         });
     }
-    let count = decoder.r.len("references")?;
-    let mut records = Vec::with_capacity(count);
-    let mut reference_strings: Vec<Atom> = Vec::new();
-    let mut reference_string_index: FxHashMap<Atom, u32> = FxHashMap::default();
-    let mut local_string = |atom: Atom| -> u32 {
-        if atom.is_empty() {
-            return 0;
-        }
-        *reference_string_index.entry(atom).or_insert_with(|| {
-            reference_strings.push(atom);
-            reference_strings.len() as u32
-        })
-    };
-    let mut reference_types: Vec<Type> = Vec::new();
-    let mut reference_type_index: FxHashMap<Type, u32> = FxHashMap::default();
-    for _ in 0..count {
-        let range = decoder.r.range()?;
-        let name = local_string(decoder.atom()?);
-        let resolved = local_string(decoder.atom()?);
-        let receiver_type = decoder.ty()?;
-        let receiver = if receiver_type.is_unknown() {
-            0
+    if decoder.r.position != symbols_end {
+        return error("symbols block length mismatch");
+    }
+    let ref_count = decoder.r.len("references")?;
+    let references = if ref_count == 0 {
+        DocumentReferences::Empty
+    } else {
+        let bloom = decoder.r.bloom()?;
+        let refs_bytes_len = decoder.r.len("references block")?;
+        let refs_start = decoder.r.position;
+        if loader.is_some() {
+            decoder.r.bytes(refs_bytes_len)?;
+            any_lazy = true;
+            DocumentReferences::lazy(ref_count as u32, bloom)
         } else {
-            *reference_type_index
-                .entry(receiver_type.clone())
-                .or_insert_with(|| {
-                    reference_types.push(receiver_type);
-                    reference_types.len() as u32
+            let mut records = Vec::with_capacity(ref_count);
+            let mut reference_strings: Vec<Atom> = Vec::new();
+            let mut reference_string_index: FxHashMap<Atom, u32> = FxHashMap::default();
+            let mut local_string = |atom: Atom| -> u32 {
+                if atom.is_empty() {
+                    return 0;
+                }
+                *reference_string_index.entry(atom).or_insert_with(|| {
+                    reference_strings.push(atom);
+                    reference_strings.len() as u32
                 })
-        };
-        let value_start = decoder.r.u32()?;
-        let qualified = decoder.r.u32()?;
-        let candidates = decoder.r.u32()?;
-        let kind = decoder.r.u8()?;
-        let Some(kind) = NameKind::from_u8(kind) else {
-            return error(format!("invalid reference kind {kind}"));
-        };
-        let target_kind = decoder.r.u8()?;
-        let Some(target_kind) = SymbolKind::from_u8(target_kind) else {
-            return error(format!("invalid reference target kind {target_kind}"));
-        };
-        let flags = u32::from(decoder.r.u8()?);
-        records.push(ReferenceRecord {
-            range,
-            name,
-            resolved,
-            receiver,
-            value_start,
-            qualified,
-            candidates,
-            kind,
-            target_kind,
-            flags,
-        });
-    }
-    let count = decoder.r.len("reference values")?;
-    let mut values = Vec::with_capacity(count);
-    for _ in 0..count {
-        let atom = decoder.atom()?;
-        values.push(local_string(atom));
-    }
-    let Some(references) =
-        PackedReferences::from_parts(records, reference_strings, reference_types, values)
-    else {
-        return error("invalid reference span");
+            };
+            let mut reference_types: Vec<Type> = Vec::new();
+            let mut reference_type_index: FxHashMap<Type, u32> = FxHashMap::default();
+            for _ in 0..ref_count {
+                let range = decoder.r.range()?;
+                let name = local_string(decoder.atom()?);
+                let resolved = local_string(decoder.atom()?);
+                let receiver_type = decoder.ty()?;
+                let receiver = if receiver_type.is_unknown() {
+                    0
+                } else {
+                    *reference_type_index
+                        .entry(receiver_type.clone())
+                        .or_insert_with(|| {
+                            reference_types.push(receiver_type);
+                            reference_types.len() as u32
+                        })
+                };
+                let value_start = decoder.r.u32()?;
+                let qualified = decoder.r.u32()?;
+                let candidates = decoder.r.u32()?;
+                let kind = decoder.r.u8()?;
+                let Some(kind) = NameKind::from_u8(kind) else {
+                    return error(format!("invalid reference kind {kind}"));
+                };
+                let target_kind = decoder.r.u8()?;
+                let Some(target_kind) = SymbolKind::from_u8(target_kind) else {
+                    return error(format!("invalid reference target kind {target_kind}"));
+                };
+                let flags = u32::from(decoder.r.u8()?);
+                records.push(ReferenceRecord {
+                    range,
+                    name,
+                    resolved,
+                    receiver,
+                    value_start,
+                    qualified,
+                    candidates,
+                    kind,
+                    target_kind,
+                    flags,
+                });
+            }
+            let count = decoder.r.len("reference values")?;
+            let mut values = Vec::with_capacity(count);
+            for _ in 0..count {
+                let atom = decoder.atom()?;
+                values.push(local_string(atom));
+            }
+            if decoder.r.position != refs_start + refs_bytes_len {
+                return error("references block length mismatch");
+            }
+            let Some(packed_refs) =
+                PackedReferences::from_parts(records, reference_strings, reference_types, values)
+            else {
+                return error("invalid reference span");
+            };
+            DocumentReferences::from_packed(packed_refs)
+        }
     };
     let count = decoder.r.len("call contracts")?;
     let mut call_contracts = Vec::with_capacity(count);
@@ -1259,5 +1456,204 @@ fn decode_in(
             _ => None,
         },
         generation,
+    })
+}
+
+/// Zero-interning view over the references block of one encoded graph.
+///
+/// Strings borrow directly from the decompressed codec buffer and receiver
+/// types are parsed lazily on demand through a caller-owned query cache.
+pub(crate) struct BorrowedReferences<'a, 'c> {
+    strings: Vec<&'a str>,
+    types: Vec<(&'a str, Option<Type>)>,
+    type_cache: &'c mut FxHashMap<Box<str>, Type>,
+    records: Vec<ReferenceRecord>,
+    values: Vec<u32>,
+}
+
+impl BorrowedReferences<'_, '_> {
+    fn resolve_type(&mut self, index: u32) -> &Type {
+        static UNKNOWN: Type = Type::UNKNOWN;
+        if index == 0 {
+            return &UNKNOWN;
+        }
+        let Some((text, slot)) = self.types.get_mut(index as usize - 1) else {
+            return &UNKNOWN;
+        };
+        if slot.is_none() {
+            let parsed = match self.type_cache.get(*text) {
+                Some(cached) => cached.clone(),
+                None => {
+                    let parsed =
+                        swlsp_php_types::parse_persisted(text).unwrap_or_else(|_| Type::unknown());
+                    self.type_cache.insert((*text).into(), parsed.clone());
+                    parsed
+                }
+            };
+            *slot = Some(parsed);
+        }
+        slot.as_ref().unwrap_or(&UNKNOWN)
+    }
+}
+
+impl ReferenceView for BorrowedReferences<'_, '_> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    #[inline]
+    fn record(&self, index: usize) -> ReferenceRecord {
+        self.records[index]
+    }
+
+    #[inline]
+    fn string(&self, index: u32) -> &str {
+        if index == 0 {
+            ""
+        } else {
+            self.strings.get(index as usize - 1).copied().unwrap_or("")
+        }
+    }
+
+    #[inline]
+    fn value(&self, index: usize) -> &str {
+        self.values
+            .get(index)
+            .map_or("", |&string| self.string(string))
+    }
+
+    #[inline]
+    fn member_receiver_and_name(&mut self, record: &ReferenceRecord) -> (&Type, &str) {
+        let name = if record.name == 0 {
+            ""
+        } else {
+            self.strings
+                .get(record.name as usize - 1)
+                .copied()
+                .unwrap_or("")
+        };
+        let receiver = self.resolve_type(record.receiver);
+        (receiver, name)
+    }
+}
+
+/// Decodes only the references section of an encoded workspace graph, skipping
+/// the symbols block in O(1), without interning strings into the global atom
+/// table or parsing receiver types until requested.
+pub(crate) fn decode_references_borrowed<'a, 'c>(
+    bytes: &'a [u8],
+    type_cache: &'c mut FxHashMap<Box<str>, Type>,
+) -> Result<BorrowedReferences<'a, 'c>, DecodeError> {
+    let mut reader = Reader { bytes, position: 0 };
+    let version = reader.u8()?;
+    if version != FORMAT_VERSION {
+        return error(format!("unsupported format version {version}"));
+    }
+    let _path = reader.text()?;
+    let _document_version = reader.int()?;
+    let _workspace_revision = reader.uint()?;
+    let _namespace = reader.text()?;
+
+    let string_count = reader.len("strings")?;
+    let mut strings = Vec::with_capacity(string_count);
+    for _ in 0..string_count {
+        strings.push(reader.text()?);
+    }
+    let type_count = reader.len("types")?;
+    let mut types = Vec::with_capacity(type_count);
+    for _ in 0..type_count {
+        types.push((reader.text()?, None));
+    }
+    let symbols_bytes_len = reader.len("symbols block")?;
+    reader.bytes(symbols_bytes_len)?;
+
+    let ref_count = reader.len("references")?;
+    if ref_count == 0 {
+        return Ok(BorrowedReferences {
+            strings,
+            types,
+            type_cache,
+            records: Vec::new(),
+            values: Vec::new(),
+        });
+    }
+    reader.skip_bloom()?;
+    let refs_bytes_len = reader.len("references block")?;
+    let refs_start = reader.position;
+
+    let mut records = Vec::with_capacity(ref_count);
+    for _ in 0..ref_count {
+        let range = reader.range()?;
+        let name = reader.u32()?;
+        if name as usize > string_count {
+            return error(format!("string index {name} out of range"));
+        }
+        let resolved = reader.u32()?;
+        if resolved as usize > string_count {
+            return error(format!("string index {resolved} out of range"));
+        }
+        let receiver = reader.u32()?;
+        if receiver as usize > type_count {
+            return error(format!("type index {receiver} out of range"));
+        }
+        let value_start = reader.u32()?;
+        let qualified = reader.u32()?;
+        let candidates = reader.u32()?;
+        if qualified > 255 || candidates > 255 {
+            return error("invalid reference span");
+        }
+        let kind = reader.u8()?;
+        let Some(kind) = NameKind::from_u8(kind) else {
+            return error(format!("invalid reference kind {kind}"));
+        };
+        let target_kind = reader.u8()?;
+        let Some(target_kind) = SymbolKind::from_u8(target_kind) else {
+            return error(format!("invalid reference target kind {target_kind}"));
+        };
+        let flags = u32::from(reader.u8()?);
+        records.push(ReferenceRecord {
+            range,
+            name,
+            resolved,
+            receiver,
+            value_start,
+            qualified,
+            candidates,
+            kind,
+            target_kind,
+            flags,
+        });
+    }
+    let value_count = reader.len("reference values")?;
+    let mut values = Vec::with_capacity(value_count);
+    for _ in 0..value_count {
+        let string = reader.u32()?;
+        if string as usize > string_count {
+            return error(format!("string index {string} out of range"));
+        }
+        values.push(string);
+    }
+    if reader.position != refs_start + refs_bytes_len {
+        return error("references block length mismatch");
+    }
+    for record in &records {
+        let Some(end) = record
+            .value_start
+            .checked_add(record.qualified)
+            .and_then(|mid| mid.checked_add(record.candidates))
+        else {
+            return error("invalid reference span");
+        };
+        if end as usize > values.len() {
+            return error("invalid reference span");
+        }
+    }
+    Ok(BorrowedReferences {
+        strings,
+        types,
+        type_cache,
+        records,
+        values,
     })
 }

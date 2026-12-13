@@ -303,7 +303,7 @@ On-disk cache footprint after cold index: `indexes.db` 288 MiB, `file_scanner.db
 | --- | --- | :---: | --- |
 | **Wave 1 — Quick, high-ROI memory & startup wins** *(Completed)* | #1 (`CompiledCatalogIndex`), #2 (cold `PhpIndex` atom leak + lazy details), #5 (`file_scanner.db` cache + uncached paths), #10 (`PackedIndex::build` + `decode_rows`), #13 (`DataIndexer` SQL/writes + discovery) | No | Warm RAM **-60 to -67 MiB**; Cold retained RAM **-120 to -145 MiB**; Warm startup **-250 to -350 ms**; Cold time **-10 to -15%** |
 | **Wave 2 — Cold peak memory, parsing & worker CPU** *(Completed)* | #3 (6 `PreparingIndexer`s + drop `ParsedFile` early), #6–#8 (`range_trimmed_trivia` green walk, bounded `NodeCache` + `Tokens` reuse, `memchr`), #11 (`AdminComponentIndexer`), #12 (PHP indexing mode + prefilters) | No | Cold fragmentation **-100+ MiB**; Cold wall time **-25 to -35%**; Higher parser throughput across `swlsp-bench` |
-| **Wave 3 — Deeper architectural wins** | #4 (lazy `PackedReferences` codec v3), #9 (path-only supplemental `public/` assets) | Yes (`INDEX_VERSION` +1) | Additional **-40 to -48 MiB** warm & cold RAM; **-100 to -150 ms** warm startup; **-100 MiB** static asset I/O |
+| **Wave 3 — Deeper architectural wins** *(Completed)* | #4 (lazy `PackedReferences` codec v3 + adaptive Bloom + batched reference streaming), #9 (path-only supplemental `public/` assets) | Yes (`INDEX_VERSION` 207 → 208) | Additional **-40 to -48 MiB** warm & cold RAM; **-100 to -150 ms** warm startup; **-100 MiB** static asset I/O |
 
 ### Wave 1 Measured Results (`~/Developer/sw-trunk`, alternating vs `467cffe`)
 
@@ -360,6 +360,44 @@ Criterion parser & PHP microbenchmarks (`cargo bench --locked -p swlsp-bench --b
 | `SemanticAnalysis` (`01.php`) | 14.02 µs | **11.99 µs** | **-14.4%** |
 
 Note on cold `serve` fragmentation on macOS ARM64: even after dropping `ParsedFile` trees and source immediately after `prepare_file`, macOS `xzone_malloc` retains ~211 MiB of fragmentation after a cold bulk index (`Malloc Small`: 357 MiB dirty for 161 MiB live due to long-lived `PackedDocument` objects interleaving on worker threads with short-lived parsing/analysis allocations in the same 16 KiB pages, plus 72 MiB in `Malloc Large (empty)` deferred reclaim). Linux builds already use `mimalloc` (`crates/cli/src/main.rs`). Further cold-and-warm steady-state memory reduction comes from Wave 3 (#4 lazy `PackedReferences` and #9 path-only supplemental `public/` assets).
+
+### Wave 3 Measured Results (`~/Developer/sw-trunk`, alternating vs Wave 2 `91803e1`)
+
+| Metric | Wave 2 (`91803e1`) | Wave 3 | Delta vs Wave 2 |
+| --- | ---: | ---: | --- |
+| **Cold `index` wall time (indexing / ready)** | 6.21–6.28 s (5.34–5.40 s / 5.9–6.0 s) | **6.06 s (5.18 s / 5.8 s)** | **-3% wall / -10% sys CPU** (`6.19 → 5.59 s`) |
+| **Cold `index` peak footprint / RSS** | 368.0–375.1 / 537.2–538.7 MiB | **333.0–337.5 / 479.5–481.6 MiB** | **-36 MiB footprint / -57 MiB RSS** |
+| **Cold `index` skipped oversized files** | 21 | **0** | Static `public/` bundles indexed path-only |
+| **Warm `index` wall time** | 0.80–0.81 s | **0.68–0.69 s** | **-15% (-120 ms)** |
+| **Warm `index` peak footprint / RSS** | 258.1–262.0 / 277.0–280.9 MiB | **153.7–155.3 / 186.0–193.7 MiB** | **-105 MiB (-40%) footprint / -89 MiB RSS** |
+| **Cold `serve` ready / phys footprint** | 6.839 s / 359.9 MiB | **6.051 s / 317.4 MiB** | **-788 ms / -42.5 MiB** |
+| **Cold `serve` idle live heap / allocs** | 161.0 MiB / 536k | **110.5 MiB / 366k** | **-50.5 MiB (-31%) / -32% allocs** |
+| **Warm `serve` init / ready** | 0.399 s / 0.802 s | **0.252 s / 0.664 s** | **-37% init / -17% ready** |
+| **Warm `serve` phys footprint** | 271.5 MiB | **120.7 MiB** | **-150.8 MiB** |
+| **Warm `serve` idle live heap / allocs** | 140.8 MiB / 507k | **88.9 MiB / 339k** | **-51.9 MiB (-37%) / -33% allocs** |
+| **Cold `PhpIndex` `references` / `lazy_references`** | 1,718,851 / 0 | **1,718,851 / 1,718,851** | `reference_strings/types/values = 0` |
+| **Cold `PhpIndex` graph / atom table** | 76.5 / 31.3 MiB (459k atoms) | **43.1 / 26.2 MiB (382k atoms)** | **-38.5 MiB (-77k atoms)** |
+| **Cold `lsp_bench.py` (1,935 reqs, 45 files)** | 12,668 ms (`php refs: 580 ms`) | **12,759 ms (`php refs: 559 ms`)** | **0.96x `php refs`, 0 mismatches** |
+| **Warm `lsp_bench.py` (1,935 reqs, 45 files)** | 13,738 ms (`php refs: 1,263 ms`) | **13,117 ms (`php refs: 1,232 ms`)** | **-5% (-621 ms), 0.98x `php refs`, 0 mismatches** |
+| **SQLite index parity (all 67 namespaces)** | 307,793 ws symbols | **307,793 ws symbols** | 65/67 identical; `symfony.assets` +21 (previously skipped >8 MiB bundles); `shopware.dal.criteria_members` -333 (stopped parsing compiled `public/` JS bundles) |
+
+Key design finding during Wave 3 benchmarking: a fixed 512-bit (`[u64; 8]`) Bloom filter saturated on the ~1,000 largest PHP files (>200 unique reference strings), adding a ~22–25 ms floor to rare-symbol `textDocument/references` queries. Switching `ReferenceBloom` to an adaptive power-of-two bitset (`Small([u64; 8])` inline for ≤48 unique strings, `Large(Box<[u64]>)` growing in powers of two up to 512 words to keep fill ≤ ~35%) cost only +1.5 MiB of live heap while making streamed `php references` and `migration references` slightly faster than Wave 2's in-memory scan.
+
+### Cumulative Impact (`467cffe` → Wave 3 on `~/Developer/sw-trunk`)
+
+| Metric | Baseline (`467cffe`) | Wave 3 | Total Delta |
+| --- | ---: | ---: | --- |
+| **Cold `index` wall time (indexing)** | 10.10 s (7.63 s) | **6.06 s (5.18 s)** | **-40% wall (-32% indexing)** |
+| **Cold `index` peak footprint / RSS** | 418.1 / 586.1 MiB | **333–338 / 480–482 MiB** | **-83 MiB footprint / -105 MiB RSS** |
+| **Warm `index` wall time** | 1.25 s | **0.68–0.69 s** | **-45% (-565 ms)** |
+| **Warm `index` peak footprint / RSS** | 300.2 / 318.0 MiB | **153.7–155.3 / 186–194 MiB** | **-146 MiB (-49%) footprint / -128 MiB RSS** |
+| **Cold `serve` ready** | 8.33 s | **6.05 s** | **-27% (-2.28 s)** |
+| **Cold `serve` idle live heap / allocs** | 265.8 MiB / 1.16M | **110.5 MiB / 366k** | **-155.3 MiB (-58%) / -68% allocs** |
+| **Cold `serve` phys footprint** | 410.2–418.4 MiB | **317.4 MiB** | **-93 to -101 MiB (-23%)** |
+| **Warm `serve` `initialize` / ready** | 0.690 s / 1.12 s | **0.252 s / 0.664 s** | **-63% init / -41% ready** |
+| **Warm `serve` idle live heap / allocs** | 200.2–203.7 MiB / 830k | **88.9 MiB / 339k** | **-111 to -115 MiB (-56%) / -59% allocs** |
+| **Warm `serve` phys footprint** | 235.3–284.0 MiB | **120.7 MiB** | **-115 to -163 MiB (-49% to -57%)** |
+| **Cold `PhpIndex` graph / atom table** | 108.6 / 48.4 MiB (725k atoms) | **43.1 / 26.2 MiB (382k atoms)** | **-87.7 MiB (-56%) / -343k atoms** |
 
 ---
 

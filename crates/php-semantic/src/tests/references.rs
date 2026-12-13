@@ -330,7 +330,7 @@ fn overlay_references_prefilter_unrelated_names() {
         .path_document("/consumer.php")
         .unwrap()
         .clone();
-    let references = &packed.references;
+    let references = packed.references.inline().unwrap();
     let method_view = snapshot.symbol_view("execute").unwrap();
     let target_view = snapshot.symbol_view("target").unwrap();
     assert!(reference_may_target(
@@ -459,5 +459,44 @@ fn packed_references_round_trip_with_fallbacks() {
     assert!(packed.validate());
     assert_eq!(packed.full_count(), 2);
     assert_eq!(packed.materialize(), references);
-    assert_ne!(packed.bloom, [0, 0]);
+    assert_ne!(packed.bloom, crate::references::ReferenceBloom::default());
+}
+
+#[test]
+fn adaptive_bloom_avoids_saturation_on_large_documents() {
+    use crate::references::ReferenceBloom;
+
+    let doc = Document {
+        path: "/large.php".into(),
+        references: (0..400)
+            .map(|i| Reference {
+                name: format!("uniqueRefMethod_{i}").into(),
+                kind: NameKind::Member,
+                ..Reference::default()
+            })
+            .collect(),
+        ..Document::default()
+    };
+    let (count, bloom) = ReferenceBloom::from_document(&doc, true);
+    assert_eq!(count, 400);
+    assert!(
+        bloom.words().len() >= 128,
+        "large document should grow bloom filter, got {} words",
+        bloom.words().len()
+    );
+    for i in 0..400 {
+        let probe = ReferenceBloom::probe(&format!("uniqueRefMethod_{i}")).unwrap();
+        assert!(probe.matches(bloom.words()));
+    }
+    let false_positives = (0..1000)
+        .filter(|i| {
+            ReferenceBloom::probe(&format!("absentSymbol_{i}"))
+                .unwrap()
+                .matches(bloom.words())
+        })
+        .count();
+    assert!(
+        false_positives < 20,
+        "adaptive bloom should keep false-positive rate under 2%, got {false_positives}/1000"
+    );
 }

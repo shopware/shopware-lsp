@@ -213,6 +213,21 @@ fn visits_encoded_values() {
         .unwrap();
     assert_eq!(by_path, [sample("first", 1)]);
 
+    let mut by_paths = Vec::new();
+    index
+        .visit_encoded_values_by_paths(&["/second", "/missing", "/first"], |path, encoded| {
+            by_paths.push((path.to_owned(), decode_value::<Sample>(encoded)?));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        by_paths,
+        [
+            ("/second".to_owned(), sample("second", 2)),
+            ("/first".to_owned(), sample("first", 1)),
+        ]
+    );
+
     let mut decoded = Vec::new();
     index
         .visit_all_values(|value| {

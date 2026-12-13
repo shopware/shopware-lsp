@@ -1453,11 +1453,11 @@ impl Snapshot {
             .map_or(0, |returns| returns.inferred_files())
     }
 
-    /// Visits `(path, references)` of every document visible in this
-    /// generation, overlays first.
-    pub(crate) fn visit_path_references<'a>(
+    /// Visits every visible reference source in this generation, overlays
+    /// first.
+    pub(crate) fn visit_reference_sources<'a>(
         &'a self,
-        mut visitor: impl FnMut(&'a str, &'a PackedReferences),
+        mut visitor: impl FnMut(&'a str, ReferenceSource<'a>),
     ) {
         let mut seen: FxHashSet<&str> = FxHashSet::default();
         for current in self.chain() {
@@ -1465,7 +1465,7 @@ impl Snapshot {
                 && seen.insert(path)
                 && let Some(references) = &current.layer.overlay_references
             {
-                visitor(path, references);
+                visitor(path, ReferenceSource::Inline(references));
             }
             for document in &current.layer.packed.documents {
                 let path: &str = &document.path;
@@ -1476,11 +1476,20 @@ impl Snapshot {
                     .is_some_and(|winner| Arc::ptr_eq(winner, document))
                     && seen.insert(path)
                 {
-                    visitor(path, &document.references);
+                    if let Some(references) = document.resident_references() {
+                        visitor(path, ReferenceSource::Inline(references));
+                    } else if document.references.is_lazy() {
+                        visitor(path, ReferenceSource::Lazy(document));
+                    }
                 }
             }
         }
     }
+}
+
+pub(crate) enum ReferenceSource<'a> {
+    Inline(&'a PackedReferences),
+    Lazy(&'a PackedDocument),
 }
 
 /// The ID string of a visible declaration, borrowed from the snapshot when

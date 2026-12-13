@@ -708,21 +708,75 @@ where
         file_path: &str,
         mut visitor: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
+        self.visit_encoded_values_by_paths(&[file_path], |_, bytes| visitor(bytes))
+    }
+
+    /// Visits the encoded values of several source paths in one read
+    /// checkout without populating the path cache.
+    pub fn visit_encoded_values_by_paths(
+        &self,
+        file_paths: &[&str],
+        mut visitor: impl FnMut(&str, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        if file_paths.is_empty() {
+            return Ok(());
+        }
+        const SCAN_THRESHOLD: usize = 2048;
         self.store.read(|connection| {
+            if file_paths.len() > SCAN_THRESHOLD {
+                let wanted: std::collections::HashSet<&str> = file_paths.iter().copied().collect();
+                let mut statement = connection.prepare_cached(
+                    "SELECT p.path, d.key, d.value \
+                     FROM data d \
+                     JOIN paths p ON p.id = d.path_id \
+                     WHERE d.namespace = ?",
+                )?;
+                let mut rows = statement
+                    .query([self.namespace_id])
+                    .context("failed to scan encoded values by paths")?;
+                while let Some(row) = rows.next()? {
+                    let path = match row.get_ref(0)? {
+                        rusqlite::types::ValueRef::Text(bytes) => {
+                            std::str::from_utf8(bytes).unwrap_or("")
+                        }
+                        _ => continue,
+                    };
+                    if !wanted.contains(path) {
+                        continue;
+                    }
+                    let data = blob(row.get_ref(2)?);
+                    if data.is_empty() {
+                        continue;
+                    }
+                    if let Err(error) =
+                        value_codec::with_decoded(data, |decoded: &[u8]| visitor(path, decoded))
+                    {
+                        let key: String = row.get(1)?;
+                        return Err(error.context(format!("visit encoded value {path} ({key})")));
+                    }
+                }
+                return Ok(());
+            }
             let mut statement = connection.prepare_cached(
                 "SELECT key, value FROM data WHERE namespace = ? AND path_id = (SELECT id FROM paths WHERE path = ?)",
             )?;
-            let mut rows = statement
-                .query(rusqlite::params![self.namespace_id, file_path])
-                .context("failed to query encoded values by path")?;
-            while let Some(row) = rows.next()? {
-                let data = blob(row.get_ref(1)?);
-                if data.is_empty() {
-                    continue;
-                }
-                if let Err(error) = value_codec::with_decoded(data, &mut visitor) {
-                    let key: String = row.get(0)?;
-                    return Err(error.context(format!("visit encoded value {file_path} ({key})")));
+            for &file_path in file_paths {
+                let mut rows = statement
+                    .query(rusqlite::params![self.namespace_id, file_path])
+                    .context("failed to query encoded values by path")?;
+                while let Some(row) = rows.next()? {
+                    let data = blob(row.get_ref(1)?);
+                    if data.is_empty() {
+                        continue;
+                    }
+                    if let Err(error) = value_codec::with_decoded(data, |decoded: &[u8]| {
+                        visitor(file_path, decoded)
+                    }) {
+                        let key: String = row.get(0)?;
+                        return Err(
+                            error.context(format!("visit encoded value {file_path} ({key})"))
+                        );
+                    }
                 }
             }
             Ok(())

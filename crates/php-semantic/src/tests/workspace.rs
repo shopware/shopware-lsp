@@ -760,3 +760,224 @@ fn project_summary_and_encode_matches_full_encoding_without_interning_details() 
     assert_eq!(summary.document(), expected.document());
     assert_eq!(loader.calls.load(Ordering::SeqCst), 1);
 }
+
+struct StreamingLoader {
+    encoded: std::collections::HashMap<String, Vec<u8>>,
+    stream_calls: AtomicUsize,
+    stream_paths: AtomicUsize,
+    full_calls: AtomicUsize,
+}
+
+impl WorkspaceGraphLoader for StreamingLoader {
+    fn load_workspace_graph(&self, path: &str) -> Result<Arc<WorkspaceGraph>, LoadError> {
+        self.full_calls.fetch_add(1, Ordering::SeqCst);
+        let bytes = self
+            .encoded
+            .get(path)
+            .ok_or_else(|| LoadError::new(format!("missing {path}")))?;
+        let graph = WorkspaceGraph::decode(bytes).map_err(|err| LoadError::new(err.to_string()))?;
+        Ok(Arc::new(graph))
+    }
+
+    fn visit_encoded_graphs(
+        &self,
+        paths: &[&str],
+        visit: &mut dyn FnMut(&str, &[u8]),
+    ) -> Result<bool, LoadError> {
+        self.stream_calls.fetch_add(1, Ordering::SeqCst);
+        self.stream_paths.fetch_add(paths.len(), Ordering::SeqCst);
+        for &path in paths {
+            if let Some(bytes) = self.encoded.get(path) {
+                visit(path, bytes);
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[test]
+fn summary_defers_references_types_and_streams_without_interning() {
+    let target_class = symbol(
+        "class:app\\lazyreftarget",
+        SymbolKind::Class,
+        "LazyRefTarget",
+        "App\\LazyRefTarget",
+        "/target.php",
+    );
+    let target_method = member(
+        "method:app\\lazyreftarget::invokelazy",
+        SymbolKind::Method,
+        "invokeLazy",
+        "class:app\\lazyreftarget",
+        "/target.php",
+    );
+    let unrelated_class = symbol(
+        "class:app\\lazyrefunrelated",
+        SymbolKind::Class,
+        "LazyRefUnrelated",
+        "App\\LazyRefUnrelated",
+        "/unrelated.php",
+    );
+
+    let consumer = Document {
+        references: vec![
+            reference_with_targets(
+                Reference {
+                    name: "LazyRefTarget".into(),
+                    kind: NameKind::Class,
+                    range: range(10, 23),
+                    ..Reference::default()
+                },
+                &["App\\LazyRefTarget"],
+                &[],
+            ),
+            Reference {
+                name: "invokeLazy".into(),
+                kind: NameKind::Member,
+                receiver: must_parse("App\\LazyRefTarget"),
+                target_kind: SymbolKind::Method,
+                range: range(30, 40),
+                ..Reference::default()
+            },
+            Reference {
+                name: "lazyOnlyUniqueRefName".into(),
+                kind: NameKind::Member,
+                receiver: must_parse("App\\LazyRefOnlyReceiverType"),
+                target_kind: SymbolKind::Method,
+                range: range(50, 71),
+                ..Reference::default()
+            },
+        ],
+        ..document("/consumer.php", Vec::new())
+    };
+    let bystander = Document {
+        references: vec![Reference {
+            name: "completelyOtherMethod".into(),
+            kind: NameKind::Member,
+            receiver: must_parse("App\\OtherReceiver"),
+            target_kind: SymbolKind::Method,
+            range: range(5, 26),
+            ..Reference::default()
+        }],
+        ..document("/bystander.php", Vec::new())
+    };
+
+    let target_doc = document("/target.php", vec![target_class, target_method]);
+    let unrelated_doc = document("/unrelated.php", vec![unrelated_class]);
+
+    let placeholder_loader = Arc::new(CountingLoader {
+        graph: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+    });
+    let (consumer_summary, consumer_bytes) =
+        WorkspaceGraph::project_summary_and_encode(&consumer, placeholder_loader.clone());
+    assert!(consumer_summary.is_summary());
+    assert!(consumer_summary.packed().references.is_lazy());
+    assert_eq!(consumer_summary.reference_count(), 3);
+    assert!(
+        !crate::atom::is_interned("lazyOnlyUniqueRefName"),
+        "summary projection must not intern reference-only strings"
+    );
+
+    let bystander_bytes = WorkspaceGraph::project(&bystander).encode();
+    let target_bytes = WorkspaceGraph::project(&target_doc).encode();
+    let unrelated_bytes = WorkspaceGraph::project(&unrelated_doc).encode();
+
+    let loader = Arc::new(StreamingLoader {
+        encoded: [
+            ("/consumer.php".to_owned(), consumer_bytes.clone()),
+            ("/bystander.php".to_owned(), bystander_bytes.clone()),
+            ("/target.php".to_owned(), target_bytes.clone()),
+            ("/unrelated.php".to_owned(), unrelated_bytes.clone()),
+        ]
+        .into_iter()
+        .collect(),
+        stream_calls: AtomicUsize::new(0),
+        stream_paths: AtomicUsize::new(0),
+        full_calls: AtomicUsize::new(0),
+    });
+
+    let mut decoder = WorkspaceGraphDecoder::new();
+    let docs: Vec<Arc<crate::packed::PackedDocument>> = [
+        &consumer_bytes,
+        &bystander_bytes,
+        &target_bytes,
+        &unrelated_bytes,
+    ]
+    .into_iter()
+    .map(|bytes| {
+        Arc::new(
+            decoder
+                .decode_summary(bytes, loader.clone())
+                .unwrap()
+                .document,
+        )
+    })
+    .collect();
+
+    // Reference-only types must not be parsed during summary decoding.
+    assert!(
+        !decoder
+            .type_cache
+            .contains_key("App\\LazyRefOnlyReceiverType"),
+        "decode_summary must not parse types only used in lazy references"
+    );
+    assert!(
+        !crate::atom::is_interned("lazyOnlyUniqueRefName"),
+        "decode_summary must not intern reference-only strings"
+    );
+
+    let snapshot = Snapshot::from_packed(1, docs);
+    let stats = snapshot.workspace_storage_stats();
+    assert_eq!(stats.references, 4);
+    assert_eq!(stats.lazy_references, 4);
+    assert_eq!(stats.reference_strings, 0);
+    assert_eq!(stats.reference_types, 0);
+
+    // Overlay query for unrelated class must skip both lazy docs via Bloom filter.
+    let overlay = snapshot.with_document(&document("/open.php", Vec::new()));
+    assert!(
+        overlay
+            .references_to("class:app\\lazyrefunrelated")
+            .is_empty()
+    );
+    assert_eq!(loader.stream_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(loader.full_calls.load(Ordering::SeqCst), 0);
+
+    // Overlay query for target method streams only the matching doc without interning.
+    let method_refs = overlay.references_to("method:app\\lazyreftarget::invokelazy");
+    assert_eq!(
+        method_refs,
+        vec![ReferenceLocation {
+            path: "/consumer.php".into(),
+            range_start: 30,
+            range_end: 40,
+        }]
+    );
+    assert_eq!(loader.stream_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(loader.stream_paths.load(Ordering::SeqCst), 1);
+    assert_eq!(loader.full_calls.load(Ordering::SeqCst), 0);
+    assert!(
+        !crate::atom::is_interned("lazyOnlyUniqueRefName"),
+        "streamed reference resolution must not intern reference-only strings"
+    );
+
+    // Base snapshot reverse-reference index resolves through the streaming path too.
+    assert_eq!(
+        snapshot.references_to("class:app\\lazyreftarget"),
+        vec![ReferenceLocation {
+            path: "/consumer.php".into(),
+            range_start: 10,
+            range_end: 23,
+        }]
+    );
+    assert_eq!(
+        snapshot.references_to("method:app\\lazyreftarget::invokelazy"),
+        vec![ReferenceLocation {
+            path: "/consumer.php".into(),
+            range_start: 30,
+            range_end: 40,
+        }]
+    );
+    assert_eq!(loader.full_calls.load(Ordering::SeqCst), 0);
+}

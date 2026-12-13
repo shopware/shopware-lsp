@@ -216,22 +216,31 @@ impl BorrowedWorkspaceGraph<'_> {
         self.decode_with(decoder, Some(loader))
     }
 
-    fn decode_with(
+    /// Decompresses the graph payload into a reusable thread-local buffer and
+    /// passes the raw codec bytes to `visit` without decoding the full graph.
+    pub(crate) fn with_decompressed<R>(
         &self,
-        decoder: &mut WorkspaceGraphDecoder,
-        loader: Option<std::sync::Arc<dyn swlsp_php_semantic::WorkspaceGraphLoader>>,
-    ) -> Result<WorkspaceGraph, PersistError> {
+        visit: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, PersistError> {
         if self.format != PERSISTED_WORKSPACE_GRAPH_FORMAT {
             return Err(PersistError::UnsupportedFormat(self.format));
         }
         with_buffer(|buffer| {
             let bytes = decompress(buffer, self.payload)?;
-            let result = match loader {
-                Some(loader) => decoder.decode_summary(bytes, loader),
-                None => decoder.decode(bytes),
-            };
-            Ok(result?)
+            Ok(visit(bytes))
         })
+    }
+
+    fn decode_with(
+        &self,
+        decoder: &mut WorkspaceGraphDecoder,
+        loader: Option<std::sync::Arc<dyn swlsp_php_semantic::WorkspaceGraphLoader>>,
+    ) -> Result<WorkspaceGraph, PersistError> {
+        self.with_decompressed(|bytes| match loader {
+            Some(loader) => decoder.decode_summary(bytes, loader),
+            None => decoder.decode(bytes),
+        })?
+        .map_err(PersistError::from)
     }
 }
 

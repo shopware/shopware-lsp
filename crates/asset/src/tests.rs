@@ -118,6 +118,11 @@ fn public_path_selection_uses_root_component_boundaries() {
     );
 
     assert!(index.should_index_path(&s(&root.join("public/build/app.js"))));
+    assert!(index.is_path_only(&s(&root.join("public/build/app.js"))));
+    assert!(index.is_path_only(&s(&root.join("public/media.jpg"))));
+    assert!(index.is_path_only(&s(&root.join("src/DemoBundle/Resources/public/app.js"))));
+    assert!(!index.is_path_only(&s(&root.join("public/build/manifest.json"))));
+    assert!(!index.is_path_only(&s(&root.join("public/build/entrypoints.json"))));
     assert!(index.should_index_path(&s(&root.join("public/media.jpg"))));
     assert!(!index.should_index_path(&s(&root.join("public/MeDiA/upload.jpg"))));
     assert!(!index.should_enter_directory(&s(&root.join("public/UPLOADS"))));

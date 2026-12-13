@@ -130,22 +130,23 @@ impl Index {
 
     fn resources_in_file(&self, file: &ParsedFile) -> Vec<Resource> {
         let path = file.path();
-        match base(path).to_lowercase().as_str() {
-            "manifest.json" if is_asset_metadata_path(path) => {
-                return parse_manifest(path, file.syntax_tree());
-            }
-            "entrypoints.json" if is_asset_metadata_path(path) => {
-                return parse_entrypoints(path, file.syntax_tree());
-            }
-            "importmap.php" => return parse_importmap(path, file.syntax_tree()),
-            "installed.php" if !is_composer_installed_path(path) => {
-                return parse_importmap(path, file.syntax_tree());
-            }
-            "webpack.config.js" => return parse_webpack_config(path, file.syntax_tree()),
-            "vite.config.js" | "vite.config.ts" => {
-                return parse_vite_config(path, file.syntax_tree());
-            }
-            _ => {}
+        let name = base(path);
+        if eq_ignore_case(&name, "manifest.json") && is_asset_metadata_path(path) {
+            return parse_manifest(path, file.syntax_tree());
+        }
+        if eq_ignore_case(&name, "entrypoints.json") && is_asset_metadata_path(path) {
+            return parse_entrypoints(path, file.syntax_tree());
+        }
+        if eq_ignore_case(&name, "importmap.php")
+            || (eq_ignore_case(&name, "installed.php") && !is_composer_installed_path(path))
+        {
+            return parse_importmap(path, file.syntax_tree());
+        }
+        if eq_ignore_case(&name, "webpack.config.js") {
+            return parse_webpack_config(path, file.syntax_tree());
+        }
+        if eq_ignore_case(&name, "vite.config.js") || eq_ignore_case(&name, "vite.config.ts") {
+            return parse_vite_config(path, file.syntax_tree());
         }
         match self.public_name(path) {
             Some(name) if is_static_asset_path(path) => vec![Resource {
@@ -592,13 +593,8 @@ impl Index {
     }
 
     fn is_resource_candidate(&self, path: &str) -> bool {
-        match base(path).to_lowercase().as_str() {
-            "webpack.config.js" | "vite.config.js" | "vite.config.ts" | "importmap.php" => {
-                return true;
-            }
-            "installed.php" if !is_composer_installed_path(path) => return true,
-            "manifest.json" | "entrypoints.json" if is_asset_metadata_path(path) => return true,
-            _ => {}
+        if requires_asset_content(path) {
+            return true;
         }
         self.public_name(path).is_some() && is_static_asset_path(path)
     }
@@ -986,17 +982,37 @@ impl SupplementalPathIndexer for Index {
             }
         }
     }
+
+    fn is_path_only(&self, path: &str) -> bool {
+        self.should_index_path(path) && !requires_asset_content(path)
+    }
 }
 
 impl SupplementalSyntaxIndexer for Index {
     fn should_preparse_path(&self, path: &str) -> bool {
-        match base(path).to_lowercase().as_str() {
-            "manifest.json" | "entrypoints.json" => is_asset_metadata_path(path),
-            "importmap.php" => true,
-            "installed.php" => !is_composer_installed_path(path),
-            _ => false,
+        let name = base(path);
+        if (eq_ignore_case(&name, "manifest.json") || eq_ignore_case(&name, "entrypoints.json"))
+            && is_asset_metadata_path(path)
+        {
+            return true;
         }
+        eq_ignore_case(&name, "importmap.php")
+            || (eq_ignore_case(&name, "installed.php") && !is_composer_installed_path(path))
     }
+}
+
+fn requires_asset_content(path: &str) -> bool {
+    let name = base(path);
+    if (eq_ignore_case(&name, "manifest.json") || eq_ignore_case(&name, "entrypoints.json"))
+        && is_asset_metadata_path(path)
+    {
+        return true;
+    }
+    eq_ignore_case(&name, "importmap.php")
+        || (eq_ignore_case(&name, "installed.php") && !is_composer_installed_path(path))
+        || eq_ignore_case(&name, "webpack.config.js")
+        || eq_ignore_case(&name, "vite.config.js")
+        || eq_ignore_case(&name, "vite.config.ts")
 }
 
 fn join_errors(results: impl IntoIterator<Item = Result<()>>) -> Result<()> {

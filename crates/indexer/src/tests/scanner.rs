@@ -666,6 +666,53 @@ fn does_not_preparse_supplemental_resource_files() {
 }
 
 #[test]
+fn path_only_supplemental_files_skip_content_reads_size_limits_and_non_claiming_indexers() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = root.path().join("public/build");
+    let asset = write(
+        &build.join("bundle.js"),
+        "console.log('oversized static asset')",
+    );
+    let php = write(&root.path().join("src/App.php"), "<?php");
+    let other = Arc::new(MockIndexer::default());
+    let supplemental = Arc::new(SupplementalMockIndexer::path_only(&build));
+    let mut scanner = scanner(root.path(), &cache.path().join("scanner.db"), None);
+    scanner.set_max_file_size_bytes(8);
+    scanner.add_indexer(other.clone());
+    scanner.add_indexer(supplemental.clone());
+
+    scanner.index_all(&none()).unwrap();
+    assert!(supplemental.mock.has(&asset));
+    assert!(
+        supplemental.mock.content(&asset).is_empty(),
+        "path-only files must not read contents"
+    );
+    assert!(
+        !other.has(&asset),
+        "non-claiming indexers must not run for path-only supplemental files"
+    );
+    assert!(other.has(&php));
+    assert_eq!(scanner.stats().unwrap().skipped_oversized_count, 0);
+
+    // Modifying content/size/mtime of a path-only file refreshes file_hashes
+    // without re-running the indexer.
+    let calls_before = supplemental.mock.index_calls(&asset);
+    std::fs::write(
+        &asset,
+        "console.log('updated static asset payload with new size')",
+    )
+    .unwrap();
+    scanner.index_all(&none()).unwrap();
+    assert_eq!(supplemental.mock.index_calls(&asset), calls_before);
+
+    // Removing the file still removes it from the supplemental indexer.
+    std::fs::remove_file(&asset).unwrap();
+    scanner.index_all(&none()).unwrap();
+    assert!(!supplemental.mock.has(&asset));
+}
+
+#[test]
 fn index_all_removes_files_deleted_while_stopped() {
     let root = tempfile::tempdir().unwrap();
     let path = write(&root.path().join("stale.php"), "<?php");

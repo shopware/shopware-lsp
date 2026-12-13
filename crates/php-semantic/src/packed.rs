@@ -18,7 +18,7 @@ use swlsp_syntax::TextRange;
 use crate::atom::{Atom, Generation, empty_name, hash_str, target_generation, with_generation};
 use crate::call_contract::{CallContract, clone_call_contracts};
 use crate::document::{Document, NameKind, Reference};
-use crate::references::PackedReferences;
+use crate::references::{PackedReferences, ReferenceBloom};
 use crate::symbol::{
     Attribute, AttributeValue, Flags, Parameter, Shared, SignatureExtras, Symbol, SymbolHierarchy,
     SymbolId, SymbolKind, SymbolMetadata, Visibility, write_lower_identifier,
@@ -26,10 +26,113 @@ use crate::symbol::{
 };
 use crate::workspace::WorkspaceGraphLoader;
 
-/// Lazily loaded signature and metadata payload of a summary graph.
+/// Lazily loaded signature, metadata, and reference payload of a summary graph.
 pub(crate) struct LazyDetails {
     pub loader: Arc<dyn WorkspaceGraphLoader>,
     pub pinned: OnceLock<Arc<crate::workspace::WorkspaceGraph>>,
+}
+
+/// How a [`PackedDocument`] retains its reference table.
+///
+/// Summary documents store only the reference count and adaptive Bloom filter
+/// (64 bytes inline for typical files, or a small power-of-two slice for huge
+/// files) and stream matching files from SQLite on demand.
+#[derive(Debug, Default)]
+pub(crate) enum DocumentReferences {
+    #[default]
+    Empty,
+    Inline(Box<PackedReferences>),
+    LazySmall {
+        count: u32,
+        bloom: [u64; 8],
+    },
+    LazyLarge {
+        count: u32,
+        bloom: Box<[u64]>,
+    },
+}
+
+impl DocumentReferences {
+    pub fn from_packed(references: PackedReferences) -> Self {
+        if references.is_empty() {
+            DocumentReferences::Empty
+        } else {
+            DocumentReferences::Inline(Box::new(references))
+        }
+    }
+
+    pub fn lazy(count: u32, bloom: ReferenceBloom) -> Self {
+        if count == 0 {
+            return DocumentReferences::Empty;
+        }
+        match bloom {
+            ReferenceBloom::Small(words) => DocumentReferences::LazySmall {
+                count,
+                bloom: words,
+            },
+            ReferenceBloom::Large(words) => DocumentReferences::LazyLarge {
+                count,
+                bloom: words,
+            },
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            DocumentReferences::Empty => 0,
+            DocumentReferences::Inline(packed) => packed.len(),
+            DocumentReferences::LazySmall { count, .. }
+            | DocumentReferences::LazyLarge { count, .. } => *count as usize,
+        }
+    }
+
+    pub fn is_lazy(&self) -> bool {
+        matches!(
+            self,
+            DocumentReferences::LazySmall { .. } | DocumentReferences::LazyLarge { .. }
+        )
+    }
+
+    pub fn bloom_words(&self) -> Option<&[u64]> {
+        match self {
+            DocumentReferences::Empty => None,
+            DocumentReferences::Inline(packed) => Some(packed.bloom.words()),
+            DocumentReferences::LazySmall { bloom, .. } => Some(bloom),
+            DocumentReferences::LazyLarge { bloom, .. } => Some(bloom),
+        }
+    }
+
+    pub fn inline(&self) -> Option<&PackedReferences> {
+        match self {
+            DocumentReferences::Inline(packed) => Some(packed),
+            DocumentReferences::Empty
+            | DocumentReferences::LazySmall { .. }
+            | DocumentReferences::LazyLarge { .. } => None,
+        }
+    }
+
+    pub fn rehomed(&self) -> Self {
+        match self {
+            DocumentReferences::Empty => DocumentReferences::Empty,
+            DocumentReferences::Inline(packed) => {
+                DocumentReferences::Inline(Box::new(packed.rehomed()))
+            }
+            DocumentReferences::LazySmall { count, bloom } => DocumentReferences::LazySmall {
+                count: *count,
+                bloom: *bloom,
+            },
+            DocumentReferences::LazyLarge { count, bloom } => DocumentReferences::LazyLarge {
+                count: *count,
+                bloom: bloom.clone(),
+            },
+        }
+    }
+
+    pub fn canonicalize(&mut self, canon: &mut crate::canon::Canon) {
+        if let DocumentReferences::Inline(packed) = self {
+            packed.canonicalize(canon);
+        }
+    }
 }
 
 pub(crate) struct PackedDocument {
@@ -44,7 +147,7 @@ pub(crate) struct PackedDocument {
     /// Exact types of symbols with more than two distinct non-unknown types,
     /// sorted by symbol index.
     pub type_extras: Box<[(u32, [Type; 4])]>,
-    pub references: PackedReferences,
+    pub references: DocumentReferences,
     pub call_contracts: Box<[CallContract]>,
     pub lazy: Option<LazyDetails>,
     /// The interner generation of every atom in this document; keeps it
@@ -568,8 +671,35 @@ impl PackedDocument {
         result
     }
 
+    /// Inline references when already resident (either non-lazy or pinned).
+    pub(crate) fn resident_references(&self) -> Option<&PackedReferences> {
+        match &self.references {
+            DocumentReferences::Empty => None,
+            DocumentReferences::Inline(packed) => Some(packed),
+            DocumentReferences::LazySmall { .. } | DocumentReferences::LazyLarge { .. } => self
+                .lazy
+                .as_ref()
+                .and_then(|lazy| lazy.pinned.get())
+                .and_then(|graph| graph.packed().references.inline()),
+        }
+    }
+
     /// The complete public document view of this graph.
     pub fn materialize(&self) -> Document {
+        let references = match &self.references {
+            DocumentReferences::Empty => Vec::new(),
+            DocumentReferences::Inline(packed) => packed.materialize(),
+            DocumentReferences::LazySmall { .. } | DocumentReferences::LazyLarge { .. } => self
+                .full_graph()
+                .ok()
+                .and_then(|full| {
+                    full.packed()
+                        .references
+                        .inline()
+                        .map(PackedReferences::materialize)
+                })
+                .unwrap_or_default(),
+        };
         Document {
             path: self.path.clone(),
             version: self.version,
@@ -578,7 +708,7 @@ impl PackedDocument {
             symbols: (0..self.symbols.len() as u32)
                 .map(|index| self.materialize_symbol(index))
                 .collect(),
-            references: self.references.materialize(),
+            references,
             call_contracts: self.call_contracts.to_vec(),
             ..Document::default()
         }
@@ -623,11 +753,18 @@ impl PackedDocument {
                 }
             }
         }
-        let references: Vec<&Reference> = document
-            .references
-            .iter()
-            .filter(|reference| !workspace_only || reference.kind != NameKind::Variable)
-            .collect();
+        let references = if lazy_loader.is_some() {
+            let (count, bloom) = ReferenceBloom::from_document(document, workspace_only);
+            any_lazy |= count > 0;
+            DocumentReferences::lazy(count, bloom)
+        } else {
+            let filtered: Vec<&Reference> = document
+                .references
+                .iter()
+                .filter(|reference| !workspace_only || reference.kind != NameKind::Variable)
+                .collect();
+            DocumentReferences::from_packed(PackedReferences::pack(filtered))
+        };
         let lazy = lazy_loader.filter(|_| any_lazy).map(|loader| LazyDetails {
             loader,
             pinned: OnceLock::new(),
@@ -650,7 +787,7 @@ impl PackedDocument {
             symbols: builder.symbols.into_boxed_slice(),
             range_extras: builder.range_extras.into_boxed_slice(),
             type_extras: builder.type_extras.into_boxed_slice(),
-            references: PackedReferences::pack(references),
+            references,
             call_contracts: clone_call_contracts(&document.call_contracts).into_boxed_slice(),
             lazy,
             generation,

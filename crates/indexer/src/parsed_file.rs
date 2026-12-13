@@ -71,6 +71,24 @@ impl ParsedFile {
         }
     }
 
+    /// Creates a lightweight file handle for path-only supplemental indexing
+    /// without reading file contents or registering a syntax language.
+    pub fn path_only(path: impl Into<String>) -> Self {
+        let path = path.into();
+        let extension = paths::ext(&path).to_lowercase();
+        Self {
+            path,
+            source: EMPTY_SOURCE.clone(),
+            extension,
+            language: None,
+            syntax: OnceLock::new(),
+            line_index: OnceLock::new(),
+            memoized: Mutex::new(HashMap::new()),
+            mutation: None,
+            workspace_symbols: Mutex::new(Vec::new()),
+        }
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }

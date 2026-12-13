@@ -142,6 +142,10 @@ pub(crate) fn content_hash(content: &[u8]) -> i64 {
     xxhash_rust::xxh3::xxh3_64(content) as i64
 }
 
+/// Sentinel digest stored in `file_hashes` for path-only supplemental assets
+/// whose contents are never read or hashed.
+pub(crate) const PATH_ONLY_HASH: i64 = 0x5041_5448_4F4E_4C59_u64 as i64;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct StoredFileState {
     pub meta: FileMeta,
@@ -551,7 +555,13 @@ impl Inner {
         let mut skipped = write_lock(&self.skipped);
         for path in paths {
             let metadata = match fs::metadata(path) {
-                Ok(metadata) if !metadata.is_dir() && self.should_index_path(path) => metadata,
+                Ok(metadata)
+                    if !metadata.is_dir()
+                        && self.should_index_path(path)
+                        && !self.is_path_only(path) =>
+                {
+                    metadata
+                }
                 _ => {
                     skipped.remove(path);
                     continue;
@@ -951,6 +961,37 @@ impl Inner {
             .iter()
             .filter_map(|indexer| indexer.as_supplemental_path())
             .any(|selector| selector.should_index_path(path))
+    }
+
+    /// Whether `path` is claimed solely by path-only supplemental indexers
+    /// (outside the normal source scan) and needs no file-content I/O.
+    pub(crate) fn is_path_only(&self, path: &str) -> bool {
+        if path_within(&self.phar_cache, path) && is_scanned_path(path) {
+            return false;
+        }
+        if let Some(relative) = relative_path_within(&self.project_root, path) {
+            if self.exclusions.excludes(&relative)
+                || self.vendors.duplicates_root_package(&relative)
+            {
+                return false;
+            }
+            if !should_skip_relative_path(&relative) && is_scanned_path(path) {
+                return false;
+            }
+        }
+        let mut claimed = false;
+        for indexer in &self.indexers {
+            let Some(selector) = indexer.as_supplemental_path() else {
+                continue;
+            };
+            if selector.should_index_path(path) {
+                if !selector.is_path_only(path) {
+                    return false;
+                }
+                claimed = true;
+            }
+        }
+        claimed
     }
 
     pub(crate) fn should_preparse_path(&self, path: &str) -> bool {

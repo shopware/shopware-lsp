@@ -552,3 +552,48 @@ fn cold_indexed_graphs_stay_lazy_summaries() {
     assert_eq!(&*methods[0].parameters[0].name, "$coldLazyParam");
     idx.close().unwrap();
 }
+
+#[test]
+fn reopened_references_stream_without_populating_detail_cache() {
+    let config = tempfile::tempdir().unwrap();
+    let idx = open(config.path());
+    index(
+        &idx,
+        "/project/Service.php",
+        "<?php\nnamespace App;\nclass Service {\n    public function execute(): void {}\n}",
+    );
+    index(
+        &idx,
+        "/project/Consumer.php",
+        "<?php\nnamespace App;\nclass Consumer {\n    public function run(Service $service): void {\n        $service->execute();\n    }\n}",
+    );
+    idx.close().unwrap();
+
+    let reopened = open(config.path());
+    let snapshot = reopened.semantic_snapshot();
+    let stats = snapshot.workspace_storage_stats();
+    assert!(stats.lazy_references > 0);
+    assert_eq!(stats.reference_strings, 0);
+
+    let class = reopened.find_class("App\\Service").unwrap();
+    let methods = snapshot.members(class.id.as_str(), "execute");
+    assert_eq!(methods.len(), 1);
+    reopened.inner.loader.clear();
+
+    // Overlay reference query uses streaming path without populating detail LRU.
+    let open_doc = swlsp_php_semantic::Document {
+        path: "/project/Open.php".into(),
+        ..swlsp_php_semantic::Document::default()
+    };
+    let overlay = snapshot.with_document(&open_doc);
+    let overlay_refs = overlay.references_to(methods[0].id.as_str());
+    assert_eq!(overlay_refs.len(), 1);
+    assert_eq!(&*overlay_refs[0].path, "/project/Consumer.php");
+    assert!(reopened.inner.loader.cached_paths().is_empty());
+
+    // Base reverse-reference query also uses streaming path without populating detail LRU.
+    let base_refs = snapshot.references_to(methods[0].id.as_str());
+    assert_eq!(base_refs, overlay_refs);
+    assert!(reopened.inner.loader.cached_paths().is_empty());
+    reopened.close().unwrap();
+}

@@ -1728,6 +1728,10 @@ impl SupplementalPathIndexer for TwigIndexer {
         }
         !swlsp_indexer::is_scanned_path(path) && is_template_asset_path(path)
     }
+
+    fn is_path_only(&self, path: &str) -> bool {
+        !swlsp_indexer::is_scanned_path(path) && is_template_asset_path(path)
+    }
 }
 
 impl TransactionalRemover for TwigIndexer {

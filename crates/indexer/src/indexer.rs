@@ -81,6 +81,14 @@ pub trait SupplementalPathIndexer: Send + Sync {
     fn should_enter_directory(&self, path: &str) -> bool;
 
     fn should_index_path(&self, path: &str) -> bool;
+
+    /// Whether this indexer only inspects `path` itself (not file contents or
+    /// syntax) when indexing `path`. When a file is outside the normal source
+    /// scan and every claiming supplemental indexer reports path-only, the
+    /// scanner skips reading, hashing, and UTF-8 decoding the file.
+    fn is_path_only(&self, _path: &str) -> bool {
+        false
+    }
 }
 
 /// Lets a supplemental path indexer request the normal ahead-of-transaction

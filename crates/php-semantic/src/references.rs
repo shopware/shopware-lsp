@@ -12,8 +12,189 @@ use swlsp_syntax::TextRange;
 use swlsp_textutil::lowercase_char;
 
 use crate::atom::Atom;
-use crate::document::{NameKind, Reference};
+use crate::document::{Document, NameKind, Reference};
 use crate::symbol::{SymbolId, SymbolKind};
+
+/// Adaptive power-of-two Bloom filter over all reference strings of a document.
+///
+/// Small documents (<= 48 unique reference strings) keep an inline 512-bit
+/// filter (`Small([u64; 8])`, zero heap allocation). Larger documents grow in
+/// powers of two up to 512 words (32,768 bits / 4 KiB) so bit fill stays under
+/// ~35% and false-positive rates stay under ~0.2% even for huge files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ReferenceBloom {
+    Small([u64; 8]),
+    Large(Box<[u64]>),
+}
+
+impl Default for ReferenceBloom {
+    fn default() -> Self {
+        ReferenceBloom::Small([0; 8])
+    }
+}
+
+/// Precomputed bit probes for one query string against any power-of-two
+/// [`ReferenceBloom`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BloomProbe {
+    /// Six independent 15-bit slot indexes (supports up to 512 u64 words).
+    slots: [u16; 6],
+}
+
+impl BloomProbe {
+    #[inline]
+    pub fn matches(&self, words: &[u64]) -> bool {
+        debug_assert!(words.len().is_power_of_two() && words.len() >= 8 && words.len() <= 512);
+        let word_mask = words.len() - 1;
+        self.slots.iter().all(|&slot| {
+            let word = ((slot >> 6) as usize) & word_mask;
+            let mask = 1u64 << (slot & 63);
+            words[word] & mask != 0
+        })
+    }
+}
+
+#[inline]
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+#[inline]
+fn bloom_slots(hash: u64) -> [u16; 6] {
+    let h1 = mix64(hash);
+    let h2 = mix64(h1 ^ 0x9e37_79b9_7f4a_7c15);
+    const SLOT_MASK: u64 = (1 << 15) - 1;
+    [
+        (h1 & SLOT_MASK) as u16,
+        ((h1 >> 15) & SLOT_MASK) as u16,
+        ((h1 >> 30) & SLOT_MASK) as u16,
+        ((h1 >> 45) & SLOT_MASK) as u16,
+        (h2 & SLOT_MASK) as u16,
+        ((h2 >> 15) & SLOT_MASK) as u16,
+    ]
+}
+
+fn bloom_word_count(unique_strings: usize) -> usize {
+    if unique_strings <= 48 {
+        return 8;
+    }
+    unique_strings
+        .div_ceil(4)
+        .next_power_of_two()
+        .clamp(16, 512)
+}
+
+impl ReferenceBloom {
+    pub fn for_unique_count(unique_strings: usize) -> Self {
+        let words = bloom_word_count(unique_strings);
+        if words <= 8 {
+            ReferenceBloom::Small([0; 8])
+        } else {
+            ReferenceBloom::Large(vec![0; words].into_boxed_slice())
+        }
+    }
+
+    #[inline]
+    pub fn words(&self) -> &[u64] {
+        match self {
+            ReferenceBloom::Small(words) => words,
+            ReferenceBloom::Large(words) => words,
+        }
+    }
+
+    #[inline]
+    fn words_mut(&mut self) -> &mut [u64] {
+        match self {
+            ReferenceBloom::Small(words) => words,
+            ReferenceBloom::Large(words) => words,
+        }
+    }
+
+    #[inline]
+    pub fn insert_hash(&mut self, hash: u64) {
+        if hash == 0 {
+            return;
+        }
+        let words = self.words_mut();
+        let word_mask = words.len() - 1;
+        for slot in bloom_slots(hash) {
+            let word = ((slot >> 6) as usize) & word_mask;
+            words[word] |= 1u64 << (slot & 63);
+        }
+    }
+
+    #[inline]
+    pub fn insert(&mut self, value: &str) {
+        self.insert_hash(reference_bloom_hash(value));
+    }
+
+    #[inline]
+    pub fn probe(value: &str) -> Option<BloomProbe> {
+        let hash = reference_bloom_hash(value);
+        if hash == 0 {
+            return None;
+        }
+        Some(BloomProbe {
+            slots: bloom_slots(hash),
+        })
+    }
+
+    /// Computes `(reference_count, bloom)` directly from `document.references`
+    /// without packing `PackedReferences` or interning any strings into the
+    /// global atom table.
+    pub fn from_document(document: &Document, workspace_only: bool) -> (u32, ReferenceBloom) {
+        let mut count = 0u32;
+        let mut hashes: Vec<u64> = Vec::with_capacity(document.references.len().min(512) * 2);
+        let mut push = |value: &str| {
+            let hash = reference_bloom_hash(value);
+            if hash != 0 {
+                hashes.push(hash);
+            }
+        };
+        for reference in &document.references {
+            if workspace_only && reference.kind == NameKind::Variable {
+                continue;
+            }
+            count = count.saturating_add(1);
+            push(&reference.name);
+            push(&reference.resolved);
+            let qualified =
+                &reference.qualified_names()[..reference.qualified_name_count().min(255)];
+            for name in qualified {
+                push(name);
+            }
+            let candidates = &reference.candidate_ids()[..reference.candidate_ids().len().min(255)];
+            for candidate in candidates {
+                push(candidate);
+            }
+        }
+        if count == 0 {
+            return (0, ReferenceBloom::default());
+        }
+        hashes.sort_unstable();
+        hashes.dedup();
+        let mut bloom = ReferenceBloom::for_unique_count(hashes.len());
+        for hash in hashes {
+            bloom.insert_hash(hash);
+        }
+        (count, bloom)
+    }
+}
+
+/// Read-only view over a document's packed or streamed references, used by
+/// reference target resolution so lazy SQLite reads avoid allocating
+/// [`PackedReferences`] or interning reference strings.
+pub(crate) trait ReferenceView {
+    fn len(&self) -> usize;
+    fn record(&self, index: usize) -> ReferenceRecord;
+    fn string(&self, index: u32) -> &str;
+    fn value(&self, index: usize) -> &str;
+    fn member_receiver_and_name(&mut self, record: &ReferenceRecord) -> (&Type, &str);
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct PackedRef {
@@ -83,7 +264,7 @@ pub(crate) struct PackedReferences {
     /// Index 0 is the unknown type.
     types: Box<[Type]>,
     values: Box<[u32]>,
-    pub bloom: [u64; 2],
+    pub bloom: ReferenceBloom,
 }
 
 /// FNV-1a over the lowercase runes of `value` after one leading `\` or `$`.
@@ -98,10 +279,6 @@ pub(crate) fn reference_bloom_hash(value: &str) -> u64 {
         hash = hash.wrapping_mul(1_099_511_628_211);
     }
     hash
-}
-
-pub(crate) fn bloom_bits(hash: u64) -> [u64; 2] {
-    [1u64 << (hash & 63), 1u64 << ((hash >> 17) & 63)]
 }
 
 /// Collects tables while packing or decoding references.
@@ -225,7 +402,7 @@ impl ReferenceTableBuilder {
             strings: self.strings.into_boxed_slice(),
             types: self.types.into_boxed_slice(),
             values: self.values.into_boxed_slice(),
-            bloom: [0, 0],
+            bloom: ReferenceBloom::default(),
         };
         if result.refs.is_empty() {
             return PackedReferences::default();
@@ -369,15 +546,9 @@ impl PackedReferences {
     }
 
     pub fn rebuild_bloom(&mut self) {
-        let mut bloom = [0u64; 2];
+        let mut bloom = ReferenceBloom::for_unique_count(self.strings().len());
         for atom in self.strings() {
-            let hash = reference_bloom_hash(atom.as_str());
-            if hash == 0 {
-                continue;
-            }
-            let bits = bloom_bits(hash);
-            bloom[0] |= bits[0];
-            bloom[1] |= bits[1];
+            bloom.insert(atom.as_str());
         }
         self.bloom = bloom;
     }
@@ -448,7 +619,7 @@ impl PackedReferences {
             strings: self.strings.iter().map(|atom| atom.in_target()).collect(),
             types: self.types.clone(),
             values: self.values.clone(),
-            bloom: self.bloom,
+            bloom: self.bloom.clone(),
         }
     }
 
@@ -500,5 +671,65 @@ impl PackedReferences {
         }
         let result = builder.finish();
         result.validate().then_some(result)
+    }
+}
+
+impl ReferenceView for PackedReferences {
+    #[inline]
+    fn len(&self) -> usize {
+        PackedReferences::len(self)
+    }
+
+    #[inline]
+    fn record(&self, index: usize) -> ReferenceRecord {
+        PackedReferences::record(self, index)
+    }
+
+    #[inline]
+    fn string(&self, index: u32) -> &str {
+        PackedReferences::string(self, index)
+    }
+
+    #[inline]
+    fn value(&self, index: usize) -> &str {
+        PackedReferences::value(self, index)
+    }
+
+    #[inline]
+    fn member_receiver_and_name(&mut self, record: &ReferenceRecord) -> (&Type, &str) {
+        (
+            PackedReferences::ty(self, record.receiver),
+            PackedReferences::string(self, record.name),
+        )
+    }
+}
+
+impl ReferenceView for &PackedReferences {
+    #[inline]
+    fn len(&self) -> usize {
+        PackedReferences::len(self)
+    }
+
+    #[inline]
+    fn record(&self, index: usize) -> ReferenceRecord {
+        PackedReferences::record(self, index)
+    }
+
+    #[inline]
+    fn string(&self, index: u32) -> &str {
+        PackedReferences::string(self, index)
+    }
+
+    #[inline]
+    fn value(&self, index: usize) -> &str {
+        PackedReferences::value(self, index)
+    }
+
+    #[inline]
+    fn member_receiver_and_name(&mut self, record: &ReferenceRecord) -> (&Type, &str) {
+        (
+            PackedReferences::ty(self, record.receiver),
+            PackedReferences::string(self, record.name),
+        )
     }
 }

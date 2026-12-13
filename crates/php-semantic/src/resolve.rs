@@ -9,12 +9,15 @@ use swlsp_textutil::eq_ignore_case;
 
 use crate::str::Str;
 
+use crate::codec;
 use crate::document::NameKind;
-use crate::references::{PackedReferences, ReferenceRecord, bloom_bits, reference_bloom_hash};
-use crate::snapshot::{IdSet, NameIndexKind, ReferenceLocation, Snapshot};
+use crate::packed::PackedDocument;
+use crate::references::{BloomProbe, ReferenceBloom, ReferenceRecord, ReferenceView};
+use crate::snapshot::{IdSet, NameIndexKind, ReferenceLocation, ReferenceSource, Snapshot};
 use crate::symbol::SymbolKind;
 use crate::text::{eq_lower, trim_name};
 use crate::view::SymbolView;
+use crate::workspace::WorkspaceGraphLoader;
 
 /// The lazily built reverse-reference index of a published generation.
 #[derive(Default)]
@@ -69,14 +72,14 @@ impl ReferenceQueryCache {
 /// Rejects documents whose references cannot target a declaration using a
 /// derived Bloom filter over every retained reference string.
 struct TargetFilter {
-    masks: Vec<[u64; 2]>,
+    probes: Vec<BloomProbe>,
 }
 
 impl TargetFilter {
     fn new(target: &SymbolView<'_>) -> TargetFilter {
         let kind = target.kind();
         let mut filter = TargetFilter {
-            masks: Vec::with_capacity(2),
+            probes: Vec::with_capacity(2),
         };
         filter.add(target.id());
         let name = trim_name(target.name(), true);
@@ -96,24 +99,16 @@ impl TargetFilter {
     }
 
     fn add(&mut self, value: &str) {
-        let hash = reference_bloom_hash(value);
-        if hash == 0 {
+        let Some(probe) = ReferenceBloom::probe(value) else {
             return;
-        }
-        let mask = bloom_bits(hash);
-        if !self.masks.contains(&mask) {
-            self.masks.push(mask);
+        };
+        if !self.probes.contains(&probe) {
+            self.probes.push(probe);
         }
     }
 
-    fn matches(&self, references: &PackedReferences) -> bool {
-        if references.is_empty() {
-            return false;
-        }
-        let bloom = references.bloom;
-        self.masks
-            .iter()
-            .any(|mask| bloom[0] & mask[0] != 0 && bloom[1] & mask[1] != 0)
+    fn matches_bloom(&self, words: &[u64]) -> bool {
+        self.probes.iter().any(|probe| probe.matches(words))
     }
 }
 
@@ -122,7 +117,11 @@ fn member_kind_matches(reference_kind: SymbolKind, target_kind: SymbolKind) -> b
         || (reference_kind == SymbolKind::ClassConstant && target_kind == SymbolKind::EnumCase)
 }
 
-fn records_target(references: &PackedReferences, record: &ReferenceRecord, target: &str) -> bool {
+fn records_target<R: ReferenceView>(
+    references: &R,
+    record: &ReferenceRecord,
+    target: &str,
+) -> bool {
     if target.is_empty() {
         return false;
     }
@@ -132,8 +131,8 @@ fn records_target(references: &PackedReferences, record: &ReferenceRecord, targe
             .any(|value| references.value(value) == target)
 }
 
-fn may_resolve_global(
-    references: &PackedReferences,
+fn may_resolve_global<R: ReferenceView>(
+    references: &R,
     record: &ReferenceRecord,
     target: &SymbolView<'_>,
     case_insensitive: bool,
@@ -153,8 +152,8 @@ fn may_resolve_global(
 
 /// Cheaply rejects references that cannot resolve to `target` before the
 /// inheritance-aware resolution runs.
-pub(crate) fn reference_may_target(
-    references: &PackedReferences,
+pub(crate) fn reference_may_target<R: ReferenceView>(
+    references: &R,
     record: &ReferenceRecord,
     target: &SymbolView<'_>,
 ) -> bool {
@@ -202,15 +201,14 @@ impl<'a> TargetResolver<'a> {
         }
     }
 
-    pub fn resolve(
+    pub fn resolve<R: ReferenceView>(
         &mut self,
-        references: &'a PackedReferences,
+        references: &mut R,
         record: &ReferenceRecord,
     ) -> &[&'a str] {
         self.targets.clear();
         self.seen = IdSet::default();
         self.visited = IdSet::default();
-        let resolved = references.string(record.resolved);
         match record.kind {
             NameKind::Class => {
                 for value in record.qualified_values() {
@@ -232,21 +230,18 @@ impl<'a> TargetResolver<'a> {
                 }
             }
             NameKind::Member => {
-                self.append_members(
-                    references.ty(record.receiver),
-                    references.string(record.name),
-                    record.target_kind,
-                );
+                let (receiver, name) = references.member_receiver_and_name(record);
+                self.append_members(receiver, name, record.target_kind);
                 return &self.targets;
             }
             NameKind::Variable => {
-                if self.append_existing(resolved) {
+                if self.append_existing(references.string(record.resolved)) {
                     return &self.targets;
                 }
             }
         }
         if self.targets.is_empty() {
-            self.append_existing(resolved);
+            self.append_existing(references.string(record.resolved));
         }
         if self.targets.is_empty() {
             for value in record.candidate_values() {
@@ -264,7 +259,7 @@ impl<'a> TargetResolver<'a> {
         true
     }
 
-    fn append_existing(&mut self, id: &'static str) -> bool {
+    fn append_existing(&mut self, id: &str) -> bool {
         if id.is_empty() {
             return false;
         }
@@ -384,12 +379,20 @@ impl Snapshot {
         let mut buckets: FxHashMap<&'static str, Vec<(u32, u32, u32)>> = FxHashMap::default();
         let mut order: Vec<&'static str> = Vec::new();
         let mut resolver = TargetResolver::new(self);
-        for (path_index, document) in documents.iter().enumerate() {
-            let references = &document.references;
-            for record in references.records() {
+        let mut lazy_documents: Vec<&PackedDocument> = Vec::new();
+        let mut lazy_path_index: FxHashMap<&str, u32> = FxHashMap::default();
+
+        let record_references = |path_index: u32,
+                                 references: &mut dyn ReferenceView,
+                                 resolver: &mut TargetResolver<'_>,
+                                 buckets: &mut FxHashMap<&'static str, Vec<(u32, u32, u32)>>,
+                                 order: &mut Vec<&'static str>| {
+            let count = references.len();
+            for index in 0..count {
+                let record = references.record(index);
                 let (start, end): (u32, u32) =
                     (record.range.start().into(), record.range.end().into());
-                for &target in resolver.resolve(references, &record) {
+                for &target in resolver.resolve(&mut DynReferenceView(references), &record) {
                     // Base-generation targets are packed declarations whose IDs
                     // are interned in their document's generation, which this
                     // layer keeps alive (it owns the documents).
@@ -406,10 +409,41 @@ impl Snapshot {
                         order.push(target);
                         Vec::new()
                     });
-                    bucket.push((path_index as u32, start, end));
+                    bucket.push((path_index, start, end));
                 }
             }
+        };
+
+        for (path_index, document) in documents.iter().enumerate() {
+            if let Some(mut references) = document.resident_references() {
+                record_references(
+                    path_index as u32,
+                    &mut references,
+                    &mut resolver,
+                    &mut buckets,
+                    &mut order,
+                );
+            } else if document.references.is_lazy() {
+                lazy_path_index.insert(document.path.as_str(), path_index as u32);
+                lazy_documents.push(document);
+            }
         }
+
+        let has_lazy = !lazy_documents.is_empty();
+        if has_lazy {
+            visit_lazy_documents(&lazy_documents, |path, references| {
+                if let Some(&path_index) = lazy_path_index.get(path) {
+                    record_references(
+                        path_index,
+                        references,
+                        &mut resolver,
+                        &mut buckets,
+                        &mut order,
+                    );
+                }
+            });
+        }
+
         let mut index = ReverseReferences {
             paths: documents
                 .iter()
@@ -420,7 +454,10 @@ impl Snapshot {
         };
         index.spans.reserve(order.len());
         for target in order {
-            let bucket = &buckets[target];
+            let bucket = buckets.get_mut(target).expect("recorded target");
+            if has_lazy && bucket.len() > 1 {
+                bucket.sort_unstable();
+            }
             let start = index.locations.len() as u32;
             index.locations.extend_from_slice(bucket);
             index.spans.insert(target, (start, bucket.len() as u32));
@@ -437,29 +474,137 @@ impl Snapshot {
             let filter = TargetFilter::new(&target);
             let mut result = Vec::new();
             let mut resolver = TargetResolver::new(self);
-            self.visit_path_references(|path, references| {
-                if !filter.matches(references) {
-                    return;
-                }
-                for record in references.records() {
-                    if !reference_may_target(references, &record, &target) {
-                        continue;
+            let mut lazy_candidates: Vec<&PackedDocument> = Vec::new();
+
+            let scan_references =
+                |path: &str,
+                 references: &mut dyn ReferenceView,
+                 resolver: &mut TargetResolver<'_>,
+                 result: &mut Vec<ReferenceLocation>| {
+                    let count = references.len();
+                    for index in 0..count {
+                        let record = references.record(index);
+                        if !reference_may_target(&DynReferenceView(references), &record, &target) {
+                            continue;
+                        }
+                        if resolver
+                            .resolve(&mut DynReferenceView(references), &record)
+                            .contains(&id)
+                        {
+                            result.push(ReferenceLocation {
+                                path: Str::from(path),
+                                range_start: record.range.start().into(),
+                                range_end: record.range.end().into(),
+                            });
+                        }
                     }
-                    if resolver.resolve(references, &record).contains(&id) {
-                        result.push(ReferenceLocation {
-                            path: Str::from(path),
-                            range_start: record.range.start().into(),
-                            range_end: record.range.end().into(),
-                        });
+                };
+
+            self.visit_reference_sources(|path, source| match source {
+                ReferenceSource::Inline(mut references) => {
+                    if !references.is_empty() && filter.matches_bloom(references.bloom.words()) {
+                        scan_references(path, &mut references, &mut resolver, &mut result);
+                    }
+                }
+                ReferenceSource::Lazy(document) => {
+                    if document
+                        .references
+                        .bloom_words()
+                        .is_some_and(|words| filter.matches_bloom(words))
+                    {
+                        lazy_candidates.push(document);
                     }
                 }
             });
+
+            if !lazy_candidates.is_empty() {
+                visit_lazy_documents(&lazy_candidates, |path, references| {
+                    scan_references(path, references, &mut resolver, &mut result);
+                });
+            }
+
             result.sort();
             result
         };
         match &self.layer.reference_queries {
             Some(cache) => cache.load_or_compute(id, compute),
             None => compute(),
+        }
+    }
+}
+
+struct DynReferenceView<'a, 'b>(&'a mut (dyn ReferenceView + 'b));
+
+impl ReferenceView for DynReferenceView<'_, '_> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn record(&self, index: usize) -> ReferenceRecord {
+        self.0.record(index)
+    }
+
+    #[inline]
+    fn string(&self, index: u32) -> &str {
+        self.0.string(index)
+    }
+
+    #[inline]
+    fn value(&self, index: usize) -> &str {
+        self.0.value(index)
+    }
+
+    #[inline]
+    fn member_receiver_and_name(&mut self, record: &ReferenceRecord) -> (&Type, &str) {
+        self.0.member_receiver_and_name(record)
+    }
+}
+
+/// Streams lazy document references grouped by loader. Uses the fast
+/// raw-byte streaming path when supported and falls back to `full_graph()`
+/// for simple/test loaders.
+fn visit_lazy_documents<'a>(
+    documents: &[&'a PackedDocument],
+    mut visit: impl FnMut(&str, &mut dyn ReferenceView),
+) {
+    let mut groups: Vec<(usize, &dyn WorkspaceGraphLoader, Vec<&'a PackedDocument>)> = Vec::new();
+    for &document in documents {
+        if let Some(mut references) = document.resident_references() {
+            visit(&document.path, &mut references);
+            continue;
+        }
+        let Some(lazy) = &document.lazy else {
+            continue;
+        };
+        let key = Arc::as_ptr(&lazy.loader) as *const () as usize;
+        if let Some((_, _, docs)) = groups.iter_mut().find(|(id, _, _)| *id == key) {
+            docs.push(document);
+        } else {
+            groups.push((key, lazy.loader.as_ref(), vec![document]));
+        }
+    }
+    let mut type_cache: FxHashMap<Box<str>, Type> = FxHashMap::default();
+    for (_, loader, docs) in groups {
+        let paths: Vec<&str> = docs.iter().map(|doc| doc.path.as_str()).collect();
+        let streamed = loader.visit_encoded_graphs(&paths, &mut |path, bytes| {
+            if let Ok(mut references) = codec::decode_references_borrowed(bytes, &mut type_cache) {
+                visit(path, &mut references);
+            }
+        });
+        match streamed {
+            Ok(true) => {}
+            Ok(false) => {
+                for document in docs {
+                    if let Ok(full) = document.full_graph()
+                        && let Some(mut references) = full.packed().references.inline()
+                    {
+                        visit(&document.path, &mut references);
+                    }
+                }
+            }
+            Err(_) => {}
         }
     }
 }

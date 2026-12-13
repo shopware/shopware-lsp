@@ -17,8 +17,8 @@ use crate::dataindex::clear_message_pack_buffers;
 use crate::error::{CancelToken, Error, Result, ResultExt};
 use crate::indexer::{Indexer, Prepared};
 use crate::scanner::{
-    FILE_STATS_LIMIT, FileMeta, FileState, Inner, SkippedFileStats, StoredFileState, content_hash,
-    log_skipped_file, log_skipped_file_count,
+    FILE_STATS_LIMIT, FileMeta, FileState, Inner, PATH_ONLY_HASH, SkippedFileStats,
+    StoredFileState, content_hash, log_skipped_file, log_skipped_file_count,
 };
 use crate::scanner::{IndexProgress, ProgressCallback};
 use crate::store::lock;
@@ -64,12 +64,14 @@ struct FileWork {
     content: Vec<u8>,
     meta: FileMeta,
     hash: i64,
+    path_only: bool,
 }
 
 struct PreparedFileWork {
     file: ParsedFile,
     meta: FileMeta,
     hash: i64,
+    path_only: bool,
     prepared: Vec<Option<Prepared>>,
     /// Catalog rows of the symbols contributed from the prepared values.
     symbols: Vec<WorkspaceSymbolRow>,
@@ -92,6 +94,7 @@ enum Change {
         content: Vec<u8>,
         meta: FileMeta,
         hash: i64,
+        path_only: bool,
     },
 }
 
@@ -276,6 +279,24 @@ impl Inner {
             Some(state) => state.found.then_some(state),
             None => self.query_file_state(path)?,
         };
+        if self.is_path_only(path) {
+            if stored.is_some_and(|stored| stored.meta == meta && stored.hash == PATH_ONLY_HASH) {
+                return Ok(Change::Unchanged);
+            }
+            if stored.is_some_and(|stored| stored.hash == PATH_ONLY_HASH) {
+                return Ok(Change::Touched(FileState {
+                    path: path.to_owned(),
+                    meta,
+                    hash: PATH_ONLY_HASH,
+                }));
+            }
+            return Ok(Change::Changed {
+                content: Vec::new(),
+                meta,
+                hash: PATH_ONLY_HASH,
+                path_only: true,
+            });
+        }
         if let Some((reason, limit)) = self.source_size_rejection(meta.size) {
             return Ok(Change::Skipped {
                 stats: SkippedFileStats {
@@ -322,6 +343,7 @@ impl Inner {
             content,
             meta,
             hash,
+            path_only: false,
         })
     }
 }
@@ -497,7 +519,7 @@ impl Run<'_> {
                         continue;
                     }
                 };
-            let (content, meta, hash) = match change {
+            let (content, meta, hash, path_only) = match change {
                 Change::Unchanged => continue,
                 Change::Touched(state) => {
                     lock(&self.results).touched_states.push(state);
@@ -511,7 +533,8 @@ impl Run<'_> {
                     content,
                     meta,
                     hash,
-                } => (content, meta, hash),
+                    path_only,
+                } => (content, meta, hash, path_only),
             };
             if preparation_batch_would_overflow(batch.len(), batch_bytes, content.len()) {
                 self.process_batch(std::mem::take(&mut batch), prepared);
@@ -523,6 +546,7 @@ impl Run<'_> {
                 content,
                 meta,
                 hash,
+                path_only,
             });
             if preparation_batch_ready(batch.len(), batch_bytes) {
                 self.process_batch(std::mem::take(&mut batch), prepared);
@@ -593,23 +617,34 @@ impl Run<'_> {
                 self.record_error(Error::Cancelled);
                 break;
             }
-            let mut file = ParsedFile::new(item.path, item.content);
-            if self.scanner.should_preparse_path(file.path()) {
-                let _ = file.syntax_tree();
-            }
-            let values = self
-                .prepare_file(&file)
-                .and_then(|values| Ok((self.contributed_symbols(&file, &values)?, values)));
-            if release_after_prepare {
-                file.release_parsed_data();
+            let mut file = if item.path_only {
+                ParsedFile::path_only(item.path)
             } else {
-                file.clear_memoized();
+                let file = ParsedFile::new(item.path, item.content);
+                if self.scanner.should_preparse_path(file.path()) {
+                    let _ = file.syntax_tree();
+                }
+                file
+            };
+            let values = self.prepare_file(&file, item.path_only).and_then(|values| {
+                Ok((
+                    self.contributed_symbols(&file, &values, item.path_only)?,
+                    values,
+                ))
+            });
+            if !item.path_only {
+                if release_after_prepare {
+                    file.release_parsed_data();
+                } else {
+                    file.clear_memoized();
+                }
             }
             match values {
                 Ok((symbols, values)) => prepared.push(PreparedFileWork {
                     file,
                     meta: item.meta,
                     hash: item.hash,
+                    path_only: item.path_only,
                     prepared: values,
                     symbols,
                 }),
@@ -619,10 +654,18 @@ impl Run<'_> {
         prepared
     }
 
-    fn prepare_file(&self, file: &ParsedFile) -> Result<Vec<Option<Prepared>>> {
+    fn prepare_file(&self, file: &ParsedFile, path_only: bool) -> Result<Vec<Option<Prepared>>> {
         let mut values = Vec::with_capacity(self.scanner.indexers.len());
         let mut errors = Vec::new();
         for indexer in &self.scanner.indexers {
+            if path_only
+                && !indexer
+                    .as_supplemental_path()
+                    .is_some_and(|selector| selector.should_index_path(file.path()))
+            {
+                values.push(None);
+                continue;
+            }
             let Some(preparer) = indexer.as_preparing() else {
                 values.push(None);
                 continue;
@@ -647,6 +690,13 @@ impl Run<'_> {
             if self.cancel.is_cancelled() {
                 errors.push(Error::Cancelled);
                 break;
+            }
+            if item.path_only
+                && !indexer
+                    .as_supplemental_path()
+                    .is_some_and(|selector| selector.should_index_path(item.file.path()))
+            {
+                continue;
             }
             let result = match indexer.as_preparing() {
                 Some(preparer) => {
@@ -778,12 +828,20 @@ impl Run<'_> {
         &self,
         file: &ParsedFile,
         prepared: &[Option<Prepared>],
+        path_only: bool,
     ) -> Result<Vec<WorkspaceSymbolRow>> {
         if self.scanner.symbols.is_none() {
             return Ok(Vec::new());
         }
         let mut symbols = Vec::new();
         for (index, indexer) in self.scanner.indexers.iter().enumerate() {
+            if path_only
+                && !indexer
+                    .as_supplemental_path()
+                    .is_some_and(|selector| selector.should_index_path(file.path()))
+            {
+                continue;
+            }
             let Some(contributor) = indexer.as_workspace_symbol_contributor() else {
                 continue;
             };
