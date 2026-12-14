@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use swlsp_indexer::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     SupplementalPathIndexer, SupplementalSyntaxIndexer, TransactionalClearer, TransactionalRemover,
+    path_fingerprint,
 };
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
@@ -34,8 +35,8 @@ pub struct NameCatalog {
 
 #[derive(Default)]
 struct Tracked {
-    resources: HashSet<String>,
-    usages: HashSet<String>,
+    resources: HashSet<u128>,
+    usages: HashSet<u128>,
 }
 
 #[derive(Default)]
@@ -104,10 +105,13 @@ impl Index {
         let records = DataIndexer::in_store(store, "symfony.assets")?;
         let usages = DataIndexer::in_store(store, "symfony.asset_usages")?;
         let packages = DataIndexer::in_store(store, "symfony.asset_packages")?;
-        let tracked = Tracked {
-            resources: records.get_all_file_paths()?.into_iter().collect(),
-            usages: usages.get_all_file_paths()?.into_iter().collect(),
-        };
+        let mut tracked = Tracked::default();
+        records.visit_all_file_paths_unordered(|path| {
+            tracked.resources.insert(path_fingerprint(path));
+        })?;
+        usages.visit_all_file_paths_unordered(|path| {
+            tracked.usages.insert(path_fingerprint(path));
+        })?;
         let root = clean(root);
         Ok(Self {
             public_roots: [
@@ -627,14 +631,15 @@ impl Index {
     }
 
     fn tracked(&self, path: &str) -> (bool, bool) {
+        let key = path_fingerprint(path);
         let tracked = self
             .shared
             .tracked
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         (
-            tracked.resources.contains(path),
-            tracked.usages.contains(path),
+            tracked.resources.contains(&key),
+            tracked.usages.contains(&key),
         )
     }
 
@@ -661,7 +666,7 @@ impl Index {
         present: bool,
         mutation: Option<&Mutation>,
     ) -> Result<()> {
-        let path = path.to_owned();
+        let key = path_fingerprint(path);
         self.publish(mutation, move |shared| {
             {
                 let mut tracked = shared.tracked();
@@ -671,9 +676,9 @@ impl Index {
                     &mut tracked.usages
                 };
                 if present {
-                    paths.insert(path);
+                    paths.insert(key);
                 } else {
-                    paths.remove(&path);
+                    paths.remove(&key);
                 }
             }
             if resource {
@@ -683,13 +688,13 @@ impl Index {
     }
 
     fn remove_paths(&self, paths: &[String], mutation: Option<&Mutation>) -> Result<()> {
-        let paths = paths.to_vec();
+        let keys: Vec<u128> = paths.iter().map(|path| path_fingerprint(path)).collect();
         self.publish(mutation, move |shared| {
             {
                 let mut tracked = shared.tracked();
-                for path in &paths {
-                    tracked.resources.remove(path);
-                    tracked.usages.remove(path);
+                for key in &keys {
+                    tracked.resources.remove(key);
+                    tracked.usages.remove(key);
                 }
             }
             shared.invalidate();

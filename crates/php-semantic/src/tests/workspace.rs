@@ -257,8 +257,10 @@ fn workspace_symbol_ranges_and_types_use_sparse_exact_fallbacks() {
     let document = document("/ranges.php", symbols);
     let graph = WorkspaceGraph::pack_owned(document.clone());
     let packed = graph.packed();
-    assert_eq!(packed.range_extras.len(), 2);
-    assert_eq!(packed.type_extras.len(), 1);
+    assert_eq!(packed.range_extras().len(), 2);
+    assert_eq!(packed.type_extras().len(), 1);
+    assert!(std::mem::size_of::<crate::packed::PackedDocument>() <= 144);
+    assert!(std::mem::size_of::<crate::packed::PackedHierarchy>() <= 32);
     assert_eq!(graph.document().symbols, document.symbols);
     let decoded = WorkspaceGraph::decode(&graph.encode()).unwrap();
     assert_eq!(decoded.document().symbols, document.symbols);

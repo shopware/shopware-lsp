@@ -34,11 +34,11 @@ pub struct AdminComponentIndexer {
     pub(crate) store_index: DataIndexer<AdminStore>,
     pub(crate) store_factory_index: DataIndexer<AdminStoreFactory>,
     pub(crate) privilege_index: DataIndexer<AdminPrivilege>,
-    pub(crate) usage_index: DataIndexer<AdminUsageSet>,
+    pub(crate) usage_index: DataIndexer<CompactAdminUsages>,
     pub(crate) type_index: DataIndexer<AdminTypeFile>,
     /// Per-file bitmask of repositories currently holding rows for that path,
     /// so empty writes to untouched repositories skip SQLite on cold indexing.
-    indexed_repos: Arc<RwLock<HashMap<String, u16>>>,
+    indexed_repos: Arc<RwLock<HashMap<u128, u16>>>,
     /// Template path → component name, plus whether the catalog is built.
     pub(crate) template_cache: RwLock<TemplateComponentCache>,
     /// Effective components by name, tagged with the index epoch.
@@ -147,7 +147,8 @@ impl AdminComponentIndexer {
                 "admin.store_factories",
             )?,
             privilege_index: open(config_dir, store, "admin_privilege.db", "admin.privileges")?,
-            usage_index: open(config_dir, store, "admin_usage.db", "admin.usages")?,
+            usage_index: open(config_dir, store, "admin_usage.db", "admin.usages")?
+                .without_value_compression(),
             type_index: open(config_dir, store, "admin_type.db", "admin.types")?,
             indexed_repos: Arc::default(),
             template_cache: RwLock::default(),
@@ -157,40 +158,34 @@ impl AdminComponentIndexer {
             merged_components: std::sync::Mutex::default(),
             definition_paths: std::sync::Mutex::default(),
         };
-        let mut repos: HashMap<String, u16> = HashMap::new();
-        let mut hydrate = |paths: Vec<String>, bit: u16| {
-            for path in paths {
-                *repos.entry(path).or_default() |= bit;
-            }
-        };
-        hydrate(
-            indexer.component_index.get_all_file_paths()?,
-            REPO_COMPONENT,
-        );
-        hydrate(
-            indexer.definition_index.get_all_file_paths()?,
-            REPO_DEFINITION,
-        );
-        hydrate(indexer.mixin_index.get_all_file_paths()?, REPO_MIXIN);
-        hydrate(
-            indexer.directive_index.get_all_file_paths()?,
-            REPO_DIRECTIVE,
-        );
-        hydrate(indexer.filter_index.get_all_file_paths()?, REPO_FILTER);
-        hydrate(indexer.cms_index.get_all_file_paths()?, REPO_CMS);
-        hydrate(indexer.module_index.get_all_file_paths()?, REPO_MODULE);
-        hydrate(indexer.service_index.get_all_file_paths()?, REPO_SERVICE);
-        hydrate(indexer.store_index.get_all_file_paths()?, REPO_STORE);
-        hydrate(
-            indexer.store_factory_index.get_all_file_paths()?,
-            REPO_STORE_FACTORY,
-        );
-        hydrate(
-            indexer.privilege_index.get_all_file_paths()?,
-            REPO_PRIVILEGE,
-        );
-        hydrate(indexer.usage_index.get_all_file_paths()?, REPO_USAGE);
-        hydrate(indexer.type_index.get_all_file_paths()?, REPO_TYPE);
+        let mut repos: HashMap<u128, u16> = HashMap::new();
+        fn hydrate<T>(
+            repos: &mut HashMap<u128, u16>,
+            index: &DataIndexer<T>,
+            bit: u16,
+        ) -> IndexResult<()>
+        where
+            T: Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+        {
+            index.visit_all_file_paths_unordered(|path| {
+                *repos
+                    .entry(swlsp_indexer::path_fingerprint(path))
+                    .or_default() |= bit;
+            })
+        }
+        hydrate(&mut repos, &indexer.component_index, REPO_COMPONENT)?;
+        hydrate(&mut repos, &indexer.definition_index, REPO_DEFINITION)?;
+        hydrate(&mut repos, &indexer.mixin_index, REPO_MIXIN)?;
+        hydrate(&mut repos, &indexer.directive_index, REPO_DIRECTIVE)?;
+        hydrate(&mut repos, &indexer.filter_index, REPO_FILTER)?;
+        hydrate(&mut repos, &indexer.cms_index, REPO_CMS)?;
+        hydrate(&mut repos, &indexer.module_index, REPO_MODULE)?;
+        hydrate(&mut repos, &indexer.service_index, REPO_SERVICE)?;
+        hydrate(&mut repos, &indexer.store_index, REPO_STORE)?;
+        hydrate(&mut repos, &indexer.store_factory_index, REPO_STORE_FACTORY)?;
+        hydrate(&mut repos, &indexer.privilege_index, REPO_PRIVILEGE)?;
+        hydrate(&mut repos, &indexer.usage_index, REPO_USAGE)?;
+        hydrate(&mut repos, &indexer.type_index, REPO_TYPE)?;
         *crate::indexer_components::write_lock(&indexer.indexed_repos) = repos;
         Ok(indexer)
     }
@@ -215,8 +210,9 @@ pub(crate) fn template_from_file(path: &str) -> Option<TemplateParseResult> {
 
 impl AdminComponentIndexer {
     fn repo_mask(&self, file_path: &str) -> u16 {
+        let key = swlsp_indexer::path_fingerprint(file_path);
         crate::indexer_components::read_lock(&self.indexed_repos)
-            .get(file_path)
+            .get(&key)
             .copied()
             .unwrap_or(0)
     }
@@ -224,7 +220,7 @@ impl AdminComponentIndexer {
     fn publish_repo_mask(
         &self,
         mutation: Option<&Mutation>,
-        update: impl FnOnce(&mut HashMap<String, u16>) + Send + 'static,
+        update: impl FnOnce(&mut HashMap<u128, u16>) + Send + 'static,
     ) -> IndexResult<()> {
         let repos = self.indexed_repos.clone();
         let publish = move || update(&mut crate::indexer_components::write_lock(&repos));
@@ -238,6 +234,7 @@ impl AdminComponentIndexer {
     }
 
     fn save_type_file(
+        &self,
         prepared: &mut PreparedAdminFile,
         file_path: &str,
         source: &str,
@@ -245,21 +242,52 @@ impl AdminComponentIndexer {
     ) {
         let type_file = parse_admin_type_file(file_path, source, Some(line_index));
         let mut items = Vec::new();
-        if !type_file.declarations.is_empty() || !type_file.imports.is_empty() {
-            items.push((file_path.to_owned(), type_file));
+        if (!type_file.declarations.is_empty() || !type_file.imports.is_empty())
+            && let Ok(encoded) = self.type_index.encode_for_storage(&type_file)
+        {
+            items.push((file_path.to_owned(), encoded));
         }
         prepared.types = Some(items);
     }
 
-    fn save_usages(prepared: &mut PreparedAdminFile, usages: Vec<AdminUsageSet>) {
-        let mut batch: HashMap<String, AdminUsageSet> = HashMap::with_capacity(usages.len());
+    fn save_usages(&self, prepared: &mut PreparedAdminFile, usages: Vec<AdminUsageSet>) {
+        if usages.is_empty() {
+            prepared.usages = Some(Vec::new());
+            return;
+        }
+        let mut batch: HashMap<String, Vec<AdminSourceRange>> =
+            HashMap::with_capacity(usages.len());
         for usage in usages {
             batch.insert(
                 admin_usage_key(usage.kind, &usage.owner, &usage.name),
-                usage,
+                usage.occurrences,
             );
         }
-        prepared.usages = Some(batch);
+        let mut encoded = Vec::with_capacity(batch.len());
+        for (key, occurrences) in batch {
+            let compact = CompactAdminUsages::encode(&occurrences);
+            if let Ok(bytes) = self.usage_index.encode_for_storage(&compact) {
+                encoded.push((key, bytes));
+            }
+        }
+        encoded.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        prepared.usages = Some(encoded);
+    }
+
+    fn encode_map<T>(repo: &DataIndexer<T>, map: HashMap<String, T>) -> Vec<(String, Vec<u8>)>
+    where
+        T: Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+    {
+        if map.is_empty() {
+            return Vec::new();
+        }
+        let mut encoded = Vec::with_capacity(map.len());
+        for (key, item) in map {
+            if let Ok(bytes) = repo.encode_for_storage(&item) {
+                encoded.push((key, bytes));
+            }
+        }
+        encoded
     }
 
     fn index_file(&self, file: &ParsedFile) -> IndexResult<()> {
@@ -275,7 +303,7 @@ impl AdminComponentIndexer {
         let file_path = file.path();
         if is_meteor_declaration_path(file_path) {
             prepared.invalidate_caches = true;
-            Self::save_type_file(&mut prepared, file_path, file.source(), file.line_index());
+            self.save_type_file(&mut prepared, file_path, file.source(), file.line_index());
             let mut components = HashMap::new();
             if let Some(component) = parse_meteor_declaration(file_path, file.source()) {
                 add_admin_component_workspace_symbols(
@@ -284,19 +312,24 @@ impl AdminComponentIndexer {
                 );
                 components.insert(component.name.clone(), component);
             }
-            prepared.components = Some(components);
-            Self::save_usages(&mut prepared, Vec::new());
+            prepared.components = Some(Self::encode_map(&self.component_index, components));
+            self.save_usages(&mut prepared, Vec::new());
             return prepared;
         }
         let ext = file.extension();
         if ext == ".twig" && is_administration_source_path(file_path) {
             prepared.invalidate_caches = true;
             let Some(tree) = file.syntax_tree() else {
-                Self::save_usages(&mut prepared, Vec::new());
+                self.save_usages(&mut prepared, Vec::new());
                 return prepared;
             };
-            let usages = parse_admin_twig_usages(&tree.root(), file_path, file.line_index());
-            Self::save_usages(&mut prepared, usages);
+            let usages = parse_admin_twig_usages_with_source(
+                &tree.root(),
+                Some(file.source()),
+                file_path,
+                file.line_index(),
+            );
+            self.save_usages(&mut prepared, usages);
             return prepared;
         }
         if ext != ".js" && ext != ".ts" && ext != ".vue" {
@@ -326,16 +359,40 @@ impl AdminComponentIndexer {
         if ext == ".ts" || vue_uses_typescript {
             if ext == ".vue" {
                 let type_source = vue_script_type_source(source, &vue_sections);
-                Self::save_type_file(&mut prepared, file_path, &type_source, line_index);
+                self.save_type_file(&mut prepared, file_path, &type_source, line_index);
             } else {
-                Self::save_type_file(&mut prepared, file_path, source, line_index);
+                self.save_type_file(&mut prepared, file_path, source, line_index);
             }
         }
 
         let analysis = JavaScriptDocumentAnalysis::new_with_source(&root, Some(source));
         let exports = analysis.nodes_of_kind(jssyntax::JS_EXPORT_DEFAULT);
-        let default_definition = (!exports.is_empty())
-            .then(|| parse_component_definition_with_line_index(&root, line_index));
+        let default_parsed = exports
+            .first()
+            .map(|export| parse_component_definition_from_export(&root, export, line_index));
+        let default_definition = default_parsed.as_ref().map(|(def, _)| def);
+
+        let mut components: HashMap<String, VueComponent> = HashMap::new();
+        let mut definitions: HashMap<String, ComponentDefinition> = HashMap::new();
+        let mut inline_object_ranges: Vec<(TextRange, usize)> = Vec::new();
+        let registered = parse_component_registrations_with_objects(
+            &root,
+            Some(source),
+            file_path,
+            line_index,
+            &analysis,
+            Some(&mut inline_object_ranges),
+        );
+
+        let mut preparsed_objects: HashMap<TextRange, &ComponentDefinition> = HashMap::new();
+        if let Some((definition, Some(range))) = default_parsed.as_ref() {
+            preparsed_objects.insert(*range, definition);
+        }
+        for &(range, component_index) in &inline_object_ranges {
+            if let Some(definition) = registered[component_index].inline_definition.as_deref() {
+                preparsed_objects.insert(range, definition);
+            }
+        }
 
         let mut usages = parse_admin_javascript_usages_with_analysis(
             &root,
@@ -343,23 +400,22 @@ impl AdminComponentIndexer {
             file_path,
             line_index,
             &analysis,
-            default_definition.as_ref(),
+            default_definition,
+            &preparsed_objects,
         );
         if ext == ".vue" {
-            usages.extend(parse_admin_twig_usages(&root, file_path, line_index));
+            usages.extend(parse_admin_twig_usages_with_source(
+                &root,
+                Some(source),
+                file_path,
+                line_index,
+            ));
         }
-        Self::save_usages(&mut prepared, usages);
+        self.save_usages(&mut prepared, usages);
 
-        let mut components: HashMap<String, VueComponent> = HashMap::new();
-        let mut definitions: HashMap<String, ComponentDefinition> = HashMap::new();
+        drop(preparsed_objects);
+        let default_definition = default_parsed.map(|(def, _)| def);
 
-        let registered = parse_component_registrations_with_analysis(
-            &root,
-            Some(source),
-            file_path,
-            line_index,
-            &analysis,
-        );
         if !registered.is_empty() {
             for component in &registered {
                 components.insert(component.name.clone(), component.clone());
@@ -450,8 +506,8 @@ impl AdminComponentIndexer {
             }
         }
 
-        prepared.components = Some(components);
-        prepared.definitions = Some(definitions);
+        prepared.components = Some(Self::encode_map(&self.component_index, components));
+        prepared.definitions = Some(Self::encode_map(&self.definition_index, definitions));
         prepared
     }
 
@@ -578,10 +634,13 @@ impl AdminComponentIndexer {
             self.type_index
                 .batch_delete_by_file_paths_in(mutation, paths),
         ])?;
-        let removed = paths.to_vec();
+        let removed: Vec<u128> = paths
+            .iter()
+            .map(|path| swlsp_indexer::path_fingerprint(path))
+            .collect();
         self.publish_repo_mask(mutation, move |repos| {
-            for path in &removed {
-                repos.remove(path);
+            for key in &removed {
+                repos.remove(key);
             }
         })
     }
@@ -775,8 +834,8 @@ impl swlsp_indexer::PreparingIndexer for AdminComponentIndexer {
 pub(crate) struct PreparedAdminFile {
     invalidate_caches: bool,
     symbols: Vec<swlsp_indexer::WorkspaceSymbol>,
-    components: Option<HashMap<String, VueComponent>>,
-    definitions: Option<HashMap<String, ComponentDefinition>>,
+    components: Option<Vec<(String, Vec<u8>)>>,
+    definitions: Option<Vec<(String, Vec<u8>)>>,
     mixins: Option<HashMap<String, AdminMixin>>,
     directives: Option<HashMap<String, AdminDirective>>,
     filters: Option<HashMap<String, AdminFilter>>,
@@ -786,8 +845,8 @@ pub(crate) struct PreparedAdminFile {
     stores: Option<HashMap<String, AdminStore>>,
     store_factories: Option<Vec<(String, AdminStoreFactory)>>,
     privileges: Option<HashMap<String, AdminPrivilege>>,
-    usages: Option<HashMap<String, AdminUsageSet>>,
-    types: Option<Vec<(String, AdminTypeFile)>>,
+    usages: Option<Vec<(String, Vec<u8>)>>,
+    types: Option<Vec<(String, Vec<u8>)>>,
 }
 
 impl PreparedAdminFile {
@@ -876,7 +935,43 @@ impl PreparedAdminFile {
             Ok(())
         }
 
-        save_pairs(
+        fn save_encoded<T>(
+            repo: &DataIndexer<T>,
+            mutation: Option<&Mutation>,
+            path: &str,
+            items: Option<&[(String, Vec<u8>)]>,
+            bit: u16,
+            prev_mask: u16,
+            next_mask: &mut u16,
+        ) -> IndexResult<()>
+        where
+            T: Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+        {
+            let Some(items) = items else {
+                return Ok(());
+            };
+            if !items.is_empty() {
+                repo.batch_save_encoded_items_in(
+                    mutation,
+                    [(
+                        path,
+                        items
+                            .iter()
+                            .map(|(key, data)| (key.as_str(), data.as_slice())),
+                    )],
+                )?;
+                *next_mask |= bit;
+            } else if prev_mask & bit != 0 {
+                repo.batch_save_encoded_items_in(
+                    mutation,
+                    [(path, std::iter::empty::<(&str, &[u8])>())],
+                )?;
+                *next_mask &= !bit;
+            }
+            Ok(())
+        }
+
+        save_encoded(
             &indexer.type_index,
             mutation,
             path,
@@ -885,29 +980,29 @@ impl PreparedAdminFile {
             prev_mask,
             &mut next_mask,
         )?;
-        save_map(
+        save_encoded(
             &indexer.usage_index,
             mutation,
             path,
-            self.usages.as_ref(),
+            self.usages.as_deref(),
             REPO_USAGE,
             prev_mask,
             &mut next_mask,
         )?;
-        save_map(
+        save_encoded(
             &indexer.component_index,
             mutation,
             path,
-            self.components.as_ref(),
+            self.components.as_deref(),
             REPO_COMPONENT,
             prev_mask,
             &mut next_mask,
         )?;
-        save_map(
+        save_encoded(
             &indexer.definition_index,
             mutation,
             path,
-            self.definitions.as_ref(),
+            self.definitions.as_deref(),
             REPO_DEFINITION,
             prev_mask,
             &mut next_mask,
@@ -998,12 +1093,12 @@ impl PreparedAdminFile {
             file.add_workspace_symbols(self.symbols.iter().cloned());
         }
         if next_mask != prev_mask {
-            let owned = path.to_owned();
+            let key = swlsp_indexer::path_fingerprint(path);
             indexer.publish_repo_mask(mutation, move |repos| {
                 if next_mask == 0 {
-                    repos.remove(&owned);
+                    repos.remove(&key);
                 } else {
-                    repos.insert(owned, next_mask);
+                    repos.insert(key, next_mask);
                 }
             })?;
         }

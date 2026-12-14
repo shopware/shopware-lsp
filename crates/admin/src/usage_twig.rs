@@ -7,7 +7,7 @@ use twigast::AstNode;
 struct AdminTwigUsageScanner<'a> {
     root: SyntaxNode,
     file_path: String,
-    content: String,
+    content: std::borrow::Cow<'a, str>,
     collector: AdminUsageCollector<'a>,
     shorthand_member_ranges: HashSet<TextRange>,
     vue_bindings: Vec<TwigVueBinding>,
@@ -19,7 +19,19 @@ pub(crate) fn parse_admin_twig_usages(
     file_path: &str,
     line_index: &LineIndex,
 ) -> Vec<AdminUsageSet> {
-    let content = root.text_string();
+    parse_admin_twig_usages_with_source(root, None, file_path, line_index)
+}
+
+pub(crate) fn parse_admin_twig_usages_with_source(
+    root: &SyntaxNode,
+    source: Option<&str>,
+    file_path: &str,
+    line_index: &LineIndex,
+) -> Vec<AdminUsageSet> {
+    let content = match source {
+        Some(source) => std::borrow::Cow::Borrowed(source),
+        None => std::borrow::Cow::Owned(root.text_string()),
+    };
     let vue_bindings = twig_vue_for_bindings(root, &content);
     let scoped_slots = twig_scoped_slots(root);
     let mut scanner = AdminTwigUsageScanner {

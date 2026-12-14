@@ -26,6 +26,9 @@ const STORE_PRAGMAS: &[&str] = &[
     // A negative cache size is expressed in KiB. Eight MiB keeps the resident
     // native SQLite cache bounded.
     "PRAGMA cache_size=-8192",
+    // Keep savepoint subjournals and temporary B-trees in memory so grouped
+    // indexing batches do not flush temporary subjournal pages to disk.
+    "PRAGMA temp_store=MEMORY",
     "PRAGMA foreign_keys=ON",
     "PRAGMA auto_vacuum=INCREMENTAL",
     "PRAGMA wal_autocheckpoint=1000",
@@ -162,7 +165,7 @@ struct Group {
     registered_namespaces: Vec<i64>,
 }
 
-const GROUP_COMMIT_MUTATIONS: usize = 8;
+pub(crate) const GROUP_COMMIT_MUTATIONS: usize = 32;
 /// Undoes one grouped mutation and keeps the group's earlier ones.
 const ROLLBACK_SAVEPOINT: &str = "ROLLBACK TO SAVEPOINT grouped; RELEASE SAVEPOINT grouped";
 

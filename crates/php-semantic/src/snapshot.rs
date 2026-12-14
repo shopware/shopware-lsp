@@ -67,11 +67,33 @@ pub(crate) struct IndexedContract {
     pub contract: CallContract,
 }
 
-/// A declaration inside the packed base layer.
+/// A compact 4-byte reference to a declaration inside the packed base layer.
+///
+/// Inline references (bit 31 = 0) pack `(document, index)` into 18 + 13 bits
+/// (up to 262,143 documents and 8,191 symbols per document). Larger indices
+/// set bit 31 = 1 and point into [`PackedIndex::sym_overflow`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SymRef {
-    pub document: u32,
-    pub index: u32,
+pub(crate) struct SymRef(u32);
+
+const SYM_REF_OVERFLOW_BIT: u32 = 1 << 31;
+const SYM_REF_INDEX_BITS: u32 = 13;
+const SYM_REF_INDEX_MASK: u32 = (1 << SYM_REF_INDEX_BITS) - 1;
+const SYM_REF_MAX_INLINE_DOC: u32 = (1 << (31 - SYM_REF_INDEX_BITS)) - 1;
+const SYM_REF_MAX_INLINE_INDEX: u32 = SYM_REF_INDEX_MASK;
+const SYM_REF_NONE: SymRef = SymRef(u32::MAX);
+
+impl SymRef {
+    #[inline]
+    fn inline(document: u32, index: u32) -> Option<Self> {
+        (document <= SYM_REF_MAX_INLINE_DOC && index <= SYM_REF_MAX_INLINE_INDEX)
+            .then_some(Self((document << SYM_REF_INDEX_BITS) | index))
+    }
+
+    #[inline]
+    fn overflow(slot: u32) -> Self {
+        debug_assert!(slot < SYM_REF_OVERFLOW_BIT - 1);
+        Self(SYM_REF_OVERFLOW_BIT | slot)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -92,7 +114,7 @@ struct NameSlot {
 #[derive(Default)]
 pub(crate) struct NameTable {
     slots: HashTable<NameSlot>,
-    alternates: Vec<SymRef>,
+    alternates: Box<[SymRef]>,
 }
 
 #[derive(Clone, Copy)]
@@ -106,21 +128,25 @@ struct ContainerSlot {
 #[derive(Default)]
 pub(crate) struct MemberTable {
     containers: HashTable<ContainerSlot>,
-    /// `(entries start, entries len)` per name group.
-    groups: Vec<(u32, u32)>,
-    entries: Vec<SymRef>,
+    /// Start offset into `entries` for each name group, followed by one
+    /// trailing `entries.len()` sentinel when non-empty.
+    groups: Box<[u32]>,
+    entries: Box<[SymRef]>,
 }
 
 #[derive(Default)]
 pub(crate) struct PackedIndex {
     pub documents: Vec<Arc<PackedDocument>>,
+    /// Exact `(document, index)` pairs for symbols that exceeded inline
+    /// [`SymRef`] bit widths.
+    sym_overflow: Box<[(u32, u32)]>,
     paths: HashTable<u32>,
     symbols: HashTable<SymRef>,
     classes: NameTable,
     functions: NameTable,
     constants: NameTable,
     pub members: MemberTable,
-    pub globals: Vec<SymRef>,
+    pub globals: Box<[SymRef]>,
 }
 
 #[derive(Default)]
@@ -171,12 +197,26 @@ impl PackedIndex {
         &self.documents[document as usize]
     }
 
-    pub fn view(&self, reference: SymRef) -> SymbolView<'_> {
-        SymbolView::packed(self.document(reference.document), reference.index)
+    #[inline]
+    pub fn resolve_sym(&self, reference: SymRef) -> (u32, u32) {
+        if reference.0 & SYM_REF_OVERFLOW_BIT == 0 {
+            (
+                reference.0 >> SYM_REF_INDEX_BITS,
+                reference.0 & SYM_REF_INDEX_MASK,
+            )
+        } else {
+            self.sym_overflow[(reference.0 & !SYM_REF_OVERFLOW_BIT) as usize]
+        }
     }
 
-    fn packed_symbol(&self, reference: SymRef) -> &PackedSymbol {
-        self.document(reference.document).symbol(reference.index)
+    pub fn view(&self, reference: SymRef) -> SymbolView<'_> {
+        let (document, index) = self.resolve_sym(reference);
+        SymbolView::packed(self.document(document), index)
+    }
+
+    pub(crate) fn packed_symbol(&self, reference: SymRef) -> &PackedSymbol {
+        let (document, index) = self.resolve_sym(reference);
+        self.document(document).symbol(index)
     }
 
     /// The interned ID of a declaration (derived IDs are interned on first
@@ -232,10 +272,7 @@ impl PackedIndex {
     }
 
     fn name_key(&self, kind: NameIndexKind, reference: SymRef) -> &'static str {
-        let fully_qualified = self
-            .document(reference.document)
-            .symbol(reference.index)
-            .global_name();
+        let fully_qualified = self.packed_symbol(reference).global_name();
         match kind {
             NameIndexKind::Constant => fully_qualified,
             _ => class_key(fully_qualified),
@@ -288,13 +325,7 @@ impl PackedIndex {
     }
 
     fn member_name(&self, reference: SymRef) -> &'static str {
-        trim_name(
-            self.document(reference.document)
-                .symbol(reference.index)
-                .name
-                .as_str(),
-            true,
-        )
+        trim_name(self.packed_symbol(reference).name.as_str(), true)
     }
 
     /// Members of `container` named `name` (already `$`-trimmed).
@@ -302,15 +333,17 @@ impl PackedIndex {
         let Some(slot) = self.container_slot(container) else {
             return &[];
         };
-        let groups = &self.members.groups
+        let starts = &self.members.groups
             [slot.groups_start as usize..(slot.groups_start + slot.groups_len) as usize];
-        let found = groups.binary_search_by(|&(start, _)| {
+        let found = starts.binary_search_by(|&start| {
             cmp_lower(self.member_name(self.members.entries[start as usize]), name)
         });
         match found {
             Ok(position) => {
-                let (start, len) = groups[position];
-                &self.members.entries[start as usize..(start + len) as usize]
+                let group_index = slot.groups_start as usize + position;
+                let start = self.members.groups[group_index] as usize;
+                let end = self.members.groups[group_index + 1] as usize;
+                &self.members.entries[start..end]
             }
             Err(_) => &[],
         }
@@ -323,15 +356,15 @@ impl PackedIndex {
         if slot.groups_len == 0 {
             return &[];
         }
-        let first = self.members.groups[slot.groups_start as usize];
-        let last = self.members.groups[(slot.groups_start + slot.groups_len - 1) as usize];
-        &self.members.entries[first.0 as usize..(last.0 + last.1) as usize]
+        let start = self.members.groups[slot.groups_start as usize] as usize;
+        let end = self.members.groups[(slot.groups_start + slot.groups_len) as usize] as usize;
+        &self.members.entries[start..end]
     }
 
     pub fn member_stats(&self) -> (usize, usize, usize) {
         (
             self.members.containers.len(),
-            self.members.groups.len(),
+            self.members.groups.len().saturating_sub(1),
             self.members.entries.len(),
         )
     }
@@ -341,9 +374,9 @@ impl PackedIndex {
             if slot.groups_len == 0 {
                 return 0;
             }
-            let first = self.members.groups[slot.groups_start as usize];
-            let last = self.members.groups[(slot.groups_start + slot.groups_len - 1) as usize];
-            (last.0 + last.1 - first.0) as usize
+            let start = self.members.groups[slot.groups_start as usize];
+            let end = self.members.groups[(slot.groups_start + slot.groups_len) as usize];
+            (end - start) as usize
         })
     }
 
@@ -358,9 +391,20 @@ impl PackedIndex {
             doc_offsets.push(symbol_count);
             symbol_count += document.symbols.len();
         }
+        let mut sym_overflow: Vec<(u32, u32)> = Vec::new();
         index.symbols.reserve(symbol_count, |_| 0);
         index.paths.reserve(index.documents.len(), |_| 0);
-        let mut is_winner = vec![false; symbol_count];
+        let mut winner_refs = vec![SYM_REF_NONE; symbol_count];
+        let resolve = |overflow: &[(u32, u32)], reference: SymRef| -> (u32, u32) {
+            if reference.0 & SYM_REF_OVERFLOW_BIT == 0 {
+                (
+                    reference.0 >> SYM_REF_INDEX_BITS,
+                    reference.0 & SYM_REF_INDEX_MASK,
+                )
+            } else {
+                overflow[(reference.0 & !SYM_REF_OVERFLOW_BIT) as usize]
+            }
+        };
         // Declaration IDs: the last declaration wins, except that a function
         // without a native return type never replaces one that has it.
         // Duplicate functions are conditional alternatives (polyfills behind
@@ -369,42 +413,45 @@ impl PackedIndex {
         for (document_index, document) in index.documents.iter().enumerate() {
             let base = doc_offsets[document_index];
             for symbol_index in 0..document.symbols.len() as u32 {
-                let reference = SymRef {
-                    document: document_index as u32,
-                    index: symbol_index,
-                };
+                let reference =
+                    SymRef::inline(document_index as u32, symbol_index).unwrap_or_else(|| {
+                        let slot = sym_overflow.len() as u32;
+                        sym_overflow.push((document_index as u32, symbol_index));
+                        SymRef::overflow(slot)
+                    });
                 let symbol = document.symbol(symbol_index);
                 let hash = symbol.id_hash();
                 let documents = &index.documents;
+                let overflow = &sym_overflow;
                 let lookup = |candidate: &SymRef| {
-                    documents[candidate.document as usize]
-                        .symbol(candidate.index)
-                        .same_id(symbol)
+                    let (doc, sym) = resolve(overflow, *candidate);
+                    documents[doc as usize].symbol(sym).same_id(symbol)
                 };
                 match index.symbols.find_mut(hash, lookup) {
                     Some(existing) => {
-                        let current = &documents[existing.document as usize];
-                        if !(declares_native_return(current, existing.index)
+                        let (existing_doc, existing_sym) = resolve(overflow, *existing);
+                        let current = &documents[existing_doc as usize];
+                        if !(declares_native_return(current, existing_sym)
                             && !declares_native_return(document, symbol_index))
                         {
                             let old_flat =
-                                doc_offsets[existing.document as usize] + existing.index as usize;
-                            is_winner[old_flat] = false;
+                                doc_offsets[existing_doc as usize] + existing_sym as usize;
+                            winner_refs[old_flat] = SYM_REF_NONE;
                             *existing = reference;
-                            is_winner[base + symbol_index as usize] = true;
+                            winner_refs[base + symbol_index as usize] = reference;
                         }
                     }
                     None => {
                         index.symbols.insert_unique(hash, reference, |candidate| {
-                            documents[candidate.document as usize]
-                                .symbol(candidate.index)
-                                .id_hash()
+                            let (doc, sym) = resolve(overflow, *candidate);
+                            documents[doc as usize].symbol(sym).id_hash()
                         });
-                        is_winner[base + symbol_index as usize] = true;
+                        winner_refs[base + symbol_index as usize] = reference;
                     }
                 }
             }
         }
+        index.sym_overflow = sym_overflow.into_boxed_slice();
         for (document_index, document) in index.documents.iter().enumerate() {
             let hash = hash_str(&document.path);
             let documents = &index.documents;
@@ -425,16 +472,14 @@ impl PackedIndex {
         let mut functions = NameTableBuilder::default();
         let mut constants = NameTableBuilder::default();
         let mut members: Vec<(SymRef, Atom, &'static str)> = Vec::new();
+        let mut globals: Vec<SymRef> = Vec::new();
         for (document_index, document) in index.documents.iter().enumerate() {
             let base = doc_offsets[document_index];
             for symbol_index in 0..document.symbols.len() as u32 {
-                if !is_winner[base + symbol_index as usize] {
+                let reference = winner_refs[base + symbol_index as usize];
+                if reference == SYM_REF_NONE {
                     continue;
                 }
-                let reference = SymRef {
-                    document: document_index as u32,
-                    index: symbol_index,
-                };
                 let symbol = document.symbol(symbol_index);
                 let kind = symbol.kind();
                 if !symbol.container.is_empty() {
@@ -470,10 +515,11 @@ impl PackedIndex {
                     _ => false,
                 };
                 if added {
-                    index.globals.push(reference);
+                    globals.push(reference);
                 }
             }
         }
+        index.globals = globals.into_boxed_slice();
         index.classes = classes.finish(&index, NameIndexKind::Class);
         index.functions = functions.finish(&index, NameIndexKind::Function);
         index.constants = constants.finish(&index, NameIndexKind::Constant);
@@ -544,21 +590,25 @@ impl NameTableBuilder {
     }
 
     fn finish(self, index: &PackedIndex, kind: NameIndexKind) -> NameTable {
-        let mut table = NameTable::default();
-        table.slots.reserve(self.groups.len(), |_| 0);
+        let mut slots = HashTable::new();
+        slots.reserve(self.groups.len(), |_| 0);
+        let mut alternates = Vec::new();
         for group in self.groups {
             let slot = NameSlot {
                 first: group[0],
-                alternates_start: table.alternates.len() as u32,
+                alternates_start: alternates.len() as u32,
                 alternates_len: group.len() as u32 - 1,
             };
-            table.alternates.extend_from_slice(&group[1..]);
+            alternates.extend_from_slice(&group[1..]);
             let hash = Self::hash(kind, index.name_key(kind, slot.first));
-            table.slots.insert_unique(hash, slot, |slot| {
+            slots.insert_unique(hash, slot, |slot| {
                 Self::hash(kind, index.name_key(kind, slot.first))
             });
         }
-        table
+        NameTable {
+            slots,
+            alternates: alternates.into_boxed_slice(),
+        }
     }
 }
 
@@ -598,26 +648,17 @@ impl MemberTable {
             total += count as usize;
         }
         let mut write_pos = offsets.clone();
-        let mut buckets: Vec<(SymRef, &'static str)> = vec![
-            (
-                SymRef {
-                    document: 0,
-                    index: 0
-                },
-                ""
-            );
-            total
-        ];
+        let mut buckets: Vec<(SymRef, &'static str)> = vec![(SymRef(0), ""); total];
         for ((reference, _, name), bucket) in members.into_iter().zip(member_buckets) {
             let slot = &mut write_pos[bucket as usize];
             buckets[*slot] = (reference, name);
             *slot += 1;
         }
 
-        let mut table = MemberTable::default();
-        table.containers.reserve(containers.len(), |_| 0);
-        table.entries.reserve(total);
-        table.groups.reserve(total);
+        let mut container_slots = HashTable::new();
+        container_slots.reserve(containers.len(), |_| 0);
+        let mut entries = Vec::with_capacity(total);
+        let mut groups = Vec::with_capacity(total + 1);
         for (bucket_id, &current_container) in containers.iter().enumerate() {
             let start = offsets[bucket_id];
             let end = start + counts[bucket_id] as usize;
@@ -625,39 +666,40 @@ impl MemberTable {
             if slice.len() > 1 {
                 slice.sort_by(|left, right| cmp_lower(left.1, right.1));
             }
-            let groups_start = table.groups.len() as u32;
+            let groups_start = groups.len() as u32;
             let mut position = 0;
             while position < slice.len() {
                 let name = slice[position].1;
-                let entries_start = table.entries.len() as u32;
-                table.entries.push(slice[position].0);
+                let entries_start = entries.len() as u32;
+                entries.push(slice[position].0);
                 position += 1;
                 while position < slice.len() && eq_lower(slice[position].1, name) {
                     let reference = slice[position].0;
-                    if !table.entries[entries_start as usize..]
+                    if !entries[entries_start as usize..]
                         .iter()
                         .any(|existing| index.same_id(*existing, reference))
                     {
-                        table.entries.push(reference);
+                        entries.push(reference);
                     }
                     position += 1;
                 }
-                table
-                    .groups
-                    .push((entries_start, table.entries.len() as u32 - entries_start));
+                groups.push(entries_start);
             }
             let slot = ContainerSlot {
                 container: current_container,
                 groups_start,
-                groups_len: table.groups.len() as u32 - groups_start,
+                groups_len: groups.len() as u32 - groups_start,
             };
-            table
-                .containers
-                .insert_unique(hash_str(current_container.as_str()), slot, |slot| {
-                    hash_str(slot.container.as_str())
-                });
+            container_slots.insert_unique(hash_str(current_container.as_str()), slot, |slot| {
+                hash_str(slot.container.as_str())
+            });
         }
-        table
+        groups.push(entries.len() as u32);
+        MemberTable {
+            containers: container_slots,
+            groups: groups.into_boxed_slice(),
+            entries: entries.into_boxed_slice(),
+        }
     }
 }
 
@@ -798,7 +840,10 @@ impl Snapshot {
         );
         let contracts: Vec<(Str, &[CallContract])> = documents
             .iter()
-            .map(|document| (document.path.clone(), &document.call_contracts[..]))
+            .filter_map(|document| {
+                let contracts = document.call_contracts();
+                (!contracts.is_empty()).then(|| (document.path.clone(), contracts))
+            })
             .collect();
         let [function_contracts, method_contracts] = index_contracts(&contracts);
         let packed = PackedIndex::build(documents);
@@ -1233,9 +1278,10 @@ impl Snapshot {
             let packed = &current.layer.packed;
             for document in 0..packed.documents.len() as u32 {
                 for index in 0..packed.document(document).symbols.len() as u32 {
-                    let reference = SymRef { document, index };
-                    let id = packed.symbol_id(reference);
-                    if packed.find(id) == Some(reference)
+                    let id = packed.document(document).symbol(index).id().as_str();
+                    if packed
+                        .find(id)
+                        .is_some_and(|winner| packed.resolve_sym(winner) == (document, index))
                         && seen.insert(id)
                         && let Some(symbol) = stored(id)
                     {
@@ -1266,9 +1312,8 @@ impl Snapshot {
         }
         let packed = &self.layer.packed;
         for reference in packed.symbol_refs() {
-            let symbol = packed
-                .document(reference.document)
-                .materialize_symbol(reference.index);
+            let (document, index) = packed.resolve_sym(reference);
+            let symbol = packed.document(document).materialize_symbol(index);
             result.insert(symbol.id.clone(), symbol);
         }
         for (id, &index) in &self.layer.expanded.ids {

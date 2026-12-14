@@ -958,6 +958,47 @@ fn admin_indexer_ignores_generated_administration_artifacts() {
 }
 
 #[test]
+fn compact_admin_usages_round_trip_all_range_variants() {
+    let ranges = vec![
+        AdminSourceRange {
+            start_line: 12,
+            start_character: 4,
+            end_line: 12,
+            end_character: 19,
+            declaration: false,
+            identifier: true,
+            name_style: AdminNameStyle::Exact,
+            dynamic_component_selector: String::new(),
+            dynamic_router_view: false,
+        },
+        AdminSourceRange {
+            start_line: 100,
+            start_character: 8,
+            end_line: 103,
+            end_character: 2,
+            declaration: true,
+            identifier: false,
+            name_style: AdminNameStyle::Camel,
+            dynamic_component_selector: "dynamicCard".to_owned(),
+            dynamic_router_view: true,
+        },
+        AdminSourceRange {
+            start_line: 42,
+            start_character: 15,
+            end_line: 42,
+            end_character: 15,
+            declaration: false,
+            identifier: false,
+            name_style: AdminNameStyle::Shorthand,
+            dynamic_component_selector: String::new(),
+            dynamic_router_view: false,
+        },
+    ];
+    let compact = CompactAdminUsages::encode(&ranges);
+    assert_eq!(compact.decode(), ranges);
+}
+
+#[test]
 fn admin_component_member_usages_follow_inheritance_and_lexical_shadowing() {
     let root = temp_dir();
     let idx = new_indexer(&root.path().join("cache"));

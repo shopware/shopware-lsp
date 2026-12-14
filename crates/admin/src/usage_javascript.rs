@@ -206,7 +206,15 @@ pub(crate) fn parse_admin_javascript_usages(
     line_index: &LineIndex,
 ) -> Vec<AdminUsageSet> {
     let analysis = JavaScriptDocumentAnalysis::new(root);
-    parse_admin_javascript_usages_with_analysis(root, None, file_path, line_index, &analysis, None)
+    parse_admin_javascript_usages_with_analysis(
+        root,
+        None,
+        file_path,
+        line_index,
+        &analysis,
+        None,
+        &HashMap::new(),
+    )
 }
 
 pub(crate) fn parse_admin_javascript_usages_with_analysis(
@@ -216,20 +224,39 @@ pub(crate) fn parse_admin_javascript_usages_with_analysis(
     line_index: &LineIndex,
     analysis: &JavaScriptDocumentAnalysis,
     default_definition: Option<&ComponentDefinition>,
+    preparsed_objects: &HashMap<TextRange, &ComponentDefinition>,
 ) -> Vec<AdminUsageSet> {
     let mut collector = AdminUsageCollector::new(file_path, line_index);
     let component_objects = component_usage_objects(analysis);
     for object in &component_objects {
         if object.events {
-            collect_component_event_object_usages(&object.node, file_path, &mut collector);
+            collect_component_event_object_usages(
+                &object.node,
+                file_path,
+                analysis,
+                &mut collector,
+            );
         }
     }
     for object in &component_objects {
-        collect_component_member_object_usages(&object.node, file_path, &mut collector);
+        let range = object.node.range_trimmed_trivia();
+        collect_component_member_object_usages(
+            &object.node,
+            file_path,
+            analysis,
+            preparsed_objects.get(&range).copied(),
+            &mut collector,
+        );
     }
 
     let may_have_event_bus = source.is_none_or(|s| s.contains("EventBus"));
     for literal in analysis.nodes_of_kind(jssyntax::JS_STRING) {
+        if literal
+            .parent()
+            .is_some_and(|parent| parent.kind() == jssyntax::JS_IMPORT_STATEMENT)
+        {
+            continue;
+        }
         let context = StringContext::of(literal, analysis);
         if context.is_arg0
             && may_have_event_bus
@@ -519,13 +546,21 @@ pub(crate) fn component_usage_objects(
 pub(crate) fn collect_component_member_object_usages(
     object: &SyntaxNode,
     file_path: &str,
+    analysis: &JavaScriptDocumentAnalysis,
+    preparsed: Option<&ComponentDefinition>,
     collector: &mut AdminUsageCollector<'_>,
 ) {
-    let mut definition = ComponentDefinition {
-        file_path: file_path.to_owned(),
-        ..Default::default()
+    let mut definition = match preparsed {
+        Some(existing) => existing.clone(),
+        None => {
+            let mut parsed = ComponentDefinition {
+                file_path: file_path.to_owned(),
+                ..Default::default()
+            };
+            parse_definition_object(object, &mut parsed, collector.line_index);
+            parsed
+        }
     };
-    parse_definition_object(object, &mut definition, collector.line_index);
     set_definition_file_path(&mut definition, file_path);
     let component = VueComponent {
         definition_path: file_path.to_owned(),
@@ -578,8 +613,12 @@ pub(crate) fn collect_component_member_object_usages(
     for member in component.template_members() {
         template_members.insert(member.name.clone(), member);
     }
-    for expression in jsquery::nodes(object, &[jssyntax::JS_MEMBER_EXPRESSION]) {
-        let Some(name) = jsquery::this_member(&expression) else {
+    let object_range = object.text_range();
+    for expression in analysis.nodes_of_kind(jssyntax::JS_MEMBER_EXPRESSION) {
+        if !object_range.contains_range(expression.text_range()) {
+            continue;
+        }
+        let Some(name) = jsquery::this_member(expression) else {
             continue;
         };
         if name.is_empty() || props.contains(name.as_str()) || injected.contains(name.as_str()) {
@@ -593,7 +632,7 @@ pub(crate) fn collect_component_member_object_usages(
             AdminSymbolKind::ComponentMember,
             &owner,
             &name,
-            jsquery::this_member_name_node(&expression).as_ref(),
+            jsquery::this_member_name_node(expression).as_ref(),
             false,
         );
     }
@@ -602,6 +641,7 @@ pub(crate) fn collect_component_member_object_usages(
 pub(crate) fn collect_component_event_object_usages(
     object: &SyntaxNode,
     file_path: &str,
+    analysis: &JavaScriptDocumentAnalysis,
     collector: &mut AdminUsageCollector<'_>,
 ) {
     let property_value = |name: &str| {
@@ -644,20 +684,26 @@ pub(crate) fn collect_component_event_object_usages(
             }
         }
     }
-    for member in jsquery::nodes(object, &[jssyntax::JS_MEMBER_EXPRESSION]) {
-        let Some(name) = jsquery::this_member(&member) else {
-            continue;
-        };
-        if !prop_names.contains(&name) {
-            continue;
+    let object_range = object.text_range();
+    if !prop_names.is_empty() {
+        for member in analysis.nodes_of_kind(jssyntax::JS_MEMBER_EXPRESSION) {
+            if !object_range.contains_range(member.text_range()) {
+                continue;
+            }
+            let Some(name) = jsquery::this_member(member) else {
+                continue;
+            };
+            if !prop_names.contains(&name) {
+                continue;
+            }
+            collector.add_named_js_node(
+                AdminSymbolKind::ComponentProp,
+                file_path,
+                &name,
+                jsquery::this_member_name_node(member).as_ref(),
+                false,
+            );
         }
-        collector.add_named_js_node(
-            AdminSymbolKind::ComponentProp,
-            file_path,
-            &name,
-            jsquery::this_member_name_node(&member).as_ref(),
-            false,
-        );
     }
     if let Some(emits) = property_value("emits") {
         if emits.kind() == jssyntax::JS_ARRAY {
@@ -685,14 +731,17 @@ pub(crate) fn collect_component_event_object_usages(
             }
         }
     }
-    for call in jsquery::iter_calls(object, &[]) {
+    for call_info in analysis.call_infos() {
+        if !object_range.contains_range(call_info.node.text_range()) {
+            continue;
+        }
         if !matches!(
-            jsquery::call_name(&call).as_deref(),
+            call_info.name.as_deref(),
             Some("this.$emit" | "$emit" | "emit" | "context.emit")
         ) {
             continue;
         }
-        let Some(argument) = jsquery::argument_expression(&call, 0) else {
+        let Some(argument) = jsquery::argument_expression(&call_info.node, 0) else {
             continue;
         };
         if argument.kind() != jssyntax::JS_STRING {

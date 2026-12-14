@@ -72,6 +72,17 @@ fn with_encoded<T: Serialize + ?Sized, R>(
     })
 }
 
+/// Releases this thread's pooled encoding and decompression buffers.
+pub fn clear_codec_buffers() {
+    clear_message_pack_buffers();
+}
+
+/// Stable 128-bit fingerprint of a workspace file path for compact in-memory
+/// membership tracking without retaining full path strings.
+pub fn path_fingerprint(path: &str) -> u128 {
+    xxhash_rust::xxh3::xxh3_128(path.as_bytes())
+}
+
 /// Releases this thread's pooled encoding buffers.
 pub(crate) fn clear_message_pack_buffers() {
     ENCODE_BUFFER.with(|cell| {
@@ -302,6 +313,140 @@ where
         V: std::borrow::Borrow<T>,
     {
         self.batch_save_items_in(None, items)
+    }
+
+    /// Encodes and optionally compresses `item` into the exact bytes persisted
+    /// in SQLite. Call this on worker threads during preparation and pass the
+    /// result to [`Self::batch_save_encoded_items_in`] so the single writer
+    /// thread does no serialization or compression.
+    pub fn encode_for_storage(&self, item: &T) -> Result<Vec<u8>> {
+        with_encoded(item, self.compress_values, |data| Ok(data.to_vec()))
+    }
+
+    /// Replaces every listed source path inside `mutation`, or in a standalone
+    /// transaction for `None`, using pre-encoded bytes produced by
+    /// [`Self::encode_for_storage`].
+    pub fn batch_save_encoded_items_in<P, I, K, B>(
+        &self,
+        mutation: Option<&Mutation>,
+        items: impl IntoIterator<Item = (P, I)>,
+    ) -> Result<()>
+    where
+        P: AsRef<str>,
+        I: IntoIterator<Item = (K, B)>,
+        K: AsRef<str>,
+        B: AsRef<[u8]>,
+    {
+        let Some(mutation) = mutation else {
+            return self
+                .store
+                .write(|mutation| self.save_encoded_and_touch(mutation, items));
+        };
+        self.check_mutation(mutation)?;
+        self.save_encoded_and_touch(mutation, items)
+    }
+
+    fn save_encoded_and_touch<P, I, K, B>(
+        &self,
+        mutation: &Mutation,
+        items: impl IntoIterator<Item = (P, I)>,
+    ) -> Result<()>
+    where
+        P: AsRef<str>,
+        I: IntoIterator<Item = (K, B)>,
+        K: AsRef<str>,
+        B: AsRef<[u8]>,
+    {
+        if self.save_encoded_in(mutation, items)? {
+            self.touch(mutation)?;
+        }
+        Ok(())
+    }
+
+    fn save_encoded_in<P, I, K, B>(
+        &self,
+        mutation: &Mutation,
+        items: impl IntoIterator<Item = (P, I)>,
+    ) -> Result<bool>
+    where
+        P: AsRef<str>,
+        I: IntoIterator<Item = (K, B)>,
+        K: AsRef<str>,
+        B: AsRef<[u8]>,
+    {
+        mutation.with_connection(|connection| {
+            let mut delete = None;
+            let mut insert = None;
+            let mut changed = false;
+            for (file_path, file_items) in items {
+                let mut file_items = file_items.into_iter().peekable();
+                if file_items.peek().is_none() {
+                    let Some(path_id) = connection.lookup_existing_path_for_namespace(
+                        self.namespace_id,
+                        file_path.as_ref(),
+                    )?
+                    else {
+                        continue;
+                    };
+                    if delete.is_none() {
+                        delete = Some(
+                            connection
+                                .prepare_cached(
+                                    "DELETE FROM data WHERE namespace = ? AND path_id = ?",
+                                )
+                                .context("failed to prepare delete data statement")?,
+                        );
+                    }
+                    changed |= delete
+                        .as_mut()
+                        .expect("delete statement prepared above")
+                        .execute([self.namespace_id, path_id])
+                        .context("failed to delete existing data")?
+                        > 0;
+                    continue;
+                }
+                self.register_namespace(connection)?;
+                let (path_id, needs_delete) = connection
+                    .path_id_for_namespace_write(self.namespace_id, file_path.as_ref())?;
+                if needs_delete {
+                    if delete.is_none() {
+                        delete = Some(
+                            connection
+                                .prepare_cached(
+                                    "DELETE FROM data WHERE namespace = ? AND path_id = ?",
+                                )
+                                .context("failed to prepare delete data statement")?,
+                        );
+                    }
+                    changed |= delete
+                        .as_mut()
+                        .expect("delete statement prepared above")
+                        .execute([self.namespace_id, path_id])
+                        .context("failed to delete existing data")?
+                        > 0;
+                }
+                for (key, data) in file_items {
+                    if insert.is_none() {
+                        insert = Some(
+                            connection
+                                .prepare_cached(INSERT_SQL)
+                                .context("failed to prepare data statement")?,
+                        );
+                    }
+                    let statement = insert.as_mut().expect("insert statement prepared above");
+                    changed = true;
+                    statement
+                        .execute(rusqlite::params![
+                            self.namespace_id,
+                            path_id,
+                            key.as_ref(),
+                            data.as_ref()
+                        ])
+                        .context("failed to save item")?;
+                }
+            }
+            Ok(changed)
+        })
     }
 
     /// Replaces every listed source path inside `mutation`, or in a standalone
@@ -555,6 +700,36 @@ where
                 mutation.with_connection(|connection| run(connection.connection()))
             }
         }
+    }
+
+    /// Returns every `(source_path, value)` pair for `key`, sorted by source
+    /// path and row insertion order. Avoids repeating the file path inside the
+    /// stored value payload when the caller needs both.
+    pub fn get_values_with_paths(&self, key: &str) -> Result<Vec<(String, T)>> {
+        self.store.read(|connection| {
+            let mut statement = connection
+                .prepare_cached(
+                    "SELECT p.path, d.value FROM data d INDEXED BY idx_data_namespace_key
+                     JOIN paths p ON p.id = d.path_id
+                     WHERE d.namespace = ? AND d.key = ? ORDER BY p.path, d.rowid",
+                )
+                .context("failed to query values with paths")?;
+            let mut rows = statement.query(rusqlite::params![self.namespace_id, key])?;
+            let mut results = Vec::new();
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                let value = match row.get_ref(1)? {
+                    ValueRef::Blob(bytes) => decode_value(bytes)?,
+                    other => {
+                        return Err(Error::msg(format!(
+                            "unexpected SQLite value type for data: {other:?}"
+                        )));
+                    }
+                };
+                results.push((path, value));
+            }
+            Ok(results)
+        })
     }
 
     /// The immutable cached values for `key`. Read-heavy services use this
@@ -855,6 +1030,39 @@ where
         let paths: Arc<[String]> = self.query_file_paths()?.into();
         cache.paths = Some(paths.clone());
         Ok(paths)
+    }
+
+    /// Visits every source path currently represented in the repository in
+    /// arbitrary order, without allocating a `String` per path or populating
+    /// the path cache.
+    pub fn visit_all_file_paths_unordered(&self, mut visit: impl FnMut(&str)) -> Result<()> {
+        {
+            let cache = lock(&self.cache.state);
+            if let Some(paths) = &cache.paths {
+                for path in paths.iter() {
+                    visit(path);
+                }
+                return Ok(());
+            }
+        }
+        self.store.read(|connection| {
+            let mut statement = connection
+                .prepare_cached(
+                    "SELECT p.path
+                     FROM (SELECT DISTINCT path_id FROM data INDEXED BY idx_data_namespace_path WHERE namespace = ?) d
+                     JOIN paths p ON p.id = d.path_id",
+                )
+                .context("failed to query file paths")?;
+            let mut rows = statement.query([self.namespace_id])?;
+            while let Some(row) = rows.next()? {
+                let path = row
+                    .get_ref(0)?
+                    .as_str()
+                    .map_err(|error| Error::from(rusqlite::Error::from(error)))?;
+                visit(path);
+            }
+            Ok(())
+        })
     }
 
     fn query_file_paths(&self) -> Result<Vec<String>> {

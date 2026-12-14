@@ -26,7 +26,9 @@ mod version;
 mod watcher;
 mod workspace_symbols;
 
-pub use dataindex::{DataIndexer, decode_value, encode_value};
+pub use dataindex::{
+    DataIndexer, clear_codec_buffers, decode_value, encode_value, path_fingerprint,
+};
 pub use error::{CancelToken, Error, Result, ResultExt};
 pub use filetypes::{is_scanned_path, language_for_path};
 pub use indexer::{

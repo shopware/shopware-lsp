@@ -12,6 +12,14 @@ pub fn twig_vue_expression_member_at_offset(
     offset: u32,
 ) -> Option<TwigVueMemberAccess> {
     let expression_range = twig_vue_expression_range_at(root, content, offset)?;
+    twig_vue_expression_member_in_range(content, expression_range, offset)
+}
+
+fn twig_vue_expression_member_in_range(
+    content: &str,
+    expression_range: TextRange,
+    offset: u32,
+) -> Option<TwigVueMemberAccess> {
     let bytes = content.as_bytes();
     let expression_start = u32::from(expression_range.start()) as usize;
     let expression_end = u32::from(expression_range.end()) as usize;
@@ -248,6 +256,67 @@ pub(crate) fn twig_vue_member_called_after(
     cursor < expression_end && content[cursor] == b'('
 }
 
+/// Collects `(scan_range, expression_range)` spans for every evaluated Vue
+/// expression in `root` in a single pass, avoiding per-offset CST lookups on
+/// non-expression HTML/Twig content.
+fn twig_vue_expression_spans(root: &SyntaxNode) -> Vec<(TextRange, TextRange)> {
+    use twigast::AstNode;
+
+    let mut spans = Vec::new();
+    for node in root.descendants() {
+        match node.kind() {
+            twigsyntax::HTML_ATTRIBUTE => {
+                let Some(name) = twigquery::html_attribute_name(&node) else {
+                    continue;
+                };
+                if !name.starts_with(':') && !name.starts_with('@') && !name.starts_with("v-") {
+                    continue;
+                }
+                if let Some(attribute) = twigast::HtmlAttribute::cast(node)
+                    && let Some(inner) = attribute.value().and_then(|value| value.inner())
+                {
+                    let range = inner.syntax().range_trimmed_trivia();
+                    if !range.is_empty() {
+                        spans.push((range, range));
+                    }
+                }
+            }
+            twigsyntax::TWIG_VAR => {
+                let var_range = node.range_trimmed_trivia();
+                if var_range.is_empty() {
+                    continue;
+                }
+                if let Some(attribute_node) = twigquery::html_attribute_at(&node) {
+                    let is_vue_attr =
+                        twigquery::html_attribute_name(&attribute_node).is_some_and(|name| {
+                            name.starts_with(':') || name.starts_with('@') || name.starts_with("v-")
+                        });
+                    if is_vue_attr {
+                        // Already covered by the enclosing Vue attribute span.
+                        continue;
+                    }
+                    let Some(attribute) = twigast::HtmlAttribute::cast(attribute_node) else {
+                        continue;
+                    };
+                    let Some(inner) = attribute.value().and_then(|value| value.inner()) else {
+                        continue;
+                    };
+                    let expr_range = inner.syntax().range_trimmed_trivia();
+                    if let Some(scan_range) = var_range.intersect(expr_range)
+                        && !scan_range.is_empty()
+                    {
+                        spans.push((scan_range, expr_range));
+                    }
+                } else {
+                    spans.push((var_range, var_range));
+                }
+            }
+            _ => {}
+        }
+    }
+    spans
+}
+
 /// All complete member accesses in evaluated Vue expressions in source
 /// order.
 pub fn twig_vue_expression_member_accesses(
@@ -257,25 +326,34 @@ pub fn twig_vue_expression_member_accesses(
     let bytes = content.as_bytes();
     let mut result = Vec::new();
     let mut seen = HashSet::new();
-    for position in 0..bytes.len() {
-        if bytes[position] != b'.' {
-            continue;
+    for (scan_range, expr_range) in twig_vue_expression_spans(root) {
+        let start = u32::from(scan_range.start()) as usize;
+        let end = (u32::from(scan_range.end()) as usize).min(bytes.len());
+        let expr_end = (u32::from(expr_range.end()) as usize).min(bytes.len());
+        for position in start..end {
+            if bytes[position] != b'.' {
+                continue;
+            }
+            let mut member = position + 1;
+            while member < bytes.len() && is_slot_space(bytes[member]) {
+                member += 1;
+            }
+            if member > expr_end
+                || member >= bytes.len()
+                || !is_slot_identifier_start(bytes[member])
+            {
+                continue;
+            }
+            let Some(access) =
+                twig_vue_expression_member_in_range(content, expr_range, member as u32)
+            else {
+                continue;
+            };
+            if access.member.is_empty() || !seen.insert(access.member_range) {
+                continue;
+            }
+            result.push(access);
         }
-        let mut member = position + 1;
-        while member < bytes.len() && is_slot_space(bytes[member]) {
-            member += 1;
-        }
-        if member >= bytes.len() || !is_slot_identifier_start(bytes[member]) {
-            continue;
-        }
-        let Some(access) = twig_vue_expression_member_at_offset(root, content, member as u32)
-        else {
-            continue;
-        };
-        if access.member.is_empty() || !seen.insert(access.member_range) {
-            continue;
-        }
-        result.push(access);
     }
     result
 }
@@ -288,30 +366,33 @@ pub fn twig_vue_expression_root_identifiers(
     let bytes = content.as_bytes();
     let mut result = Vec::new();
     let mut seen = HashSet::new();
-    let mut position = 0;
-    while position < bytes.len() {
-        if !is_slot_identifier_start(bytes[position])
-            || position > 0 && is_slot_identifier_continue(bytes[position - 1])
-        {
-            position += 1;
-            continue;
+    for (scan_range, expr_range) in twig_vue_expression_spans(root) {
+        let mut position = u32::from(scan_range.start()) as usize;
+        let end_limit = (u32::from(scan_range.end()) as usize).min(bytes.len());
+        while position < end_limit {
+            if !is_slot_identifier_start(bytes[position])
+                || position > 0 && is_slot_identifier_continue(bytes[position - 1])
+            {
+                position += 1;
+                continue;
+            }
+            let mut end = position + 1;
+            while end < bytes.len() && is_slot_identifier_continue(bytes[end]) {
+                end += 1;
+            }
+            if let Some((name, range)) =
+                twig_vue_expression_root_identifier_in_range(content, expr_range, position as u32)
+                && u32::from(range.start()) == position as u32
+                && seen.insert(range)
+            {
+                result.push(TwigVueMember {
+                    name,
+                    range,
+                    ..Default::default()
+                });
+            }
+            position = end;
         }
-        let mut end = position + 1;
-        while end < bytes.len() && is_slot_identifier_continue(bytes[end]) {
-            end += 1;
-        }
-        if let Some((name, range)) =
-            twig_vue_expression_root_identifier_at_offset(root, content, position as u32)
-            && u32::from(range.start()) == position as u32
-            && seen.insert(range)
-        {
-            result.push(TwigVueMember {
-                name,
-                range,
-                ..Default::default()
-            });
-        }
-        position = end;
     }
     result
 }
@@ -470,6 +551,14 @@ pub fn twig_vue_expression_root_identifier_at_offset(
     offset: u32,
 ) -> Option<(String, TextRange)> {
     let expression_range = twig_vue_expression_range_at(root, content, offset)?;
+    twig_vue_expression_root_identifier_in_range(content, expression_range, offset)
+}
+
+fn twig_vue_expression_root_identifier_in_range(
+    content: &str,
+    expression_range: TextRange,
+    offset: u32,
+) -> Option<(String, TextRange)> {
     let (name, range) = expression_root_identifier_at_offset(content, offset)?;
     let expression_start = u32::from(expression_range.start());
     if u32::from(range.start()) < expression_start {

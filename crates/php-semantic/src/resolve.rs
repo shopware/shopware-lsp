@@ -396,13 +396,11 @@ impl Snapshot {
                     // Base-generation targets are packed declarations whose IDs
                     // are interned in their document's generation, which this
                     // layer keeps alive (it owns the documents).
-                    let Some(target) = self.packed().find(target).map(|reference| {
-                        packed
-                            .document(reference.document)
-                            .symbol(reference.index)
-                            .id()
-                            .as_str()
-                    }) else {
+                    let Some(target) = self
+                        .packed()
+                        .find(target)
+                        .map(|reference| packed.packed_symbol(reference).id().as_str())
+                    else {
                         continue;
                     };
                     let bucket = buckets.entry(target).or_insert_with(|| {
@@ -578,11 +576,11 @@ fn visit_lazy_documents<'a>(
         let Some(lazy) = &document.lazy else {
             continue;
         };
-        let key = Arc::as_ptr(&lazy.loader) as *const () as usize;
+        let key = lazy.loader_ptr_key();
         if let Some((_, _, docs)) = groups.iter_mut().find(|(id, _, _)| *id == key) {
             docs.push(document);
         } else {
-            groups.push((key, lazy.loader.as_ref(), vec![document]));
+            groups.push((key, lazy.loader(), vec![document]));
         }
     }
     let mut type_cache: FxHashMap<Box<str>, Type> = FxHashMap::default();

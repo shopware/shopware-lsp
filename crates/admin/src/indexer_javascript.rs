@@ -42,6 +42,17 @@ pub(crate) fn parse_component_registrations_with_analysis(
     line_index: &LineIndex,
     analysis: &JavaScriptDocumentAnalysis,
 ) -> Vec<VueComponent> {
+    parse_component_registrations_with_objects(root, source, file_path, line_index, analysis, None)
+}
+
+pub(crate) fn parse_component_registrations_with_objects(
+    root: &SyntaxNode,
+    source: Option<&str>,
+    file_path: &str,
+    line_index: &LineIndex,
+    analysis: &JavaScriptDocumentAnalysis,
+    mut inline_object_ranges: Option<&mut Vec<(TextRange, usize)>>,
+) -> Vec<VueComponent> {
     let mut components: Vec<VueComponent> = Vec::new();
     for call_info in analysis.call_infos() {
         let Some(name) = call_info.name.as_deref() else {
@@ -73,9 +84,11 @@ pub(crate) fn parse_component_registrations_with_analysis(
             component.kind = ComponentRegistrationKind::Override;
             component.target_component = component.name.clone();
         }
+        let mut inline_range = None;
         if let Some(definition) = jsquery::argument_expression(call, definition_index) {
             match definition.kind() {
                 jssyntax::JS_OBJECT => {
+                    inline_range = Some(definition.range_trimmed_trivia());
                     component.inline_definition =
                         parse_inline_definition(Some(root), &definition, file_path, line_index)
                             .map(Box::new);
@@ -91,6 +104,7 @@ pub(crate) fn parse_component_registrations_with_analysis(
                 }
                 jssyntax::JS_CALL_EXPRESSION => {
                     if let Some(object) = component_definition_object_impl(&definition) {
+                        inline_range = Some(object.range_trimmed_trivia());
                         component.inline_definition =
                             parse_inline_definition(Some(root), &object, file_path, line_index)
                                 .map(Box::new);
@@ -99,6 +113,13 @@ pub(crate) fn parse_component_registrations_with_analysis(
                 }
                 _ => {}
             }
+        }
+        let component_index = components.len();
+        if let Some(range) = inline_range
+            && component.inline_definition.is_some()
+            && let Some(ranges) = inline_object_ranges.as_deref_mut()
+        {
+            ranges.push((range, component_index));
         }
         components.push(component);
     }

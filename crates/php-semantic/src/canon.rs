@@ -16,10 +16,8 @@ use crate::str::Str;
 
 use crate::atom::intern_str;
 use crate::call_contract::{CallContract, CallValue, ExpectedArgumentContract};
-use crate::packed::SymbolDetail;
-use crate::symbol::{
-    Attribute, AttributeValue, Shared, SignatureExtras, SymbolHierarchy, SymbolMetadata,
-};
+use crate::packed::{PackedHierarchy, SymbolDetail};
+use crate::symbol::{Attribute, AttributeValue, Shared, SignatureExtras, SymbolMetadata};
 
 pub(crate) struct Canon {
     types: FxHashSet<Type>,
@@ -100,20 +98,27 @@ impl Canon {
         }
     }
 
-    pub fn hierarchy(&mut self, hierarchy: &mut Arc<SymbolHierarchy>) {
-        let mut value = SymbolHierarchy::clone(hierarchy);
-        self.identifiers(&mut value.extends);
-        self.identifiers(&mut value.implements);
-        self.identifiers(&mut value.traits);
-        self.types(&mut value.extends_types);
-        self.types(&mut value.implements_types);
-        self.types(&mut value.trait_types);
-        for alias in &mut value.aliases {
-            alias.trait_name = self.identifier(&alias.trait_name);
-            alias.method = self.identifier(&alias.method);
-            alias.alias = self.identifier(&alias.alias);
+    pub fn hierarchy(&mut self, hierarchy: &mut PackedHierarchy) {
+        match hierarchy {
+            PackedHierarchy::SingleExtends(name)
+            | PackedHierarchy::SingleImplements(name)
+            | PackedHierarchy::SingleTrait(name) => {
+                *name = self.identifier(name);
+            }
+            PackedHierarchy::Full { names, extras, .. } => {
+                self.identifiers(names);
+                if let Some(extras) = extras {
+                    self.types(&mut extras.extends_types);
+                    self.types(&mut extras.implements_types);
+                    self.types(&mut extras.trait_types);
+                    for alias in extras.aliases.iter_mut() {
+                        alias.trait_name = self.identifier(&alias.trait_name);
+                        alias.method = self.identifier(&alias.method);
+                        alias.alias = self.identifier(&alias.alias);
+                    }
+                }
+            }
         }
-        *hierarchy = Arc::new(value);
     }
 
     pub fn detail(&mut self, detail: &mut Arc<SymbolDetail>) {

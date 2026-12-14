@@ -35,8 +35,19 @@ impl AdminComponentIndexer {
         owner: &str,
         name: &str,
     ) -> IndexResult<Vec<AdminUsageSet>> {
-        self.usage_index
-            .get_values(&admin_usage_key(kind, owner, name))
+        let rows = self
+            .usage_index
+            .get_values_with_paths(&admin_usage_key(kind, owner, name))?;
+        Ok(rows
+            .into_iter()
+            .map(|(file_path, compact)| AdminUsageSet {
+                kind,
+                owner: owner.to_owned(),
+                name: name.to_owned(),
+                file_path,
+                occurrences: compact.decode(),
+            })
+            .collect())
     }
 
     /// Expands source-owned component props, events and slots through every

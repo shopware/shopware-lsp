@@ -71,26 +71,22 @@ impl Snapshot {
         for document in &packed.documents {
             stats.symbols += document.symbols.len();
             stats.references += document.references.len();
-            stats.symbol_range_extras += document.range_extras.len();
-            stats.symbol_type_extras += document.type_extras.len();
+            let range_extras = document.range_extras();
+            let type_extras = document.type_extras();
+            stats.symbol_range_extras += range_extras.len();
+            stats.symbol_type_extras += type_extras.len();
             bytes += document.symbols.len() * size_of::<PackedSymbol>()
-                + document.range_extras.len() * size_of::<(u32, [swlsp_syntax::TextRange; 3])>()
-                + document.type_extras.len() * size_of::<(u32, [swlsp_php_types::Type; 4])>()
+                + std::mem::size_of_val(range_extras)
+                + std::mem::size_of_val(type_extras)
+                + usize::from(document.extras.is_some())
+                    * size_of::<crate::packed::DocumentExtras>()
                 + document.path.len()
-                + 128;
+                + 16
+                + size_of::<crate::packed::PackedDocument>();
             for symbol in document.symbols.iter() {
                 if let Some(hierarchy) = &symbol.hierarchy {
                     stats.hierarchies += 1;
-                    bytes += 16
-                        + size_of::<crate::symbol::SymbolHierarchy>()
-                        + (hierarchy.extends.len()
-                            + hierarchy.implements.len()
-                            + hierarchy.traits.len())
-                            * 16
-                        + (hierarchy.extends_types.len()
-                            + hierarchy.implements_types.len()
-                            + hierarchy.trait_types.len())
-                            * 8;
+                    bytes += hierarchy.estimated_bytes();
                 }
                 if symbol.lazy_detail() {
                     stats.lazy_details += 1;
@@ -166,10 +162,10 @@ impl Snapshot {
         bytes +=
             (stats.symbol_index_entries + stats.path_index_entries) * (size_of::<SymRef>() + 1) * 8
                 / 7
-                + (stats.class_names + stats.function_names + stats.constant_names) * 17 * 8 / 7
+                + (stats.class_names + stats.function_names + stats.constant_names) * 13 * 8 / 7
                 + (stats.class_ids + stats.function_ids + stats.constant_ids) * size_of::<SymRef>()
                 + stats.member_containers * 13 * 8 / 7
-                + stats.member_names * 8
+                + stats.member_names * 4
                 + stats.member_ids * size_of::<SymRef>()
                 + stats.global_ids * size_of::<SymRef>();
         if let Some((targets, locations)) = current.reverse_reference_stats() {

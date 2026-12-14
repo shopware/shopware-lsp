@@ -209,7 +209,11 @@ impl<'a> SymbolView<'a> {
     pub fn hierarchy_names(&self) -> (&'a [Str], &'a [Str], &'a [Str]) {
         match self.0 {
             ViewRepr::Packed(document, index, _) => match &document.symbol(index).hierarchy {
-                Some(hierarchy) => (&hierarchy.traits, &hierarchy.extends, &hierarchy.implements),
+                Some(hierarchy) => (
+                    hierarchy.traits(),
+                    hierarchy.extends(),
+                    hierarchy.implements(),
+                ),
                 None => (&EMPTY_NAMES, &EMPTY_NAMES, &EMPTY_NAMES),
             },
             ViewRepr::Expanded(symbol) => (symbol.traits(), symbol.extends(), symbol.implements()),
@@ -220,7 +224,7 @@ impl<'a> SymbolView<'a> {
     pub fn hierarchy_types(&self) -> (&'a [Type], &'a [Type]) {
         match self.0 {
             ViewRepr::Packed(document, index, _) => match &document.symbol(index).hierarchy {
-                Some(hierarchy) => (&hierarchy.extends_types, &hierarchy.implements_types),
+                Some(hierarchy) => (hierarchy.extends_types(), hierarchy.implements_types()),
                 None => (&EMPTY_TYPES, &EMPTY_TYPES),
             },
             ViewRepr::Expanded(symbol) => (symbol.extends_types(), symbol.implements_types()),
@@ -234,7 +238,7 @@ impl<'a> SymbolView<'a> {
                 .symbol(index)
                 .hierarchy
                 .as_deref()
-                .map_or(&[], |hierarchy| &hierarchy.aliases),
+                .map_or(&[], |hierarchy| hierarchy.aliases()),
             ViewRepr::Expanded(symbol) => symbol.trait_aliases(),
         }
     }

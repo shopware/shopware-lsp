@@ -102,6 +102,219 @@ pub struct AdminUsageSet {
     pub occurrences: Vec<AdminSourceRange>,
 }
 
+const COMPACT_USAGES_VERSION: u8 = 1;
+const FLAG_DECLARATION: u8 = 1 << 0;
+const FLAG_IDENTIFIER: u8 = 1 << 1;
+const FLAG_DYNAMIC_ROUTER_VIEW: u8 = 1 << 2;
+const FLAG_NAME_STYLE_SHIFT: u8 = 3;
+const FLAG_NAME_STYLE_MASK: u8 = 0b11 << FLAG_NAME_STYLE_SHIFT;
+const FLAG_HAS_SELECTOR: u8 = 1 << 5;
+const FLAG_MULTILINE: u8 = 1 << 6;
+const FLAG_CHAR_DELTA: u8 = 1 << 7;
+
+/// Compact binary encoding of one file's occurrences for a single admin usage
+/// key. The repository key and SQLite `paths` table already carry `kind`,
+/// `owner`, `name`, and `file_path`, so only the occurrence list is stored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CompactAdminUsages(Vec<u8>);
+
+impl CompactAdminUsages {
+    pub fn encode(occurrences: &[AdminSourceRange]) -> Self {
+        let mut out = Vec::with_capacity(2 + occurrences.len() * 7);
+        out.push(COMPACT_USAGES_VERSION);
+        write_var_u32(&mut out, occurrences.len() as u32);
+        for range in occurrences {
+            let mut flags =
+                ((range.name_style as u8) << FLAG_NAME_STYLE_SHIFT) & FLAG_NAME_STYLE_MASK;
+            if range.declaration {
+                flags |= FLAG_DECLARATION;
+            }
+            if range.identifier {
+                flags |= FLAG_IDENTIFIER;
+            }
+            if range.dynamic_router_view {
+                flags |= FLAG_DYNAMIC_ROUTER_VIEW;
+            }
+            if !range.dynamic_component_selector.is_empty() {
+                flags |= FLAG_HAS_SELECTOR;
+            }
+            let multiline = range.end_line != range.start_line;
+            let char_delta = !multiline && range.end_character >= range.start_character;
+            if multiline {
+                flags |= FLAG_MULTILINE;
+            } else if char_delta {
+                flags |= FLAG_CHAR_DELTA;
+            }
+            out.push(flags);
+            write_var_u32(&mut out, range.start_line);
+            write_var_u32(&mut out, range.start_character);
+            if multiline {
+                write_var_u32(&mut out, range.end_line);
+                write_var_u32(&mut out, range.end_character);
+            } else if char_delta {
+                write_var_u32(&mut out, range.end_character - range.start_character);
+            } else {
+                write_var_u32(&mut out, range.end_character);
+            }
+            if !range.dynamic_component_selector.is_empty() {
+                let bytes = range.dynamic_component_selector.as_bytes();
+                write_var_u32(&mut out, bytes.len() as u32);
+                out.extend_from_slice(bytes);
+            }
+        }
+        Self(out)
+    }
+
+    pub fn decode(&self) -> Vec<AdminSourceRange> {
+        let bytes = self.0.as_slice();
+        let mut cursor = 0usize;
+        if bytes.first() != Some(&COMPACT_USAGES_VERSION) {
+            return Vec::new();
+        }
+        cursor += 1;
+        let Some(count) = read_var_u32(bytes, &mut cursor) else {
+            return Vec::new();
+        };
+        let mut occurrences = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let Some(&flags) = bytes.get(cursor) else {
+                return Vec::new();
+            };
+            cursor += 1;
+            let Some(start_line) = read_var_u32(bytes, &mut cursor) else {
+                return Vec::new();
+            };
+            let Some(start_character) = read_var_u32(bytes, &mut cursor) else {
+                return Vec::new();
+            };
+            let (end_line, end_character) = if flags & FLAG_MULTILINE != 0 {
+                let Some(end_line) = read_var_u32(bytes, &mut cursor) else {
+                    return Vec::new();
+                };
+                let Some(end_character) = read_var_u32(bytes, &mut cursor) else {
+                    return Vec::new();
+                };
+                (end_line, end_character)
+            } else if flags & FLAG_CHAR_DELTA != 0 {
+                let Some(delta) = read_var_u32(bytes, &mut cursor) else {
+                    return Vec::new();
+                };
+                (start_line, start_character.saturating_add(delta))
+            } else {
+                let Some(end_character) = read_var_u32(bytes, &mut cursor) else {
+                    return Vec::new();
+                };
+                (start_line, end_character)
+            };
+            let dynamic_component_selector = if flags & FLAG_HAS_SELECTOR != 0 {
+                let Some(len) = read_var_u32(bytes, &mut cursor) else {
+                    return Vec::new();
+                };
+                let end = cursor.saturating_add(len as usize);
+                let Some(slice) = bytes.get(cursor..end) else {
+                    return Vec::new();
+                };
+                cursor = end;
+                String::from_utf8_lossy(slice).into_owned()
+            } else {
+                String::new()
+            };
+            let name_style = match (flags & FLAG_NAME_STYLE_MASK) >> FLAG_NAME_STYLE_SHIFT {
+                1 => AdminNameStyle::Camel,
+                2 => AdminNameStyle::Shorthand,
+                _ => AdminNameStyle::Exact,
+            };
+            occurrences.push(AdminSourceRange {
+                start_line,
+                start_character,
+                end_line,
+                end_character,
+                declaration: flags & FLAG_DECLARATION != 0,
+                identifier: flags & FLAG_IDENTIFIER != 0,
+                name_style,
+                dynamic_component_selector,
+                dynamic_router_view: flags & FLAG_DYNAMIC_ROUTER_VIEW != 0,
+            });
+        }
+        occurrences
+    }
+}
+
+fn write_var_u32(out: &mut Vec<u8>, mut value: u32) {
+    while value >= 0x80 {
+        out.push((value as u8) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+fn read_var_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
+    let mut value = 0u32;
+    let mut shift = 0u32;
+    loop {
+        let byte = *bytes.get(*cursor)?;
+        *cursor += 1;
+        value |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+        shift += 7;
+        if shift >= 35 {
+            return None;
+        }
+    }
+}
+
+impl Serialize for CompactAdminUsages {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for CompactAdminUsages {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = CompactAdminUsages;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("compact admin usage bytes")
+            }
+
+            fn visit_bytes<E: serde::de::Error>(
+                self,
+                v: &[u8],
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(CompactAdminUsages(v.to_vec()))
+            }
+
+            fn visit_byte_buf<E: serde::de::Error>(
+                self,
+                v: Vec<u8>,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(CompactAdminUsages(v))
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut bytes = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(byte) = seq.next_element::<u8>()? {
+                    bytes.push(byte);
+                }
+                Ok(CompactAdminUsages(bytes))
+            }
+        }
+        deserializer.deserialize_bytes(Visitor)
+    }
+}
+
 pub fn admin_usage_key(kind: AdminSymbolKind, owner: &str, name: &str) -> String {
     format!("{}\x00{}\x00{}", kind.as_str(), owner, name)
 }

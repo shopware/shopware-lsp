@@ -184,6 +184,7 @@ impl WorkspaceGraphDetacher {
 pub struct WorkspaceGraphDecoder {
     pub(crate) canon: Canon,
     pub(crate) type_cache: rustc_hash::FxHashMap<Box<str>, swlsp_php_types::Type>,
+    pub(crate) loader_box: Option<Arc<crate::packed::LoaderBox>>,
 }
 
 impl WorkspaceGraphDecoder {
@@ -193,6 +194,20 @@ impl WorkspaceGraphDecoder {
 
     pub fn clear(&mut self) {
         *self = WorkspaceGraphDecoder::default();
+    }
+
+    pub(crate) fn loader_box(
+        &mut self,
+        loader: Arc<dyn WorkspaceGraphLoader>,
+    ) -> Arc<crate::packed::LoaderBox> {
+        if let Some(cached) = &self.loader_box
+            && cached.is_same(&loader)
+        {
+            return cached.clone();
+        }
+        let boxed = crate::packed::LoaderBox::for_loader(loader);
+        self.loader_box = Some(boxed.clone());
+        boxed
     }
 
     /// Decodes a complete graph.

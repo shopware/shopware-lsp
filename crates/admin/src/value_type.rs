@@ -417,6 +417,9 @@ pub(crate) fn vue_method_return_expressions(method: &SyntaxNode) -> Vec<String> 
                         result.push(expression);
                     }
                     JS_EXPRESSION_STATEMENT => {
+                        if !green_contains_return_keyword(&child.green()) {
+                            continue;
+                        }
                         let loose = vue_loose_return_expressions(&child);
                         if !loose.is_empty() {
                             result.extend(loose);
@@ -457,6 +460,9 @@ pub(crate) fn vue_method_return_expressions(method: &SyntaxNode) -> Vec<String> 
 }
 
 pub(crate) fn vue_loose_return_expressions(node: &SyntaxNode) -> Vec<String> {
+    if !green_contains_return_keyword(&node.green()) {
+        return Vec::new();
+    }
     let node_range = node.text_range();
     let range_start = u32::from(node_range.start());
     let range_end = u32::from(node_range.end());
@@ -523,7 +529,7 @@ pub(crate) fn vue_method_returns_complete(method: &SyntaxNode) -> bool {
             && vue_method_return_expressions(&method).len() == 1;
     };
     let mut flow = VueControlFlowCompleteness::default();
-    visit_vue_syntax_tokens(&block, &mut |token: &SyntaxToken| flow.visit(token));
+    visit_vue_green_tokens(&block.green(), &mut |kind, text| flow.visit_raw(kind, text));
     flow.top_level_return.complete() || flow.terminal_switch.complete()
 }
 
@@ -535,9 +541,8 @@ pub(crate) struct VueControlFlowCompleteness {
 }
 
 impl VueControlFlowCompleteness {
-    fn visit(&mut self, token: &SyntaxToken) {
+    fn visit_raw(&mut self, kind: Kind, text: &str) {
         use jssyntax::*;
-        let kind = token.kind();
         if matches!(
             kind,
             TK_WHITESPACE | TK_LINE_BREAK | TK_LINE_COMMENT | TK_BLOCK_COMMENT
@@ -549,9 +554,9 @@ impl VueControlFlowCompleteness {
             depth += 1;
             self.depth = depth;
         }
-        let text = if kind == TK_KEYWORD { token.text() } else { "" };
-        self.top_level_return.observe(kind, text, depth);
-        self.terminal_switch.observe(kind, text, depth);
+        let keyword = if kind == TK_KEYWORD { text } else { "" };
+        self.top_level_return.observe(kind, keyword, depth);
+        self.terminal_switch.observe(kind, keyword, depth);
         if kind == TK_CLOSE_BRACE {
             self.depth -= 1;
         }
@@ -675,6 +680,43 @@ pub(crate) fn direct_javascript_block(method: &SyntaxNode) -> Option<SyntaxNode>
     method
         .children()
         .find(|child| child.kind() == jssyntax::JS_BLOCK)
+}
+
+/// Visits every token below `node` in source order directly on the green tree,
+/// avoiding Rowan red-cursor allocations.
+fn visit_vue_green_tokens(
+    node: &swlsp_syntax::rowan::GreenNodeData,
+    visit: &mut impl FnMut(Kind, &str),
+) {
+    for child in node.children() {
+        match child {
+            swlsp_syntax::rowan::NodeOrToken::Node(child_node) => {
+                visit_vue_green_tokens(child_node, visit);
+            }
+            swlsp_syntax::rowan::NodeOrToken::Token(token) => {
+                visit(Kind(token.kind().0), token.text());
+            }
+        }
+    }
+}
+
+/// Reports whether the green subtree contains any `return` keyword token.
+fn green_contains_return_keyword(node: &swlsp_syntax::rowan::GreenNodeData) -> bool {
+    for child in node.children() {
+        match child {
+            swlsp_syntax::rowan::NodeOrToken::Node(child_node) => {
+                if green_contains_return_keyword(child_node) {
+                    return true;
+                }
+            }
+            swlsp_syntax::rowan::NodeOrToken::Token(token) => {
+                if Kind(token.kind().0) == jssyntax::TK_KEYWORD && token.text() == "return" {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Visits every token below `node` in source order.

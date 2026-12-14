@@ -526,10 +526,6 @@ impl<T> Shared<T> {
         self.0.as_deref()
     }
 
-    pub(crate) fn arc(&self) -> Option<&Arc<T>> {
-        self.0.as_ref()
-    }
-
     pub(crate) fn from_arc(value: Option<Arc<T>>) -> Self {
         Shared(value)
     }

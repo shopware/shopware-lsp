@@ -35,9 +35,9 @@ pub(crate) const MAX_PREPARATION_BATCH_BYTES: usize = 128 << 10;
 const FILE_STATE_PUBLISH_THRESHOLD: usize = 512;
 const BULK_STATE_LOOKUP_THRESHOLD: usize = 1024;
 /// Prepared batches waiting for the writer, and written ones waiting to be
-/// released. The writer is the slower side, so a longer queue would only
-/// keep more prepared values alive.
-const WRITER_QUEUE_BATCHES: usize = 2;
+/// released. Small enough to bound live prepared values while absorbing brief
+/// SQLite group-commit pauses without stalling workers.
+const WRITER_QUEUE_BATCHES: usize = 4;
 const CHANNEL_POLL: Duration = Duration::from_millis(10);
 
 pub(crate) fn preparation_batch_ready(file_count: usize, source_bytes: usize) -> bool {

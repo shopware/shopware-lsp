@@ -73,26 +73,37 @@ pub fn parse_component_definition_with_line_index(
     root: &SyntaxNode,
     line_index: &LineIndex,
 ) -> ComponentDefinition {
-    let mut definition = ComponentDefinition::default();
     let exports = jsquery::export_defaults(root);
     let Some(export) = exports.first() else {
-        return definition;
+        return ComponentDefinition::default();
     };
-    definition.deprecated = javascript_deprecation(export);
+    parse_component_definition_from_export(root, export, line_index).0
+}
+
+pub(crate) fn parse_component_definition_from_export(
+    root: &SyntaxNode,
+    export: &SyntaxNode,
+    line_index: &LineIndex,
+) -> (ComponentDefinition, Option<TextRange>) {
+    let mut definition = ComponentDefinition {
+        deprecated: javascript_deprecation(export),
+        ..ComponentDefinition::default()
+    };
 
     let Some(object) = jsquery::export_default_expression(export)
         .and_then(|expression| component_definition_object(&expression))
     else {
-        return definition;
+        return (definition, None);
     };
 
+    let object_range = object.range_trimmed_trivia();
     parse_definition_object(&object, &mut definition, line_index);
     let annotations = javascript_event_annotations(export, line_index);
     let has_emits = jsquery::property(&object, "emits").is_some();
     merge_javascript_event_annotations(&mut definition, &annotations, has_emits);
     enrich_local_component_imports(root, &mut definition);
     definition.template_path = jsquery::import_path(root, "template").unwrap_or_default();
-    definition
+    (definition, Some(object_range))
 }
 
 /// Unwraps the definition forms used by current Administration code:

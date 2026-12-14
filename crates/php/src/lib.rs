@@ -173,7 +173,7 @@ impl std::fmt::Debug for PhpIndex {
 /// its persisted encoding, and the file's Twig template contexts.
 struct PreparedPhpDocument {
     graph: Arc<Mutex<Option<WorkspaceGraph>>>,
-    storage: PersistedWorkspaceGraph,
+    encoded_storage: Vec<u8>,
     twig_contexts: Vec<TwigTemplateContext>,
     settle: Option<settle::Candidate>,
 }
@@ -467,6 +467,12 @@ impl PhpIndex {
             .map_err(|err| Error::msg(format!("encode PHP workspace graph for {path}: {err}")))?;
         let settle =
             settle::Candidate::of(path, file.content(), &storage, &document, index_lookups);
+        let encoded_storage = self
+            .inner
+            .workspace_graphs
+            .encode_for_storage(&storage)
+            .map_err(|err| Error::msg(format!("frame PHP workspace graph for {path}: {err}")))?;
+        drop(storage);
         let twig_contexts = match file.syntax_tree() {
             Some(tree) => twig_context::extract_twig_template_contexts(
                 path,
@@ -478,7 +484,7 @@ impl PhpIndex {
         };
         Ok(Some(PreparedPhpDocument {
             graph: Arc::new(Mutex::new(Some(graph))),
-            storage,
+            encoded_storage,
             twig_contexts,
             settle,
         }))
@@ -499,9 +505,12 @@ impl PhpIndex {
             )));
         };
         let mutation = file.mutation();
-        self.inner.workspace_graphs.batch_save_items_in(
+        self.inner.workspace_graphs.batch_save_encoded_items_in(
             mutation,
-            [(path.as_str(), [(path.as_str(), &prepared.storage)])],
+            [(
+                path.as_str(),
+                [(path.as_str(), prepared.encoded_storage.as_slice())],
+            )],
         )?;
         self.inner.twig_contexts.batch_save_items_in(
             mutation,

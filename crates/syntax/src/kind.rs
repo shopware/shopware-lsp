@@ -39,16 +39,17 @@ impl Kind {
     #[inline]
     pub fn is_token(self) -> bool {
         tables()
-            .token
-            .get(self.0 as usize)
-            .copied()
-            .unwrap_or(false)
+            .spec_for(self.0)
+            .is_some_and(|spec| self.0 < spec.first_node)
     }
 
     /// The SCREAMING_SNAKE debug name. `NONE` for [`Kind::NONE`] and
     /// `KIND(<n>)` for unregistered kinds.
     pub fn name(self) -> std::borrow::Cow<'static, str> {
-        if let Some(name) = tables().names.get(self.0 as usize).copied().flatten() {
+        if let Some(spec) = tables().spec_for(self.0)
+            && let Some(name) = spec.names.get((self.0 - spec.base) as usize)
+            && !name.is_empty()
+        {
             return std::borrow::Cow::Borrowed(name);
         }
         if self == Kind::NONE {
@@ -59,7 +60,10 @@ impl Kind {
 
     /// The human display text used in diagnostics. Falls back to [`Kind::name`].
     pub fn token_text(self) -> std::borrow::Cow<'static, str> {
-        if let Some(text) = tables().texts.get(self.0 as usize).copied().flatten() {
+        if let Some(spec) = tables().spec_for(self.0)
+            && let Some(text) = spec.texts.get((self.0 - spec.base) as usize)
+            && !text.is_empty()
+        {
             return std::borrow::Cow::Borrowed(text);
         }
         self.name()
@@ -95,10 +99,18 @@ pub struct LanguageSpec {
 inventory::collect!(LanguageSpec);
 
 struct Tables {
-    names: Vec<Option<&'static str>>,
-    texts: Vec<Option<&'static str>>,
-    trivia: Vec<bool>,
-    token: Vec<bool>,
+    specs: Box<[&'static LanguageSpec]>,
+    trivia: Box<[bool]>,
+}
+
+impl Tables {
+    #[inline]
+    fn spec_for(&self, raw: u16) -> Option<&'static LanguageSpec> {
+        // Languages are sorted by base and typically fewer than a dozen.
+        let index = self.specs.partition_point(|spec| spec.base <= raw);
+        let spec = *self.specs.get(index.checked_sub(1)?)?;
+        (usize::from(raw - spec.base) < spec.names.len()).then_some(spec)
+    }
 }
 
 static TABLES: OnceLock<Tables> = OnceLock::new();
@@ -113,41 +125,30 @@ pub(crate) fn trivia_table() -> &'static [bool] {
 }
 
 fn build_tables() -> Tables {
-    let mut specs: Vec<&LanguageSpec> = inventory::iter::<LanguageSpec>.into_iter().collect();
+    let mut specs: Vec<&'static LanguageSpec> =
+        inventory::iter::<LanguageSpec>.into_iter().collect();
     specs.sort_by_key(|spec| spec.base);
     let end = specs
         .iter()
         .map(|spec| spec.base as usize + spec.names.len())
         .max()
         .unwrap_or(0);
-    let mut tables = Tables {
-        names: vec![None; end],
-        texts: vec![None; end],
-        trivia: vec![false; end],
-        token: vec![false; end],
-    };
+    let mut trivia = vec![false; end];
     let mut previous_end = 0usize;
     let mut previous_name = "";
-    for spec in specs {
+    for &spec in &specs {
         validate(spec, previous_end, previous_name);
         let base = spec.base as usize;
-        for (index, name) in spec.names.iter().enumerate() {
-            let kind = base + index;
-            if !name.is_empty() {
-                tables.names[kind] = Some(name);
-            }
-            if let Some(text) = spec.texts.get(index).filter(|text| !text.is_empty()) {
-                tables.texts[kind] = Some(text);
-            }
-            tables.token[kind] = (kind as u16) < spec.first_node;
-        }
-        for trivia in spec.trivia {
-            tables.trivia[*trivia as usize] = true;
+        for kind in spec.trivia {
+            trivia[*kind as usize] = true;
         }
         previous_end = base + spec.names.len();
         previous_name = spec.name;
     }
-    tables
+    Tables {
+        specs: specs.into_boxed_slice(),
+        trivia: trivia.into_boxed_slice(),
+    }
 }
 
 fn validate(spec: &LanguageSpec, previous_end: usize, previous_name: &str) {

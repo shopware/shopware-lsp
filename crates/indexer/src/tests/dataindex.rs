@@ -419,3 +419,35 @@ fn load_values_by_path_reads_without_caching() {
     );
     assert_eq!(index.get_all_file_paths().unwrap(), ["/a.php", "/b.php"]);
 }
+
+#[test]
+fn pre_encoded_items_round_trip_and_query_with_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = crate::Store::open(directory.path().join("indexes.db")).unwrap();
+    let index = DataIndexer::<String>::in_store(&store, "encoded").unwrap();
+    let a = index.encode_for_storage(&"alpha".to_owned()).unwrap();
+    let b = index.encode_for_storage(&"beta".to_owned()).unwrap();
+    index
+        .batch_save_encoded_items_in(
+            None,
+            [
+                ("/b.php", vec![("k", b.as_slice())]),
+                ("/a.php", vec![("k", a.as_slice())]),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        index.get_values_with_paths("k").unwrap(),
+        vec![
+            ("/a.php".to_owned(), "alpha".to_owned()),
+            ("/b.php".to_owned(), "beta".to_owned()),
+        ]
+    );
+    let mut visited = Vec::new();
+    index
+        .visit_all_file_paths_unordered(|path| visited.push(path.to_owned()))
+        .unwrap();
+    visited.sort();
+    assert_eq!(visited, ["/a.php", "/b.php"]);
+    store.close().unwrap();
+}

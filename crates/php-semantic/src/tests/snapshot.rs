@@ -896,3 +896,36 @@ fn native_function_returns_outrank_documented_or_inferred_duplicates() {
         assert_eq!(named[0].path.as_str(), "/declared.php");
     }
 }
+
+#[test]
+fn sym_ref_is_four_bytes_and_handles_symbol_index_overflow() {
+    assert_eq!(std::mem::size_of::<crate::snapshot::SymRef>(), 4);
+    let mut symbols = Vec::with_capacity(8_250);
+    symbols.push(symbol(
+        "class:Big",
+        SymbolKind::Class,
+        "Big",
+        "App\\Big",
+        "/big.php",
+    ));
+    for i in 0..8_249 {
+        let name = format!("m{i}");
+        symbols.push(member(
+            &format!("method:Big::{name}"),
+            SymbolKind::Method,
+            &name,
+            "class:Big",
+            "/big.php",
+        ));
+    }
+    let snapshot = Snapshot::new(1, &[document("/big.php", symbols)]);
+    assert_eq!(snapshot.packed().symbol_count(), 8_250);
+    let last = snapshot
+        .symbol("method:Big::m8248")
+        .expect("overflow symbol");
+    assert_eq!(last.name.as_str(), "m8248");
+    let found = snapshot.members("class:Big", "m8248");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id.as_str(), "method:Big::m8248");
+    assert_eq!(snapshot.members_of("class:Big").len(), 8_249);
+}

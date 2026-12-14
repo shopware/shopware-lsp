@@ -7,8 +7,8 @@
 //! exact sparse side tables, so packing is lossless.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use swlsp_php_types::Type;
 
@@ -21,15 +21,354 @@ use crate::document::{Document, NameKind, Reference};
 use crate::references::{PackedReferences, ReferenceBloom};
 use crate::symbol::{
     Attribute, AttributeValue, Flags, Parameter, Shared, SignatureExtras, Symbol, SymbolHierarchy,
-    SymbolId, SymbolKind, SymbolMetadata, Visibility, write_lower_identifier,
+    SymbolId, SymbolKind, SymbolMetadata, TraitAlias, Visibility, write_lower_identifier,
     write_named_symbol_id,
 };
 use crate::workspace::WorkspaceGraphLoader;
 
+/// Thin wrapper around a shared [`WorkspaceGraphLoader`] trait object so every
+/// lazy [`PackedDocument`] holds an 8-byte `Arc` instead of a 16-byte fat pointer.
+pub(crate) struct LoaderBox(Arc<dyn WorkspaceGraphLoader>);
+
+impl LoaderBox {
+    pub fn for_loader(loader: Arc<dyn WorkspaceGraphLoader>) -> Arc<Self> {
+        static CACHE: Mutex<Option<Weak<LoaderBox>>> = Mutex::new(None);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = cache.as_ref().and_then(Weak::upgrade)
+            && Arc::ptr_eq(&existing.0, &loader)
+        {
+            return existing;
+        }
+        let boxed = Arc::new(LoaderBox(loader));
+        *cache = Some(Arc::downgrade(&boxed));
+        boxed
+    }
+
+    pub fn is_same(&self, loader: &Arc<dyn WorkspaceGraphLoader>) -> bool {
+        Arc::ptr_eq(&self.0, loader)
+    }
+
+    pub fn as_loader(&self) -> &dyn WorkspaceGraphLoader {
+        self.0.as_ref()
+    }
+}
+
 /// Lazily loaded signature, metadata, and reference payload of a summary graph.
+///
+/// Uses an 8-byte thin `Arc<LoaderBox>` and an 8-byte lock-free once-set
+/// `AtomicPtr<WorkspaceGraph>` so `Option<LazyDetails>` fits in 16 bytes.
 pub(crate) struct LazyDetails {
-    pub loader: Arc<dyn WorkspaceGraphLoader>,
-    pub pinned: OnceLock<Arc<crate::workspace::WorkspaceGraph>>,
+    loader: Arc<LoaderBox>,
+    pinned: AtomicPtr<crate::workspace::WorkspaceGraph>,
+}
+
+// SAFETY: `loader` is `Arc<LoaderBox>` (`Send + Sync`) and `pinned` holds an
+// immutable `Arc<WorkspaceGraph>` raw pointer (`Send + Sync`), published once
+// with `AcqRel` and reclaimed only in `Drop`.
+unsafe impl Send for LazyDetails {}
+unsafe impl Sync for LazyDetails {}
+
+impl LazyDetails {
+    pub fn new(loader: Arc<dyn WorkspaceGraphLoader>) -> Self {
+        Self::from_box(LoaderBox::for_loader(loader))
+    }
+
+    pub fn from_box(loader: Arc<LoaderBox>) -> Self {
+        Self {
+            loader,
+            pinned: AtomicPtr::new(std::ptr::null_mut()),
+        }
+    }
+
+    pub fn loader(&self) -> &dyn WorkspaceGraphLoader {
+        self.loader.as_loader()
+    }
+
+    pub fn loader_ptr_key(&self) -> usize {
+        Arc::as_ptr(&self.loader) as usize
+    }
+
+    pub fn pinned(&self) -> Option<Arc<crate::workspace::WorkspaceGraph>> {
+        let ptr = self.pinned.load(Ordering::Acquire);
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `ptr` was created with `Arc::into_raw` and remains valid
+        // until `Drop`, which cannot run while `&self` is borrowed.
+        unsafe {
+            Arc::increment_strong_count(ptr);
+            Some(Arc::from_raw(ptr))
+        }
+    }
+
+    pub fn pinned_ref(&self) -> Option<&crate::workspace::WorkspaceGraph> {
+        let ptr = self.pinned.load(Ordering::Acquire);
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: once published, `ptr` stays valid until `self` is dropped.
+            Some(unsafe { &*ptr })
+        }
+    }
+
+    pub fn pin(&self, graph: Arc<crate::workspace::WorkspaceGraph>) {
+        let raw = Arc::into_raw(graph) as *mut crate::workspace::WorkspaceGraph;
+        if self
+            .pinned
+            .compare_exchange(
+                std::ptr::null_mut(),
+                raw,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            // Another thread won the race; release our unused `Arc`.
+            // SAFETY: `raw` came from `Arc::into_raw` above and was never stored.
+            unsafe { drop(Arc::from_raw(raw)) };
+        }
+    }
+
+    pub fn rehomed(&self, generation: &Arc<Generation>) -> Self {
+        let next = Self::from_box(self.loader.clone());
+        if let Some(graph) = self.pinned_ref() {
+            next.pin(Arc::new(crate::workspace::WorkspaceGraph {
+                document: graph.document.rehome(generation),
+            }));
+        }
+        next
+    }
+}
+
+impl Drop for LazyDetails {
+    fn drop(&mut self) {
+        let ptr = *self.pinned.get_mut();
+        if !ptr.is_null() {
+            // SAFETY: exclusive access in `Drop`; `ptr` came from `Arc::into_raw`.
+            unsafe { drop(Arc::from_raw(ptr)) };
+        }
+    }
+}
+
+/// Rare document-level metadata moved out of [`PackedDocument`] so common
+/// persisted workspace files pay only 8 bytes instead of 64 bytes inline.
+pub(crate) struct DocumentExtras {
+    pub version: i64,
+    pub workspace_revision: u64,
+    /// Exact ranges of symbols whose ranges do not fit the compact encoding,
+    /// sorted by symbol index.
+    pub range_extras: Box<[(u32, [TextRange; 3])]>,
+    /// Exact types of symbols with more than two distinct non-unknown types,
+    /// sorted by symbol index.
+    pub type_extras: Box<[(u32, [Type; 4])]>,
+    pub call_contracts: Box<[CallContract]>,
+}
+
+/// Rare generic inheritance edges and trait adaptations stored off-line from
+/// [`PackedHierarchy`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PackedHierarchyExtras {
+    pub extends_types: Box<[Type]>,
+    pub implements_types: Box<[Type]>,
+    pub trait_types: Box<[Type]>,
+    pub aliases: Box<[TraitAlias]>,
+}
+
+/// Compact retained hierarchy edges of a class-like symbol (32 bytes).
+///
+/// Most PHP classes declare a single `extends`, `implements`, or trait edge
+/// with no generic PHPDoc types or trait aliases; those stay inline with no
+/// secondary slice allocation.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PackedHierarchy {
+    SingleExtends(Str),
+    SingleImplements(Str),
+    SingleTrait(Str),
+    Full {
+        /// Contiguous `[extends..., implements..., traits...]`.
+        names: Box<[Str]>,
+        extends_len: u16,
+        implements_len: u16,
+        extras: Option<Box<PackedHierarchyExtras>>,
+    },
+}
+
+impl PackedHierarchy {
+    pub fn from_parts(
+        extends: Vec<Str>,
+        implements: Vec<Str>,
+        traits: Vec<Str>,
+        extends_types: Vec<Type>,
+        implements_types: Vec<Type>,
+        trait_types: Vec<Type>,
+        aliases: Vec<TraitAlias>,
+    ) -> Option<Box<Self>> {
+        let has_extras = !extends_types.is_empty()
+            || !implements_types.is_empty()
+            || !trait_types.is_empty()
+            || !aliases.is_empty();
+        if !has_extras {
+            match (extends.len(), implements.len(), traits.len()) {
+                (0, 0, 0) => return None,
+                (1, 0, 0) => {
+                    return Some(Box::new(Self::SingleExtends(
+                        extends.into_iter().next().expect("checked len"),
+                    )));
+                }
+                (0, 1, 0) => {
+                    return Some(Box::new(Self::SingleImplements(
+                        implements.into_iter().next().expect("checked len"),
+                    )));
+                }
+                (0, 0, 1) => {
+                    return Some(Box::new(Self::SingleTrait(
+                        traits.into_iter().next().expect("checked len"),
+                    )));
+                }
+                _ => {}
+            }
+        }
+        let extends_len = u16::try_from(extends.len()).expect("hierarchy extends exceed u16");
+        let implements_len =
+            u16::try_from(implements.len()).expect("hierarchy implements exceed u16");
+        let mut names = Vec::with_capacity(extends.len() + implements.len() + traits.len());
+        names.extend(extends);
+        names.extend(implements);
+        names.extend(traits);
+        let extras = has_extras.then(|| {
+            Box::new(PackedHierarchyExtras {
+                extends_types: extends_types.into_boxed_slice(),
+                implements_types: implements_types.into_boxed_slice(),
+                trait_types: trait_types.into_boxed_slice(),
+                aliases: aliases.into_boxed_slice(),
+            })
+        });
+        Some(Box::new(Self::Full {
+            names: names.into_boxed_slice(),
+            extends_len,
+            implements_len,
+            extras,
+        }))
+    }
+
+    pub fn from_symbol_hierarchy(hierarchy: &SymbolHierarchy) -> Option<Box<Self>> {
+        Self::from_parts(
+            hierarchy.extends.clone(),
+            hierarchy.implements.clone(),
+            hierarchy.traits.clone(),
+            hierarchy.extends_types.clone(),
+            hierarchy.implements_types.clone(),
+            hierarchy.trait_types.clone(),
+            hierarchy.aliases.clone(),
+        )
+    }
+
+    pub fn extends(&self) -> &[Str] {
+        match self {
+            Self::SingleExtends(name) => std::slice::from_ref(name),
+            Self::SingleImplements(_) | Self::SingleTrait(_) => &[],
+            Self::Full {
+                names, extends_len, ..
+            } => &names[..usize::from(*extends_len)],
+        }
+    }
+
+    pub fn implements(&self) -> &[Str] {
+        match self {
+            Self::SingleImplements(name) => std::slice::from_ref(name),
+            Self::SingleExtends(_) | Self::SingleTrait(_) => &[],
+            Self::Full {
+                names,
+                extends_len,
+                implements_len,
+                ..
+            } => {
+                let start = usize::from(*extends_len);
+                &names[start..start + usize::from(*implements_len)]
+            }
+        }
+    }
+
+    pub fn traits(&self) -> &[Str] {
+        match self {
+            Self::SingleTrait(name) => std::slice::from_ref(name),
+            Self::SingleExtends(_) | Self::SingleImplements(_) => &[],
+            Self::Full {
+                names,
+                extends_len,
+                implements_len,
+                ..
+            } => &names[usize::from(*extends_len) + usize::from(*implements_len)..],
+        }
+    }
+
+    pub fn extends_types(&self) -> &[Type] {
+        match self {
+            Self::Full {
+                extras: Some(extras),
+                ..
+            } => &extras.extends_types,
+            _ => &[],
+        }
+    }
+
+    pub fn implements_types(&self) -> &[Type] {
+        match self {
+            Self::Full {
+                extras: Some(extras),
+                ..
+            } => &extras.implements_types,
+            _ => &[],
+        }
+    }
+
+    pub fn trait_types(&self) -> &[Type] {
+        match self {
+            Self::Full {
+                extras: Some(extras),
+                ..
+            } => &extras.trait_types,
+            _ => &[],
+        }
+    }
+
+    pub fn aliases(&self) -> &[TraitAlias] {
+        match self {
+            Self::Full {
+                extras: Some(extras),
+                ..
+            } => &extras.aliases,
+            _ => &[],
+        }
+    }
+
+    pub fn materialize(&self) -> SymbolHierarchy {
+        SymbolHierarchy {
+            extends: self.extends().to_vec(),
+            implements: self.implements().to_vec(),
+            traits: self.traits().to_vec(),
+            extends_types: self.extends_types().to_vec(),
+            implements_types: self.implements_types().to_vec(),
+            trait_types: self.trait_types().to_vec(),
+            aliases: self.aliases().to_vec(),
+        }
+    }
+
+    pub fn estimated_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>();
+        if let Self::Full { names, extras, .. } = self {
+            bytes += names.len() * std::mem::size_of::<Str>();
+            if let Some(extras) = extras {
+                bytes += std::mem::size_of::<PackedHierarchyExtras>()
+                    + (extras.extends_types.len()
+                        + extras.implements_types.len()
+                        + extras.trait_types.len())
+                        * std::mem::size_of::<Type>()
+                    + extras.aliases.len() * std::mem::size_of::<TraitAlias>();
+            }
+        }
+        bytes
+    }
 }
 
 /// How a [`PackedDocument`] retains its reference table.
@@ -137,18 +476,10 @@ impl DocumentReferences {
 
 pub(crate) struct PackedDocument {
     pub path: Str,
-    pub version: i64,
-    pub workspace_revision: u64,
-    pub namespace: Str,
+    pub namespace: Atom,
     pub symbols: Box<[PackedSymbol]>,
-    /// Exact ranges of symbols whose ranges do not fit the compact encoding,
-    /// sorted by symbol index.
-    pub range_extras: Box<[(u32, [TextRange; 3])]>,
-    /// Exact types of symbols with more than two distinct non-unknown types,
-    /// sorted by symbol index.
-    pub type_extras: Box<[(u32, [Type; 4])]>,
+    pub extras: Option<Box<DocumentExtras>>,
     pub references: DocumentReferences,
-    pub call_contracts: Box<[CallContract]>,
     pub lazy: Option<LazyDetails>,
     /// The interner generation of every atom in this document; keeps it
     /// alive while the document is reachable.
@@ -186,7 +517,7 @@ pub(crate) struct PackedSymbol {
     selection: u32,
     body: u32,
     types: [Type; 2],
-    pub hierarchy: Option<Arc<SymbolHierarchy>>,
+    pub hierarchy: Option<Box<PackedHierarchy>>,
     pub detail: Option<Arc<SymbolDetail>>,
     /// flags(13) | kind(4) | visibility(2) | write visibility(2) |
     /// has-write-visibility(1) | lazy-detail(1) | range-extra(1) |
@@ -523,6 +854,58 @@ impl PackedSymbol {
 }
 
 impl PackedDocument {
+    pub fn extras_from_parts(
+        version: i64,
+        workspace_revision: u64,
+        range_extras: Vec<(u32, [TextRange; 3])>,
+        type_extras: Vec<(u32, [Type; 4])>,
+        call_contracts: Vec<CallContract>,
+    ) -> Option<Box<DocumentExtras>> {
+        if version == 0
+            && workspace_revision == 0
+            && range_extras.is_empty()
+            && type_extras.is_empty()
+            && call_contracts.is_empty()
+        {
+            return None;
+        }
+        Some(Box::new(DocumentExtras {
+            version,
+            workspace_revision,
+            range_extras: range_extras.into_boxed_slice(),
+            type_extras: type_extras.into_boxed_slice(),
+            call_contracts: call_contracts.into_boxed_slice(),
+        }))
+    }
+
+    pub fn version(&self) -> i64 {
+        self.extras.as_deref().map_or(0, |extras| extras.version)
+    }
+
+    pub fn workspace_revision(&self) -> u64 {
+        self.extras
+            .as_deref()
+            .map_or(0, |extras| extras.workspace_revision)
+    }
+
+    pub fn range_extras(&self) -> &[(u32, [TextRange; 3])] {
+        self.extras
+            .as_deref()
+            .map_or(&[], |extras| &extras.range_extras)
+    }
+
+    pub fn type_extras(&self) -> &[(u32, [Type; 4])] {
+        self.extras
+            .as_deref()
+            .map_or(&[], |extras| &extras.type_extras)
+    }
+
+    pub fn call_contracts(&self) -> &[CallContract] {
+        self.extras
+            .as_deref()
+            .map_or(&[], |extras| &extras.call_contracts)
+    }
+
     pub fn symbol(&self, index: u32) -> &PackedSymbol {
         &self.symbols[index as usize]
     }
@@ -530,12 +913,11 @@ impl PackedDocument {
     /// `[range, selection range, body range]` of a symbol.
     pub fn ranges(&self, index: u32) -> [TextRange; 3] {
         let symbol = self.symbol(index);
-        if symbol.has_range_extra()
-            && let Ok(position) = self
-                .range_extras
-                .binary_search_by_key(&index, |(key, _)| *key)
-        {
-            return self.range_extras[position].1;
+        if symbol.has_range_extra() {
+            let range_extras = self.range_extras();
+            if let Ok(position) = range_extras.binary_search_by_key(&index, |(key, _)| *key) {
+                return range_extras[position].1;
+            }
         }
         [
             symbol.compact_range(),
@@ -551,12 +933,11 @@ impl PackedDocument {
     /// `[type, native type, doc type, return type]` of a symbol.
     pub fn types(&self, index: u32) -> [Type; 4] {
         let symbol = self.symbol(index);
-        if symbol.has_type_extra()
-            && let Ok(position) = self
-                .type_extras
-                .binary_search_by_key(&index, |(key, _)| *key)
-        {
-            return self.type_extras[position].1.clone();
+        if symbol.has_type_extra() {
+            let type_extras = self.type_extras();
+            if let Ok(position) = type_extras.binary_search_by_key(&index, |(key, _)| *key) {
+                return type_extras[position].1.clone();
+            }
         }
         std::array::from_fn(|field| match symbol.selector(field as u32) {
             TYPE_SLOT0 => symbol.types[0].clone(),
@@ -599,10 +980,10 @@ impl PackedDocument {
                 self.path
             )));
         };
-        if let Some(pinned) = lazy.pinned.get() {
-            return Ok(pinned.clone());
+        if let Some(pinned) = lazy.pinned() {
+            return Ok(pinned);
         }
-        let graph = lazy.loader.load_workspace_graph(&self.path)?;
+        let graph = lazy.loader().load_workspace_graph(&self.path)?;
         if graph.path() != &*self.path {
             return Err(crate::workspace::LoadError::new(format!(
                 "load workspace graph {}: got path {}",
@@ -612,8 +993,8 @@ impl PackedDocument {
         }
         // A repository mutation may have pinned the old generation while this
         // lookup was in flight; prefer that immutable payload.
-        if let Some(pinned) = lazy.pinned.get() {
-            return Ok(pinned.clone());
+        if let Some(pinned) = lazy.pinned() {
+            return Ok(pinned);
         }
         Ok(graph)
     }
@@ -624,11 +1005,11 @@ impl PackedDocument {
         let Some(lazy) = &self.lazy else {
             return Ok(());
         };
-        if lazy.pinned.get().is_some() {
+        if lazy.pinned_ref().is_some() {
             return Ok(());
         }
         let graph = self.full_graph()?;
-        let _ = lazy.pinned.set(graph);
+        lazy.pin(graph);
         Ok(())
     }
 
@@ -656,7 +1037,10 @@ impl PackedDocument {
             return_type,
             parameters: Vec::new(),
             signature: Shared::default(),
-            hierarchy: Shared::from_arc(symbol.hierarchy.clone()),
+            hierarchy: match &symbol.hierarchy {
+                Some(hierarchy) => Shared::<SymbolHierarchy>::new(hierarchy.materialize()),
+                None => Shared::default(),
+            },
             metadata: Shared::default(),
         };
         if let Some(detail) = self.detail(index) {
@@ -679,7 +1063,7 @@ impl PackedDocument {
             DocumentReferences::LazySmall { .. } | DocumentReferences::LazyLarge { .. } => self
                 .lazy
                 .as_ref()
-                .and_then(|lazy| lazy.pinned.get())
+                .and_then(LazyDetails::pinned_ref)
                 .and_then(|graph| graph.packed().references.inline()),
         }
     }
@@ -702,14 +1086,14 @@ impl PackedDocument {
         };
         Document {
             path: self.path.clone(),
-            version: self.version,
-            workspace_revision: self.workspace_revision,
-            namespace: self.namespace.clone(),
+            version: self.version(),
+            workspace_revision: self.workspace_revision(),
+            namespace: self.namespace.name(),
             symbols: (0..self.symbols.len() as u32)
                 .map(|index| self.materialize_symbol(index))
                 .collect(),
             references,
-            call_contracts: self.call_contracts.to_vec(),
+            call_contracts: self.call_contracts().to_vec(),
             ..Document::default()
         }
     }
@@ -765,30 +1149,29 @@ impl PackedDocument {
                 .collect();
             DocumentReferences::from_packed(PackedReferences::pack(filtered))
         };
-        let lazy = lazy_loader.filter(|_| any_lazy).map(|loader| LazyDetails {
-            loader,
-            pinned: OnceLock::new(),
-        });
+        let lazy = lazy_loader.filter(|_| any_lazy).map(LazyDetails::new);
+        let workspace_revision = if workspace_only {
+            0
+        } else {
+            document.workspace_revision
+        };
+        let extras = PackedDocument::extras_from_parts(
+            document.version,
+            workspace_revision,
+            builder.range_extras,
+            builder.type_extras,
+            clone_call_contracts(&document.call_contracts),
+        );
         PackedDocument {
             path: if document.path.is_empty() {
                 empty_name()
             } else {
                 document.path.clone()
             },
-            version: document.version,
-            // The generation a document was analyzed against is not part of
-            // its workspace projection: equal analyses project equal graphs.
-            workspace_revision: if workspace_only {
-                0
-            } else {
-                document.workspace_revision
-            },
-            namespace: document.namespace.clone(),
+            namespace: Atom::intern(&document.namespace),
             symbols: builder.symbols.into_boxed_slice(),
-            range_extras: builder.range_extras.into_boxed_slice(),
-            type_extras: builder.type_extras.into_boxed_slice(),
+            extras,
             references,
-            call_contracts: clone_call_contracts(&document.call_contracts).into_boxed_slice(),
             lazy,
             generation,
         }
@@ -806,27 +1189,24 @@ impl PackedDocument {
         with_generation(generation, || {
             let mut document = PackedDocument {
                 path: self.path.clone(),
-                version: self.version,
-                workspace_revision: self.workspace_revision,
-                namespace: self.namespace.clone(),
+                namespace: self.namespace.in_target(),
                 symbols: self.symbols.iter().map(PackedSymbol::rehomed).collect(),
-                range_extras: self.range_extras.clone(),
-                type_extras: self.type_extras.clone(),
-                references: self.references.rehomed(),
-                call_contracts: clone_call_contracts(&self.call_contracts).into_boxed_slice(),
-                lazy: self.lazy.as_ref().map(|lazy| LazyDetails {
-                    loader: lazy.loader.clone(),
-                    pinned: match lazy.pinned.get() {
-                        Some(graph) => OnceLock::from(Arc::new(crate::workspace::WorkspaceGraph {
-                            document: graph.document.rehome(generation),
-                        })),
-                        None => OnceLock::new(),
-                    },
+                extras: self.extras.as_deref().map(|extras| {
+                    Box::new(DocumentExtras {
+                        version: extras.version,
+                        workspace_revision: extras.workspace_revision,
+                        range_extras: extras.range_extras.clone(),
+                        type_extras: extras.type_extras.clone(),
+                        call_contracts: clone_call_contracts(&extras.call_contracts)
+                            .into_boxed_slice(),
+                    })
                 }),
+                references: self.references.rehomed(),
+                lazy: self.lazy.as_ref().map(|lazy| lazy.rehomed(generation)),
                 generation: generation.clone(),
             };
-            // Re-interns path, namespace, hierarchy, detail and contract
-            // identifiers into the pinned generation; types stay shared.
+            // Re-interns path, hierarchy, detail and contract identifiers into
+            // the pinned generation; types stay shared.
             document.canonicalize(&mut crate::canon::Canon::identifiers_only());
             document
         })
@@ -836,7 +1216,6 @@ impl PackedDocument {
     /// canonicalizer can share equal values across documents.
     pub(crate) fn canonicalize(&mut self, canon: &mut crate::canon::Canon) {
         self.path = canon.identifier(&self.path);
-        self.namespace = canon.identifier(&self.namespace);
         for symbol in self.symbols.iter_mut() {
             for slot in &mut symbol.types {
                 *slot = canon.ty(slot);
@@ -848,15 +1227,17 @@ impl PackedDocument {
                 canon.detail(detail);
             }
         }
-        for (_, types) in self.type_extras.iter_mut() {
-            for value in types.iter_mut() {
-                *value = canon.ty(value);
+        if let Some(extras) = &mut self.extras {
+            for (_, types) in extras.type_extras.iter_mut() {
+                for value in types.iter_mut() {
+                    *value = canon.ty(value);
+                }
+            }
+            for contract in extras.call_contracts.iter_mut() {
+                canon.call_contract(contract);
             }
         }
         self.references.canonicalize(canon);
-        for contract in self.call_contracts.iter_mut() {
-            canon.call_contract(contract);
-        }
     }
 }
 
@@ -919,7 +1300,10 @@ impl PackedBuilder {
             visibility: source.visibility,
             write_visibility: source.write_visibility,
             has_write_visibility: source.has_write_visibility,
-            hierarchy: source.hierarchy.arc().cloned(),
+            hierarchy: source
+                .hierarchy
+                .get()
+                .and_then(PackedHierarchy::from_symbol_hierarchy),
             detail,
             lazy_detail,
         });
@@ -1035,7 +1419,7 @@ pub(crate) struct PackedCore {
     pub visibility: Visibility,
     pub write_visibility: Visibility,
     pub has_write_visibility: bool,
-    pub hierarchy: Option<Arc<SymbolHierarchy>>,
+    pub hierarchy: Option<Box<PackedHierarchy>>,
     pub detail: Option<Arc<SymbolDetail>>,
     pub lazy_detail: bool,
 }

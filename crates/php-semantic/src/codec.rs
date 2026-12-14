@@ -6,7 +6,7 @@
 //! symbol's signature/metadata payload is length-prefixed so summary
 //! decoding can skip it without parsing.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use swlsp_php_types::Type;
@@ -21,8 +21,8 @@ use crate::call_contract::{
 };
 use crate::document::{Document, NameKind, Reference};
 use crate::packed::{
-    DocumentReferences, LazyDetails, PackedBuilder, PackedCore, PackedDocument, PackedId,
-    PackedName, PackedParameter, ParameterExtras, ParameterTypeSource, SymbolDetail,
+    DocumentReferences, LazyDetails, PackedBuilder, PackedCore, PackedDocument, PackedHierarchy,
+    PackedId, PackedName, PackedParameter, ParameterExtras, ParameterTypeSource, SymbolDetail,
     derived_parameter_id, symbol_has_detail,
 };
 use crate::references::{
@@ -31,8 +31,8 @@ use crate::references::{
 use crate::symbol::{
     Attribute, AttributeArgument, AttributeArrayItem, AttributeValue, AttributeValueKind,
     ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Parameter, Shared, SignatureExtras,
-    Symbol, SymbolHierarchy, SymbolId, SymbolKind, SymbolMetadata, TemplateParameter, TraitAlias,
-    TypeAssertion, Visibility,
+    Symbol, SymbolId, SymbolKind, SymbolMetadata, TemplateParameter, TraitAlias, TypeAssertion,
+    Visibility,
 };
 use crate::workspace::{WorkspaceGraphDecoder, WorkspaceGraphLoader};
 
@@ -193,15 +193,16 @@ impl Encoder<'_> {
         }
     }
 
-    fn hierarchy(&mut self, hierarchy: &SymbolHierarchy) {
-        self.strings(&hierarchy.extends);
-        self.strings(&hierarchy.implements);
-        self.strings(&hierarchy.traits);
-        self.types(&hierarchy.extends_types);
-        self.types(&hierarchy.implements_types);
-        self.types(&hierarchy.trait_types);
-        self.w.len(hierarchy.aliases.len());
-        for alias in &hierarchy.aliases {
+    fn hierarchy(&mut self, hierarchy: &PackedHierarchy) {
+        self.strings(hierarchy.extends());
+        self.strings(hierarchy.implements());
+        self.strings(hierarchy.traits());
+        self.types(hierarchy.extends_types());
+        self.types(hierarchy.implements_types());
+        self.types(hierarchy.trait_types());
+        let aliases = hierarchy.aliases();
+        self.w.len(aliases.len());
+        for alias in aliases {
             self.string(&alias.trait_name);
             self.string(&alias.method);
             self.string(&alias.alias);
@@ -654,8 +655,9 @@ fn encode_document(document: &PackedDocument, source: Option<&Document>) -> Vec<
         }
     }
 
-    body.w.len(document.call_contracts.len());
-    for contract in document.call_contracts.iter() {
+    let call_contracts = document.call_contracts();
+    body.w.len(call_contracts.len());
+    for contract in call_contracts {
         body.call_contract(contract);
     }
     let body = body.w.out;
@@ -663,9 +665,9 @@ fn encode_document(document: &PackedDocument, source: Option<&Document>) -> Vec<
     let mut head = Writer::default();
     head.u8(FORMAT_VERSION);
     head.text(&document.path);
-    head.int(document.version);
-    head.uint(document.workspace_revision);
-    head.text(&document.namespace);
+    head.int(document.version());
+    head.uint(document.workspace_revision());
+    head.text(document.namespace.as_str());
     head.len(tables.strings.len());
     for value in &tables.strings {
         head.text(value);
@@ -900,10 +902,40 @@ impl<'a> Decoder<'a, '_> {
         Visibility::from_u8(value).map_or_else(|| error(format!("invalid visibility {value}")), Ok)
     }
 
-    fn hierarchy(&mut self) -> Result<SymbolHierarchy, DecodeError> {
-        let extends = self.names()?;
-        let implements = self.names()?;
-        let traits = self.names()?;
+    fn packed_hierarchy(&mut self) -> Result<Option<Box<PackedHierarchy>>, DecodeError> {
+        let extends_len = self.r.len("strings")?;
+        let mut single_extends = None;
+        let mut extends = Vec::new();
+        if extends_len == 1 {
+            single_extends = Some(self.name()?);
+        } else if extends_len > 1 {
+            extends.reserve(extends_len);
+            for _ in 0..extends_len {
+                extends.push(self.name()?);
+            }
+        }
+        let implements_len = self.r.len("strings")?;
+        let mut single_implements = None;
+        let mut implements = Vec::new();
+        if implements_len == 1 {
+            single_implements = Some(self.name()?);
+        } else if implements_len > 1 {
+            implements.reserve(implements_len);
+            for _ in 0..implements_len {
+                implements.push(self.name()?);
+            }
+        }
+        let traits_len = self.r.len("strings")?;
+        let mut single_trait = None;
+        let mut traits = Vec::new();
+        if traits_len == 1 {
+            single_trait = Some(self.name()?);
+        } else if traits_len > 1 {
+            traits.reserve(traits_len);
+            for _ in 0..traits_len {
+                traits.push(self.name()?);
+            }
+        }
         let extends_types = self.types()?;
         let implements_types = self.types()?;
         let trait_types = self.types()?;
@@ -922,7 +954,41 @@ impl<'a> Decoder<'a, '_> {
                 has_visibility: self.r.bool()?,
             });
         }
-        Ok(SymbolHierarchy {
+        let has_extras = !extends_types.is_empty()
+            || !implements_types.is_empty()
+            || !trait_types.is_empty()
+            || !aliases.is_empty();
+        if !has_extras {
+            match (extends_len, implements_len, traits_len) {
+                (0, 0, 0) => return Ok(None),
+                (1, 0, 0) => {
+                    return Ok(Some(Box::new(PackedHierarchy::SingleExtends(
+                        single_extends.expect("single extends"),
+                    ))));
+                }
+                (0, 1, 0) => {
+                    return Ok(Some(Box::new(PackedHierarchy::SingleImplements(
+                        single_implements.expect("single implements"),
+                    ))));
+                }
+                (0, 0, 1) => {
+                    return Ok(Some(Box::new(PackedHierarchy::SingleTrait(
+                        single_trait.expect("single trait"),
+                    ))));
+                }
+                _ => {}
+            }
+        }
+        if let Some(name) = single_extends {
+            extends.push(name);
+        }
+        if let Some(name) = single_implements {
+            implements.push(name);
+        }
+        if let Some(name) = single_trait {
+            traits.push(name);
+        }
+        Ok(PackedHierarchy::from_parts(
             extends,
             implements,
             traits,
@@ -930,7 +996,7 @@ impl<'a> Decoder<'a, '_> {
             implements_types,
             trait_types,
             aliases,
-        })
+        ))
     }
 
     fn attribute_value(&mut self, depth: usize) -> Result<AttributeValue, DecodeError> {
@@ -1241,7 +1307,7 @@ fn decode_in(
     let path = context.canon.identifier(&Str::from(reader.text()?));
     let document_version = reader.int()?;
     let workspace_revision = reader.uint()?;
-    let namespace = context.canon.identifier(&Str::from(reader.text()?));
+    let namespace = Atom::intern(reader.text()?);
     let count = reader.len("strings")?;
     let mut strings = Vec::with_capacity(count);
     for _ in 0..count {
@@ -1289,9 +1355,7 @@ fn decode_in(
         let write_visibility = decoder.visibility(visibilities >> 2)?;
         let has_write_visibility = decoder.r.bool()?;
         let hierarchy = if decoder.r.bool()? {
-            Shared::<SymbolHierarchy>::new(decoder.hierarchy()?)
-                .arc()
-                .cloned()
+            decoder.packed_hierarchy()?
         } else {
             None
         };
@@ -1438,23 +1502,24 @@ fn decode_in(
     if decoder.r.position != bytes.len() {
         return error("trailing bytes");
     }
+    let lazy = match loader {
+        Some(loader) if any_lazy => Some(LazyDetails::from_box(decoder.context.loader_box(loader))),
+        _ => None,
+    };
+    let extras = PackedDocument::extras_from_parts(
+        document_version,
+        workspace_revision,
+        builder.range_extras,
+        builder.type_extras,
+        call_contracts,
+    );
     Ok(PackedDocument {
         path,
-        version: document_version,
-        workspace_revision,
         namespace,
         symbols: builder.symbols.into_boxed_slice(),
-        range_extras: builder.range_extras.into_boxed_slice(),
-        type_extras: builder.type_extras.into_boxed_slice(),
+        extras,
         references,
-        call_contracts: call_contracts.into_boxed_slice(),
-        lazy: match loader {
-            Some(loader) if any_lazy => Some(LazyDetails {
-                loader,
-                pinned: OnceLock::new(),
-            }),
-            _ => None,
-        },
+        lazy,
         generation,
     })
 }

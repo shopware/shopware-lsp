@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -146,8 +147,14 @@ impl Inner {
         let files_root = temporary.path.join("files");
         fs::create_dir_all(&files_root).context("create PHAR files cache")?;
         let files_root_text = files_root.to_string_lossy().into_owned();
+        let archive_modified = metadata.modified().ok();
         let archive_time = filetime::FileTime::from_last_modification_time(&metadata);
-        let mut relatives = Vec::with_capacity(entries.len());
+
+        // Validate paths and create each unique parent directory once before
+        // fanning extraction out across worker threads.
+        let mut plan: Vec<(&swlsp_phar::Entry, PathBuf)> = Vec::with_capacity(entries.len());
+        let mut created_dirs: HashSet<PathBuf> = HashSet::new();
+        created_dirs.insert(files_root.clone());
         for (entry, relative) in &entries {
             cancel.check()?;
             let destination = files_root.join(relative);
@@ -157,21 +164,81 @@ impl Inner {
                     entry.name
                 )));
             }
-            if let Some(parent) = destination.parent() {
+            if let Some(parent) = destination.parent()
+                && created_dirs.insert(parent.to_path_buf())
+            {
                 fs::create_dir_all(parent)
                     .with_context(|| format!("create parent for {:?}", entry.name))?;
             }
+            plan.push((entry, destination));
+        }
+
+        let worker_count = self.configured_workers().clamp(1, 8).min(plan.len().max(1));
+        let next_index = AtomicUsize::new(0);
+        let first_error: Mutex<Option<Error>> = Mutex::new(None);
+        let extract_one = |entry: &swlsp_phar::Entry, destination: &Path| -> Result<()> {
             let mut file = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .open(&destination)
+                .open(destination)
                 .with_context(|| format!("create source for {:?}", entry.name))?;
             archive.extract(entry, &mut file)?;
             file.flush()?;
-            drop(file);
-            filetime::set_file_times(&destination, archive_time, archive_time)
-                .with_context(|| format!("timestamp source for {:?}", entry.name))?;
-            relatives.push(relative.clone());
+            if let Some(modified) = archive_modified {
+                file.set_modified(modified)
+                    .with_context(|| format!("timestamp source for {:?}", entry.name))?;
+            } else {
+                drop(file);
+                filetime::set_file_times(destination, archive_time, archive_time)
+                    .with_context(|| format!("timestamp source for {:?}", entry.name))?;
+            }
+            Ok(())
+        };
+
+        if worker_count <= 1 {
+            for (entry, destination) in &plan {
+                cancel.check()?;
+                extract_one(entry, destination)?;
+            }
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    scope.spawn(|| {
+                        loop {
+                            if cancel.is_cancelled() {
+                                let mut slot = first_error
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if slot.is_none() {
+                                    *slot = Some(Error::Cancelled);
+                                }
+                                return;
+                            }
+                            let index = next_index.fetch_add(1, Ordering::Relaxed);
+                            let Some((entry, destination)) = plan.get(index) else {
+                                return;
+                            };
+                            if let Err(error) = extract_one(entry, destination) {
+                                let mut slot = first_error
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if slot.is_none() {
+                                    *slot = Some(error);
+                                }
+                                // Stop remaining workers promptly.
+                                next_index.store(plan.len(), Ordering::Relaxed);
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(error) = first_error
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
+                return Err(error);
+            }
         }
         archive.close();
 
@@ -185,9 +252,9 @@ impl Inner {
         temporary.publish(&cache_dir)?;
 
         let final_root = cache_dir.join("files");
-        let mut extracted: Vec<String> = relatives
+        let mut extracted: Vec<String> = entries
             .iter()
-            .map(|relative| final_root.join(relative).to_string_lossy().into_owned())
+            .map(|(_, relative)| final_root.join(relative).to_string_lossy().into_owned())
             .collect();
         extracted.sort();
         Ok(extracted)

@@ -496,6 +496,10 @@ fn build(
     // programming errors rather than workspace conditions.
     let registrations = crate::domains::register_features(Registrar::new(server), &services);
 
+    // Release startup decompression buffers (e.g. compiled Symfony catalogs)
+    // held in thread-local pools on the initialization thread.
+    swlsp_indexer::clear_codec_buffers();
+
     let store = partial.store.take().expect("store was created");
     let indexers = std::mem::take(&mut partial.indexers);
     Ok(Workspace {

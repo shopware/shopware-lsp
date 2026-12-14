@@ -413,10 +413,11 @@ fn plain_mutations_and_close_commit_a_pending_group_first() {
 fn groups_commit_after_enough_mutations() {
     let (_directory, store) = store();
     let repository = DataIndexer::<String>::in_store(&store, "grouped").unwrap();
-    for index in 0..8 {
+    let count = crate::store::GROUP_COMMIT_MUTATIONS;
+    for index in 0..count {
         grouped_save(&store, &repository, &format!("/{index}.php"), "v", true);
     }
-    assert_eq!(repository.get_values("key").unwrap().len(), 8);
+    assert_eq!(repository.get_values("key").unwrap().len(), count);
     store.close().unwrap();
 }
 
