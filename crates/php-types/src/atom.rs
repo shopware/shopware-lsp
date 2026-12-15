@@ -50,7 +50,7 @@ const SHARD_BITS: u32 = 4;
 const SHARDS: usize = 1 << SHARD_BITS;
 const SLOT_BITS: u32 = 2;
 /// Generations that can be alive at once.
-pub(crate) const SLOTS: usize = 1 << SLOT_BITS;
+pub const SLOTS: usize = 1 << SLOT_BITS;
 const OFFSET_BITS: u32 = 32 - SHARD_BITS - SLOT_BITS;
 const CHUNK_BITS: u32 = 18;
 const CHUNK_SIZE: usize = 1 << CHUNK_BITS;
@@ -61,12 +61,12 @@ const CHUNKS: usize = SPACE / CHUNK_SIZE;
 const HEADER: usize = 16;
 
 /// A generation smaller than this is never collected.
-pub(crate) const COLLECT_MIN_BYTES: usize = 64 << 20;
+pub const COLLECT_MIN_BYTES: usize = 64 << 20;
 
 /// An interned, immutable string. Equality is identity within one
 /// generation.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct Atom(Option<NonZeroU32>);
+pub struct Atom(Option<NonZeroU32>);
 
 impl Atom {
     /// The empty string; never stored in a table.
@@ -138,7 +138,7 @@ impl Atom {
     }
 
     /// The atom with a [`Atom::raw`] identifier.
-    pub(crate) fn from_raw(raw: u32) -> Atom {
+    pub fn from_raw(raw: u32) -> Atom {
         Atom(NonZeroU32::new(raw))
     }
 
@@ -179,7 +179,7 @@ impl std::fmt::Debug for Atom {
 
 /// The canonical interned [`Str`] for `value` in the pinned (or current)
 /// generation.
-pub(crate) fn intern_str(value: &str) -> Str {
+pub fn intern_str(value: &str) -> Str {
     Atom::intern(value).name()
 }
 
@@ -188,7 +188,7 @@ pub fn empty_name() -> Str {
     Str::EMPTY
 }
 
-pub(crate) fn hash_str(value: &str) -> u64 {
+pub fn hash_str(value: &str) -> u64 {
     let mut hasher = rustc_hash::FxBuildHasher.build_hasher();
     hasher.write(value.as_bytes());
     hasher.finish()
@@ -274,7 +274,7 @@ struct Shard {
 }
 
 /// One interner generation; see the module documentation.
-pub(crate) struct Generation {
+pub struct Generation {
     slot: usize,
     shards: [Shard; SHARDS],
     /// String bytes right after this generation became current.
@@ -441,7 +441,6 @@ impl Generation {
     }
 
     /// The existing atom for `value`, without interning it.
-    #[cfg(test)]
     fn lookup(&self, value: &str) -> Option<Atom> {
         let hash = hash_str(value);
         let shard_index = ((hash >> 32) as usize) & (SHARDS - 1);
@@ -473,7 +472,7 @@ impl Generation {
     }
 
     /// Whether `self` and `other` are the same generation.
-    pub(crate) fn same(&self, other: &Generation) -> bool {
+    pub fn same(&self, other: &Generation) -> bool {
         std::ptr::eq(self, other)
     }
 }
@@ -532,7 +531,7 @@ fn register(slot: usize) -> Arc<Generation> {
 }
 
 /// The generation new documents are interned into.
-pub(crate) fn current_generation() -> Arc<Generation> {
+pub fn current_generation() -> Arc<Generation> {
     registry()
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -545,7 +544,7 @@ thread_local! {
 }
 
 /// The pinned generation of this thread, or the current one.
-pub(crate) fn target_generation() -> Arc<Generation> {
+pub fn target_generation() -> Arc<Generation> {
     PINNED
         .with(|pinned| pinned.borrow().clone())
         .unwrap_or_else(current_generation)
@@ -569,7 +568,7 @@ fn with_target<R>(use_generation: impl FnOnce(&Generation) -> R) -> R {
 }
 
 /// Runs `body` with interning pinned to `generation` on this thread.
-pub(crate) fn with_generation<R>(generation: &Arc<Generation>, body: impl FnOnce() -> R) -> R {
+pub fn with_generation<R>(generation: &Arc<Generation>, body: impl FnOnce() -> R) -> R {
     struct Restore(Option<Arc<Generation>>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -585,7 +584,7 @@ pub(crate) fn with_generation<R>(generation: &Arc<Generation>, body: impl FnOnce
 /// Whether the current generation has accumulated enough garbage to be
 /// worth collecting: at least [`COLLECT_MIN_BYTES`] and twice its size
 /// right after it became current.
-pub(crate) fn should_collect() -> bool {
+pub fn should_collect() -> bool {
     let current = current_generation();
     let bytes = current.bytes();
     bytes >= COLLECT_MIN_BYTES && bytes >= 2 * current.baseline.load(Ordering::Relaxed)
@@ -593,14 +592,14 @@ pub(crate) fn should_collect() -> bool {
 
 /// A collection in progress: a fresh generation that becomes current on
 /// [`Collection::finish`]. Dropping it unfinished abandons it.
-pub(crate) struct Collection {
+pub struct Collection {
     generation: Arc<Generation>,
 }
 
 impl Collection {
     /// Starts a collection, or `None` while another collection runs or
     /// every generation slot is still in use.
-    pub(crate) fn begin() -> Option<Collection> {
+    pub fn begin() -> Option<Collection> {
         if COLLECTING
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
             .is_err()
@@ -623,12 +622,12 @@ impl Collection {
         Some(Collection { generation })
     }
 
-    pub(crate) fn generation(&self) -> &Arc<Generation> {
+    pub fn generation(&self) -> &Arc<Generation> {
         &self.generation
     }
 
     /// Makes the new generation current.
-    pub(crate) fn finish(self) {
+    pub fn finish(self) {
         self.generation
             .baseline
             .store(self.generation.bytes(), Ordering::Relaxed);
@@ -647,8 +646,7 @@ impl Drop for Collection {
 }
 
 /// Whether `value` is in the pinned (or current) generation.
-#[cfg(test)]
-pub(crate) fn is_interned(value: &str) -> bool {
+pub fn is_interned(value: &str) -> bool {
     with_target(|generation| generation.lookup(value).is_some())
 }
 

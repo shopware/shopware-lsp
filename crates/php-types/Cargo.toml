@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 swlsp-textutil = { path = "../textutil" }
+hashbrown = { version = "0.15", default-features = false }
+rustc-hash = "2"
 serde = "1.0.228"
 smallvec = "1.15.1"
 thiserror.workspace = true

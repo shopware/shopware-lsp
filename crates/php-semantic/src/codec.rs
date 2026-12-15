@@ -44,7 +44,7 @@ const MAX_ATTRIBUTE_DEPTH: usize = 64;
 /// A malformed or incompatible cache payload.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("decode workspace graph: {0}")]
-pub struct DecodeError(String);
+pub struct DecodeError(pub(crate) String);
 
 fn error<T>(message: impl Into<String>) -> Result<T, DecodeError> {
     Err(DecodeError(message.into()))
@@ -857,7 +857,7 @@ impl<'a> Decoder<'a, '_> {
         if value.is_empty() {
             return Ok(empty_name());
         }
-        Ok(self.context.canon.text(&Str::from(value)))
+        Ok(self.context.text_str(value))
     }
 
     fn ty(&mut self) -> Result<Type, DecodeError> {
@@ -871,19 +871,7 @@ impl<'a> Decoder<'a, '_> {
         if let Some(value) = slot {
             return Ok(value.clone());
         }
-        let value = match self.context.type_cache.get(*text) {
-            Some(value) => value.clone(),
-            None => {
-                let parsed = swlsp_php_types::parse_persisted(text).map_err(|parse| {
-                    DecodeError(format!("parse persisted PHP type {text:?}: {parse}"))
-                })?;
-                let canonical = self.context.canon.ty(&parsed);
-                self.context
-                    .type_cache
-                    .insert((*text).into(), canonical.clone());
-                canonical
-            }
-        };
+        let value = self.context.parse_persisted_type(text)?;
         *slot = Some(value.clone());
         Ok(value)
     }
@@ -1304,7 +1292,7 @@ fn decode_in(
     if version != FORMAT_VERSION {
         return error(format!("unsupported format version {version}"));
     }
-    let path = context.canon.identifier(&Str::from(reader.text()?));
+    let path = Atom::intern(reader.text()?).name();
     let document_version = reader.int()?;
     let workspace_revision = reader.uint()?;
     let namespace = Atom::intern(reader.text()?);

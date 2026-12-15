@@ -623,7 +623,7 @@ impl PackedReferences {
         }
     }
 
-    pub(crate) fn canonicalize(&mut self, canon: &mut crate::canon::Canon) {
+    pub(crate) fn canonicalize(&mut self, canon: &mut impl crate::canon::CanonSink) {
         for value in self.types.iter_mut() {
             *value = canon.ty(value);
         }

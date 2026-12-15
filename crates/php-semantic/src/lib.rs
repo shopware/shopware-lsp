@@ -24,7 +24,6 @@
 //! - Materializing a [`Symbol`] clones `Arc`-shared side records instead of
 //!   copying collections.
 
-mod atom;
 mod attribute;
 mod call_contract;
 mod canon;
@@ -39,16 +38,19 @@ mod resolve;
 mod snapshot;
 mod stats;
 mod store;
-mod str;
 mod symbol;
 mod text;
 mod view;
 mod workspace;
 
+pub(crate) use swlsp_php_types::atom;
+pub(crate) mod str {
+    pub use swlsp_php_types::Str;
+}
+
 #[cfg(test)]
 mod tests;
 
-pub use atom::{AtomGenerationStats, atom_generation_stats, atom_table_stats, empty_name};
 pub use attribute::{Deprecation, attribute_named, deprecation_of};
 pub use call_contract::{
     CallContract, CallMapEntry, CallReturnContract, CallReturnKind, CallTarget, CallTargetKind,
@@ -64,7 +66,10 @@ pub use lazy_returns::ReturnInference;
 pub use snapshot::{ReferenceLocation, Snapshot};
 pub use stats::WorkspaceStorageStats;
 pub use store::{Store, WorkspaceRestoreCapacity};
-pub use str::Str;
+pub use swlsp_php_types::Str;
+pub use swlsp_php_types::atom::{
+    AtomGenerationStats, atom_generation_stats, atom_table_stats, empty_name,
+};
 pub use symbol::{
     Attribute, AttributeArgument, AttributeArrayItem, AttributeValue, AttributeValueKind,
     ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Parameter, Shared, SideRecord,

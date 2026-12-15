@@ -242,3 +242,59 @@ fn encoded_graphs_decode_into_the_current_generation_after_collection() {
     restored.replace_workspace_graphs_owned(decoded);
     assert_eq!(observe(&restored.snapshot(), "App\\Codec"), expected);
 }
+
+#[test]
+fn type_names_share_atom_arena_and_rehome_on_collection() {
+    let _serial = serial();
+    let store = Store::new();
+    let fqn = "App\\TypeAtom\\Widget";
+    let mut docs = documents("App\\TypeAtom");
+    let bare = swlsp_php_types::Type::named(fqn, Vec::new());
+    let nullable = swlsp_php_types::Type::union([bare.clone(), swlsp_php_types::Type::NULL]);
+    docs[0].symbols[1].return_type = nullable;
+    docs[0].symbols[1].parameters[0].ty = bare;
+    store.replace_many(&docs);
+
+    let before = store.snapshot();
+    let before_class = &before.classes("App\\TypeAtom\\Service")[0];
+    let before_method = &before.members(before_class.id.as_str(), "run")[0];
+    let before_ret = before_method.return_type.clone();
+    let before_param = before_method.parameters[0].ty.clone();
+    let inner_widget = before_ret
+        .arguments()
+        .iter()
+        .find(|arg| arg.name() == fqn)
+        .expect("nullable arm");
+    // Bottom-up sub-node sharing: bare parameter type and nullable arm share one Arc<Node>.
+    assert!(inner_widget.ptr_eq(&before_param));
+    // Backing name points into the shared atom arena (not a duplicate Arc<str>).
+    assert!(swlsp_php_types::atom::is_interned(fqn));
+    let before_addr = inner_widget.name().as_ptr();
+
+    assert!(store.collect_atoms());
+    let after = store.snapshot();
+    assert_eq!(atom_generation_stats().live, 2);
+    drop(before_ret);
+    drop(before_param);
+    drop(before);
+    assert_eq!(
+        atom_generation_stats().live,
+        1,
+        "type names must rehome so old generation frees"
+    );
+
+    let after_class = &after.classes("App\\TypeAtom\\Service")[0];
+    let after_method = &after.members(after_class.id.as_str(), "run")[0];
+    let after_inner = after_method
+        .return_type
+        .arguments()
+        .iter()
+        .find(|arg| arg.name() == fqn)
+        .expect("rehomed nullable arm");
+    assert!(after_inner.ptr_eq(&after_method.parameters[0].ty));
+    assert_ne!(
+        after_inner.name().as_ptr(),
+        before_addr,
+        "rehomed type name must point into the new atom generation"
+    );
+}

@@ -1,13 +1,13 @@
 //! Publication of immutable workspace generations.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use crate::str::Str;
 
-use crate::atom::{Collection, Generation, current_generation, should_collect};
-use crate::canon::Canon;
+use crate::atom::{Collection, Generation, current_generation, should_collect, with_generation};
+use crate::canon::{Canon, LocalSharedCanon, SharedTypeCanon};
 use crate::document::Document;
 use crate::lazy_returns::ReturnInference;
 use crate::packed::PackedDocument;
@@ -211,9 +211,10 @@ impl Store {
 
     /// Like [`Store::restore_workspace_graphs_decoded_with`] for a large
     /// repository: `feed` hands over the encoded rows and `threads` threads
-    /// run `decode` on them, each with its own decoder. The documents are
-    /// canonicalized afterwards, so equal types and names are still shared
-    /// across the whole restore.
+    /// decode and canonicalize both persisted rows and `documents` in parallel
+    /// against one sharded type canonicalizer and pinned atom generation, so
+    /// equal types and names are shared across the whole restore without a
+    /// serial post-pass.
     pub fn restore_workspace_graphs_parallel<E: Send>(
         &self,
         capacity: WorkspaceRestoreCapacity,
@@ -222,16 +223,21 @@ impl Store {
         feed: impl FnOnce(&mut dyn FnMut(Vec<u8>)) -> Result<(), E>,
         decode: impl Fn(&mut WorkspaceGraphDecoder, &[u8]) -> Result<WorkspaceGraph, E> + Sync,
     ) -> Result<Arc<Snapshot>, E> {
-        let mut canon = Canon::with_capacity(capacity.types);
+        let generation = current_generation();
+        let shared = Arc::new(SharedTypeCanon::with_capacity(capacity.types));
+        let restored = decode_rows(
+            threads.max(1),
+            &generation,
+            &shared,
+            documents,
+            feed,
+            &decode,
+        )?;
+        // Drop temporary decode/dedup tables before building snapshot indexes.
+        drop(shared);
         self.restore(|accept| {
-            for mut document in decode_rows(threads.max(1), feed, &decode)? {
-                document.canonicalize(&mut canon);
+            for document in restored {
                 accept(document);
-            }
-            for document in documents {
-                let mut packed = PackedDocument::pack(document, true);
-                packed.canonicalize(&mut canon);
-                accept(packed);
             }
             Ok(())
         })
@@ -371,17 +377,20 @@ impl Store {
 /// Moves every document from another generation into `generation`. Keys
 /// are the documents' own (interned) paths, so they are rebuilt too.
 fn rehome_all(state: &mut BTreeMap<Str, Arc<PackedDocument>>, generation: &Arc<Generation>) {
-    *state = std::mem::take(state)
-        .into_values()
-        .map(|document| {
-            let document = if document.is_in(generation) {
-                document
-            } else {
-                Arc::new(document.rehome(generation))
-            };
-            (document.path.clone(), document)
-        })
-        .collect();
+    with_generation(generation, || {
+        let mut canon = Canon::with_capacity(state.len());
+        *state = std::mem::take(state)
+            .into_values()
+            .map(|document| {
+                let document = if document.is_in(generation) {
+                    document
+                } else {
+                    Arc::new(document.rehome_with(generation, &mut canon))
+                };
+                (document.path.clone(), document)
+            })
+            .collect();
+    });
 }
 
 /// Rows handed to a decoding thread at once, to keep channel traffic low.
@@ -467,32 +476,74 @@ impl ChunkQueue {
     }
 }
 
-/// Decodes the rows `feed` produces on `threads` threads. The first error
-/// wins; the order of the documents is unspecified.
+/// Decodes the rows `feed` produces and packs `extra_documents` on `threads`
+/// threads against one shared type canonicalizer and pinned atom generation.
+/// The first error wins; decoded rows precede `extra_documents` (which keep
+/// their input order).
 fn decode_rows<E: Send>(
     threads: usize,
+    generation: &Arc<Generation>,
+    shared: &Arc<SharedTypeCanon>,
+    extra_documents: &[Document],
     feed: impl FnOnce(&mut dyn FnMut(Vec<u8>)) -> Result<(), E>,
     decode: &(impl Fn(&mut WorkspaceGraphDecoder, &[u8]) -> Result<WorkspaceGraph, E> + Sync),
 ) -> Result<Vec<PackedDocument>, E> {
     let queue = ChunkQueue::new(threads * 2);
+    let next_extra = AtomicUsize::new(0);
+    let aborted = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
-                scope.spawn(|| {
-                    let mut decoder = WorkspaceGraphDecoder::new();
-                    let mut documents = Vec::new();
-                    while let Some(chunk) = queue.pop() {
-                        for row in chunk {
-                            match decode(&mut decoder, &row) {
-                                Ok(graph) => documents.push(graph.document),
-                                Err(error) => {
-                                    queue.close();
-                                    return Err(error);
+                let queue = &queue;
+                let next_extra = &next_extra;
+                let aborted = &aborted;
+                scope.spawn(move || {
+                    with_generation(generation, || {
+                        let mut decoder = WorkspaceGraphDecoder::with_shared(shared.clone());
+                        let mut documents = Vec::new();
+                        let mut local_canon: Option<LocalSharedCanon<'_>> = None;
+                        while let Some(chunk) = queue.pop() {
+                            for row in chunk {
+                                match decode(&mut decoder, &row) {
+                                    Ok(graph) => {
+                                        let document = if graph.document.is_in(generation) {
+                                            graph.document
+                                        } else {
+                                            let canon = local_canon.get_or_insert_with(|| {
+                                                LocalSharedCanon::new(shared)
+                                            });
+                                            graph.document.rehome_with(generation, canon)
+                                        };
+                                        documents.push(document);
+                                    }
+                                    Err(error) => {
+                                        aborted.store(true, Ordering::Release);
+                                        queue.close();
+                                        return Err(error);
+                                    }
                                 }
                             }
                         }
-                    }
-                    Ok(documents)
+                        drop(decoder);
+                        let mut extras = Vec::new();
+                        if !extra_documents.is_empty() && !aborted.load(Ordering::Acquire) {
+                            let canon =
+                                local_canon.get_or_insert_with(|| LocalSharedCanon::new(shared));
+                            loop {
+                                if aborted.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                let index = next_extra.fetch_add(1, Ordering::Relaxed);
+                                let Some(document) = extra_documents.get(index) else {
+                                    break;
+                                };
+                                let mut packed = PackedDocument::pack(document, true);
+                                packed.canonicalize(canon);
+                                extras.push((index, packed));
+                            }
+                        }
+                        Ok((documents, extras))
+                    })
                 })
             })
             .collect();
@@ -503,22 +554,31 @@ fn decode_rows<E: Send>(
                 let _ = queue.push(std::mem::take(&mut chunk));
             }
         });
+        if fed.is_err() {
+            aborted.store(true, Ordering::Release);
+        }
         if !chunk.is_empty() {
             let _ = queue.push(chunk);
         }
         queue.close();
         let mut documents = Vec::new();
+        let mut extras = Vec::with_capacity(extra_documents.len());
         let mut error = fed.err();
         for worker in workers {
             match worker.join() {
-                Ok(Ok(decoded)) => documents.extend(decoded),
+                Ok(Ok((decoded, worker_extras))) => {
+                    documents.extend(decoded);
+                    extras.extend(worker_extras);
+                }
                 Ok(Err(failure)) => error = error.or(Some(failure)),
                 Err(panic) => std::panic::resume_unwind(panic),
             }
         }
-        match error {
-            Some(error) => Err(error),
-            None => Ok(documents),
+        if let Some(error) = error {
+            return Err(error);
         }
+        extras.sort_unstable_by_key(|&(index, _)| index);
+        documents.extend(extras.into_iter().map(|(_, document)| document));
+        Ok(documents)
     })
 }

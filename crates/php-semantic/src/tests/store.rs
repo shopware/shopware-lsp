@@ -255,3 +255,68 @@ fn stored_documents_are_defensive_copies() {
         names(&["Autowire"])
     );
 }
+
+#[test]
+fn parallel_restore_shares_canonical_types_across_workers_and_stubs() {
+    let shared_return = || {
+        swlsp_php_types::Type::union([
+            swlsp_php_types::Type::named("App\\SharedPayload", Vec::new()),
+            swlsp_php_types::Type::NULL,
+        ])
+    };
+    let make_doc = |path: &str, id: &str, fqn: &str| {
+        let class = symbol(id, SymbolKind::Class, fqn, fqn, path);
+        let mut method = symbol(
+            &format!("{id}::make"),
+            SymbolKind::Method,
+            "make",
+            &format!("{fqn}::make"),
+            path,
+        );
+        method.container = class.id.clone();
+        method.return_type = shared_return();
+        document(path, vec![class, method])
+    };
+    let rows: Vec<Vec<u8>> = (0..200)
+        .map(|index| {
+            WorkspaceGraph::pack_owned(make_doc(
+                &format!("/shared{index}.php"),
+                &format!("shared{index}"),
+                &format!("App\\Shared{index}"),
+            ))
+            .encode()
+        })
+        .collect();
+    let stub = make_doc("/shared_stub.php", "shared_stub", "App\\SharedStub");
+
+    let store = Store::new();
+    let snapshot = store
+        .restore_workspace_graphs_parallel(
+            WorkspaceRestoreCapacity::default(),
+            &[stub],
+            4,
+            |accept| {
+                rows.iter().cloned().for_each(accept);
+                Ok::<(), DecodeError>(())
+            },
+            |decoder, row| decoder.decode(row),
+        )
+        .unwrap();
+
+    let first = &snapshot.members(snapshot.classes("App\\Shared0")[0].id.as_str(), "make")[0];
+    let last = &snapshot.members(snapshot.classes("App\\Shared199")[0].id.as_str(), "make")[0];
+    let stub_method =
+        &snapshot.members(snapshot.classes("App\\SharedStub")[0].id.as_str(), "make")[0];
+    assert!(
+        first.return_type.ptr_eq(&last.return_type),
+        "parallel restore must share canonical Type nodes across worker threads"
+    );
+    assert!(
+        first.return_type.ptr_eq(&stub_method.return_type),
+        "parallel restore must share canonical Type nodes between decoded rows and stub documents"
+    );
+    assert!(
+        swlsp_php_types::atom::is_interned("App\\SharedPayload"),
+        "published Type names must be interned in the shared atom arena"
+    );
+}

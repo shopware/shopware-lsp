@@ -4225,7 +4225,9 @@ dependencies = [
 name = "swlsp-php-types"
 version = "0.1.0"
 dependencies = [
+ "hashbrown 0.15.5",
  "rmp-serde",
+ "rustc-hash 2.1.3",
  "serde",
  "smallvec",
  "swlsp-textutil",

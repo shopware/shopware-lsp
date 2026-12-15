@@ -13,7 +13,11 @@ use crate::kind::Kind;
 use crate::render;
 
 /// Shared immutable string used for names stored inside types.
-pub type Name = Arc<str>;
+///
+/// Transient analysis holds an `Arc<str>` or `'static` literal; published
+/// workspace graphs intern names directly into the shared [`crate::atom`]
+/// arena so equal class names never duplicate string allocations.
+pub type Name = crate::str::Str;
 
 /// An immutable semantic PHP type. [`Default`] is `unknown`.
 ///
@@ -194,10 +198,89 @@ impl Type {
         }
     }
 
+    /// Reports whether this type is an inline tagged constant (never
+    /// heap-allocated).
+    #[inline]
+    pub fn is_inline(&self) -> bool {
+        self.ptr.as_ptr().addr() & 1 == 1
+    }
+
     /// Reports whether both values share one representation (identical
     /// inline tag or the same node).
     pub fn ptr_eq(&self, other: &Type) -> bool {
         self.ptr == other.ptr
+    }
+
+    /// Rebuilds this heap-allocated type node using `intern` for every stored
+    /// [`Name`] and `canonicalize_child` for every nested [`Type`].
+    ///
+    /// Inline types are returned unchanged. When every name keeps the same
+    /// backing address and every child is already pointer-equal (and there are
+    /// no details), `self` is cloned without allocating a new node.
+    pub fn canonicalize_node_with(
+        &self,
+        intern: &mut impl FnMut(&str) -> Name,
+        canonicalize_child: &mut impl FnMut(&Type) -> Type,
+    ) -> Type {
+        let Some(node) = self.node() else {
+            return self.clone();
+        };
+        let slot = node.slot.as_deref().map(&mut *intern);
+        let slot_same = match (&node.slot, &slot) {
+            (None, None) => true,
+            (Some(old), Some(new)) => std::ptr::eq(old.as_ptr(), new.as_ptr()),
+            _ => false,
+        };
+        if node.args.is_empty() && node.details.is_none() {
+            if slot_same {
+                return self.clone();
+            }
+            return Type::from_node(Node {
+                kind: node.kind,
+                slot,
+                args: Box::default(),
+                details: None,
+            });
+        }
+        let args: Box<[Type]> = node.args.iter().map(&mut *canonicalize_child).collect();
+        let details = node.details.as_ref().map(|details| {
+            Box::new(Details {
+                params: details
+                    .params
+                    .iter()
+                    .map(|parameter| CallableParameter {
+                        name: intern(&parameter.name),
+                        ty: canonicalize_child(&parameter.ty),
+                        optional: parameter.optional,
+                        variadic: parameter.variadic,
+                        by_reference: parameter.by_reference,
+                    })
+                    .collect(),
+                fields: details
+                    .fields
+                    .iter()
+                    .map(|field| ShapeField {
+                        name: intern(&field.name),
+                        ty: canonicalize_child(&field.ty),
+                        optional: field.optional,
+                    })
+                    .collect(),
+                result: canonicalize_child(&details.result),
+                open: details.open,
+            })
+        });
+        if slot_same
+            && node.details.is_none()
+            && node.args.iter().zip(args.iter()).all(|(a, b)| a.ptr_eq(b))
+        {
+            return self.clone();
+        }
+        Type::from_node(Node {
+            kind: node.kind,
+            slot,
+            args,
+            details,
+        })
     }
 
     pub(crate) fn node_address(&self) -> Option<usize> {

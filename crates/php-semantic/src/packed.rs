@@ -129,11 +129,15 @@ impl LazyDetails {
         }
     }
 
-    pub fn rehomed(&self, generation: &Arc<Generation>) -> Self {
+    pub fn rehomed(
+        &self,
+        generation: &Arc<Generation>,
+        canon: &mut impl crate::canon::CanonSink,
+    ) -> Self {
         let next = Self::from_box(self.loader.clone());
         if let Some(graph) = self.pinned_ref() {
             next.pin(Arc::new(crate::workspace::WorkspaceGraph {
-                document: graph.document.rehome(generation),
+                document: graph.document.rehome_with(generation, canon),
             }));
         }
         next
@@ -467,7 +471,7 @@ impl DocumentReferences {
         }
     }
 
-    pub fn canonicalize(&mut self, canon: &mut crate::canon::Canon) {
+    pub fn canonicalize(&mut self, canon: &mut impl crate::canon::CanonSink) {
         if let DocumentReferences::Inline(packed) = self {
             packed.canonicalize(canon);
         }
@@ -1182,39 +1186,43 @@ impl PackedDocument {
         self.generation.same(generation)
     }
 
-    /// A copy of this document whose atoms and interned names all live in
-    /// `generation`, so the old generation can be freed once no snapshot
-    /// uses this document any more.
-    pub(crate) fn rehome(&self, generation: &Arc<Generation>) -> PackedDocument {
-        with_generation(generation, || {
-            let mut document = PackedDocument {
-                path: self.path.clone(),
-                namespace: self.namespace.in_target(),
-                symbols: self.symbols.iter().map(PackedSymbol::rehomed).collect(),
-                extras: self.extras.as_deref().map(|extras| {
-                    Box::new(DocumentExtras {
-                        version: extras.version,
-                        workspace_revision: extras.workspace_revision,
-                        range_extras: extras.range_extras.clone(),
-                        type_extras: extras.type_extras.clone(),
-                        call_contracts: clone_call_contracts(&extras.call_contracts)
-                            .into_boxed_slice(),
-                    })
-                }),
-                references: self.references.rehomed(),
-                lazy: self.lazy.as_ref().map(|lazy| lazy.rehomed(generation)),
-                generation: generation.clone(),
-            };
-            // Re-interns path, hierarchy, detail and contract identifiers into
-            // the pinned generation; types stay shared.
-            document.canonicalize(&mut crate::canon::Canon::identifiers_only());
-            document
-        })
+    /// A copy of this document whose atoms, interned names, and type names all
+    /// live in `generation`, so the old generation can be freed once no
+    /// snapshot uses this document any more.
+    ///
+    /// Caller must run inside `with_generation(generation, ...)`.
+    pub(crate) fn rehome_with(
+        &self,
+        generation: &Arc<Generation>,
+        canon: &mut impl crate::canon::CanonSink,
+    ) -> PackedDocument {
+        let mut document = PackedDocument {
+            path: self.path.clone(),
+            namespace: self.namespace.in_target(),
+            symbols: self.symbols.iter().map(PackedSymbol::rehomed).collect(),
+            extras: self.extras.as_deref().map(|extras| {
+                Box::new(DocumentExtras {
+                    version: extras.version,
+                    workspace_revision: extras.workspace_revision,
+                    range_extras: extras.range_extras.clone(),
+                    type_extras: extras.type_extras.clone(),
+                    call_contracts: clone_call_contracts(&extras.call_contracts).into_boxed_slice(),
+                })
+            }),
+            references: self.references.rehomed(),
+            lazy: self
+                .lazy
+                .as_ref()
+                .map(|lazy| lazy.rehomed(generation, canon)),
+            generation: generation.clone(),
+        };
+        document.canonicalize(canon);
+        document
     }
 
     /// Visits every type and name retained by this document so a batch
     /// canonicalizer can share equal values across documents.
-    pub(crate) fn canonicalize(&mut self, canon: &mut crate::canon::Canon) {
+    pub(crate) fn canonicalize(&mut self, canon: &mut impl crate::canon::CanonSink) {
         self.path = canon.identifier(&self.path);
         for symbol in self.symbols.iter_mut() {
             for slot in &mut symbol.types {

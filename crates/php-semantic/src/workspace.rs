@@ -4,10 +4,11 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::canon::Canon;
+use crate::canon::{Canon, SharedTypeCanon};
 use crate::codec;
 use crate::document::Document;
 use crate::packed::PackedDocument;
+use crate::str::Str;
 use crate::view::SymbolView;
 
 /// An opaque, immutable declaration/reference graph of one file, ready for
@@ -183,6 +184,7 @@ impl WorkspaceGraphDetacher {
 #[derive(Default)]
 pub struct WorkspaceGraphDecoder {
     pub(crate) canon: Canon,
+    pub(crate) shared: Option<Arc<SharedTypeCanon>>,
     pub(crate) type_cache: rustc_hash::FxHashMap<Box<str>, swlsp_php_types::Type>,
     pub(crate) loader_box: Option<Arc<crate::packed::LoaderBox>>,
 }
@@ -192,8 +194,48 @@ impl WorkspaceGraphDecoder {
         Self::default()
     }
 
+    pub(crate) fn with_shared(shared: Arc<SharedTypeCanon>) -> Self {
+        Self {
+            canon: Canon::default(),
+            shared: Some(shared),
+            type_cache: rustc_hash::FxHashMap::default(),
+            loader_box: None,
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = WorkspaceGraphDecoder::default();
+    }
+
+    pub(crate) fn text_str(&mut self, value: &str) -> Str {
+        match &self.shared {
+            Some(shared) => shared.text_str(value),
+            None => {
+                use crate::canon::CanonSink;
+                self.canon.text_str(value)
+            }
+        }
+    }
+
+    pub(crate) fn parse_persisted_type(
+        &mut self,
+        text: &str,
+    ) -> Result<swlsp_php_types::Type, codec::DecodeError> {
+        if let Some(value) = self.type_cache.get(text) {
+            return Ok(value.clone());
+        }
+        let canonical = match &self.shared {
+            Some(shared) => shared.parse_persisted(text)?,
+            None => {
+                use crate::canon::CanonSink;
+                let parsed = swlsp_php_types::parse_persisted(text).map_err(|parse| {
+                    codec::DecodeError(format!("parse persisted PHP type {text:?}: {parse}"))
+                })?;
+                self.canon.ty(&parsed)
+            }
+        };
+        self.type_cache.insert(text.into(), canonical.clone());
+        Ok(canonical)
     }
 
     pub(crate) fn loader_box(
