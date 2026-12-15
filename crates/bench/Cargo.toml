@@ -11,6 +11,10 @@ path = "src/lib.rs"
 
 [dev-dependencies]
 criterion = { package = "codspeed-criterion-compat", version = "6" }
+swlsp-admin = { path = "../admin" }
+swlsp-app = { path = "../app" }
+swlsp-indexer = { path = "../indexer" }
+swlsp-lsp = { path = "../lsp" }
 swlsp-parser-js = { path = "../parser-js" }
 swlsp-parser-json = { path = "../parser-json" }
 swlsp-parser-php = { path = "../parser-php" }
@@ -37,4 +41,8 @@ harness = false
 
 [[bench]]
 name = "diagnostics"
+harness = false
+
+[[bench]]
+name = "indexing"
 harness = false

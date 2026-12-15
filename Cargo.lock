@@ -3253,7 +3253,11 @@ version = "0.1.0"
 dependencies = [
  "codspeed-criterion-compat",
  "serde_json",
+ "swlsp-admin",
+ "swlsp-app",
  "swlsp-cli",
+ "swlsp-indexer",
+ "swlsp-lsp",
  "swlsp-parser-js",
  "swlsp-parser-json",
  "swlsp-parser-php",
