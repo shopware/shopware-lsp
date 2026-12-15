@@ -1,6 +1,7 @@
 //! Compact, SQLite FTS-backed workspace symbol catalog. Interactive queries
 //! do not need to restore any language-specific object graph.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,17 @@ use swlsp_syntax::TextRange;
 use crate::error::{CancelToken, Error, Result, ResultExt};
 use crate::store::lock;
 use crate::{Mutation, ParsedFile, Store};
+
+mod storage;
+
+use storage::{
+    ContainerLeafIndex, SymbolText, decode_workspace_symbol_aliases,
+    encode_workspace_symbol_aliases, index_text_into, intern_container, intern_domain,
+    load_container_names,
+};
+pub(crate) use storage::{identifier_words, workspace_symbol_leaf_name};
+#[cfg(test)]
+use storage::{workspace_symbol_index_text, workspace_symbol_search_text};
 
 /// The numeric LSP `SymbolKind` values, without coupling persistence to the
 /// protocol crate.
@@ -128,14 +140,12 @@ pub struct WorkspaceSymbolDocument {
     pub symbols: Vec<WorkspaceSymbol>,
 }
 
-/// A symbol with its derived catalog columns. Deriving them splits and
-/// lowercases every identifier, so the scanner does it during preparation
-/// instead of inside the write transaction.
+/// A symbol with its pre-encoded compact alias payload prepared ahead of the
+/// SQLite write transaction.
 #[derive(Debug, Clone)]
 pub(crate) struct WorkspaceSymbolRow {
     symbol: WorkspaceSymbol,
     aliases: String,
-    search_text: String,
 }
 
 impl WorkspaceSymbolRow {
@@ -145,8 +155,11 @@ impl WorkspaceSymbolRow {
             .into_iter()
             .filter(|symbol| !symbol.name.is_empty())
             .map(|symbol| Self {
-                aliases: workspace_symbol_aliases(&symbol.aliases),
-                search_text: workspace_symbol_index_text(&symbol),
+                aliases: encode_workspace_symbol_aliases(
+                    &symbol.name,
+                    &symbol.container_name,
+                    &symbol.aliases,
+                ),
                 symbol,
             })
             .collect()
@@ -166,15 +179,25 @@ pub struct WorkspaceSymbolQueryOptions {
 }
 
 const WORKSPACE_SYMBOL_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS workspace_symbol_containers (
+        id INTEGER PRIMARY KEY,
+        parent_id INTEGER NOT NULL,
+        sep INTEGER NOT NULL,
+        segment TEXT NOT NULL,
+        UNIQUE(parent_id, sep, segment)
+    );
+    CREATE TABLE IF NOT EXISTS workspace_symbol_domains (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE
+    );
     CREATE TABLE IF NOT EXISTS workspace_symbols (
         id INTEGER PRIMARY KEY,
         owner_id INTEGER NOT NULL,
         file_path TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL,
-        container_name TEXT NOT NULL DEFAULT '',
+        container_id INTEGER NOT NULL DEFAULT 0,
         aliases TEXT NOT NULL DEFAULT '',
-        search_text TEXT NOT NULL,
-        domain TEXT NOT NULL DEFAULT '',
+        domain_id INTEGER NOT NULL DEFAULT 0,
         kind INTEGER NOT NULL,
         priority INTEGER NOT NULL,
         start_line INTEGER NOT NULL,
@@ -184,10 +207,12 @@ const WORKSPACE_SYMBOL_SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS idx_workspace_symbols_owner
         ON workspace_symbols(owner_id);
-    CREATE VIRTUAL TABLE IF NOT EXISTS workspace_symbols_fts USING fts4(
+    CREATE VIRTUAL TABLE IF NOT EXISTS workspace_symbols_fts USING fts5(
         search_text,
-        content='workspace_symbols',
-        tokenize=unicode61
+        content='',
+        detail=none,
+        columnsize=0,
+        tokenize='unicode61'
     );
     CREATE TABLE IF NOT EXISTS workspace_symbol_meta (
         key TEXT PRIMARY KEY,
@@ -201,7 +226,6 @@ const WORKSPACE_SYMBOL_SCHEMA: &str = "
 const PRIORITY_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_workspace_symbols_priority
     ON workspace_symbols(priority DESC, name)";
 const DELETE_BATCH_SIZE: usize = 128;
-const ALIAS_SEPARATOR: char = '\u{1f}';
 
 enum Backend {
     Store(Store),
@@ -232,10 +256,12 @@ impl WorkspaceSymbolCatalog {
             .write(|mutation| {
                 mutation.with_connection(|connection| {
                     let connection = connection.connection();
-                    if catalog_uses_path_text(connection)? {
+                    if catalog_uses_legacy_schema(connection)? {
                         connection.execute_batch(
                             "DROP TABLE IF EXISTS workspace_symbols_fts;
                              DROP TABLE IF EXISTS workspace_symbols;
+                             DROP TABLE IF EXISTS workspace_symbol_containers;
+                             DROP TABLE IF EXISTS workspace_symbol_domains;
                              DROP TABLE IF EXISTS workspace_symbol_meta;",
                         )?;
                     }
@@ -267,14 +293,18 @@ impl WorkspaceSymbolCatalog {
         connection
             .execute_batch("PRAGMA query_only=1")
             .context("open workspace symbol catalog")?;
-        let exists: i64 = connection
+        let tables: i64 = connection
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspace_symbols_fts'",
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table' AND name IN ('workspace_symbols_fts', 'workspace_symbol_containers', 'workspace_symbol_domains')",
                 [],
                 |row| row.get(0),
             )
             .context("inspect workspace symbol catalog")?;
-        if exists == 0 {
+        if tables < 3
+            || catalog_uses_legacy_schema(&connection)
+                .context("inspect workspace symbol catalog")?
+        {
             return Err(Error::msg("workspace symbol catalog is not initialized"));
         }
         Ok(Self {
@@ -400,9 +430,7 @@ impl WorkspaceSymbolCatalog {
                         .context("build workspace symbol priority index")?;
                 }
                 if dirty {
-                    connection
-                        .execute_batch("INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('rebuild')")
-                        .context("rebuild workspace symbol FTS")?;
+                    rebuild_fts(connection)?;
                 }
                 Ok(())
             })
@@ -512,15 +540,15 @@ impl WorkspaceSymbolCatalog {
         self.delete_files_in(mutation, &paths)?;
 
         mutation.with_connection(|connection| {
+            let mut containers: HashMap<&str, i64> = HashMap::new();
+            let mut domains: HashMap<&str, i64> = HashMap::new();
+            let mut text = SymbolText::default();
             for file in files {
                 if file.path.is_empty() || file.rows.iter().all(|rows| rows.is_empty()) {
                     continue;
                 }
                 let owner_id = connection.path_id(file.path)?;
-                let mut insert = connection.prepare_cached(WORKSPACE_SYMBOL_INSERT)?;
-                let mut index = (!bulk)
-                    .then(|| connection.prepare_cached(WORKSPACE_SYMBOL_FTS_INSERT))
-                    .transpose()?;
+                let raw = connection.connection();
                 for row in file.rows.iter().flat_map(|rows| rows.iter()) {
                     let symbol = &row.symbol;
                     let location_path = if symbol.path == file.path {
@@ -528,15 +556,17 @@ impl WorkspaceSymbolCatalog {
                     } else {
                         symbol.path.as_str()
                     };
-                    insert
+                    let container_id =
+                        intern_container(raw, &mut containers, &symbol.container_name)?;
+                    let domain_id = intern_domain(raw, &mut domains, &symbol.domain)?;
+                    raw.prepare_cached(WORKSPACE_SYMBOL_INSERT)?
                         .execute(rusqlite::params![
                             owner_id,
                             location_path,
                             symbol.name,
-                            symbol.container_name,
+                            container_id,
                             row.aliases,
-                            row.search_text,
-                            symbol.domain,
+                            domain_id,
                             i64::from(symbol.kind.0),
                             i64::from(symbol.priority),
                             i64::from(symbol.range.start.line.max(0)),
@@ -545,12 +575,13 @@ impl WorkspaceSymbolCatalog {
                             i64::from(symbol.range.end.character.max(0)),
                         ])
                         .context("insert workspace symbol")?;
-                    if let Some(index) = &mut index {
-                        index
-                            .execute(rusqlite::params![
-                                connection.connection().last_insert_rowid(),
-                                row.search_text,
-                            ])
+                    if !bulk {
+                        let rowid = raw.last_insert_rowid();
+                        let leaf = workspace_symbol_leaf_name(&symbol.container_name);
+                        let search_text =
+                            index_text_into(&mut text, &symbol.name, leaf, &row.aliases);
+                        raw.prepare_cached(WORKSPACE_SYMBOL_FTS_INSERT)?
+                            .execute(rusqlite::params![rowid, search_text])
                             .context("index workspace symbol")?;
                     }
                 }
@@ -567,16 +598,49 @@ impl WorkspaceSymbolCatalog {
         let bulk = self.bulk.load(Ordering::Acquire);
         mutation.release_paths();
         mutation.with_connection(|connection| {
+            let mut text = SymbolText::default();
             for batch in paths.chunks(DELETE_BATCH_SIZE) {
                 let placeholders = vec!["?"; batch.len()].join(",");
                 let arguments = batch.iter().map(AsRef::as_ref);
                 if !bulk {
-                    connection
-                        .prepare_cached(&format!(
-                            "DELETE FROM workspace_symbols_fts WHERE docid IN (SELECT id FROM workspace_symbols WHERE owner_id IN (SELECT id FROM paths WHERE path IN ({placeholders})))"
-                        ))?
-                        .execute(rusqlite::params_from_iter(arguments.clone()))
-                        .context("delete workspace symbol search rows")?;
+                    let existing: Vec<(i64, String, i64, String)> = {
+                        let mut select = connection.prepare_cached(&format!(
+                            "SELECT id, name, container_id, aliases
+                             FROM workspace_symbols
+                             WHERE owner_id IN (SELECT id FROM paths WHERE path IN ({placeholders}))"
+                        ))?;
+                        let rows = select.query_map(
+                            rusqlite::params_from_iter(arguments.clone()),
+                            |row| {
+                                Ok((
+                                    row.get::<_, i64>(0)?,
+                                    row.get::<_, String>(1)?,
+                                    row.get::<_, i64>(2)?,
+                                    row.get::<_, String>(3)?,
+                                ))
+                            },
+                        )?;
+                        rows.collect::<rusqlite::Result<Vec<_>>>()
+                            .context("read workspace symbols for FTS removal")?
+                    };
+                    if !existing.is_empty() {
+                        let container_ids: Vec<i64> =
+                            existing.iter().map(|&(_, _, container_id, _)| container_id).collect();
+                        let containers = load_container_names(connection.connection(), &container_ids)?;
+                        let mut delete_fts =
+                            connection.prepare_cached(WORKSPACE_SYMBOL_FTS_DELETE)?;
+                        for (id, name, container_id, aliases) in &existing {
+                            let container = containers
+                                .get(container_id)
+                                .map(String::as_str)
+                                .unwrap_or("");
+                            let leaf = workspace_symbol_leaf_name(container);
+                            let search_text = index_text_into(&mut text, name, leaf, aliases);
+                            delete_fts
+                                .execute(rusqlite::params![id, search_text])
+                                .context("delete workspace symbol search rows")?;
+                        }
+                    }
                 }
                 connection
                     .prepare_cached(&format!("DELETE FROM workspace_symbols WHERE owner_id IN (SELECT id FROM paths WHERE path IN ({placeholders}))"))?
@@ -591,7 +655,11 @@ impl WorkspaceSymbolCatalog {
         mutation.release_paths();
         mutation.with_connection(|connection| {
             connection.connection().execute_batch(
-                "DELETE FROM workspace_symbols_fts; DELETE FROM workspace_symbols; DELETE FROM workspace_symbol_meta;",
+                "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('delete-all');
+                 DELETE FROM workspace_symbols;
+                 DELETE FROM workspace_symbol_containers;
+                 DELETE FROM workspace_symbol_domains;
+                 DELETE FROM workspace_symbol_meta;",
             )?;
             Ok(())
         })
@@ -614,72 +682,122 @@ impl WorkspaceSymbolCatalog {
         }
         let query = query.trim();
         let candidate_limit = (limit.saturating_mul(8)).clamp(1000, 8000) as i64;
-        let mut sql = String::from(
-            "SELECT s.name, s.container_name, s.aliases,
-                CASE WHEN s.file_path = '' THEN o.path ELSE s.file_path END,
-                s.domain, s.kind, s.priority, s.start_line, s.start_character,
-                s.end_line, s.end_character
-            FROM workspace_symbols s JOIN paths o ON o.id = s.owner_id",
-        );
-        let (domain_predicate, domain_arguments) =
-            workspace_symbol_domain_exclusion(&options.excluded_domains);
-        let mut arguments: Vec<rusqlite::types::Value> = Vec::new();
-        if query.is_empty() {
-            if !domain_predicate.is_empty() {
-                sql.push_str(" WHERE ");
-                sql.push_str(&domain_predicate);
-            }
+        let matched = if query.is_empty() {
+            String::new()
         } else {
             let matched = workspace_symbol_match_query(query);
             if matched.is_empty() {
                 return Ok(Vec::new());
             }
-            sql.push_str(" JOIN workspace_symbols_fts f ON f.docid = s.id WHERE workspace_symbols_fts MATCH ?");
-            arguments.push(matched.into());
-            if !domain_predicate.is_empty() {
-                sql.push_str(" AND ");
-                sql.push_str(&domain_predicate);
-            }
-        }
-        arguments.extend(domain_arguments.into_iter().map(Into::into));
-        // Ties (same name) are broken by location so results do not depend
-        // on storage order.
-        sql.push_str(
-            " ORDER BY s.priority DESC, s.name, o.path, s.file_path, s.start_line, s.start_character, s.id LIMIT ?",
-        );
-        arguments.push(candidate_limit.into());
+            matched
+        };
+        let excluded_domains = normalize_excluded_domains(&options.excluded_domains);
 
         let mut ranked: Vec<(usize, WorkspaceSymbol)> = self
             .read(|connection| {
+                let excluded_ids = lookup_domain_ids(connection, &excluded_domains)?;
+                let mut sql = String::from(
+                    "SELECT s.name, s.container_id, s.aliases,
+                        CASE WHEN s.file_path = '' THEN o.path ELSE s.file_path END,
+                        COALESCE(d.name, ''), s.kind, s.priority, s.start_line, s.start_character,
+                        s.end_line, s.end_character
+                    FROM workspace_symbols s
+                    JOIN paths o ON o.id = s.owner_id
+                    LEFT JOIN workspace_symbol_domains d ON d.id = s.domain_id",
+                );
+                let mut arguments: Vec<rusqlite::types::Value> = Vec::new();
+                if matched.is_empty() {
+                    if !excluded_ids.is_empty() {
+                        sql.push_str(" WHERE s.domain_id NOT IN (");
+                        sql.push_str(&vec!["?"; excluded_ids.len()].join(","));
+                        sql.push(')');
+                        arguments.extend(excluded_ids.into_iter().map(Into::into));
+                    }
+                } else {
+                    sql.push_str(
+                        " JOIN workspace_symbols_fts ON workspace_symbols_fts.rowid = s.id
+                          WHERE workspace_symbols_fts MATCH ?",
+                    );
+                    arguments.push(matched.clone().into());
+                    if !excluded_ids.is_empty() {
+                        sql.push_str(" AND s.domain_id NOT IN (");
+                        sql.push_str(&vec!["?"; excluded_ids.len()].join(","));
+                        sql.push(')');
+                        arguments.extend(excluded_ids.into_iter().map(Into::into));
+                    }
+                }
+                // Ties (same name) are broken by location so results do not depend
+                // on storage order.
+                sql.push_str(
+                    " ORDER BY s.priority DESC, s.name, o.path, s.file_path, s.start_line, s.start_character, s.id LIMIT ?",
+                );
+                arguments.push(candidate_limit.into());
+
+                struct RawSymbolRow {
+                    name: String,
+                    container_id: i64,
+                    encoded_aliases: String,
+                    path: String,
+                    domain: String,
+                    kind: i32,
+                    priority: i32,
+                    range: WorkspaceSymbolRange,
+                }
+
                 let mut statement = connection.prepare_cached(&sql)?;
-                let rows = statement.query_map(rusqlite::params_from_iter(arguments), |row| {
-                    let aliases: String = row.get(2)?;
-                    Ok(WorkspaceSymbol {
-                        name: row.get(0)?,
-                        container_name: row.get(1)?,
-                        aliases: if aliases.is_empty() {
-                            Vec::new()
-                        } else {
-                            aliases.split(ALIAS_SEPARATOR).map(str::to_owned).collect()
-                        },
-                        path: row.get(3)?,
-                        domain: row.get(4)?,
-                        kind: WorkspaceSymbolKind(row.get(5)?),
-                        priority: row.get(6)?,
-                        range: WorkspaceSymbolRange {
-                            start: WorkspaceSymbolPosition {
-                                line: row.get(7)?,
-                                character: row.get(8)?,
+                let raw_rows: Vec<RawSymbolRow> = statement
+                    .query_map(rusqlite::params_from_iter(arguments), |row| {
+                        Ok(RawSymbolRow {
+                            name: row.get(0)?,
+                            container_id: row.get(1)?,
+                            encoded_aliases: row.get(2)?,
+                            path: row.get(3)?,
+                            domain: row.get(4)?,
+                            kind: row.get(5)?,
+                            priority: row.get(6)?,
+                            range: WorkspaceSymbolRange {
+                                start: WorkspaceSymbolPosition {
+                                    line: row.get(7)?,
+                                    character: row.get(8)?,
+                                },
+                                end: WorkspaceSymbolPosition {
+                                    line: row.get(9)?,
+                                    character: row.get(10)?,
+                                },
                             },
-                            end: WorkspaceSymbolPosition {
-                                line: row.get(9)?,
-                                character: row.get(10)?,
-                            },
-                        },
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let container_ids: Vec<i64> = raw_rows
+                    .iter()
+                    .map(|row| row.container_id)
+                    .filter(|&id| id > 0)
+                    .collect();
+                let containers = load_container_names(connection, &container_ids)?;
+                Ok(raw_rows
+                    .into_iter()
+                    .map(|row| {
+                        let container_name = containers
+                            .get(&row.container_id)
+                            .cloned()
+                            .unwrap_or_default();
+                        let aliases = decode_workspace_symbol_aliases(
+                            &row.encoded_aliases,
+                            &row.name,
+                            &container_name,
+                        );
+                        WorkspaceSymbol {
+                            name: row.name,
+                            container_name,
+                            aliases,
+                            path: row.path,
+                            domain: row.domain,
+                            kind: WorkspaceSymbolKind(row.kind),
+                            priority: row.priority,
+                            range: row.range,
+                        }
                     })
-                })?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()
-                    .map_err(Error::from)
+                    .collect::<Vec<_>>())
             })
             .context("query workspace symbols")?
             .into_iter()
@@ -699,32 +817,48 @@ impl WorkspaceSymbolCatalog {
 }
 
 const WORKSPACE_SYMBOL_INSERT: &str = "INSERT INTO workspace_symbols(
-        owner_id, file_path, name, container_name, aliases, search_text, domain,
+        owner_id, file_path, name, container_id, aliases, domain_id,
         kind, priority, start_line, start_character, end_line, end_character
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
 const WORKSPACE_SYMBOL_FTS_INSERT: &str =
-    "INSERT INTO workspace_symbols_fts(docid, search_text) VALUES (?, ?)";
+    "INSERT INTO workspace_symbols_fts(rowid, search_text) VALUES (?, ?)";
 
-/// Trimmed, deduplicated aliases joined by the unit separator.
-fn workspace_symbol_aliases(aliases: &[String]) -> String {
-    let mut result = String::new();
-    let mut seen: Vec<&str> = Vec::new();
-    for alias in aliases {
-        let alias = alias.trim();
-        if alias.is_empty() || seen.contains(&alias) {
-            continue;
-        }
-        if !seen.is_empty() {
-            result.push(ALIAS_SEPARATOR);
-        }
-        seen.push(alias);
-        result.push_str(alias);
+const WORKSPACE_SYMBOL_FTS_DELETE: &str = "INSERT INTO workspace_symbols_fts(workspace_symbols_fts, rowid, search_text) VALUES('delete', ?, ?)";
+
+fn rebuild_fts(connection: &Connection) -> Result<()> {
+    connection
+        .execute_batch(
+            "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('delete-all')",
+        )
+        .context("clear workspace symbol FTS")?;
+    let containers = ContainerLeafIndex::load(connection)?;
+    let mut select =
+        connection.prepare("SELECT id, name, container_id, aliases FROM workspace_symbols")?;
+    let mut insert = connection.prepare_cached(WORKSPACE_SYMBOL_FTS_INSERT)?;
+    let mut text = SymbolText::default();
+    let mut leaf_scratch = String::new();
+    let mut rows = select.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let name = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+        let container_id: i64 = row.get(2)?;
+        let aliases = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+        let leaf = containers.leaf_name(container_id, &mut leaf_scratch);
+        let search_text = index_text_into(&mut text, name, leaf, aliases);
+        insert
+            .execute(rusqlite::params![id, search_text])
+            .context("rebuild workspace symbol FTS")?;
     }
-    result
+    connection
+        .execute_batch(
+            "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('optimize')",
+        )
+        .context("optimize workspace symbol FTS")?;
+    Ok(())
 }
 
-fn workspace_symbol_domain_exclusion(domains: &[String]) -> (String, Vec<String>) {
+fn normalize_excluded_domains(domains: &[String]) -> Vec<String> {
     let mut ordered: Vec<String> = domains
         .iter()
         .map(|domain| domain.trim())
@@ -733,13 +867,23 @@ fn workspace_symbol_domain_exclusion(domains: &[String]) -> (String, Vec<String>
         .collect();
     ordered.sort();
     ordered.dedup();
-    if ordered.is_empty() {
-        return (String::new(), Vec::new());
+    ordered
+}
+
+fn lookup_domain_ids(connection: &Connection, domains: &[String]) -> Result<Vec<i64>> {
+    if domains.is_empty() {
+        return Ok(Vec::new());
     }
-    (
-        format!("s.domain NOT IN ({})", vec!["?"; ordered.len()].join(",")),
-        ordered,
-    )
+    let placeholders = vec!["?"; domains.len()].join(",");
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT id FROM workspace_symbol_domains WHERE name IN ({placeholders})"
+    ))?;
+    let rows = statement.query_map(
+        rusqlite::params_from_iter(domains.iter().map(String::as_str)),
+        |row| row.get::<_, i64>(0),
+    )?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Error::from)
 }
 
 fn workspace_symbol_text_score(query: &str, symbol: &WorkspaceSymbol) -> usize {
@@ -787,149 +931,38 @@ fn workspace_symbol_match_query(query: &str) -> String {
         .join(" AND ")
 }
 
-pub(crate) fn workspace_symbol_index_text(symbol: &WorkspaceSymbol) -> String {
-    let mut text = SymbolText::default();
-    text.add(&symbol.name);
-    let container = workspace_symbol_leaf_name(&symbol.container_name);
-    if !container.is_empty() {
-        text.add(container);
-    }
-    for alias in &symbol.aliases {
-        let leaf = workspace_symbol_leaf_name(alias);
-        if !leaf.is_empty() {
-            text.add(leaf);
-        }
-    }
-    text.finish()
-}
-
-/// The last non-empty segment separated by `\`, `/`, `·` or `:`.
-pub(crate) fn workspace_symbol_leaf_name(value: &str) -> &str {
-    let mut segment_start = 0;
-    let mut last: Option<(usize, usize)> = None;
-    for (index, character) in value.char_indices() {
-        if matches!(character, '\\' | '/' | '·' | ':') {
-            if segment_start < index {
-                last = Some((segment_start, index));
-            }
-            segment_start = index + character.len_utf8();
-        }
-    }
-    if segment_start < value.len() {
-        last = Some((segment_start, value.len()));
-    }
-    match last {
-        Some((start, end)) => value[start..end].trim(),
-        None => value.trim(),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn workspace_symbol_search_text(values: &[&str]) -> String {
-    let mut text = SymbolText::default();
-    for value in values {
-        text.add(value);
-    }
-    text.finish()
-}
-
-/// Deduplicated, ordered search terms: every identifier word plus every
-/// word-boundary suffix of each identifier, so `ConfigService` matches
-/// `SystemConfigService` through FTS prefix queries.
-#[derive(Default)]
-struct SymbolText {
-    values: Vec<String>,
-}
-
-impl SymbolText {
-    fn add(&mut self, value: &str) {
-        let mut start = None;
-        for (index, character) in value.char_indices() {
-            if character.is_alphabetic() || character.is_numeric() {
-                start.get_or_insert(index);
-                continue;
-            }
-            if let Some(chunk_start) = start.take() {
-                self.add_chunk(&value[chunk_start..index]);
-            }
-        }
-        if let Some(chunk_start) = start {
-            self.add_chunk(&value[chunk_start..]);
-        }
-    }
-
-    fn add_chunk(&mut self, chunk: &str) {
-        let words: Vec<String> = identifier_words(chunk)
-            .into_iter()
-            .map(|word| word.to_lowercase())
-            .collect();
-        for word in &words {
-            self.push(word);
-        }
-        if words.len() < 2 {
-            return;
-        }
-        let joined = words.concat();
-        let mut offset = 0;
-        for word in &words[..words.len() - 1] {
-            self.push(&joined[offset..]);
-            offset += word.len();
-        }
-    }
-
-    fn push(&mut self, value: &str) {
-        if !value.is_empty() && !self.values.iter().any(|existing| existing == value) {
-            self.values.push(value.to_owned());
-        }
-    }
-
-    fn finish(self) -> String {
-        self.values.join(" ")
-    }
-}
-
-/// Splits identifiers into words on non-alphanumerics, lower-to-upper
-/// transitions, acronym boundaries (`XMLHttp` -> `XML`, `Http`) and
-/// letter/digit transitions.
-pub(crate) fn identifier_words(value: &str) -> Vec<&str> {
-    let characters: Vec<(usize, char)> = value.char_indices().collect();
-    let mut words = Vec::new();
-    let mut start: Option<usize> = None;
-    for (position, &(index, current)) in characters.iter().enumerate() {
-        if !(current.is_alphabetic() || current.is_numeric()) {
-            if let Some(word_start) = start.take() {
-                words.push(&value[word_start..index]);
-            }
-            continue;
-        }
-        let Some(word_start) = start else {
-            start = Some(index);
-            continue;
-        };
-        let previous = characters[position - 1].1;
-        let next_lower = characters
-            .get(position + 1)
-            .is_some_and(|(_, next)| next.is_lowercase());
-        let boundary = (current.is_uppercase() && previous.is_lowercase())
-            || (current.is_uppercase() && previous.is_uppercase() && next_lower)
-            || (current.is_numeric() != previous.is_numeric());
-        if boundary {
-            words.push(&value[word_start..index]);
-            start = Some(index);
-        }
-    }
-    if let Some(word_start) = start {
-        words.push(&value[word_start..]);
-    }
-    words
-}
-
 #[cfg(test)]
 mod tests;
 
-/// Whether the catalog predates interned owner paths and must be rebuilt.
-fn catalog_uses_path_text(connection: &Connection) -> rusqlite::Result<bool> {
+/// Whether the catalog predates the compact schema (interned containers,
+/// domains, and contentless FTS5) and must be rebuilt.
+fn catalog_uses_legacy_schema(connection: &Connection) -> rusqlite::Result<bool> {
     let mut statement = connection.prepare("PRAGMA table_info(workspace_symbols)")?;
-    let mut names = statement.query_map([], |row| row.get::<_, String>(1))?;
-    names.try_fold(false, |legacy, name| Ok(legacy || name? == "owner_path"))
+    let names = statement.query_map([], |row| row.get::<_, String>(1))?;
+    let mut has_columns = false;
+    let mut has_container_id = false;
+    let mut has_domain_id = false;
+    for name in names {
+        has_columns = true;
+        match name?.as_str() {
+            "container_id" => has_container_id = true,
+            "domain_id" => has_domain_id = true,
+            _ => {}
+        }
+    }
+    if has_columns && (!has_container_id || !has_domain_id) {
+        return Ok(true);
+    }
+    let fts_sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace_symbols_fts'",
+            [],
+            |row| row.get(0),
+        )
+        .map(Some)
+        .or_else(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })?;
+    Ok(fts_sql.is_some_and(|sql| !sql.to_ascii_lowercase().contains("fts5")))
 }

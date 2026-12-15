@@ -324,7 +324,18 @@ fn index_text_normalization() {
     );
     assert_eq!(workspace_symbol_match_query("::"), "");
     assert_eq!(
-        workspace_symbol_aliases(&[" a ".into(), "a".into(), "".into(), "b".into()]),
+        encode_workspace_symbol_aliases(
+            "Symbol",
+            "Container",
+            &[
+                " a ".into(),
+                "a".into(),
+                "".into(),
+                "Symbol".into(),
+                "Container".into(),
+                "b".into(),
+            ],
+        ),
         "a\u{1f}b"
     );
 }
@@ -441,5 +452,259 @@ fn file_scanner_maintains_catalog_lifecycle() {
     scanner.clear_hashes().unwrap();
     assert!(!catalog.ready().unwrap());
     scanner.close().unwrap();
+    store.close().unwrap();
+}
+
+#[test]
+fn compacts_containers_aliases_and_preserves_roundtrip_and_fts_integrity() {
+    let (_directory, store) = store();
+    let catalog = WorkspaceSymbolCatalog::new(&store).unwrap();
+    let cancel = CancelToken::new();
+
+    let containers = [
+        "",
+        r"Shopware\Core\Content\Product",
+        r"Shopware\Core\Content\Product\ProductEntity",
+        r"Shopware\Core\Content\Order\OrderEntity",
+        "Translation · messages · en-US",
+        "Translation · messages · de-DE",
+        "Symfony service · ProductRepository",
+        r"Shopware\\Core\\DoubleBackslash",
+        r"\LeadingBackslash",
+        r"TrailingBackslash\",
+        " · ",
+        r"Mixed\Namespace · Suffix\Leaf",
+    ];
+
+    let symbols: Vec<WorkspaceSymbol> = containers
+        .iter()
+        .enumerate()
+        .map(|(index, container)| {
+            let name = format!("Sym{index:02}");
+            let mut aliases = vec![name.clone()];
+            if !container.is_empty() {
+                aliases.push((*container).to_owned());
+                aliases.push(format!("{container}\\{name}"));
+            }
+            if index == 1 {
+                aliases.push("\u{02}".into());
+                aliases.push("\u{03}escaped".into());
+            }
+            WorkspaceSymbol {
+                name,
+                container_name: (*container).to_owned(),
+                aliases,
+                domain: if index % 2 == 0 {
+                    "php".into()
+                } else {
+                    "symfony.service".into()
+                },
+                kind: WorkspaceSymbolKind::CLASS,
+                priority: WORKSPACE_SYMBOL_PRIORITY_PHP_TYPE,
+                ..WorkspaceSymbol::default()
+            }
+        })
+        .collect();
+
+    catalog
+        .replace_files(
+            &cancel,
+            &[WorkspaceSymbolDocument {
+                path: "/project/Compact.php".into(),
+                symbols: symbols.clone(),
+            }],
+        )
+        .unwrap();
+
+    let queried = catalog.query("", 100).unwrap();
+    assert_eq!(queried.len(), symbols.len());
+    for expected in &symbols {
+        let actual = queried
+            .iter()
+            .find(|item| item.name == expected.name)
+            .expect("symbol found");
+        assert_eq!(actual.container_name, expected.container_name);
+        assert_eq!(actual.domain, expected.domain);
+        let expected_aliases: Vec<String> = expected
+            .aliases
+            .iter()
+            .map(|alias| alias.trim())
+            .filter(|alias| {
+                !alias.is_empty()
+                    && *alias != expected.name
+                    && (expected.container_name.is_empty() || *alias != expected.container_name)
+            })
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            actual.aliases, expected_aliases,
+            "aliases for {}",
+            expected.name
+        );
+
+        // Verify stored search_text helper matches full symbol search text.
+        let encoded = encode_workspace_symbol_aliases(
+            &expected.name,
+            &expected.container_name,
+            &expected.aliases,
+        );
+        let mut scratch = SymbolText::default();
+        let leaf = workspace_symbol_leaf_name(&expected.container_name);
+        assert_eq!(
+            index_text_into(&mut scratch, &expected.name, leaf, &encoded),
+            workspace_symbol_index_text(expected),
+            "index_text parity for {}",
+            expected.name
+        );
+    }
+
+    // Verify ContainerLeafIndex matches workspace_symbol_leaf_name on every container.
+    store
+        .read(|connection| {
+            let index = ContainerLeafIndex::load(connection)?;
+            let mut stmt = connection
+                .prepare("SELECT s.container_id FROM workspace_symbols s ORDER BY s.id")?;
+            let ids: Vec<i64> = stmt
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let names = load_container_names(connection, &ids)?;
+            let mut scratch = String::new();
+            for id in ids {
+                let full = names.get(&id).map(String::as_str).unwrap_or("");
+                assert_eq!(
+                    index.leaf_name(id, &mut scratch),
+                    workspace_symbol_leaf_name(full),
+                    "leaf parity for {full:?}"
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+    store
+        .write(|mutation| {
+            mutation.with_connection(|connection| {
+                connection.connection().execute_batch(
+                    "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('integrity-check')",
+                )?;
+                Ok(())
+            })
+        })
+        .unwrap();
+
+    // Verify PHP FQN sentinel was stored compactly (not the full FQN string)
+    // and resolves back to the full FQN on query.
+    let stored_alias: String = store
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT aliases FROM workspace_symbols WHERE name = 'Sym02'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(stored_alias, "\u{02}");
+    let fqn_results = catalog.query("ProductEntity Sym02", 20).unwrap();
+    assert_eq!(fqn_results[0].name, "Sym02");
+    assert_eq!(
+        fqn_results[0].aliases,
+        [r"Shopware\Core\Content\Product\ProductEntity\Sym02"]
+    );
+
+    // Incremental update + delete + FTS5 integrity check.
+    catalog
+        .replace_files(
+            &cancel,
+            &[WorkspaceSymbolDocument {
+                path: "/project/Compact.php".into(),
+                symbols: vec![WorkspaceSymbol {
+                    name: "AndOrNotNear".into(),
+                    container_name: "Shopware\\Core\\Keywords".into(),
+                    aliases: vec!["Shopware\\Core\\Keywords\\AndOrNotNear".into()],
+                    domain: "php".into(),
+                    kind: WorkspaceSymbolKind::CLASS,
+                    priority: WORKSPACE_SYMBOL_PRIORITY_PHP_TYPE,
+                    ..WorkspaceSymbol::default()
+                }],
+            }],
+        )
+        .unwrap();
+    assert!(catalog.query("Sym01", 20).unwrap().is_empty());
+    for keyword in ["and", "or", "not", "near", "and or"] {
+        let hits = catalog.query(keyword, 20).unwrap();
+        assert_eq!(hits.len(), 1, "keyword query {keyword:?}");
+        assert_eq!(hits[0].name, "AndOrNotNear");
+    }
+
+    catalog
+        .delete_files(&cancel, &["/project/Compact.php".into()])
+        .unwrap();
+    assert!(catalog.query("AndOrNotNear", 20).unwrap().is_empty());
+    store
+        .write(|mutation| {
+            mutation.with_connection(|connection| {
+                connection.connection().execute_batch(
+                    "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('integrity-check')",
+                )?;
+                Ok(())
+            })
+        })
+        .unwrap();
+
+    catalog.clear(&cancel).unwrap();
+    assert!(catalog.query("", 20).unwrap().is_empty());
+    store.close().unwrap();
+}
+
+#[test]
+fn migrates_legacy_fts4_schema_on_open() {
+    let (_directory, store) = store();
+    store
+        .write(|mutation| {
+            mutation.with_connection(|connection| {
+                connection.connection().execute_batch(
+                    "CREATE TABLE workspace_symbols (
+                         id INTEGER PRIMARY KEY,
+                         owner_id INTEGER NOT NULL,
+                         file_path TEXT NOT NULL DEFAULT '',
+                         name TEXT NOT NULL,
+                         container_name TEXT NOT NULL DEFAULT '',
+                         aliases TEXT NOT NULL DEFAULT '',
+                         search_text TEXT NOT NULL,
+                         domain TEXT NOT NULL DEFAULT '',
+                         kind INTEGER NOT NULL,
+                         priority INTEGER NOT NULL,
+                         start_line INTEGER NOT NULL,
+                         start_character INTEGER NOT NULL,
+                         end_line INTEGER NOT NULL,
+                         end_character INTEGER NOT NULL
+                     );
+                     CREATE VIRTUAL TABLE workspace_symbols_fts USING fts4(
+                         search_text,
+                         content='workspace_symbols',
+                         tokenize=unicode61
+                     );",
+                )?;
+                Ok(())
+            })
+        })
+        .unwrap();
+
+    let catalog = WorkspaceSymbolCatalog::new(&store).unwrap();
+    catalog
+        .replace_files(
+            &CancelToken::new(),
+            &[WorkspaceSymbolDocument {
+                path: "/project/Migrated.php".into(),
+                symbols: vec![symbol(
+                    "MigratedClass",
+                    WorkspaceSymbolKind::CLASS,
+                    WORKSPACE_SYMBOL_PRIORITY_PHP_TYPE,
+                )],
+            }],
+        )
+        .unwrap();
+    let results = catalog.query("MigratedClass", 10).unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].name, "MigratedClass");
     store.close().unwrap();
 }
