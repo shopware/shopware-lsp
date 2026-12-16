@@ -33,4 +33,5 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         s.php_features.clone(),
     )));
     server.inspection(crate::inspections::new_php_imports(s.php()));
+    server.inspection(Arc::new(crate::inspections::UselessVariable));
 }

@@ -104,6 +104,22 @@ Languages: php. Domain: `php`.
 - Fix: Use a public method or accessor of the class, or widen the member's visibility if the class is yours.
 - Exceptions: Not reported for classes with a matching magic method, and for Closure::bind scopes.
 
+## `php.useless_variable`
+
+Reports a local variable assigned immediately before it is returned.
+
+Languages: php. Domain: `php`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `php.uselessVariable` | hint | yes |
+
+**`php.uselessVariable`**
+
+- Fix: Return the assigned expression directly. The quick fix removes the temporary variable and keeps the expression in place.
+- Exceptions: Only adjacent statements inside functions, methods and closures are checked. Shared variables, reference returns, annotated assignments and variables read in a surrounding finally block are left alone.
+- Opt out: Keep a descriptive temporary by adding a comment above the assignment or disable diagnostics.rules.php.uselessVariable.
+
 ## `scss.css_variable`
 
 Administration SCSS reading a variable of the Administration's variables.scss where its CSS custom property can be used.

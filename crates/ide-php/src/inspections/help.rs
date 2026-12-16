@@ -30,6 +30,16 @@ pub(crate) const PHP: &[RuleHelp] = &[
         "",
     ),
     help(
+        "php.uselessVariable",
+        "Return the assigned expression directly. The quick fix removes the temporary variable and \
+         keeps the expression in place.",
+        "Only adjacent statements inside functions, methods and closures are checked. Shared \
+         variables, reference returns, annotated assignments and variables read in a surrounding \
+         finally block are left alone.",
+        "Keep a descriptive temporary by adding a comment above the assignment or \
+         disable diagnostics.rules.php.uselessVariable.",
+    ),
+    help(
         "php.abstract",
         "Implement the method the message names, or declare the class abstract.",
         "Abstract classes, interfaces and traits are not checked; a method inherited from a \

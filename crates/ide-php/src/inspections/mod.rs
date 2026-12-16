@@ -2,8 +2,11 @@
 
 pub(crate) mod help;
 mod php_imports;
+mod useless_variable;
 
 pub use php_imports::{UNUSED_IMPORT_FIX_ID, new_php_imports};
+pub(crate) use useless_variable::UselessVariable;
+
 // The shared inspection contract, so the inspections find it beside themselves.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::inspections::*;

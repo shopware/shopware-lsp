@@ -1,8 +1,46 @@
-//! PHP refactor commands: extract method, extract variable and imports.
+//! PHP refactor commands and quick fixes.
 
 use serde_json::json;
 
-use super::common::{McpClient, action_titles, path, temp_dir, write};
+use super::common::{McpClient, action_titles, path, run, temp_dir, write};
+
+#[test]
+fn check_useless_variable_respects_configuration_and_fixes_only_the_selected_rule() {
+    let root = temp_dir();
+    let file = path(root.path(), "Live.php");
+    let source = "<?php\nuse Vendor\\Unused;\nfunction run() { $a = true; return $a; }\n";
+    write(&file, source);
+    let config = path(root.path(), ".config/shopware-lsp.yaml");
+    let check = || {
+        run(&[
+            "--root",
+            root.path().to_str().unwrap(),
+            "check",
+            "--only",
+            "php.uselessVariable",
+            "--fix",
+            &file,
+        ])
+    };
+    write(
+        &config,
+        r#"{"version":1,"diagnostics":{"rules":{"php.uselessVariable":"off"}}}"#,
+    );
+    let off = check();
+    assert!(off.result.is_ok(), "{}", off.err);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+
+    write(
+        &config,
+        r#"{"version":1,"diagnostics":{"rules":{"php.uselessVariable":"warning"}}}"#,
+    );
+    let fixed = check();
+    assert!(fixed.result.is_ok(), "{}", fixed.err);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "<?php\nuse Vendor\\Unused;\nfunction run() { return true; }\n"
+    );
+}
 
 #[test]
 fn mcp_php_extract_method_uses_production_edits() {

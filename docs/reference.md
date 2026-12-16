@@ -658,6 +658,14 @@ Configure the hint with `diagnostics.rules.php.unusedImport` (for example
 use the project severity threshold by default; request `severity: hint` to
 include these hints.
 
+Inside a function, method or closure, `php.uselessVariable` flags a local
+assignment immediately followed by a return of the same variable. The
+**Return expression directly without '$result'** quick fix turns
+`$result = build(); return $result;` into `return build();`. It preserves
+unrelated comments between the statements. Set
+`diagnostics.rules.php.uselessVariable` to `off` to disable the hint, or run
+`shopware-lsp check --only php.uselessVariable --fix src` to apply it.
+
 - Native lossless PHP 8.x CST, including PHP 8.4 asymmetric visibility and
   property hooks, heredoc/nowdoc, attributes, enums, traits, closures, match,
   and alternative control-flow syntax
