@@ -120,7 +120,7 @@ Confirm which server produced a diagnostic by asking this one directly. It
 takes the editor out of the loop:
 
 ```bash
-shopware-lsp -root . check -severity hint path/to/template.html.twig
+shopware-lsp --root . check --severity hint path/to/template.html.twig
 ```
 
 Anything the CLI does not report came from the other server.
@@ -165,7 +165,7 @@ The version comes from `composer.json`: `config.platform.php` wins, then the
 floor of the `require.php` constraint, then 8.2. shopware/shopware declares
 `~8.2.0 || ~8.3.0 || ~8.4.0 || ~8.5.0`, so the floor is 8.2 regardless of the
 PHP your container runs. That is correct for core, which must support 8.2.
-Silence it per project in `.config/shopware/lsp.yaml`:
+Silence it per project in `.config/shopware-lsp.yaml`:
 
 ```yaml
 version: 1
@@ -179,7 +179,7 @@ diagnostics:
 `check` takes a directory, which is a quick way to find systematic problems:
 
 ```bash
-shopware-lsp -root . -json check src/ > /tmp/check.json
+shopware-lsp --root . --json check src/ > /tmp/check.json
 ```
 
 Aggregate by the `code` field rather than reading it. A rule firing in the

@@ -63,7 +63,7 @@ Problems appear as you edit, from the server's own inspection set.
 ![Unused import diagnostic with its rule name](images/diagnostic-unused-import.png)
 
 The hover names the rule (`shopware-php php.unusedImport`), which is what you
-need to silence it in `.config/shopware/lsp.yaml`.
+need to silence it in `.config/shopware-lsp.yaml`.
 
 **Unused imports do not get a squiggle.** They are sent at severity `Hint`
 tagged `Unnecessary`, so Zed fades the text instead of underlining it. That is
@@ -146,7 +146,7 @@ project. Full list and behaviour in [tasks.md](tasks.md).
 
 ## Agent Panel tools
 
-The same server also speaks MCP, so Zed's Agent Panel gets 16 Shopware tools —
+The same server also speaks MCP, so Zed's Agent Panel gets 18 Shopware tools —
 diagnostics, hover, definitions, references, workspace symbols, code actions,
 scaffolding, and the DAL entity-schema workflow.
 

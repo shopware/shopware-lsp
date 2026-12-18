@@ -5,8 +5,8 @@ import type {ClientState} from './clientState';
 import {setNested} from './configurationModel';
 import {pathWithinRoot} from './workspaceRoots';
 
-export const projectConfigurationDirectory = '.config/shopware';
-export const projectConfigurationPath = `${projectConfigurationDirectory}/lsp.yaml`;
+export const projectConfigurationDirectory = '.config';
+export const projectConfigurationPath = `${projectConfigurationDirectory}/shopware-lsp.yaml`;
 
 export type Severity = 'off' | 'hint' | 'information' | 'warning' | 'error';
 
@@ -424,7 +424,7 @@ async function updateProjectConfiguration(
 ): Promise<void> {
   const uri = vscode.Uri.joinPath(folder.uri, projectConfigurationPath);
   let document: Record<string, unknown> = {
-    $schema: 'https://raw.githubusercontent.com/shopware/shopware-lsp/main/internal/projectconfig/schema.json',
+    $schema: 'https://raw.githubusercontent.com/shopware/shopware-lsp/main/crates/projectconfig/schema.json',
     version: 1,
   };
   try {

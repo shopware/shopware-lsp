@@ -21,44 +21,169 @@ the terminal:
 ```bash
 shopware-lsp help
 shopware-lsp version
-shopware-lsp -root /path/to/project -json project-info
-shopware-lsp -root /path/to/project index
-shopware-lsp -root /path/to/project index -force
-shopware-lsp -root /path/to/project stats
-shopware-lsp -root /path/to/project check src tests
-shopware-lsp -root /path/to/project check -fail-on error src/Controller.php
-shopware-lsp -root /path/to/project definition src/Controller.php:24:18
-shopware-lsp -root /path/to/project references src/Controller.php:24:18
-shopware-lsp -root /path/to/project workspace-symbol customer.detail
-shopware-lsp -root /path/to/project workspace-symbol --fresh customer.detail
-shopware-lsp -root /path/to/project codeaction -kind quickfix src/Controller.php:24:18
-shopware-lsp -root /path/to/project codeaction -kind refactor.extract -end-line 30 -end-column 1 src/Controller.php:24:1
-shopware-lsp -root /path/to/project rename -d src/Controller.php:24:18 NewName
-shopware-lsp -root /path/to/project mcp
+shopware-lsp --root /path/to/project --json info
+shopware-lsp --root /path/to/project index
+shopware-lsp --root /path/to/project index --force
+shopware-lsp --root /path/to/project info --stats
+shopware-lsp cache
+shopware-lsp --root /path/to/project cache clear
+shopware-lsp cache clear --stale
+shopware-lsp --root /path/to/project check src tests
+shopware-lsp --root /path/to/project check --fail-on error src/Controller.php
+shopware-lsp --root /path/to/project format src/Resources/views
+shopware-lsp --root /path/to/project format --write src/Resources/views
+shopware-lsp --root /path/to/project lsp definition src/Controller.php:24:18
+shopware-lsp --root /path/to/project lsp references src/Controller.php:24:18
+shopware-lsp --root /path/to/project lsp workspace-symbol customer.detail
+shopware-lsp --root /path/to/project lsp workspace-symbol --fresh customer.detail
+shopware-lsp --root /path/to/project lsp codeaction --kind quickfix src/Controller.php:24:18
+shopware-lsp --root /path/to/project lsp codeaction --kind refactor.extract --end-line 30 --end-column 1 src/Controller.php:24:1
+shopware-lsp --root /path/to/project lsp rename -d src/Controller.php:24:18 NewName
+shopware-lsp --root /path/to/project mcp
 ```
 
 Workspace commands run only for detected Shopware or Symfony roots. Detection
 is intentionally bounded to root metadata: Shopware Composer metadata or app
 manifest files, `symfony/framework-bundle` or `config/bundles.php`, and the
-committed `.config/shopware/lsp.yaml` opt-in. Use `project-info` to see
-the detected kind and its evidence without creating a workspace cache. For an
+committed `.config/shopware-lsp.yaml` opt-in. Use `info` to see
+the detected kind, its evidence and the configuration in effect; `info --stats`
+adds index, cache and memory statistics, and `info --json` prints the complete
+effective configuration. For an
 unusual but intentional root, either add the project configuration or pass the
-global `-allow-unsupported-project` flag before the command. The language
-server and `mcp` apply the same guard but do not exit, because editors start
-them for every project: the language server initializes with an inactive
-capability set, and `mcp` completes the handshake with no tools, logging the
-reason to stderr. Neither indexes the root.
+global `--allow-unsupported-project` flag. The language server applies
+the same guard.
+
+The MCP server always starts, because clients launch it for every project
+they open and show an exit as a failed server. In a root without those
+markers, or with a project or editor configuration that cannot be read, it
+is inactive: it completes the handshake, offers no tools, gives the reason in
+its instructions and on stderr (`Shopware MCP inactive: …`), and never indexes
+the root. Only a root that does not exist, or a failing project detection,
+still ends it.
+
+The commands people and CI run are at the top level: `check`, `index`, `info`,
+`cache`, `serve` and `mcp`. Everything that asks the language server what an editor
+would ask (hover, definition, rename, code actions, raw requests) is below
+`lsp`; `shopware-lsp lsp --help` lists the requests by what they take.
+`info --project-only` only detects the project, without opening the workspace:
+editors use it to decide whether to start the server.
+
+`cache` lists the index caches of every project on this machine with their
+size, when they were last written and their state; it opens no workspace, so
+it also works when a cache does not. `cache clear` deletes the cache of the
+current project, `cache clear --stale` those whose project is gone or that are
+outdated or unidentified and were not written for a week, and
+`cache clear --all` all of them; `--dry-run` shows what would go. A cache that
+a running server or command has open is kept: stop it first, or rebuild the
+index in place with `index --force`. Editors offer the same through
+`shopware/cache/list` and `shopware/cache/clear` (VS Code: "Shopware: Clear
+Index Cache…").
 
 Positions are one-based `file:line:column` values. Structured feature commands
-emit JSON. `check` and `stats` default to readable text; put the global `-json`
-flag before the command for machine-readable output. `check` recursively
+emit JSON. `check` and `info` default to readable text; pass the global `--json` flag
+for machine-readable output. Global flags work before or after the command,
+and `shopware-lsp help <command>` (or `<command> --help`) lists every flag.
+Flags are GNU-style (`--root DIR`, `--root=DIR`, `-w`); the single-dash
+spelling of earlier releases (`-root`) is rejected with a hint. `check` recursively
 expands directory targets and accepts multiple, overlapping files or
 directories. It uses up to four diagnostic workers by default; pass
-`-workers 1` for serial analysis or another positive limit for a particular
-machine. `codeaction -exec` and `rename` preview a unified diff unless `-w` is
+`--workers 1` for serial analysis or another positive limit for a particular
+machine.
+
+On a terminal `check` groups the findings below their file and shows a live
+status line while the workspace indexes and the files are checked; elsewhere
+(a pipe, a CI log) it prints one `path:line:column: severity: message [code]`
+line per finding and no status. Choose the layout explicitly with
+`--format pretty` or `--format concise`: the concise lines are what terminals
+and editors link to a position. Either way:
+
+- paths are relative to the current directory when the file is below it,
+  otherwise to the workspace root (`--json` keeps full URIs);
+- findings are written to standard output as each file finishes, in path
+  order, and the summary (counts per severity, files, duration) goes to
+  standard error;
+- the exit code is 1 when a finding reaches `--fail-on`, and the summary is
+  the only message.
+
+Run `check` on a fully set-up project: dependencies installed (`composer
+install`, the Administration and Storefront `npm ci`) and the Symfony container
+compiled once, for example with `bin/console` (or `bin/ci` in the Shopware
+repository). The compiled container under `var/cache` supplies the services
+and parameters that bundles register at compile time; without it, missing
+services and parameters are not reported and `check` prints a note saying
+so (editors show it in the server's output). Any environment's debug container
+(`var/cache/<env>/*DebugContainer.xml`) is read: the development one is
+preferred, then the newest. Configuration parameters of a bundle that is not
+part of that container, such as a plugin that is not installed, are not
+reported. In the Shopware repository, the Storefront's SCSS libraries must
+also be copied to its `vendor` directory (`node copy-to-vendor.js`) for
+Bootstrap's variables to resolve.
+
+In a GitHub Actions job (`GITHUB_ACTIONS=true`) `check` prints
+`--format github` unless a format is named: one workflow command per finding,
+which GitHub shows as an annotation on the file and line in the pull request.
+
+```yaml
+- run: shopware-lsp check src
+```
+
+Errors and warnings keep their level, info and hint findings become notices,
+the rule ID is the annotation title, and paths are relative to
+`GITHUB_WORKSPACE`. The summary still goes to standard error and the exit code
+is unchanged. GitHub shows a limited number of annotations per step (10 per
+level) and per job (50); the job log lists every finding.
+
+A finding that `check` can fix on its own ends in `[fixable]` (`"fixable": true`
+in `--json`), and the summary counts them. `check --fix` applies those fixes to
+the files and reports what is left; the exit code then reflects the remaining
+findings only. A finding is fixable when the server offers exactly one
+preferred quick fix for it and that fix edits nothing but the checked file.
+Fixes that need a choice between alternatives, an editor command, or a change
+to another file (creating a template, adding a service argument to
+`services.xml`) are not applied: use `lsp codeaction` for them. The fixes of one
+file are applied one after another, checking the file again after each, so
+fixes that affect each other (two renamed references sharing an import) come
+out right. Review the result with `git diff`.
+
+`format PATH…` runs the document formatters of the language server over files
+and directories; PHP, Twig, JSON, JavaScript, TypeScript and SCSS files have one,
+and other files below a directory are skipped. A file with syntax errors is
+left as it is. It prints a unified diff of what would change and exits
+with 1 when a file is not formatted, so it can gate CI. `--write` (`-w`)
+formats the files, `--check` lists the unformatted files without the diff, and
+`--json` reports `{ "written", "files", "changed" }`. `--indent-width COUNT`
+(default 4) and `--use-tabs` set the indentation, as an editor's `tabSize` and
+`insertSpaces` do. A formatted file ends with one line break. Excluded paths of
+the project configuration are skipped as in `check`.
+
+`check --only RULE` narrows a run to particular rules, so one kind of problem
+can be reviewed or fixed at a time:
+
+```bash
+shopware-lsp check --only php.unusedImport --fix src
+shopware-lsp check --only 'twig.html.*' --only php.deprecated src
+```
+
+A value is a rule ID or a prefix ending in `.*`; the flag repeats and takes
+comma-separated values. Only the selected rules are reported, count for the
+exit code and are fixed by `--fix`; every other finding of the file stays
+untouched. A value that matches no rule is an error. A selected rule is
+reported whatever its severity unless `--severity` is given, and a rule that
+is off unless configured is turned on for the run. The project configuration
+still decides about a rule it mentions: one it sets to `off` stays off, and
+the run says so. All rules are still analyzed, so a narrowed run is not
+faster.
+
+Colors follow the global `--color auto|always|never` flag: `auto` colors
+terminals only, `NO_COLOR` turns colors off and `FORCE_COLOR` or
+`CLICOLOR_FORCE` turn them on. The status line also appears for `index` and
+for the other workspace commands while they wait for the index; `-v` replaces
+it with plain progress lines.
+
+`lsp codeaction --exec` and `lsp rename` preview a unified diff unless `-w` is
 supplied, so commands do not modify source files by default.
 
-`workspace-symbol` normally reads the populated SQLite FTS catalog directly,
+`lsp workspace-symbol` normally reads the populated SQLite FTS catalog directly,
 without restoring the PHP semantic graph or rescanning the workspace. Use
 `--fresh` when a one-shot command must validate the filesystem through the
 full production LSP session first. Textual relevance is ranked before explicit
@@ -69,14 +194,14 @@ The CLI exposes completion, definition, implementation, references, hover,
 signature help, call/type hierarchy, document and workspace symbols,
 highlights, folding ranges, links, semantic tokens, inlay hints, code lenses,
 selection ranges, linked editing, colors, code actions, and rename. Use
-`shopware-lsp execute` to list the registered `shopware/...` analytics and
-generator requests, or `shopware-lsp request` as a generic JSON-RPC escape
+`shopware-lsp lsp execute` to list the registered `shopware/...` analytics and
+generator requests, or `shopware-lsp lsp request` as a generic JSON-RPC escape
 hatch.
 
-Operational flags include `-profile.cpu`, `-profile.mem`, and
-`-profile.trace`. `serve` additionally supports `-logfile`, `-rpc.trace`, a
-runtime profiling endpoint through `-debug`, and a single-client TCP or Unix
-socket through `-listen`.
+Operational flags include `--profile-cpu`, `--profile-mem`, and
+`--profile-trace`. `serve` additionally supports `--logfile`, `--rpc-trace`, a
+runtime profiling endpoint through `--debug`, and a single-client TCP or Unix
+socket through `--listen`.
 
 ### MCP server
 
@@ -89,17 +214,25 @@ example, an MCP client configuration can launch one server per workspace:
   "mcpServers": {
     "shopware": {
       "command": "/absolute/path/to/shopware-lsp",
-      "args": ["-root", "/absolute/path/to/project", "mcp"]
+      "args": ["--root", "/absolute/path/to/project", "mcp"]
     }
   }
 }
 ```
 
 The server advertises diagnostics, code actions, hover, definitions,
-references, and workspace-symbol search. It also exposes the production
+references, and workspace-symbol search. `shopware_explain_diagnostic` takes a
+diagnostic code or an inspection ID and returns what the rule reports, how to
+fix a finding, what the rule deliberately leaves alone, how to opt out in the
+code, and how to configure or suppress it: the explanations of the
+[inspection reference](inspections.md), so an agent does not have to guess
+from a one-line message. It also exposes the production
 Shopware/Symfony scaffold generators through `shopware_scaffold_catalog` and
 `shopware_scaffold`. A scaffold call previews a unified diff by default; pass
-`write: true` to create its validated files. The typed DAL entity workflow is
+`write: true` to create its validated files. `shopware_admin_api_service`
+takes the path of a PHP controller and generates its typed Administration API
+service, or adds the actions an existing service lacks (`method` selects
+one); it previews and writes the same way. The typed DAL entity workflow is
 available through `shopware_entity_schema_bootstrap`, `_field_types`,
 `_search`, `_load`, `_preview`, `_apply`, and `_reconcile`. Bootstrap keeps its
 result inline by returning compact field summaries and omitting relation rows.
@@ -419,6 +552,38 @@ exact public names shown by MCP `tools/list`; unknown names are rejected.
   reconciliation, and PHP-definition drift, so the same checks run in the
   editor and through the CLI `check` command
 
+### Generated Administration Modules
+
+- A plugin describes its Administration modules in
+  `src/Resources/shopware-lsp/admin-modules.yaml`; `modules.<name>.entity`
+  is a complete description. List page, detail and create page, routes,
+  navigation, roles and snippets are derived from the entity definition
+- On the class of an entity definition, `Shopware: Add Administration
+  module <name> for <entity>` adds the entity to the description of its
+  plugin and creates the file when it is missing. It runs the client command
+  `shopware.addAdminModule`; other clients call
+  `shopware/admin/module/describe`
+- Completion in the description: the entities of the plugin after
+  `entity:`, the properties of the entity below `columns` and `fields`, the
+  locales, and the icons of the installed Meteor icon kit after `icon:`, in
+  block and flow mappings. The keys and fixed values are
+  left to the [JSON schema](../crates/shopware-adminmodule/schema.json) and
+  the YAML language server of the editor
+- `shopware.admin_module.outdated` reports a module that is not generated
+  yet or differs from its description, on the module name; the quick fix
+  `Shopware: Generate Administration modules` writes, updates and removes
+  the files as one validated workspace edit, including the import in
+  `main.js`
+- `shopware.admin_module.invalid` reports unknown keys, fields the entity
+  does not have, a field in two cards and a field without an input, on the
+  key that is wrong
+- Generated files live in `module/<name>/generated/`. Adjustments are made
+  in the description, with `Shopware.Component.override` and the Twig block
+  around every card and field, or by taking a page over with
+  `managed: false`
+- The format and every derivation rule are in
+  [`admin-modules.md`](admin-modules.md)
+
 ### PHP Semantic Intelligence
 
 **Extract Method / Function** (`refactor.extract`) moves selected consecutive
@@ -454,8 +619,8 @@ uncertain effects. Comments in later occurrences prevent their replacement.
 Both actions add numeric suffixes to avoid name collisions; use ordinary
 rename afterward to choose another name. Edits preserve comments, indentation,
 literal contents, line endings and the current document version. LSP, CLI and
-MCP share the same analysis and validated rewrite plans. CLI `codeaction`
-accepts `-end-line` and `-end-column`; MCP code-action tools accept `endLine`
+MCP share the same analysis and validated rewrite plans. CLI `lsp codeaction`
+accepts `--end-line` and `--end-column`; MCP code-action tools accept `endLine`
 and `endColumn`. Endpoints are exclusive, one-based UTF-16 positions; omitted
 endpoints retain caret behavior. List actions first and use their exact titles
 when applying through MCP.
@@ -492,6 +657,14 @@ Configure the hint with `diagnostics.rules.php.unusedImport` (for example
 `PhpUnusedImportInspection` suppressions are also recognized. MCP diagnostics
 use the project severity threshold by default; request `severity: hint` to
 include these hints.
+
+Inside a function, method or closure, `php.uselessVariable` flags a local
+assignment immediately followed by a return of the same variable. The
+**Return expression directly without '$result'** quick fix turns
+`$result = build(); return $result;` into `return build();`. It preserves
+unrelated comments between the statements. Set
+`diagnostics.rules.php.uselessVariable` to `off` to disable the hint, or run
+`shopware-lsp check --only php.uselessVariable --fix src` to apply it.
 
 - Native lossless PHP 8.x CST, including PHP 8.4 asymmetric visibility and
   property hooks, heredoc/nowdoc, attributes, enums, traits, closures, match,
@@ -563,6 +736,83 @@ include these hints.
   axes, functions, element/attribute names, variables, strings, numbers, and
   operators with exact PHP host ranges
 
+### PHP formatting
+- Formatting to
+  [PER Coding Style 2.0](https://www.php-fig.org/per/coding-style/): the
+  whole document through `textDocument/formatting` and `shopware-lsp format`,
+  a selection through `textDocument/rangeFormatting`. A selection is formatted
+  line by line: the selected lines change, the others stay. A change that
+  cannot stand without one outside the selection, such as the braces put
+  around a body, takes the construct around it along. The style fixes the
+  indentation at four spaces, so the editor's `tabSize` / `insertSpaces` and
+  the `--indent-width` / `--use-tabs` flags do not apply to PHP.
+- Layout: the header blocks of a file set apart by one empty line; braces of
+  classes and functions on their own lines and of control structures on the
+  line; `{}` for an empty class or function body; one statement per line;
+  spaces around binary and ternary operators and after casts, none after
+  unary ones; `fn(` and `function (`; attributes above what they describe.
+- Lists (arguments, parameters, arrays, `use (…)`, grouped imports) stay on
+  one line or, when the source splits them, hold one item per line with a
+  trailing comma. One argument over several lines, such as a closure or an
+  array, does not split its list. The arms of a `match` always stand one per
+  line. A condition over several lines stands between `(` and `) {` on lines
+  of their own, its boolean operators all at the beginning or all at the end
+  of the lines. A method chain over several lines starts its first method
+  on a new line too; chains, operators and ternaries on further lines are
+  indented once. Heredocs start on the line of their statement, their lines
+  indented once past it.
+- Changes beyond white space, all without changing what the code does:
+  keywords, native types, `true`, `false` and `null` in lower case; short
+  casts (`(int)`); braces around every body; `elseif`; `new Foo()`;
+  `new class` and `#[Attr]` without empty `()`, `new class ($a)` with a
+  space, as a closure has after `function`; `[…]` for `array(…)`; a
+  visibility on every method, property and constant (`var` and none are
+  `public`); modifiers in order; one trait, one property and one import per
+  statement; imports ordered classes, functions, constants, without a
+  leading backslash; attributes that span lines in a block each; no closing
+  `?>`.
+- Lines over 80 characters, the length PER Coding Style recommends, are
+  split at the outermost place that allows it: a list goes one item per
+  line, a chain of calls one call per line, an expression one operand per
+  line (the loosest operators first), a ternary on three lines, the
+  interfaces of a class and the conditions of a `match` arm one per line,
+  the expression of a short closure and the value after an `=` or `=>` to
+  the next line. A line that offers none of these (one long string, a
+  comment, the body of a heredoc, a long import or declaration) stays as
+  it is: the style sets no hard limit. Shorter lines keep the line breaks
+  the source has. `php.lineWidth: 120` in `.config/shopware-lsp.yaml`
+  splits at the soft limit of the style only.
+- `php.declareOnOpeningTag: true` in `.config/shopware-lsp.yaml` keeps
+  `<?php declare(strict_types=1);` on one line where a file has it so, as
+  Shopware writes it. PER Coding Style, the default, puts the opening tag on
+  a line of its own.
+- A template (markup outside PHP tags, `<?=`) keeps its lines and their
+  indentation, which belong to the markup as much as to the PHP; the spaces
+  inside each line are set, and keywords are lower-cased. The interpreter
+  line of a script (`#!/usr/bin/env php`) is kept, and `$$name` and
+  `${'name'}` keep their spelling.
+- A document with syntax errors is left as it is. Every result is checked
+  to hold the tokens and comments of the source before it is returned.
+- Not changed, because a formatter cannot decide them: names
+  (`StudlyCaps`, `camelCase`), one class per file, the nesting of compound
+  namespaces, `// no break` comments, the order of parameters with default
+  values, and nowdoc in place of heredoc.
+
+### JSON, JavaScript, TypeScript, CSS and SCSS formatting
+- Whole-document formatting through `textDocument/formatting` and
+  `shopware-lsp format` with [Biome](https://biomejs.dev)'s formatters
+  (`.json`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`,
+  `.css`, `.scss`). The indentation follows the editor's `tabSize` /
+  `insertSpaces` options. The rest follows Shopware's Prettier configuration:
+  a line width of 125, single quotes in scripts and styles, and trailing
+  commas.
+  JSON objects and arrays have one member per line, the way Composer and
+  npm write them, and comments and trailing commas are read in every JSON
+  file. A document with
+  syntax errors is not formatted.
+- `crates/format` parses the document with Biome's parser for this purpose
+  only; every other feature keeps reading the server's own syntax tree.
+
 ### Twig Template Support
 - Native whole-document Twig/HTML formatting through
   `textDocument/formatting`, using the current unsaved CST and the editor's
@@ -570,7 +820,9 @@ include these hints.
   `Resources/app/administration` keep Shopware's flat Twig-block children;
   Storefront and ordinary Twig templates indent block children. Twig whitespace
   controls (`-` and `~`), comments, and whitespace-sensitive `pre` / `textarea`
-  bodies are preserved.
+  bodies are preserved. The line break that ends the file is kept, and added
+  when the client sets `insertFinalNewline`. `shopware-lsp format` runs the
+  same formatter from the terminal.
 - Template path completion in Twig files (`extends`, `include`, `sw_extends`, `sw_include` tags)
 - Template path completion in PHP files (`renderStorefront` method calls)
 - Go-to-definition for template paths in Twig and PHP files
@@ -690,6 +942,15 @@ include these hints.
   including getter aliases, constants, unions, and function/filter return
   types, while dynamic, collection-like, array, and magic-access receivers stay
   silent
+- Call diagnostics for typed Twig variables: `product.price(context)` and the
+  implicit call behind `product.price` are checked against the method Twig
+  calls (`price()`, `getPrice()`, `isPrice()`, `hasPrice()`, in that order)
+  for missing arguments and for arguments the parameter cannot accept, and
+  `product.name()` is reported when `name` is only a property. Nothing is
+  reported for receivers of unknown type or with a magic `__call`, for
+  arguments of unknown type, or for spread and named arguments; scalars are
+  only rejected by parameters that accept no scalar, as compiled templates
+  do not use strict types
 - Persistent modern and legacy Twig token-parser tags, with custom-tag
   completion, PHP go-to-definition, and opening/closing deprecation diagnostics
   from PHPDoc, `#[Deprecated]`, or `trigger_deprecation()`
@@ -789,6 +1050,15 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
 - Hover support showing all available translations for a snippet key
 - Diagnostics for missing snippets in Twig and JavaScript/TypeScript files
 - Code actions to create snippets from diagnostics or text selections
+- Snippet files are compared with the main language file beside them
+  (`en.json`, else `en-GB.json`): missing keys, unknown keys, and values of
+  another type are reported. The quick fix `Add all missing snippets from …`
+  adds every missing key of the file at once, in the order and nesting of the
+  main file and with its text as the value to translate; existing keys and the
+  file's indentation are kept
+- On the main language file, the code action `Add missing snippets to …`
+  does the same for every other locale file beside it in one workspace edit,
+  from the main file as it is in the editor, saved or not
 
 ### Symfony Translation Support
 - Catalog-backed key/domain completion, navigation, hover, diagnostics, typo
@@ -823,6 +1093,10 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
 - Go-to-definition and hover details for route names
 - Find all references for routes
 - Diagnostics for missing static route names
+- Diagnostics for route names defined in more than one project file
+  (`symfony.route.redefined`; the definition Symfony loads last replaces the
+  others). Definitions in `vendor/` and test directories are ignored, since
+  redefining a bundle route by name is how it is overridden
 - Deprecated controller class/method diagnostics on XML/YAML/Twig controller
   references and PHP/Twig route-name usages
 - Route completion in Twig anchor `href` and form `action` attributes with
@@ -1219,7 +1493,14 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
   replacement actions while runtime custom entities and existence guards stay
   unvalidated. Criteria fields and associations retain completion,
   segment-aware navigation, and owning-entity/type hover across filters,
-  sorting, aggregations, field lists, and association paths
+  sorting, aggregations, field lists, and association paths. Where the file
+  shows which repository a Criteria is searched on, they resolve against that
+  entity and follow the path association by association, including
+  `getAssociation('…')` sub-criteria, attribute entities and the associations
+  entity extensions add. A Criteria taken over from the component a file
+  overrides or extends (`this.$super('…')`) resolves through that component;
+  elsewhere they
+  fall back to the fields of every entity
 - Indexed Administration modules with completion, hover, navigation, cached
   references, and conservative missing-module diagnostics for
   `getModuleRegistry().get(...)`/`.has(...)`; module configuration objects may
@@ -1309,6 +1590,72 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
   block names in registry lookups and block-slot declarations
 - Code action to add missing required props with type-appropriate defaults
 
+### Administration API Services
+
+The refactor action "Generate Administration API service" on the class of a
+PHP controller writes a typed TypeScript service for its Admin API actions:
+the routes of the `api` scope below `/api/`. The service is created in the
+Administration of the bundle that owns the controller (in the directory the
+bundle already keeps services in, else `src/service`), registers itself with
+`Shopware.Application.addServiceProvider`, declares itself on the
+`ServiceContainer` type and is imported from `main.ts` or `main.js`. For a
+controller of Shopware itself the service goes to
+`src/core/service/api` of the Administration.
+
+When the controller has a service already, the action reads "Add N missing
+actions to Administration API service", and the head of each action that the
+service does not request offers "Add … to Administration API service". Both
+add methods to the end of the service class and the types they need above
+it; what the file holds is never replaced. The service is the file the
+generator would write (or the `.js` file of that name), or else the
+TypeScript or JavaScript `*.service.*` file of that Administration that
+requests the most routes of the controller, TypeScript first. A JavaScript service gets the
+same methods without types.
+
+The actions need a client that runs `shopware.generateAdminApiService`;
+other clients call `shopware/admin/api-service/generate` (see
+[custom commands](custom-commands.md)), and agents the MCP tool
+`shopware_admin_api_service`.
+
+Each action becomes one method. Its types come from the controller alone:
+
+| Source in PHP | Generated type |
+|---|---|
+| Path placeholders | One `string` parameter each |
+| `#[MapRequestPayload]`, `#[MapQueryString]` class | Its constructor parameters and public properties, named after the class |
+| `$request->request->get('key')`, `$data->getInt('key')` and other reads of a `Request`, `RequestDataBag` or `QueryDataBag` | One key each, typed by the getter or a cast. Required unless read with a default, tested with `has()` or read as a boolean |
+| A request or bag passed on to another call, a key that is not a literal, a `Criteria` parameter | An open object: `Record<string, unknown>` or an index signature |
+| `new JsonResponse($data)`, `$this->json($data)` | The inferred type of `$data`: array shapes, lists, structs, backed enums |
+| An empty `Response`, `JsonResponse(null)` | `void` |
+| `BinaryFileResponse`, `StreamedResponse` | `Blob`, requested with `responseType: 'blob'` |
+| A response with a status of 400 or above | Left out: the request is rejected |
+| Anything else | `unknown` |
+
+A payload or query mapped with a resolver of its own
+(`#[MapRequestPayload(resolver: …)]`) is an open object: the request need not
+look like the class.
+
+The same reading of the controller checks the requests the Administration
+sends (inspection `shopware.admin.api_contract`). For
+`this.httpClient.post('/_action/…', payload, { params })` whose route one
+controller method answers:
+
+| Code | Reported |
+|---|---|
+| `admin.api.request-unknown-key` | A key of the payload or of `params` the controller does not read |
+| `admin.api.request-missing-key` | A key the controller reads without a default that a request with known keys leaves out |
+| `admin.api.response-type` | A member of the declared `Promise<Name>` type the controller does not answer, or answers as another of `string`, `number`, `boolean` |
+
+The keys of a request are known for an object literal, a constant that holds
+one and a parameter typed with a `type` or `interface` of the same file. A
+controller that takes any key (see the open object above) is not checked.
+Quick fixes remove a member from a declared type, add a key the controller
+reads to the declared type of the request and correct a primitive type. The controller is read as saved on disk.
+
+Reads made in a service the request is handed to are not followed. A method
+whose name `ApiService` uses already gets the HTTP method appended
+(`deletePost`).
+
 ### Diagnostics
 
 | Diagnostic | Severity | File Types |
@@ -1349,11 +1696,64 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
 | Incompatible service supplied to a constructor/method argument | Warning | XML, YAML, PHP |
 | Deprecated controller action | Hint | PHP, Twig, XML, YAML |
 | Deprecated Twig function, filter, custom tag, or typed PHP member | Hint | Twig |
+| PHP method call from Twig with missing or incompatible arguments | Warning | Twig |
 | Missing or non-enum class in `enum()` / `enum_cases()` | Warning | Twig |
 | Invalid `_self` macro import inside a Twig component | Error | Twig |
 
+In PHP files, every diagnostic honors PHPStan and PhpStorm suppression
+comments. `@phpstan-ignore <code>`, `@phpstan-ignore-line` and
+`@phpstan-ignore-next-line` accept Shopware LSP codes such as
+`shopware.php.superglobal` or `symfony.service.missing`; the forms without a
+code suppress every diagnostic on the targeted line. `@noinspection` accepts
+codes and the matching PhpStorm inspection names for core PHP diagnostics.
+
+Twig, YAML, XML, JavaScript/TypeScript and SCSS files honor `@noinspection`
+in their comments (`{# @noinspection twig.macro.missing #}`,
+`# @noinspection symfony.service.missing`, `<!-- @noinspection … -->`,
+`// @noinspection …`). A comment sharing a line with code suppresses that
+line; a comment on its own line suppresses the next line with code. Several
+codes may be listed, separated by spaces or commas; without a code, `*` or
+`all`, every diagnostic on the line is suppressed.
+
+When a file has several problems of one code with the same quick fix, the
+quick-fix menu also offers *Fix all N '<code>' problems in this file*. It
+applies the fix to one problem after another, re-checking the file between
+steps, and returns one edit, so fixes that share changes (such as an import
+several occurrences need) combine correctly.
+
+[`inspections.md`](inspections.md) lists every inspection with its
+description, languages, domain and diagnostic codes, generated from the
+server.
+
+Clients supporting workspace diagnostics (VS Code's problems panel) also
+show problems that rules about the whole project, such as
+`symfony.route.redefined`, find in files that are not open. Diagnostics of a
+document do not wait for slow inspections: the results of the fast ones are
+published first. An inspection taking longer than 200 ms is logged once as a
+warning; `SHOPWARE_LSP_TRACE_DIAGNOSTICS=1` logs every inspection's time.
+
+The former `shopware.admin` inspection is split into
+`shopware.admin.component`, `shopware.admin.component_api`,
+`shopware.admin.member`, `shopware.admin.module`,
+`shopware.admin.block_override` and `shopware.admin.migration`, and
+`shopware.migration` into `shopware.migration.api`,
+`shopware.migration.signature` and `shopware.migration.behavior`. Diagnostic
+codes are unchanged; `diagnostics.inspections` entries naming the old IDs fail
+validation and must use the new ones.
+
+Store metadata diagnostics (composer.json, app manifest, theme.json, extension
+icon, and the files an app may ship) require
+`validation.store_compliance: true` in the extension's config. Like
+shopware-cli, the server prefers `.config/shopware-extension.yml`, then
+`.shopware-extension.yml`, then `.shopware-extension.yaml`, relative to the
+plugin root. The first existing file is selected without merging. Missing or
+false settings leave these diagnostics disabled; unsaved edits take effect
+immediately.
+
 ### Commands
 - `shopware/forceReindex` - Trigger a full re-index of the workspace
+- `shopware/cache/list` - List the workspace caches of this machine
+- `shopware/cache/clear` - Delete the stale or all caches of other projects
 
 ## Supported File Types
 
@@ -1376,23 +1776,25 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
 ### Architecture
 
 The executable is a small composition root. The LSP `initialize` request
-selects the workspace; only then does `internal/app` construct the scanner,
+selects the workspace; only then does `swlsp-app` (`crates/app`) construct the scanner,
 shared index store, domain indexes, and feature providers. One server process
 supports one workspace root. Multi-root clients should start one process per
 workspace.
 
-Language parsing is registered centrally in `internal/language`. PHP,
-Twig/HTML, XML, YAML, JSON, JavaScript/TypeScript, SCSS, and embedded XPath use
-the native lossless CST frontends in `internal/parser`; protocol DTOs do not contain parser-specific
-state. A file is parsed once and the immutable syntax context is shared across
+Language parsing is registered centrally in `swlsp-language`. PHP,
+Twig/HTML, XML, YAML, JSON, JavaScript/TypeScript, SCSS, Vue, and embedded
+XPath use the native lossless CST frontends in the `crates/parser-*` crates,
+built on the shared `swlsp-syntax` tree; protocol DTOs do not contain
+parser-specific state. A file is parsed once and the immutable syntax context is shared across
 indexers and LSP providers.
 
 Workspace index data lives in one namespaced SQLite store. File replacement,
 deletion, and force-clear operations are transactional across repositories;
 file fingerprints are committed only after all indexers succeed. Filesystem
-changes have one source of truth: `fsnotify` on Linux/Windows and native
-FSEvents on macOS. FSEvents avoids kqueue's one-descriptor-per-file cost on
-large Shopware workspaces. All workspace resources are closed by the
+changes have one source of truth: the scanner's watcher, built on the `notify`
+crate (inotify on Linux, `ReadDirectoryChangesW` on Windows, and native
+FSEvents on macOS, which avoids kqueue's one-descriptor-per-file cost on large
+Shopware workspaces). All workspace resources are closed by the
 application lifecycle.
 
 The contributor-facing architecture documentation is indexed in
@@ -1410,29 +1812,33 @@ is tracked in [`symfony-plugin-roadmap.md`](symfony-plugin-roadmap.md).
 
 ### Requirements
 
-- Go 1.27.0 or higher
-- A C compiler with CGO enabled (the index uses native SQLite)
+- Rust via rustup; `rust-toolchain.toml` pins the toolchain (1.98.0, with
+  clippy and rustfmt) and rustup installs it on first use
+- A C compiler (SQLite is compiled into the binary through `rusqlite`)
 - Node.js 24 for VSCode extension development
-- Docker for cross-compiling release binaries
 
-The repository includes a `mise.toml` for reproducible tool versions and
-common development tasks:
+Common tasks live in the `Makefile`:
 
 ```bash
-mise install
-mise run setup
-mise run check
+make build        # target/release/shopware-lsp
+make rust-check   # cargo fmt --check, clippy -D warnings, cargo test,
+                  # and compilation of the real-world integration suite
+make check        # Rust, VS Code and Zed validation
 ```
 
-Run `mise tasks` to list the individual backend and VSCode extension tasks.
-`mise run release` uses the pinned GoReleaser cross-build container to create
-platform-specific VSIX packages and `SHA256SUMS` in `out/`. It keeps CGO
-enabled for every server binary and covers macOS, Linux, Alpine, and Windows.
-Pass `--pre-release` through mise to mark every VSIX as a VSCode pre-release:
+Release binaries are compiled natively per target in CI
+(`.github/workflows/build-binaries.yml`) for macOS, Linux (a glibc build and
+a static musl build for Alpine), and Windows, then packaged by GoReleaser
+(`.goreleaser.yaml`: archives and `deb`/`rpm`/`apk` packages) and
+`scripts/build-vsix-release.mjs`. `make release` builds the host binary and
+packages only the host VSIX plus `SHA256SUMS` into `out/`; pass
+`--pre-release` to the script to mark it as a VSCode pre-release:
 
 ```bash
-mise run release -- --pre-release
+node scripts/build-vsix-release.mjs --local --pre-release
 ```
+
+See [RELEASING.md](../RELEASING.md) for the full pipeline.
 
 The VSCode Marketplace and Open VSX only accept numeric `major.minor.patch`
 extension versions; semver pre-release identifiers such as `0.3.0-rc.1` are
@@ -1453,69 +1859,53 @@ attaches the packages to the stable GitHub release, and publishes through the
 ### Building
 
 ```bash
-go build
+cargo build --locked --release -p swlsp-cli
 ```
+
+Set `SHOPWARE_LSP_VERSION=<version>` to embed a version; otherwise the binary
+reports `dev`.
 
 ### Testing
 
 Run the tests with:
 
 ```bash
-go test ./...
+cargo test --locked --workspace
 ```
 
-The parser has a Go 1.27 SIMD implementation for delimiter, control byte,
-line-start, and ASCII-run scans. Published amd64 and arm64 release binaries
-enable it; amd64 releases require the x86-64-v3 instruction baseline. Normal
-Darwin arm64 releases target ARMv8.4 with cryptographic extensions. Normal
-local builds use the scalar fallback. Run the same parser tests with SIMD
-enabled using:
+Parser and PHP-engine benchmarks live in `crates/bench` and run in CI through
+CodSpeed:
 
 ```bash
-mise run test:simd
+cargo bench -p swlsp-bench
 ```
 
-The parser, lexer, byte-scan, and line-index benchmarks can be compared with
-and without `GOEXPERIMENT=simd`:
-
-```bash
-go test ./internal/parser ./internal/parser/bytescan ./internal/parser/cst \
-  -run '^$' -bench . -benchmem
-GOEXPERIMENT=simd go test \
-  ./internal/parser ./internal/parser/bytescan ./internal/parser/cst \
-  -run '^$' -bench . -benchmem
-```
-
-Or run tests with race condition detection:
-
-```bash
-go test -race ./...
-```
-
-The production indexing composition also has an opt-in real-world test. It
-uses `~/Developer/sw-trunk` by default, or a checkout selected through
-`SHOPWARE_LSP_REAL_WORLD_ROOT`, and reports cold indexing, warm no-op, cache
-restore, class count, heap measurements, and first/p50/p95 end-to-end JSON-RPC
+The production indexing composition also has an opt-in real-world suite in
+`crates/app/src/tests/real_world`, behind the `integration` feature of
+`swlsp-app`. It uses `~/Developer/sw-trunk` by default, or a checkout selected
+through `SHOPWARE_LSP_REAL_WORLD_ROOT`, and reports cold indexing, warm no-op,
+cache restore, class count, memory, and first/p50/p95 end-to-end JSON-RPC
 latency for hover, definition, references, code-action, diagnostic,
 document-link, and document-symbol requests. The latency census executes
 through an in-memory LSP transport with the production provider composition
 and enforces broad interactive budgets:
 
 ```bash
-go test -tags=integration ./internal/app \
-  -run '^TestShopwareTrunkIndexing$' -count=1 -v
+SHOPWARE_LSP_REAL_WORLD_ROOT=/path/to/sw-trunk \
+  cargo test --release -p swlsp-app --features integration --lib \
+  tests::real_world::indexing_main::shopware_trunk_indexing -- --exact --nocapture
 ```
 
 The same request census can run independently of the broader moving-fixture
 feature assertions:
 
 ```bash
-go test -tags=integration ./internal/app \
-  -run '^TestShopwareTrunkRequestLatency$' -count=1 -v
+cargo test --release -p swlsp-app --features integration --lib \
+  shopware_trunk_request_latency -- --nocapture
 ```
 
-The integration build tag keeps ordinary tests and CI independent of a
-developer-local Shopware checkout.
+The feature keeps ordinary tests and CI independent of a developer-local
+Shopware checkout; `make rust-test-integration-compile` only compiles it.
 
 Set `SHOPWARE_LSP_TRACE_DIAGNOSTICS=1` when launching the server to log the
 elapsed time and finding count of every inspection plus normalization and
@@ -1530,45 +1920,26 @@ The real-world integration benchmark uses 21 request samples by default. Set
 `SHOPWARE_LSP_LATENCY_SAMPLES` to a value of at least 2 for a shorter profiling
 run; the first request is reported separately and excluded from p50/p95.
 
-One representative August 2026 run against a 60,811-file `sw-trunk` checkout
-reported the following warm request latency after indexing. These are local
-reference measurements rather than portable timing guarantees:
-
-| LSP request | p50 | p95 |
-|---|---:|---:|
-| PHP hover | 0.45 ms | 0.50 ms |
-| Administration Twig hover | 0.13 ms | 0.15 ms |
-| PHP code actions, all kinds | 1.09 ms | 1.37 ms |
-| PHP quick fixes only | 0.03 ms | 0.07 ms |
-| Administration Twig code actions, all kinds | 0.09 ms | 0.11 ms |
-| Administration Twig diagnostics | 0.09 ms | 0.10 ms |
-| Administration diagnostic quick fixes | 0.49 ms | 0.51 ms |
-| Code-action resolve | 0.56 ms | 0.61 ms |
-| Twig document links | 0.06 ms | 0.06 ms |
-| Administration TypeScript document symbols | 0.46 ms | 0.48 ms |
-| Administration Twig document symbols | 0.10 ms | 0.10 ms |
-
-The diagnostics row is an unchanged-document pull after the scheduled publish
-pass, so it reuses the versioned diagnostic result. On the same fresh index,
-the uncached Administration Twig analysis after opening the document took
-30.8 ms end to end, including 24.4 ms in the Administration inspection.
-
 ### Updating PHP runtime stubs
 
 Runtime declarations are generated from a pinned
 [JetBrains phpstorm-stubs](https://github.com/JetBrains/phpstorm-stubs)
 checkout. The server embeds the compact generated catalog and does not parse
 the upstream PHP files at startup. Hand-written declarations in
-`internal/php/stubs/stubs.go` are a semantic overlay for generics and inference
+`crates/php-stubs/src/overlay.rs` are a semantic overlay for generics and inference
 contracts that are intentionally more precise than native signatures.
 
 To update the catalog, check out the revision recorded in
-`internal/php/stubs/phpstorm-stubs.lock.json` and run:
+`crates/php-stubs/data/phpstorm-stubs.lock.json` and run from the repository
+root:
 
 ```bash
-go run ./cmd/generate_phpstorm_stubs -source /path/to/phpstorm-stubs
-go test ./internal/php/stubs/...
+cargo run --release -p swlsp-php-stubs-generate --bin generate-phpstorm-stubs -- \
+  -source /path/to/phpstorm-stubs
+cargo test -p swlsp-php-stubs -p swlsp-php-stubs-generate
 ```
+
+The generator writes `crates/php-stubs/data/phpstorm-stubs.msgpack`.
 
 Change the locked revision deliberately in the same commit as the generated
 catalog. Generation verifies the checkout revision and is byte-for-byte
@@ -1587,19 +1958,27 @@ to be unavailable.
 ### Project configuration
 
 Shopware LSP reads the committed project configuration from
-`.config/shopware/lsp.yaml`. The same configuration is used by editor
+`.config/shopware-lsp.yaml`. The same configuration is used by editor
 sessions and CLI commands, so diagnostic policy does not need to be duplicated
 in CI. VS Code user and workspace settings are local overrides; explicit CLI
-flags such as `check -severity` and `check -fail-on` take final precedence.
+flags such as `check --severity` and `check --fail-on` take final precedence.
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/shopware/shopware-lsp/main/internal/projectconfig/schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/shopware/shopware-lsp/main/crates/projectconfig/schema.json
 version: 1
 php:
   extensions: [redis]
   disabledExtensions: []
+  # Format `<?php declare(strict_types=1);` as one line, as Shopware does.
+  declareOnOpeningTag: true
+  # Split PHP lines at 120 characters, not at the recommended 80.
+  lineWidth: 120
 shopware:
   targetVersion: "6.7"
+  # Tables a repository search may load in full without a finding.
+  smallEntities:
+    add: [swag_shop_finder]
+    remove: [country]
 features:
   codeLens: false
 indexing:
@@ -1617,7 +1996,7 @@ domains:
 diagnostics:
   enabled: true
   inspections:
-    shopware.admin: false
+    shopware.admin.migration: false
   rules:
     php.arguments: error
     admin.component.unknown-instance-member: off
@@ -1631,6 +2010,48 @@ check:
   severity: warning
   failOn: error
 ```
+
+Third-party code is not checked: a file below a `vendor`, `vendor-bin` or
+`node_modules` directory, at any depth, reports no diagnostics, because its
+findings are not the project's to fix. The files are still indexed. An
+override that matches the file and sets `enabled: true` checks it again, for
+example a package developed in place:
+
+```yaml
+diagnostics:
+  overrides:
+    - files: [vendor/acme/**]
+      enabled: true
+```
+
+Version-gated rules use the installed Shopware version (or
+`shopware.targetVersion`). For an extension that states its supported range in
+`composer.json`, such as `"shopware/core": "~6.6.0 || ~6.7.0"`, a rule whose
+fix only works from a certain version on uses the oldest supported version
+instead. The upgrade migrations, the `sw-*` to `mt-*` component migrations,
+`admin.state.deprecated`, `storefront.plugin-system.import` and
+`scss.variable.prefer-css-variable` are therefore not reported in a plugin
+that still supports a version before them, and `admin.vue-i18n.tc-deprecated`
+leaves a `$tc()` call with a count alone there. This applies to the workspace
+root when it is an extension, and to `custom/plugins/*` and
+`custom/static-plugins/*`. An explicit `shopware.targetVersion` overrides it
+for every file.
+
+`shopware.smallEntities` adjusts which tables
+`shopware.php.repository.unbounded_search` lets a search load in full. Built
+in are configuration tables that stay small in every shop: `app`,
+`app_action_button`, `app_payment_method`, `country`, `currency`,
+`custom_field_set`, `customer_group`, `delivery_time`, `document_type`,
+`integration`, `language`, `locale`, `mail_template_type`, `number_range`,
+`number_range_type`, `payment_method`, `plugin`, `sales_channel`,
+`sales_channel_type`, `salutation`, `scheduled_task`, `shipping_method`,
+`snippet_set`, `state_machine`, `state_machine_state`, `tax`, `tax_provider`,
+`theme` and `unit`. `add` names further entities, typically small tables of the
+project; `remove` takes a built-in one out where it is large. The entity of a
+search is read from the collection its repository is typed with
+(`EntityRepository<AppCollection>`) or else from the name of the variable
+(`$this->appRepository`); a search whose entity cannot be told is reported.
+Changing the lists takes effect after a restart.
 
 Unspecified values inherit the built-in defaults, which keep all current
 features, MCP tools, domains, indexing, and diagnostics enabled. Diagnostic rule values
@@ -1648,15 +2069,15 @@ components are rejected. Changing exclusions requires a server restart and
 invalidates the structurally incompatible workspace cache.
 
 `indexing.maxFileSizeMiB` defaults to `8`. Larger source files are skipped
-before reading or parsing and are listed by `shopware-lsp stats`. Set it to `0`
+before reading or parsing and are listed by `shopware-lsp info --stats`. Set it to `0`
 to disable the configurable ceiling; files outside the parser's 32-bit source
 range are always rejected. The corresponding local VS Code override is
 `shopwareLSP.indexing.maxFileSizeMiB`. Changing the limit requires a server
 restart.
 
 Shopware extensions may commit their own
-`.config/shopware/lsp.yaml`, for example
-`custom/plugins/FroshTools/.config/shopware/lsp.yaml`. Nested files are
+`.config/shopware-lsp.yaml`, for example
+`custom/plugins/FroshTools/.config/shopware-lsp.yaml`. Nested files are
 diagnostics-only and apply to their containing directory. Their `files`
 patterns are relative to the extension root, so the same file works when the
 extension is installed in a project or opened as its own repository. Scoped
@@ -1674,763 +2095,56 @@ extension-local file. Every Shopware diagnostic also offers a configuration
 quick fix for suppressing its rule—or all diagnostics—for a file, directory,
 extension, or workspace.
 
-For CI, `shopware-lsp config` validates and prints the effective configuration.
+For CI, `shopware-lsp info --json` validates and prints the effective configuration.
 `shopware-lsp check` fails before indexing when the committed configuration is
 invalid. Its command-line severity flags override the `check` defaults from the
-file; use `-fail-on off` to explicitly suppress the configured failure threshold
+file; use `--fail-on off` to explicitly suppress the configured failure threshold
 for one invocation.
 
-For a resource-only measurement without the feature assertions, build the
-profiling harness once and run the binary through the operating-system resource
-counter:
+For a resource-only measurement without the feature assertions, run the
+index profile harness
+(`crates/app/src/tests/real_world/index_profile.rs`) through the operating
+system's resource counter:
 
 ```bash
-go test -c -tags=integration ./internal/app \
-  -o /tmp/shopware-lsp-index-profile.test
-/usr/bin/time -l /tmp/shopware-lsp-index-profile.test \
-  -test.run '^TestShopwareTrunkIndexingProfile$' -test.count=1 -test.v
+SHOPWARE_LSP_REAL_WORLD_ROOT=/path/to/sw-trunk /usr/bin/time -v \
+  cargo test --release -p swlsp-app --features integration --lib \
+  shopware_trunk_indexing_profile -- --nocapture
 ```
 
-The profile reports construction, cold and warm scan time, retained Go heap,
-current and peak RSS, cumulative allocations, GC activity, and cache size.
-Set `SHOPWARE_LSP_HEAP_PROFILE=/tmp/shopware-lsp-live-heap.pprof` to capture
-the live post-index heap for `go tool pprof`. Set
-`SHOPWARE_LSP_PROFILE_REVERSE_REFERENCES=1` to additionally report the one-time
-cost of constructing the lazy PHP reverse-reference index. Set
+Build the test binary first (`cargo test --no-run ...`) so compilation does not
+count toward the measured resources. The profile reports construction, cold
+and warm scan time, current and peak RSS, and cache size. Set
+`SHOPWARE_LSP_PROFILE_CACHE_DIR` to keep the cache in a chosen directory,
+`SHOPWARE_LSP_PROFILE_REVERSE_REFERENCES=1` to additionally report the
+one-time cost of constructing the lazy PHP reverse-reference index, and
 `SHOPWARE_LSP_PROFILE_SEMANTIC_STORAGE=1` to report compact PHP graph
-cardinality, or set `SHOPWARE_LSP_PROFILE_SEMANTIC_DOCUMENT` to an indexed PHP
-path to measure the on-demand reconstruction of one detailed semantic document.
-`SHOPWARE_LSP_PROFILE_WORKERS` overrides indexing concurrency for comparative
-resource measurements. The production scanner defaults to at most four
-workers; callers can still override that balance when throughput matters more
-than peak memory.
+cardinality. `SHOPWARE_LSP_PROFILE_WORKERS` overrides indexing concurrency for
+comparative resource measurements. The production scanner defaults to three
+quarters of the cores, at most eight workers, plus one writer thread.
 
-One representative July 2026 run on a 16-core Apple development machine
-indexed the current 52,440-file `sw-trunk` checkout with its compiled Symfony
-cache present. These are diagnostic reference numbers, not timing assertions:
+For end-to-end comparisons of two server binaries, `scripts/bench/lsp_bench.py`
+drives a server over stdio with a fixed request mix on a real checkout and
+records index time, RSS, per-request latency, and a response hash;
+`scripts/bench/compare.py` diffs two runs. Run the servers one after the
+other, never concurrently, and use isolated cache directories.
 
-| Measurement | Empty cache | Cached restart |
-|---|---:|---:|
-| Workspace construction | 0.13 s | 1.28 s |
-| Index/no-op scan | 6.12 s | 0.26 s |
-| Warm no-op scan | 0.27 s | 0.23 s |
-| Retained Go heap | 134.6 MiB | 135.8 MiB |
-| Retained RSS | 547.7 MiB | 315.6 MiB |
-| Peak RSS | 555.8 MiB | 316.6 MiB |
-| Go allocation volume | 5.14 GiB | 475.1 MiB |
-| Process CPU (user + system) | 21.1 s | 3.5 s |
-| On-disk cache | 185.0 MiB before close | 164.8 MiB |
-
-An earlier concurrency census showed that reducing indexing concurrency only
-modestly changes the memory high-water mark on this corpus. Fewer simultaneous
-parser slabs lower cumulative allocation, but the live semantic graph and Go's
-GC/heap pacing dominate RSS; a single worker is not reliably lower than two
-because collection timing also matters. The main effect is therefore longer
-wall time:
-
-| Workers | Cold index | Process CPU | Peak RSS | Go allocation |
-|---:|---:|---:|---:|---:|
-| 4 (default) | 10.56 s | 32.9 s | 830 MiB | 5.9 GiB |
-| 2 | 14.59 s | 32.0 s | 800 MiB | 5.8 GiB |
-| 1 | 25.76 s | 32.0 s | 817 MiB | 5.7 GiB |
-
-Go's soft memory limit provides an optional peak-memory/CPU tradeoff. The
-following earlier consecutive empty-cache runs used the same binary and
-checkout. They remain useful as a relative limit comparison; the default row
-predates the allocation improvements reflected in the table above:
-
-| `GOMEMLIMIT` | Cold index | Process CPU | Peak RSS | Retained RSS | GC cycles |
-|---|---:|---:|---:|---:|---:|
-| Runtime default | 16.85 s | 44.1 s | 1,080 MiB | 996 MiB | 83 |
-| 768 MiB | 15.66 s | 45.4 s | 878 MiB | 823 MiB | 90 |
-| 640 MiB | 16.01 s | 49.4 s | 819 MiB | 778 MiB | 114 |
-| 512 MiB | 20.04 s | 127.7 s | 739 MiB | 702 MiB | 427 |
-
-The VS Code client exposes this as `shopwareLSP.memoryLimitMiB`; other clients
-can set `GOMEMLIMIT` in the server environment. The limit is soft and should
-remain comfortably above a workspace's live heap. Wall time varies with
-filesystem cache and machine load; process CPU and memory are the more useful
-comparisons in this table.
-
-The server now selects `GOGC=75` when neither `GOGC` nor `GOMEMLIMIT` is
-present in its environment. Explicit runtime settings are never overwritten.
-On the later 61,032-file source-only checkout, this balanced default removed
-about 93 MiB of peak and retained RSS compared with Go's `GOGC=100` default,
-with a 0.02-second cold-index difference. A 512 MiB soft limit is the useful
-low-memory knee on this corpus; tighter limits spend disproportionate CPU on
-collection:
-
-| Runtime policy | Cold index | Process CPU | Peak RSS | Retained RSS | GC cycles |
-|---|---:|---:|---:|---:|---:|
-| `GOGC=100` | 9.07 s | 31.0 s | 807 MiB | 805 MiB | 47 |
-| Server default (`GOGC=75`) | 9.09 s | 32.4 s | 714 MiB | 713 MiB | 62 |
-| `GOGC=50` | 9.05 s | 34.4 s | 665 MiB | 657 MiB | 98 |
-| `GOMEMLIMIT=512MiB` | 9.09 s | 35.7 s | 651 MiB | 650 MiB | 75 |
-| `GOMEMLIMIT=448MiB` | 10.51 s | 60.8 s | 612 MiB | 611 MiB | 197 |
-| `GOMEMLIMIT=384MiB` | 12.73 s | 98.1 s | 563 MiB | 562 MiB | 399 |
-
-The VS Code `memoryLimitMiB` setting is therefore an opt-in low-memory mode.
-Leaving it at zero uses the server's balanced GC target; `512` is a reasonable
-starting point for a machine where another roughly 60 MiB RSS reduction is
-worth additional indexing CPU.
-
-On an earlier 61,033-file source-only profile, the cumulative work before the
-shared symbol-string compaction had reduced cold indexing from 93.9 to about
-9.0 seconds, retained heap from 1.6 GiB to 178.3 MiB, peak RSS from about
-3.25 GiB to about 687 MiB, cache size from 2.2 GiB to 219.1 MiB, and cached
-construction from 16.8 to about 2.15 seconds. That historical source-only
-profile should not be compared directly with the compiled-cache corpus in the
-current table. Detailed PHP
-semantic documents are reconstructed from source only when an editor feature
-requests a closed file; the persistent cache retains their compact workspace
-graphs instead. CST nodes share the source pointer stored by their root, keeping
-each node to 32 bytes without changing the public parent or text APIs.
-Tokens pack their 32-bit start with a 15-bit common length and an explicit
-token flag, reducing the token record from 24 to 16 bytes. Ranges of 32,767
-bytes or more retain their full public range in a rare root-owned side table;
-that table occupied only about 0.5 MiB across the reference corpus. This saves
-roughly 390 MiB of cold allocation without a measurable CPU regression.
-Direct-child capacity exists only while building; the uncommon sibling lookup
-is recovered from the compact parent child list on demand. PHP
-lexer buffers use a corpus-measured one-token-per-four-source-byte reservation;
-the opt-in `TestShopwareTrunkParserBufferProfile` integration test reports
-token, event, node, and marker utilization when retuning the frontend.
-Scanner-owned syntax trees return their cleared node, token, and child slabs at
-the end of each persistence batch. Preparation batches now stop at either 50
-files or 128 KiB of source, so tiny files still share an efficient SQLite
-transaction while a generated container cannot keep dozens of unrelated trees
-alive. Three best-fit CST pools retain at most 4 MiB each, reject individual
-slabs above 2 MiB, and are emptied after every scanner run; editor/request trees
-keep ordinary immutable garbage-collected lifetime.
-On the reference cold index this reduced allocation from 8.29 to 7.15 GB
-(about 1.1 GiB), lowered GC work and retired instructions, and kept CPU flat
-while peak RSS moved from about 839 to 832 MiB. The bounded lexer-token and
-parser-event pools also select the smallest sufficient idle buffer instead of
-an arbitrary one. Token buffers are cleared before pooling so they cannot
-retain source strings. Medium generated files may reuse storage, but aggregate
-token and event storage is capped at 8 MiB per pool and the extreme
-generated-file outliers are discarded. Against the immediately preceding
-50-file/6-MiB-CST-pool build, the current 43,708-file checkout allocates 3.8
-instead of 4.3 GiB (about 423 MiB less) and executes about 250 instead of 254
-billion retired instructions. Process CPU remains about 21 seconds; cold wall
-time moves from 6.12 to 6.28 seconds. Strictly flushing before a source-weight
-overflow keeps the measured 565 MiB peak inside the baseline's 564-591 MiB
-run-to-run range. Parsed-file line
-indexes remain lazy during cold scanning. Exact PHP route and Twig extension
-candidate guards run before requesting one, while indexers that actually need
-line/column conversion still share the same file-lifetime instance. This
-removed roughly 45-95 MiB, about 545,000 allocations, and around eight billion
-retired instructions on consecutive reference runs. Twig PHP-access indexing
-prepares `@var` and `{% types %}` declarations once per immutable document
-resolver instead of rescanning the entire comment/tag set for every attribute
-access. This removed another 120-150 MiB, about 760,000 allocations, and around
-eight billion retired instructions; the annotation path fell from roughly
-140 MiB to 2.5 MiB in the sampled allocation profile. The PHP type graph
-similarly stores immutable arguments and cached text in compact exact-length
-pointer views. Named/literal kinds use one string slot for their
-semantic value while composite kinds reuse it for cached canonical text. A
-GC-visible tagged payload stores either the exact argument view or the
-callable/shape details record because those representations are mutually
-exclusive. This reduces every type node from 48 to 32 bytes and removed about
-60 MiB of cold allocation on the reference checkout with flat allocation count
-and CPU. Multi-value type folds use an eight-member inline union accumulator
-and materialize only the final immutable type. Array literals, inferred return
-types, shape projections, and helper folds therefore no longer allocate and
-render a succession of immediately discarded union nodes. Two consecutive
-reference runs removed another 70-100 MiB of cold allocation and about 110,000
-mallocs with flat process CPU and the same retained heap. Scalar literal facts
-are derived directly from their lossless syntax nodes instead of occupying the
-per-file type-fact table;
-`Document.TypeOf` still reports their exact literal type, source, and range.
-The immutable types for `""`, `0`, and `1` are canonical singletons; the
-integration-only `TestShopwareTrunkLiteralProfile` reports scalar frequency
-without introducing an unbounded runtime interner.
-PHPDoc parsing streams normalized logical lines instead of materializing a
-one-use line slice, and creates assistant-tag maps only when a `#Tag` is
-present. Together these changes removed about 18 MiB and 260,000 allocations
-from the reference cold index without changing its CPU or retained heap.
-Console commands, Twig globals, and Symfony service configuration keep the
-small set of paths currently represented in their repositories in memory.
-Candidate rejection therefore does not issue three to five SQLite existence
-queries for every ordinary PHP file. The sets load from the persistent cache
-at startup and publish mutation changes only after commit. On the reference
-cold index this removed about 175 MiB, 3.9 million allocations, 16 billion
-retired instructions, and roughly 2.5 seconds of process CPU.
-Native declaration reference binding classifies scalar and composite builtin
-names directly instead of constructing a full semantic type merely to discard
-it. Besides preventing the broad `object` type from becoming a bogus
-`App\object` class reference, this removed about 2.8 million tiny allocations
-and four to five billion retired instructions; consecutive total-allocation
-measurements ranged from flat to about 60 MiB lower.
-Native type trees are also traversed directly rather than materialized into a
-temporary query slice. Each class type is now recorded exactly once; simple
-types were previously emitted twice. On the reference checkout this removed
-about 1.1 million allocations, 53 MiB of cold allocation, 3.4 MiB of retained
-heap, and about 1 MiB of persisted duplicate reference data.
-Stored syntax type facts use lossless 64-bit start/length/kind keys, with a
-full-identity overflow path for unusually large ranges. Ordinary assignment
-facts keep only the type because their confidence, source, and empty reason are
-implicit. Workspace projections borrow immutable semantic values until their
-database transaction commits, then one batch-wide detacher copies and
-canonicalizes them; failed transactions never enter that pool. The binder's
-structural census also reserves the final member-reference slots and a
-per-file non-literal fact estimate, avoiding repeated slice and map growth
-after type inference.
-Function, closure, and synthetic PHPDoc parameters use exact-length storage,
-while stable symbol-ID builders reserve only the named or anonymous branch they
-actually encode. `foreach` target variables are counted and visited in place,
-including destructuring, and inference reads only the key/value targets rather
-than scanning the iterable and loop body. These changes remove roughly another
-half-million binder allocations plus about 92,000 inference allocations, and
-also prevent a one-value `foreach` from accidentally replacing the iterable's
-flow type with its key type.
-Retained PHP signatures keep their parameter slice inline while templates,
-throws, and literal/constant-return metadata share one optional side record;
-on the reference checkout only 34,516 of 125,598 signatures need that record.
-Their 88-byte parameter records derive the effective type from the native or
-PHPDoc type and retain an explicit fallback only for the three exceptions in
-208,392 parameters. Assistant tags use the same optional record and occur on
-only 92 parameters. A versioned positional cache encoding avoids reflective
-per-parameter work while continuing to decode the former public-struct map.
-Published snapshots answer per-file symbol queries from the immutable
-document graph directly instead of retaining a second 39,416-entry path map
-and another copy of all 314,038 symbol IDs.
-Every compact workspace symbol also borrows the one path owned by its enclosing
-document instead of retaining another string header. This keeps the core symbol
-record at 160 bytes and saves about 2.2 MiB of live heap on the reference
-checkout. The direct cache decoder consumes the former 20-field wire layout,
-discards its redundant serialized path, and binds the document-owned pointer;
-cached restore therefore remains compatible while also avoiding about 65 MiB
-of transient allocation compared with the former reflective symbol decode.
-Raw-DEFLATE cache restore reuses its dictionary, bounded reader, buffered
-reader, and MessagePack decoder across documents, then releases that short-lived
-state when startup completes. On the reference checkout this removes the
-1.23 GiB of per-document DEFLATE dictionaries and the repeated decoder buffers:
-cached allocation volume fell from 3.0 to 1.3 GiB, GC cycles from 49 to 23, and
-process CPU from about 7.7 to 6.1 seconds without changing retained heap or the
-cache format.
-That decoder also owns a restore-scoped parsed-type cache. The reference graph
-contains 2,271,440 serialized type slots but only 43,792 distinct canonical
-types, so each immutable type is now parsed once across the restore rather than
-once per occurrence. The cache is cleared with the decompressor after startup
-and does not become process-global state. This further reduced cached
-allocation from 1.3 to 1.2 GiB, removed about 2.84 million allocations, lowered
-GC cycles from 23 to 21, and cut retired instructions by roughly 11%; cached
-construction fell from about 3.0 to 2.6 seconds while the existing wire format
-remained compatible.
-Bulk repository restore reads the outer MessagePack value through
-`sql.RawBytes`, whose lifetime is restricted to one synchronous visitor call.
-The PHP repository decodes its two-field envelope with bounds checks and
-borrows the compressed payload until DEFLATE finishes, rather than copying it
-once in `database/sql` and again in the generic MessagePack decoder. The
-existing SQLite and graph formats remain unchanged. This removed another
-roughly 146 MiB of cached allocation and lowered GC cycles from 21 to 18;
-cached allocation volume is now about 1.1 GiB.
-The repository row count now also sizes the temporary maps used by cache
-restore. A storage census of the reference checkout found 2,947,594 interned
-string slots but only 700,249 distinct strings, and 2,271,440 type slots but
-only 43,792 distinct types. Reserving the document map exactly, the string map
-at 18 entries per document, and the type map at five entries per four documents
-replaced roughly 82 MiB of incremental map growth with one 43 MiB allocation.
-That saved about 43 MiB of cached allocation, reduced GC cycles from 18 to 13,
-and retired about 3% fewer instructions. The maps remain restore-scoped and
-are released after publication, so retained heap and the cache format do not
-change; underestimated hints only allow ordinary map growth.
-The compact graph decoder now shares those same temporary maps instead of
-first allocating a distinct Go string and parsed type for every wire value.
-It reads string bytes through one reusable scratch buffer, probes the
-already-reserved string map without allocating on hits, and allocates only the
-roughly 700,000 distinct retained strings. Reference/value arrays and
-signature, hierarchy, and metadata records are decoded directly into their
-final slices instead of passing through reflection and intermediate wire
-objects. Existing MessagePack and compression bytes remain compatible.
-Against the reserved-map baseline, cached allocation fell from 1.05 GiB to
-845 MiB, allocations from 11.87 million to 6.24 million, and GC cycles from 13
-to 11; cached construction fell to about 2.45 seconds and retired instructions
-by roughly another 6%, while retained heap stayed at 266 MiB. Declared
-collection and string lengths are bounded before allocation so a corrupt cache
-cannot turn a short payload into an unbounded allocation request.
-No-op discovery now checks excluded path components in place instead of
-splitting every relative path. The asset supplemental index also precomputes
-its public/web roots and uses component-boundary prefix checks instead of
-rebuilding roots and calling `filepath.Rel` for every candidate (and a second
-time for accepted public files). Both predicates allocate zero bytes for clean
-paths while retaining sibling-prefix, relative-root, case-insensitive dynamic
-directory, and bundle-resource behavior. This removed another roughly 59 MiB
-from a cached run and brought representative no-op scans to 0.68–0.75 seconds.
-Workspace discovery now uses a bounded four-worker pure-Go directory traversal
-and sorts its concurrent results before publication. Scanner-owned paths bypass
-the redundant public-call filtering pass; stale paths and persisted
-size/mtime rows are matched against that sorted list with linear merges.
-`sql.RawBytes` comparisons avoid materializing a second copy of every stored
-path, while an aligned state slice replaces the former 60,000-entry lookup
-map. On the reference checkout these changes reduce cached allocation by
-another roughly 43 MiB and bring representative no-op scans to 0.33–0.39
-seconds without increasing retained heap.
-The frequently used `ClassSymbols` API likewise filters lightweight immutable
-views before materialization, preallocates the exact public result, and sorts
-ordinary ASCII PHP names without lowercase copies. On the reference snapshot,
-one call fell from about 91 MiB of allocation to 10 MiB; that query happens
-after the resource harness takes its table measurements and therefore is not
-included in the table above.
-Snapshot publication now builds the final unique-symbol table first and indexes
-only the winning declaration for each stable ID. Class, function, constant, and
-member indexes store one primary ID inline and allocate an alternatives slice
-only for a real normalized-name collision. On the reference checkout, 314,038
-declarations collapse to 184,188 winning IDs; 272,629 former member-index
-entries collapse to 158,452 names plus only 2,543 distinct alternatives.
-Exact per-container capacities are derived from the winning symbols before the
-immutable indexes are filled. The discarded original-to-lowercase construction
-map and hierarchy-only normalization pass are gone; uncommon runtime spellings
-continue to use the shared lazy concurrent cache. Together these publication
-changes removed about 67 MiB from cached allocation, more than 1.4 million
-allocations, and about 7 MiB of retained heap while also preventing stale
-lookup keys from shadowed duplicate declarations.
-Class, function, constant, and named-member lookups now walk the compact
-overlay/base indexes directly. They deduplicate the usually one-element result
-in place and materialize the final view slice once instead of constructing an
-ID slice, a deduplication map, and a second view slice. Consecutive reference
-runs removed about 3.25 million allocations, roughly 120 MiB of allocation,
-and nearly three billion retired instructions with flat process CPU and no
-change to lookup ordering or duplicate-declaration behavior.
-Hot binder, inference, and member-resolution paths now consume those indexes
-through non-materializing visitors. The visitor deduplicates the usual small
-overlay/base result in four inline ID slots and allocates a map only for an
-unusually ambiguous name. On the 60,472-file reference corpus, this removed
-another roughly 1.60 million allocations with retained heap and process CPU
-effectively flat.
-Linked PHP references store a unique target directly in `Resolved` and reserve
-the `Candidates` slice for genuine ambiguity. Local binding likewise keeps the
-first matching symbol inline and allocates the slice only when a second match
-appears; definition providers merge both representations when exposing
-targets. A later consecutive A/B run on the 61,032-file source checkout, with
-its generated Symfony cache absent in both runs, removed about 907,000 mallocs,
-1.6 MiB of retained heap, and 2.1 billion retired instructions while leaving
-CPU flat to slightly improved and trimming several MiB from the cache.
-Member-property and class-constant inference now collects its final
-`types.Type` values directly instead of first materializing private
-`(symbol ID, type)` records and copying them into a second slice. Union and
-intersection receivers retain ID-based deduplication without imposing that
-storage on ordinary object receivers. A focused generic-property lookup fell
-from 552 bytes and seven allocations to 528 bytes and six allocations; the
-61,032-file corpus consistently performed about 203,000 fewer mallocs with
-flat retained heap and process CPU.
-Fixed-kind member traversals no longer prefix property names with `$` merely
-to distinguish them from methods that cannot occur in that traversal. Mixed
-`All` lookups retain the discriminator. The focused property lookup falls
-again to 520 bytes and five allocations, and consecutive corpus runs remove
-about 356,000–358,000 mallocs with flat-to-lower CPU and retained heap.
-Member-ID resolution exposes matching method, property, constant, and enum-case
-visitors while preserving the existing slice-returning APIs. PHP linking and
-abstract-method validation consume the visitors directly, and `Reference`
-keeps the first target inline while traversal is still in progress instead of
-allocating a singleton ID slice. A focused named-method lookup takes about
-111 ns with zero allocation through the visitor versus 130 ns, 16 bytes, and
-one allocation through the compatibility API. Consecutive real-corpus runs
-removed another roughly 476,000 mallocs and 0.2–0.5 billion retired
-instructions with flat retained heap and slightly lower process CPU.
-Each PHP semantic analysis now owns a small environment-handle arena. Its first
-two copy-on-write frames are inline, and additional stable handles come from
-geometrically growing blocks capped at 128 entries; handles are never recycled
-while an analysis can still reference them. This preserves branch isolation
-and ordinary environment alias semantics while amortizing heap objects. The
-focused semantic benchmark removes two allocations with flat latency and only
-48 extra transient bytes, while consecutive real-corpus runs remove about
-896,000 mallocs with the same 240.3 MiB retained heap and CPU/instruction
-counts within roughly 0.2%.
-Recursive call inference now allocates argument records from an
-analysis-local bump arena: four records are inline, ordinary overflow uses
-eight-entry blocks, and unusually large calls retain exact allocations.
-Returned slices are capacity-limited so downstream code cannot overwrite the
-next arena region. The representative semantic benchmark falls from 10,448
-bytes and 74 allocations to 10,040 bytes and 61 allocations. Paired corpus
-runs remove about 475,000 mallocs and roughly 30 MiB of allocation volume with
-flat process CPU and retained heap.
-PHP query consumers that only need to walk syntax nodes no longer materialize
-temporary result slices. Namespace discovery stops after its first match, name
-resolution visits imports in source order, and inference builds its
-exact-capacity function index directly during traversal. The representative
-semantic benchmark removes another allocation, while paired 61,032-file corpus
-runs remove about 127,000 mallocs and 18 MiB of allocation traffic with the
-same 240.3 MiB retained heap and flat-to-slightly-lower CPU and retired
-instructions.
-Function-parameter queries now also expose a zero-allocation direct-child
-iterator while preserving the slice API for random-access callers. Binding
-uses its exact count to allocate the retained signature once, and closure
-inference fills its exact-capacity callable parameter list directly. Paired
-corpus runs remove another 130,000–131,000 mallocs with unchanged retained heap,
-CPU, and retired instructions.
-The shared CST now provides a value cursor for direct child nodes alongside its
-range-over-function API. Hot JSON, YAML, JavaScript, and typed Twig accessors
-use the cursor, and exact property lookups scan the children directly instead
-of materializing a sibling collection. The cursor is allocation-free in the
-focused test; paired corpus runs remove about 1.69 million mallocs and 23–26 MiB
-of allocation traffic with unchanged 240.3 MiB retained heap and flat CPU and
-retired instructions.
-The matching direct-token cursor is likewise allocation-free. Twig typed
-accessors, YAML scalar lookup, and PHP modifier lookup use it in their hot
-paths, removing another roughly 824,000 corpus mallocs; total allocation volume,
-retained heap, CPU, and retired instructions remain effectively flat.
-DBAL type-registration candidate screening uses an allocation-free ASCII
-automaton; ORM/ODM candidate extraction has been removed.
-PHP name contexts now allocate class, function, and constant import maps lazily
-by kind. When the first map of a kind is created, the binder republishes its
-header to scopes already created in the same namespace block; sibling namespace
-blocks remain isolated. Escaped empty-context construction falls from 144
-bytes and three allocations to zero, and the real corpus performs about
-536,000 fewer mallocs with flat retained heap and CPU. Import-free resolution
-also skips lowercase alias construction entirely. A local-class lookup falls
-from roughly 66 ns, 40 bytes, and two allocations to 32 ns, 24 bytes, and one
-allocation, removing another 27,000–30,000 corpus mallocs.
-Resolved function and constant candidates also have a two-name inline value
-and non-materializing visitors while the existing slice APIs remain intact.
-Inference and interactive lookups consume the visitor; binder references still
-materialize their persistent qualified-name list. An import-free function
-lookup drops from about 54 ns, 64 bytes, and two allocations to 40 ns, 32
-bytes, and one allocation, and the real corpus performs about 187,000 fewer
-mallocs with unchanged resolution and fallback order.
-Retained reference records pack their two value counts into bytes and combine
-the target kind with the two reference flags, reducing the record from 32 to
-28 bytes without changing the MessagePack layout. The reference corpus uses a
-maximum qualified count of two and candidate count of one; new pathological
-inputs are bounded to 255 values. This saved another 5.4 MiB of retained heap.
-The document-local string and receiver tables are already bounded below
-2^21 entries, so the next layout stores both counts, the name kind, target
-kind, and flags in the otherwise unused upper index bits. The wire layout and
-full 32-bit value offset remain unchanged, while 1,321,490 current-corpus
-records fall from 28 to 24 bytes and remove another 5.4 MiB of live heap.
-Boundary and MessagePack round-trip tests cover every packed field.
-The restore decoder stores newly interned immutable strings in 64 KiB arena
-chunks rather than making roughly 700,000 separate backing allocations. The
-strings remain ordinary immutable Go strings and the arena builder is released
-after publication. CPU profiles remain effectively flat, while cached restore
-uses about 724,000 fewer allocations, 4 MiB less retained heap, and materially
-less reserved heap/RSS.
-Cold scanner batches now use the same immutable arena ownership for canonical
-workspace strings. Cross-document interning and ordinary string APIs are
-unchanged, but the 61,032-file run performs about 719,000 fewer mallocs and
-retains roughly 4.6 MiB less live heap with flat process CPU.
-Retained symbols now keep one owning-document pointer and three one-based
-side-table indexes packed into a `uint64`, replacing separate signature,
-hierarchy, and metadata pointers. The 21-bit indexes cover the bounded
-per-document wire format, and decoding stages the old pointer-shaped data only
-until it can publish exact immutable tables. This reduces each of the 314,038
-symbol cores from 160 to 144 bytes and removes another 5.1 MiB from the
-real-world oracle's retained heap. Cold indexing, warm scans, and the
-1.86-second cached restore remain flat.
-The optional symbol side records now use immutable pointer-and-length views
-instead of retaining a full three-word Go slice header for every possible
-collection. The corpus census found that 63,782 of 80,098 metadata records are
-documentation-only, only 1,735 hierarchy type entries exist across 26,237
-hierarchies, and 34,516 signatures carry any of their four extra collections.
-Metadata cores fall from 64 to 24 bytes with a 24-byte extras record only for
-attributes or constant arrays; hierarchies fall from 144 to 40 bytes with a
-32-byte type record only when needed; and signature extras fall from 96 to
-48 bytes. Parameter source ranges similarly store one absolute offset and
-bounded deltas in 16 rather than 24 bytes, with an exact full-range fallback;
-all 208,392 parameters in the reference checkout use the compact form. The
-wire/cache format and public slices remain unchanged, and strict `checkptr`
-tests cover the immutable views. Together these layouts lower the focused
-retained heap from 225.3 to 216.1 MiB and the full feature oracle from 297.8 to
-288.7 MiB. A 61,033-file run remains at 8.87 seconds cold, 318 milliseconds
-warm, and 1.83 seconds for a cached restart.
-Published PHP snapshots now store member names in sorted per-container spans
-with contiguous symbol-pointer values instead of retaining a nested Go map for
-every class-like declaration. Single-document analysis overlays keep their
-small mutable maps, so replacement and fixed-point behavior are unchanged.
-The reference census contains 20,242 member containers, 158,452 distinct
-names, and only 2,542 names with alternates; 15,554 containers have eight or
-fewer names. The immutable index is built directly in document precedence
-order and discards no intermediate map tree. Typical named visits remain
-allocation-free at roughly 32–36 ns, while enumerating a 64-member class falls
-from about 9.4 µs, 4 allocations, and 4,648 bytes to 1.26 µs, 1 allocation, and
-1,152 bytes. The real checkout performs about 53,000 fewer cold-index mallocs,
-retains 209.2 rather than 216.1 MiB in the focused harness, and retains 281.7
-rather than 288.7 MiB in the full feature oracle. Its latest cold, warm, and
-cached runs complete in 8.90 seconds, 358 milliseconds, and 1.89 seconds.
-The semantic store and its current published snapshot now share one immutable
-path-to-document map instead of retaining identical 39,416-entry maps. Every
-replace/remove operation clones before its first write, so older lock-free
-readers keep their exact generation; bulk batches reserve the destination map
-once, while a one-file update uses Go's optimized map clone. On a synthetic
-10,000-document workspace a one-file replacement improves from roughly
-1.88 to 1.60 milliseconds with the same allocations. The real checkout removes
-another 1.7 MiB from both harnesses, reaching 207.6 MiB focused and 280.0 MiB
-with the full feature catalog. Its cold, warm, and cached passes remain flat at
-8.80 seconds, 300 milliseconds, and 1.82 seconds.
-Symbol source locations now retain one absolute start and five 16-bit deltas
-instead of three complete ranges. Missing selection/body ranges use a reserved
-delta, while declarations with larger spans keep an exact document-local
-fallback. The trunk census found 313,878 compact symbols and only 160
-fallbacks among 314,038 declarations. This reduces the symbol core from 144 to
-136 bytes, keeps the cache wire format unchanged, and lowers retained heap to
-204.7 MiB in the focused harness and 277.3 MiB in the full oracle. Compact
-`Range` access remains allocation-free at roughly 1.6 ns; the latest cold,
-warm, and cached passes complete in 8.80 seconds, 302 milliseconds, and
-1.81 seconds.
-Retained PHP references likewise combine their document-local value offset and
-source-range length into one 32-bit word. A reserved length selects an exact
-sparse fallback containing the original range and offset. All 1,321,490
-references in the trunk fit the inline form: the longest range is 86 bytes and
-the largest per-document value offset is 2,451. The record therefore falls
-from 24 to 20 bytes and removes a further 5.3 MiB, reaching 199.4 MiB in the
-focused harness and 271.9 MiB with the full feature catalog. Reading both
-values remains allocation-free at roughly 1.07 ns. The unchanged cache wire
-format restores in 1.78 seconds, while cold and warm passes remain flat at
-8.77 seconds and 306 milliseconds.
-Batch-published and cache-restored PHP documents now share one immutable
-reference-string header table while retaining compact per-document `uint32`
-IDs. The wire format still writes each document's local list, and standalone
-incremental updates keep their cheaper local table. The trunk's 1,047,627
-document-local entries collapse to 176,518 shared headers; lookup remains
-allocation-free at roughly 1.14 ns instead of 1.07 ns. This removes another
-9.7 MiB from the focused harness and 9.8 MiB from the full catalog, reaching
-189.7 MiB and 262.1 MiB respectively. A cached process retains 190.9 MiB and
-constructs in 1.87 seconds; cold and warm scans remain at 8.80 seconds and
-303 milliseconds.
-Parameter symbol IDs are now reconstructed from the owning declaration ID and
-parameter name instead of retaining a string header and backing string for
-every signature entry. The trunk census derives 206,254 of 208,392 IDs; the
-remaining 2,138 noncanonical IDs use an exact optional fallback. This reduces
-the parameter core from 80 to 64 bytes and also removes the canonical ID
-strings from the workspace interner, lowering focused retained heap from 189.7
-to 178.3 MiB and the full feature oracle from 262.1 to 250.8 MiB. Parameter
-wire layout v2 omits derivable IDs while its decoder continues to accept v1
-and legacy map records, including mixed-version parameter arrays. The reference
-cache is 1.8 MiB smaller and a cached process retains 179.5 MiB. Reconstructing
-an ID on demand takes roughly 64 ns, 32 bytes, and one allocation; an exact
-fallback remains allocation-free at roughly 1.1 ns. Cached retired instructions
-remain effectively flat at about 48 billion; the latest cold, warm, and cached
-construction passes complete in 9.04 seconds, 390 milliseconds, and 2.15
-seconds.
-Published symbols now keep document-local `uint32` indexes for name,
-fully-qualified name, and container instead of three retained string headers.
-Cold batches and cache restores remap those indexes directly into shared
-canonical tables; standalone incremental documents retain a small local table.
-The symbol core falls from 136 to 104 bytes. The current 43,708-file checkout
-stores 186,339 declarations. Symbol and reference indexes use the same
-canonical header table: 285,756 symbol and 177,116 reference values collapse
-to 379,560 retained headers, eliminating 83,312 duplicates. Canonical data
-pointers key the construction-only index, so unification removes about 34 MiB
-of matched cold allocation and 10 MiB from cached restore versus maintaining
-two maps. The immutable 184,814-entry ID lookup likewise stores only symbol
-pointers in a seeded open-addressed table, because every target symbol already
-owns the corresponding ID; later declarations still replace earlier duplicate
-IDs exactly. The current focused harness retains 128.8 MiB, the full feature
-oracle 188.9 MiB, and a cached restart 128.4 MiB. Cached construction remains
-at about 1.36 seconds with effectively flat process CPU, and the cache wire
-format is unchanged. Symbol-string reads take roughly 0.91 ns. Average
-symbol-ID hits take about 14 ns instead of 10 ns for a Go map, while misses
-take about 5 ns; both remain allocation-free.
-Raw-DEFLATE reads use the API-compatible lower-allocation decoder from
-`klauspost/compress`, while writes deliberately retain Go's standard encoder
-so existing compression output, cold-index behavior, and the versioned cache
-format remain stable. Reusing that decoder across rows removes about 42 MiB of
-per-block Huffman-table allocation and nearly one million allocations from the
-reference cached restart. The restore-scoped canonical-string lookup is also a
-seeded open-addressed table with one string header per slot instead of a
-`map[string]string` with two. Its capacity hint is bounded and allocated only
-when the first value arrives. The same table backs cold batch detachment; the
-scanner supplies its filtered paths so PHP sizes it from actual `.php`
-candidates without penalizing a warm no-op batch. Together these changes lower
-cached allocation from 666 MiB to about 601 MiB, cached construction from about
-2.5 to 2.2 seconds, and cold allocation by roughly another 49 MiB without
-changing the 250 MiB retained cached heap.
-Generic repository writes now borrow one bounded MessagePack encoder buffer
-across sequential SQLite inserts instead of growing a fresh `bytes.Buffer` for
-every value. Buffers larger than 1 MiB are discarded, and all idle buffers are
-released at the scanner batch boundary. The encoded bytes and database schema
-are unchanged. On the reference cold index this removed about 221 MiB of
-allocation (8.3 to 8.1 GiB) while retired instructions and CPU remained flat;
-cached restarts do not rewrite values and are therefore unchanged.
-The bounded pool now keeps the encoder and its small wrapper together with that
-buffer instead of allocating a new wrapper for every repository/file batch.
-Oversized entries still discard the complete unit, and the batch boundary still
-drains every idle encoder. Paired 61,032-file runs remove about 534,000 mallocs
-and 23 MiB of allocation traffic with unchanged retained heap and effectively
-flat CPU and retired instructions.
-Per-document reference packers assign stable indexes in their temporary
-uniqueness maps and materialize exact string and receiver-type tables once
-packing is complete. They no longer build provisional reserved slices, grow
-them, and copy them again during compaction. The reference corpus packs
-1,427,786 records and 1,263,408 qualified/candidate values into 1,047,843
-document-local string slots and 321,549 type slots. This removed about 41 MiB
-of cold allocation (8.1 to 8.0 GiB) with flat CPU, retained heap, cache format,
-and cached-restart cost.
-The binder's existing structural census now also reserves its scope slice,
-removing about 31 MiB of repeated growth without another syntax-tree walk.
-Scope declaration indexes use compact insertion-ordered name/ID lists, which
-naturally represent duplicate normalized names without a map bucket and
-per-name alternatives slice for every non-empty scope. Across the two
-scope-index layout steps this removes about 74 MiB and roughly 715,000
-allocations while preserving lookup order and clone isolation.
-Reference reservations use 90% of the syntax-derived upper bound while
-retaining the complete 4,096-entry reservation for generated-file outliers.
-The integration-only binder capacity census covers more than 37,000 PHP
-documents and verifies the resulting growth frequency before that ratio is
-changed. Top-level declarations, class members, trait names, property
-variables, constant-array items, attributes, and body declarations are also
-visited directly instead of first materializing one-use node slices. Against
-the immediately preceding weighted-batch build, these binder changes removed
-about 61 MiB of cold allocation with flat process CPU and retained heap; RSS
-remained inside its normal run-to-run range. Semantic results, cache encoding,
-and query APIs are unchanged.
-Generic repository rows now own their source path directly alongside
-namespace, key, and value. The previous `data`/`files` join was strictly
-one-to-one on the reference cache (127,327 rows in each table), so it doubled
-every insert/delete and retained three association indexes without expressing
-additional semantics. The flattened schema removes the second statement and
-`LastInsertId` round trip, cuts cold allocation by about 124 MiB and 4.6
-million allocations, reduces retired instructions by 5.1%, and lowers the
-checkpointed cache from 246 to 223 MiB. Cold indexing improved from about 14.1
-to 12.1 seconds in the measured run while cached allocation remained flat.
-The disposable cache version is bumped, and standalone legacy databases are
-detected by schema shape and rebuilt automatically.
-Repository-independent route lookup ordering now ranks exact reverse-path
-matches before partial matches, source declarations before generated catalogs,
-and remaining ties by stable route fields. This keeps navigation results
-deterministic across SQLite query plans and concurrent indexing completion.
-Line indexes start from a bounded source-size estimate instead of growing from
-one entry, and PHP type-alias maps remain unallocated until first use.
-Parsed-file memoization checks its shared result before allocating
-first-computation synchronization. Semantic member queries reserve their known
-result cardinality, while document overlays census their already-built symbol
-slice before constructing member and global indexes. Together these small
-hot-path changes removed about 47 MiB and 520,000 allocations from the
-reference cold index with effectively flat retired instructions and no
-retained-heap change.
-Per-document inference snapshots keep their one replacement path inline, use
-32-bit indexes into the already-owned symbol slice, and omit reference storage
-for declaration-only overlays instead of allocating general workspace maps.
-The PHP
-reverse-reference index is built on first use instead of startup; on this
-checkout that lookup took 0.56 seconds and added 27 MiB of retained heap. Peak
-RSS is particularly sensitive to operating-system allocation and GC timing;
-retained Go heap and cumulative Go allocation are the more repeatable memory
-metrics.
-
-Transient PHP references now keep their unique target in `Resolved` and move
-qualified-name and genuinely ambiguous target collections behind one lazy
-side record. The common record is 64 rather than 112 bytes. Flow-environment
-keys borrow variable tokens and already-normalized member expressions directly;
-only internal whitespace or nullsafe access needs a normalized copy. On the
-same 44,288-file checkout this key change reduced cold allocation by about
-145 MiB and 3.90 million allocations, with process CPU falling by roughly
-0.55 seconds.
-
-All built-in type-fact reasons now use compact byte codes and round-trip to
-their original analytics strings. The real-world census contains 2.82 million
-non-literal facts: 33.8% use the type-only assignment table and the remainder
-use the annotated compact table, so reservations follow the same one-third /
-two-thirds split. This moved roughly 953,000 flow facts out of the heavyweight
-detailed map; a paired 45,214-file run removed about 71 MiB of allocation and
-retired roughly 1% fewer instructions. JSON recovery sets are immutable grammar
-tables rather than per-property slices, removing another 407,000 allocations.
-Case-folded import probes, path classifiers, Twig sort comparisons, and
-framework type-extension method gates avoid temporary lowercase strings in
-their ASCII hot paths while retaining Unicode fallbacks.
-
-First-class-callable detection and route metadata now enumerate PHP arguments
-through the allocation-free CST iterator. Native type parsing only allocates a
-union or intersection collection after seeing the corresponding operator.
-PHP/JavaScript name compaction shares a borrowed fast path, and commented PHP
-expressions reserve their final builder once. Twig PHP-context discovery walks
-matching nodes directly instead of materializing recursive result slices.
-Finally, scanner fingerprints are written in 128-row SQLite statements instead
-of one statement execution per file. Paired 52,059-file runs removed about
-1.87 million mallocs and 43 MiB of cumulative Go allocation across this group;
-the fingerprint batching alone removed 17 MiB of allocation and roughly
-1.47 billion retired instructions. Incremental file removal now uses the same
-bounded batching for repository rows and scanner fingerprints, shares prepared
-statements and path arguments across namespaces, and skips insert setup for
-delete-only replacements. A 46-repository, 512-path removal benchmark dropped
-from about 48.0 ms, 6.78 MiB, and 235,534 allocations to 3.1 ms, 1.05 MiB, and
-1,700 allocations. Twig-context and PHP route-usage
-candidate gates share a fixed-pattern ASCII automaton as well, replacing one
-source scan per keyword with one scan per feature. The worst-case Twig gate
-benchmark fell from roughly 13.6 ms to 0.27 ms for a 114 KiB source string;
-paired full-corpus runs retired 3.2–5.0 billion fewer instructions. PHP
-workspace graphs now use the pooled Klauspost best-speed DEFLATE encoder (the
-same implementation already used for decoding), removing roughly another
-5 billion instructions. Its 23,542 compressed graph payloads grew by only
-690,818 bytes, or 1.7%, while retained heap and cached restore time stayed
-flat; a standard-library decoder compatibility test protects the raw-DEFLATE
-cache format.
-
-PHP array inference now keeps the field-index map lazy for small shapes and
-transfers completed field storage into immutable types instead of copying it
-again. The focused small-shape collector fell from about 350 ns, 736 bytes, and
-six allocations to about 212 ns, 480 bytes, and four allocations; a paired full
-index removed 58.8 MiB of cumulative allocation. Implicit list literals bypass
-shape collection entirely, while keyed literals reserve the exact number of
-candidate fields and spread arrays skip candidates they cannot preserve. A
-controlled one-worker corpus comparison removed another 35.3 MiB and roughly
-313,000 allocations with flat wall time. Allocation-free indexed accessors for
-immutable type arguments, callable parameters, and shape fields now cover
-read-only inference, resolution, Twig, analytics, and semantic-graph traversal.
-The field/parameter portion removed a further 3.7 MiB and about 62,000
-allocations; the broader argument traversal was neutral at full-corpus scale.
-
-Canonical PHP type rendering now reserves its final output once and writes
-literal and generic children directly, avoiding temporary child strings. The
-focused eight-field shape benchmark fell from about 341 ns, 968 bytes, and nine
-allocations to about 260 ns, 576 bytes, and four allocations. PHP use
-declarations likewise scan fields and top-level imports without temporary
-slices, and the binder/name resolver consume imports through an allocation-free
-visitor. Together these changes removed 78.4 MiB of cumulative allocation and
-1.38 million allocations in a controlled one-worker 52,059-file comparison;
-retained heap stayed flat.
-
-Parsed files now keep their common single derived analysis inline and allocate
-a small overflow map only if a second component uses a distinct memoization
-key. Concurrent callers for the same key still share one computation, and the
-scanner clears all derived analysis at the end of the preparation phase. The
-single-key lifecycle benchmark fell from about 220 ns, 712 bytes, and six
-allocations to 84 ns, 320 bytes, and two allocations. A controlled one-worker
-52,059-file comparison removed 5.4 MiB of cumulative allocation and about
-76,800 allocations; retained heap stayed flat.
-
-JavaScript call-name queries now borrow the exact CST source slice when the
-callee contains no trivia and reserve one compact token buffer only for the
-uncommon commented or spaced expression. Identifier lookup uses the direct
-token cursor, and indexed argument lookup no longer materializes the complete
-argument slice. The representative call-name benchmark fell from roughly
-520--580 ns, 136 bytes, and seven allocations to 33--39 ns with no allocation;
-identifier and indexed-argument lookup are likewise allocation-free. On the
-38,960-file Shopware checkout this removed about 15.6 million mallocs and
-279 MiB of cumulative allocation. Retained heap stayed at 231.7 MiB and normal
-cold indexing remained approximately 29 seconds.
-
-PHP special-type resolution now preserves immutable type subgraphs that do not
-contain `self`, `static`, or another context-dependent child instead of cloning
-the complete graph. Recent class and receiver types are reused within one
-document analysis without a workspace-global cache. Resolving a representative
-ordinary composite type fell from 602--811 ns, 232 bytes, and seven allocations
-to 26 ns with no allocation. On the same 38,960-file checkout these changes
-removed another 1.64 million mallocs and 40.1 MiB of cumulative allocation;
-retained heap stayed near 230 MiB and cold indexing remained approximately
-29 seconds.
-
-The latest empty-cache resource run covered a growing 52,440-file checkout:
-6.12 seconds cold, 267 milliseconds warm, 134.6 MiB retained Go heap,
-547.7 MiB retained RSS, 555.8 MiB maximum RSS, 5.14 GiB cumulative Go
-allocation, and 21.1 seconds of process CPU. Of the 505.6 MiB Go heap
-reservation, 271.4 MiB was in use, 191.6 MiB had already been released to the
-operating system, and only 42.6 MiB was idle but resident; the remaining
-process RSS is therefore not simply unreclaimed Go heap. Bounding each
-explicitly configured SQLite page cache at 8 MiB reduced retained and peak RSS
-by about 46 MiB on an identical corpus, with effectively unchanged CPU and
-retired instructions. The assertion-heavy oracle indexed the same 52,440 files
-in 6.05 seconds, retained 203.4 MiB with the complete feature catalog, and
-restored its cache in 1.27 seconds.
+On a Shopware checkout, the November 2026 run of that benchmark measured
+21.5 s cold index, 333 MiB RSS after indexing, 759 MiB peak, and 125.7 s for
+the full request mix. These are local reference numbers, not timing
+guarantees.
 
 ### CI/CD
 
 This project uses GitHub Actions for continuous integration:
 
-- Tests are run on every push and pull request
-- Code linting is performed using golangci-lint
-- Builds are created for verification
+- Tests (`cargo test` on Linux, macOS, and Windows, plus the VS Code and Zed
+  suites) run on every push and pull request
+- Formatting and linting use `cargo fmt --check` and
+  `cargo clippy -D warnings`; the third-party notices must be up to date
+- The real-world integration suite is compiled and the release server is
+  built for verification
+- CodSpeed tracks the `crates/bench` benchmarks
 
 ## License
 

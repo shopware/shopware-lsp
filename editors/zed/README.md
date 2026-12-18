@@ -26,7 +26,7 @@ so this small WASM extension is the route.
 - **Organize imports and apply quick fixes** from the code action menu.
 - **Run Shopware's generators** — scaffolds, entity schemas, Twig overrides,
   snippet creation. Ask the Agent Panel, or run them as Zed tasks.
-- **Give the Agent Panel real tools** — 16 MCP tools over the same index, so
+- **Give the Agent Panel real tools** — 18 MCP tools over the same index, so
   an agent can look things up instead of guessing.
 - **Run the same checks in CI** — the server has a headless `check` mode, so a
   job can fail on what the editor would have underlined.
@@ -49,7 +49,7 @@ Each of these, with screenshots and the caveats that matter, is in
 - Optional: **fzf**, which the task scripts use for nicer pickers. Without it
   they fall back to a numbered prompt.
 
-No PHP, Go or Node needed. The language server is a prebuilt binary the
+No PHP, Rust or Node needed. The language server is a prebuilt binary the
 extension downloads.
 
 ## Install
@@ -154,16 +154,16 @@ The same binary runs headlessly, so the diagnostics you see while typing can
 also gate a pull request — for a project or for a single plugin:
 
 ```bash
-shopware-lsp -root . check -severity warning -fail-on warning src/
+shopware-lsp --root . check --severity warning --fail-on warning src/
 ```
 
 It prints `path:line:col: severity: message [rule]` and exits non-zero when
-anything at or above `-fail-on` is reported.
+anything at or above `--fail-on` is reported.
 
 Three things that are easy to get wrong:
 
-- **`-fail-on` alone does nothing** if the severity floor excludes the
-  diagnostics you care about. `-severity` filters first, so `-fail-on hint`
+- **`--fail-on` alone does nothing** if the severity floor excludes the
+  diagnostics you care about. `--severity` filters first, so `--fail-on hint`
   reports nothing while the floor is `warning`. Set both.
 - **`check` needs a path.** A bare `check` errors rather than scanning the
   project; pass `src/`, `custom/plugins/YourPlugin`, or `.`.

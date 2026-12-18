@@ -3,7 +3,7 @@
 This document is the integration contract for replacing the Shopware-specific
 analysis in `shopware6-phpstorm-plugin` with Shopware LSP. The PhpStorm plugin
 should become a thin process and UI adapter. Indexing, parsing, framework
-analysis, diagnostics, navigation, rewriting, and generators remain in the Go
+analysis, diagnostics, navigation, rewriting, and generators remain in the Rust
 server shared by VS Code, the CLI, and MCP.
 
 The implementation described here targets PhpStorm 2026.2. JetBrains documents
@@ -42,7 +42,7 @@ transport. Multi-root support requires one process per root.
 
 Before starting, use the same bounded project markers as the server: Shopware
 Composer metadata, Shopware app manifests, Symfony FrameworkBundle evidence,
-or committed `.config/shopware/lsp.yaml`. The server still performs its own
+or committed `.config/shopware-lsp.yaml`. The server still performs its own
 check. An unsupported editor project returns a successful initialize response
 with:
 
@@ -69,7 +69,7 @@ pinned Shopware LSP release asset matching the current OS and architecture,
 verify it against the release `checksums.txt`, store it in an IDE-managed
 versioned cache, and launch only after verification. JetBrains Marketplace
 cannot publish different plugin distributions per OS, so downloading the
-platform binary is preferable to bundling every CGO build in one plugin
+platform binary is preferable to bundling every platform build in one plugin
 ([JetBrains plugin content documentation](https://plugins.jetbrains.com/docs/intellij/plugin-content.html)).
 If no release asset exists for a platform, show a clear unsupported-target
 message and allow selecting a custom executable.
@@ -113,7 +113,7 @@ response contains the authoritative scaffold catalog.
 
 Forward editor-local configuration in `initializationOptions.configuration`
 and through `workspace/didChangeConfiguration`. Committed configuration stays
-in `.config/shopware/lsp.yaml`; nested extension configuration remains
+in `.config/shopware-lsp.yaml`; nested extension configuration remains
 diagnostics-only. Use `shopware/configuration/catalog`, `/effective`, and
 `/reload` for the settings UI.
 

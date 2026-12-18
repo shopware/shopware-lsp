@@ -5,21 +5,18 @@
     "shopware-lsp": {
       "settings": {
         "shopwareLSP": {
-          "activationMode": "auto",
-          // 0 uses the server's balanced GC policy. 512 trades indexing CPU
-          // for lower peak memory on large workspaces.
-          "memoryLimitMiB": 0
+          "activationMode": "auto"
         }
       }
     },
-    // Validate .config/shopware/lsp.yaml against the server's own schema.
+    // Validate .config/shopware-lsp.yaml against the server's own schema.
     // This is what the VS Code extension contributes as yamlValidation.
     "yaml-language-server": {
       "settings": {
         "yaml": {
           "schemas": {
-            "https://raw.githubusercontent.com/shopware/shopware-lsp/main/internal/projectconfig/schema.json": [
-              ".config/shopware/lsp.yaml"
+            "https://raw.githubusercontent.com/shopware/shopware-lsp/main/crates/projectconfig/schema.json": [
+              ".config/shopware-lsp.yaml"
             ]
           }
         }
@@ -44,7 +41,7 @@
       //
       // "command": {
       //   "path": "/Users/you/.local/bin/shopware-lsp",
-      //   "args": ["-root", "/path/to/shopware", "mcp"]
+      //   "args": ["--root", "/path/to/shopware", "mcp"]
       // }
     }
   },

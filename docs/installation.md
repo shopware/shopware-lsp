@@ -53,7 +53,7 @@ below.
 
 The default activation mode is conservative. The extension starts only when it
 recognizes Shopware Composer metadata, a Shopware app manifest, Symfony's
-`config/bundles.php`, or an explicit `.config/shopware/lsp.yaml` file. It does
+`config/bundles.php`, or an explicit `.config/shopware-lsp.yaml` file. It does
 not index unrelated PHP projects.
 
 ### Preview builds
@@ -63,8 +63,8 @@ to selecting it in your editor's extension marketplace, install a preview VSIX
 manually:
 
 Odd-minor tags (for example `0.3.0`) run the
-[Pre-release workflow](https://github.com/shopware/shopware-lsp/actions/workflows/pre-release.yml),
-which builds platform-specific pre-release VSIX packages for macOS, Linux,
+[Release workflow](https://github.com/shopware/shopware-lsp/actions/workflows/release.yml)
+on its pre-release channel, which builds platform-specific pre-release VSIX packages for macOS, Linux,
 Alpine, and Windows and attaches them to a GitHub pre-release. The marketplaces
 only accept numeric `major.minor.patch` versions, so the extension follows the
 VS Code convention: odd minors are pre-releases, even minors are stable.
@@ -93,7 +93,32 @@ Download a server archive from
 [GitHub Releases](https://github.com/shopware/shopware-lsp/releases), place the
 `shopware-lsp` executable on your `PATH`, and configure your editor to start it
 over stdin/stdout. Running the binary without a subcommand starts the language
-server.
+server. Archives (`shopware-lsp_<version>_<os>_<arch>.zip`) exist for macOS
+(amd64, arm64), Linux (amd64, arm64, arm) and Windows (amd64), with
+`checksums.txt` alongside. The Linux archives need glibc 2.17 or newer; on
+Alpine or other musl systems use the fully static `*_musl` archives. On macOS
+and Linux, `brew install --cask shopware/tap/shopware-lsp` installs the
+release binary.
+
+The server is a single self-contained Rust executable: no runtime, PHP, or
+system SQLite is required.
+
+### Building from source
+
+Install Rust with [rustup](https://rustup.rs) (the repository's
+`rust-toolchain.toml` selects the pinned version) and a C compiler, then run:
+
+```bash
+git clone https://github.com/shopware/shopware-lsp.git
+cd shopware-lsp
+cargo build --locked --release -p swlsp-cli
+./target/release/shopware-lsp version
+```
+
+Set `SHOPWARE_LSP_VERSION=<version>` during the build to embed a version
+string; otherwise the binary reports `dev`. The VS Code extension finds a
+development build at `target/release/shopware-lsp` automatically when it runs
+from `editors/vscode` in this repository.
 
 See [custom commands](custom-commands.md) for custom protocol commands and a
 Neovim example.

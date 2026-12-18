@@ -1,7 +1,7 @@
 # Releasing Shopware LSP
 
 This document describes how to cut a release of the Shopware Language Server:
-the Go binaries, the platform-specific VSIX packages, the GitHub release, the
+the Rust server binaries, the platform-specific VSIX packages, the GitHub release, the
 Homebrew cask, and the Marketplace publications.
 
 Releases are fully automated. A maintainer's only manual action is pushing a
@@ -9,14 +9,14 @@ version tag; GitHub Actions does everything else.
 
 ## Release channels
 
-The minor version number selects the channel. Both workflows trigger on the
-same `X.Y.Z` tag pattern and then route on minor parity, so only one pipeline
-runs per tag.
+The minor version number selects the channel. One workflow, `release.yml`,
+triggers on every `X.Y.Z` tag; its `channel` job reads the minor parity and
+the later jobs act on it.
 
 | Tag example | Minor | Channel | Workflow | GitHub release | Marketplaces |
 |---|---|---|---|---|---|
-| `0.2.1` | even | **stable** | `release.yml` | regular release | `vsce publish` / `ovsx publish` |
-| `0.3.59` | odd | **pre-release** | `pre-release.yml` | flagged `--prerelease` | `vsce publish --pre-release` / `ovsx publish --pre-release` |
+| `0.2.1` | even | **stable** | `release.yml` (`channel` = `stable`) | regular release | `vsce publish` / `ovsx publish` |
+| `0.3.59` | odd | **pre-release** | `release.yml` (`channel` = `pre-release`) | flagged `--prerelease` | `vsce publish --pre-release` / `ovsx publish --pre-release` |
 
 Rules that follow from this:
 
@@ -34,44 +34,81 @@ Rules that follow from this:
 Every release produces the same set of artifacts, differing only in version,
 pre-release marking, and (for stable) the Homebrew cask:
 
-**Go binaries** (built by GoReleaser, `goreleaser release --clean`):
+**Server binaries** (the Rust `swlsp-cli` crate).
 
-- `darwin-amd64`, `darwin-arm64`
-- `linux-amd64`, `linux-arm64`, `linux-armv7` (statically linked)
-- `windows-amd64`
-- published as `<project>_<version>_<os>_<arch>.zip` plus `checksums.txt`
-- Linux `deb`, `rpm`, and `apk` packages (nfpm) for `amd64`, `arm64`, and
-  `armv7`, installing the static binary to `/usr/bin/shopware-lsp`
-- the tagged version is embedded via `-X main.version={{.Version}}`
-  (`main.go` defaults to `"dev"` for local builds)
+`.github/workflows/build-binaries.yml` compiles each target and uploads it as
+an artifact named `server-<triple>`:
+
+| Rust target | Runner | Archive name | Notes |
+|---|---|---|---|
+| `x86_64-apple-darwin` | `macos-15` (cross from arm64) | `darwin_amd64` | |
+| `aarch64-apple-darwin` | `macos-15` | `darwin_arm64` | |
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` + `cargo-zigbuild` | `linux_amd64` | glibc, dynamic, glibc 2.17 floor |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` + `cargo-zigbuild` | `linux_arm64` | glibc, dynamic, glibc 2.17 floor |
+| `armv7-unknown-linux-gnueabihf` | `ubuntu-24.04` + `cargo-zigbuild` | `linux_arm` | glibc, dynamic, glibc 2.17 floor |
+| `x86_64-unknown-linux-musl` | `ubuntu-24.04` + `musl-tools` | `linux_amd64_musl` | static musl + mimalloc, for Alpine |
+| `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` + `musl-tools` | `linux_arm64_musl` | static musl + mimalloc, for Alpine |
+| `armv7-unknown-linux-musleabihf` | `ubuntu-24.04` + `cargo-zigbuild` | `linux_arm_musl` | static musl + mimalloc |
+| `x86_64-pc-windows-msvc` | `windows-2025` | `windows_amd64` | static CRT |
+
+- Linux ships two builds. The default (`linux_*`, the `linux-*` VSIX
+  packages and Homebrew) is a dynamically linked glibc build, compiled by
+  cargo-zigbuild against glibc 2.17 so it runs on every mainstream
+  distribution; it uses the system resolver. CI fails the
+  build if a binary needs a newer glibc symbol. The `*_musl` archives and
+  the `alpine-*` VSIX packages carry a fully static musl build. Every
+  Linux build uses mimalloc (`crates/cli/src/main.rs`): the indexer frees on
+  other threads than it allocates on, where musl's malloc serializes on one
+  lock and glibc's contends.
+- the tag is embedded at compile time through `SHOPWARE_LSP_VERSION`
+  (`option_env!`, `dev` for local builds)
+- release binaries keep symbol names but drop DWARF line tables
+  (`CARGO_PROFILE_RELEASE_STRIP=debuginfo`)
+- `scripts/release/stage-binaries.sh` lays the artifacts out twice: as
+  `target/<triple>/release/shopware-lsp[.exe]` for the VSIX packager, and as
+  `target/prebuilt/<default|musl>/<os>_<arch>/shopware-lsp[.exe]` for
+  GoReleaser
+- GoReleaser (`.goreleaser.yaml`) compiles nothing. Its prebuilt builder
+  imports the staged binaries and fails when one is missing. It writes one
+  zip per binary (binary, `LICENSE`, `README.md`, `THIRD_PARTY_NOTICES.md`)
+  as `shopware-lsp_<version>_<os>_<arch>[_musl].zip`, `deb` and `rpm`
+  packages from the glibc builds, `apk` packages from the musl builds, and
+  `checksums.txt` over all of them. The prebuilt builder is a GoReleaser Pro
+  feature, so the job needs the `GORELEASER_KEY` secret
 
 **VSIX packages** (built by `scripts/build-vsix-release.mjs`, 8 targets):
 
-| VSIX target | GoReleaser build | Binary staged into the extension |
+| VSIX target | Rust target | Binary staged into the extension |
 |---|---|---|
-| `darwin-x64` | `darwin-amd64` | `shopware-lsp` |
-| `darwin-arm64` | `darwin-arm64` | `shopware-lsp` |
-| `linux-x64` | `linux-amd64` | `shopware-lsp` |
-| `linux-arm64` | `linux-arm64` | `shopware-lsp` |
-| `linux-armhf` | `linux-armv7` | `shopware-lsp` |
-| `alpine-x64` | `linux-amd64` (reused) | `shopware-lsp` |
-| `alpine-arm64` | `linux-arm64` (reused) | `shopware-lsp` |
-| `win32-x64` | `windows-amd64` | `shopware-lsp.exe` |
+| `darwin-x64` | `x86_64-apple-darwin` | `shopware-lsp` |
+| `darwin-arm64` | `aarch64-apple-darwin` | `shopware-lsp` |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | `shopware-lsp` |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | `shopware-lsp` |
+| `linux-armhf` | `armv7-unknown-linux-gnueabihf` | `shopware-lsp` |
+| `alpine-x64` | `x86_64-unknown-linux-musl` | `shopware-lsp` |
+| `alpine-arm64` | `aarch64-unknown-linux-musl` | `shopware-lsp` |
+| `win32-x64` | `x86_64-pc-windows-msvc` | `shopware-lsp.exe` |
+
+The binary stays at the extension root (`extension/shopware-lsp[.exe]` inside
+the VSIX), which is where the VS Code client and the Zed extension's Open VSX
+download look for it.
 
 Plus a `SHA256SUMS` file covering all eight `.vsix` files.
 
 **Distribution:**
 
-- GitHub release on `shopware/shopware-lsp` with the zips, Linux packages,
-  `checksums.txt`, all VSIX files, and `SHA256SUMS` attached. GoReleaser
-  creates it as a draft; the workflow publishes it (stable, or
+- GitHub release on `shopware/shopware-lsp` with the zips, `checksums.txt`,
+  the `deb`/`rpm`/`apk` packages, all VSIX files, and `SHA256SUMS` attached.
+  GoReleaser creates it as a draft; the workflow publishes it (stable, or
   `--prerelease --latest=false`) only after the VSIX files are attached.
-  GoReleaser cannot detect the channel itself because both channels use plain
-  `X.Y.Z` tags.
-- Release notes come from the GoReleaser changelog (conventional commits,
-  excluding `docs:` and `test:` prefixes) on both channels.
-- Stable releases only: a Homebrew cask update in `shopware/homebrew-tap`.
-  The pre-release pipeline runs GoReleaser with `--skip=homebrew`.
+  `checksums.txt` gets a build provenance attestation.
+  Both channels use plain `X.Y.Z` tags; minor parity decides the channel.
+- Release notes are GitHub's generated notes (`changelog.use: github-native`).
+- Stable releases only: after the release is public, the `homebrew` job
+  writes `Casks/shopware-lsp.rb` in `shopware/homebrew-tap`
+  (`scripts/release/update-homebrew-cask.sh`, glibc archives on Linux) and
+  pushes it with the octo-sts tap token. GoReleaser does not write the cask:
+  it would point at a release that is still a draft.
 - Marketplace publication to the
   [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=shopware.shopware-lsp)
   and [Open VSX](https://open-vsx.org/extension/shopware/shopware-lsp).
@@ -82,22 +119,21 @@ Plus a `SHA256SUMS` file covering all eight `.vsix` files.
 - Approval rights for the `release` (stable) or `preview` (pre-release)
   GitHub environment, if environment reviewers are configured. The publish
   jobs do not run until the environment gate passes.
-- For local reproduction only: Docker, Node.js 24, Go 1.27, and
-  `@vscode/vsce@3.9.1`. `mise install` provides the Go/Node/vsce toolchain;
-  see `mise.toml`. The release script defaults to
-  `ghcr.io/shyim/goreleaser-cross:v1.27.0` (override with
-  `GORELEASER_CROSS_IMAGE`); `make release` uses `GOLANG_CROSS_VERSION`
-  (same default).
+- For local reproduction only: rustup (the toolchain comes from
+  `rust-toolchain.toml`), a C compiler, Node.js 24, `@vscode/vsce@3.9.1`,
+  and GoReleaser Pro for `make release-dry-run` (a snapshot needs no license
+  key).
 
 CI secrets and identities (maintainers normally never touch these, but this is
 where publishing credentials live):
 
 | Secret / identity | Used by | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` (automatic) | both pipelines | create/upload GitHub releases, download artifacts |
+| `GITHUB_TOKEN` (automatic) | release pipeline | create/upload GitHub releases, download artifacts |
+| `GORELEASER_KEY` | `goreleaser` job | GoReleaser Pro license (prebuilt builder) |
 | `VSCODE_PUBLISH_TOKEN` | publish jobs | publish to the VS Code Marketplace |
 | `OVSX_PUBLISH_TOKEN` | publish jobs | publish to Open VSX |
-| `octo-sts` identity `lsp` → `shopware/homebrew-tap` | `release.yml` only | short-lived `HOMEBREW_TAP_GITHUB_TOKEN` for the Homebrew cask update |
+| `octo-sts` identity `lsp` → `shopware/homebrew-tap` | `homebrew` job (stable only) | short-lived token for the Homebrew cask update |
 
 ## How to cut a release
 
@@ -105,42 +141,45 @@ where publishing credentials live):
    (`git tag --sort=-v:refname | head`) and pick the next patch on the
    current channel minor, or bump the minor when starting a new line. Remember:
    even minor = stable, odd minor = pre-release.
-2. **Make sure `main` is green.** The pre-release pipeline runs the full
-   `tests.yml` suite (Go tests, race tests, lint, VS Code checks, build)
-   before packaging. The stable pipeline assumes the tag was validated the
-   same way, so run the equivalent locally:
+2. **Make sure `main` is green.** The pipeline runs the full `tests.yml`
+   suite (Rust fmt/clippy/tests on Linux, macOS and Windows, the third-party
+   notices check, VS Code and Zed checks) before it builds anything, on both
+   channels. To find a failure before tagging, run the equivalent locally:
    ```sh
-   mise run check
-   ```
-   This covers `go test ./...`, the integration-suite compile, lint, and all
-   VS Code checks. See `AGENTS.md` for the full validation policy.
+   make check
+   ``` See `AGENTS.md` for the full validation policy.
 3. **Update `editors/vscode/package.json` if needed.** The release script
    applies the tag as a version override (`npm version <tag>
-   --no-git-tag-version`) *after* building the Go binaries, so a manual bump
+   --no-git-tag-version`) before packaging, so a manual bump
    is not strictly required. Keeping the manifest version in sync with the
    channel avoids confusion for local `vsce package` runs.
-4. **Create and push the tag.** The worktree must be clean — GoReleaser
-   rejects a dirty worktree in release mode.
+4. **Create and push the tag.** The pipeline starts from the tag.
    ```sh
    git tag 0.2.1
    git push origin 0.2.1
    ```
-5. **Watch the workflow.** Pushing the tag triggers `Release` (even minor) or
-   `Pre-release` (odd minor) under *Actions*. The stage order is:
-   - Stable: `route` → GoReleaser (`make release`, includes the Homebrew
-     cask) → `build-vsix.yml` (`version: <tag>`, `pre-release: false`) →
-     attach VSIX + `SHA256SUMS` to the draft release and publish it →
-     publish to both marketplaces (`environment: release`).
-   - Pre-release: `route` → `tests.yml` → GoReleaser (`make release
-     GORELEASER_ARGS=--skip=homebrew`, draft release) in parallel with
-     `build-vsix.yml` (`version: <tag>`, `pre-release: true`) → attach VSIX
-     + `SHA256SUMS` and publish as pre-release → publish with
-     `--pre-release` flags (`environment: preview`) + summary links.
-   - Both pipelines verify `SHA256SUMS` (`sha256sum --check`) before every
-     upload/publish step; a checksum failure fails the job before anything
-     is published.
-6. **Verify the GitHub release.** Confirm the tag page lists the six
-   binary zips, the nine `deb`/`rpm`/`apk` packages, `checksums.txt`, all eight `.vsix` files, and `SHA256SUMS`,
+5. **Watch the workflow.** Pushing the tag triggers `Release` under
+   *Actions*. The stage order is the same on both channels:
+   - `channel` (stable or pre-release) and `tests.yml`;
+   - `build-binaries.yml`: nine native builds in a matrix, restoring the
+     dependency caches saved on `main`;
+   - `goreleaser`: downloads and stages the binaries, then GoReleaser
+     publishes archives, packages and `checksums.txt` as a draft release;
+   - `build-vsix.yml` (`version: <tag>`, `pre-release` on the pre-release
+     channel);
+   - `github-release`: attaches the VSIX files and `SHA256SUMS` and publishes
+     the release, flagged as pre-release on that channel;
+   - `homebrew` (stable only) and `publish` to both marketplaces
+     (`environment: release` for stable, `preview` for pre-releases, with
+     `--pre-release` flags there).
+
+   `SHA256SUMS` is verified (`sha256sum --check`) before every upload and
+   publish step; a checksum failure fails the job before anything is
+   published.
+6. **Verify the GitHub release.** Confirm the tag page lists the nine
+   binary zips (six platforms plus three `_musl` archives), the three `deb`,
+   three `rpm` and three `apk` packages, `checksums.txt`, all eight `.vsix`
+   files, and `SHA256SUMS`,
    and that the pre-release flag is set only for odd minors.
 7. **Verify the marketplaces.** Check the Marketplace and Open VSX pages for
    the new version (stable channel) or the pre-release version
@@ -156,38 +195,51 @@ You do not need these steps for a normal release; they exist for debugging
 the packaging itself.
 
 ```sh
-# GoReleaser snapshot build in Docker (no publishing, no tag required)
-make release-dry-run
+# Host-only VSIX: builds target/release/shopware-lsp with the package version
+# embedded and packages the VSIX for this machine into out/.
+make release
+node scripts/build-vsix-release.mjs --local --version=0.2.1
 
-# Full local VSIX build (GoReleaser + all 8 platform packages into out/)
-# On an exact tag this uses `goreleaser release` so binaries embed the tag;
-# otherwise it falls back to `goreleaser build --snapshot`.
-mise run release
-node scripts/build-vsix-release.mjs --version=0.2.1
+# All 8 VSIX targets from CI binaries: download the server-<triple>
+# artifacts of a build-binaries run into one directory, then
+scripts/release/stage-binaries.sh /path/to/artifacts
 node scripts/build-vsix-release.mjs --version=0.3.59 --pre-release
+node scripts/build-vsix-release.mjs --dry-run   # check binaries, print the plan
+
+# Archives, packages and checksums.txt from the staged binaries into dist/,
+# exactly as the release builds them, without publishing (GoReleaser Pro)
+make release-dry-run
 ```
 
 Notes:
 
 - The script requires a numeric `--version`; anything else (including
   semver suffixes) is rejected up front.
-- The script asserts the Linux binaries are statically linked (`file`
-  must report `statically linked`) and fails otherwise.
+- The script asserts the musl binaries in the Alpine packages are statically
+  linked (`file` must report `statically linked` or `static-pie linked`);
+  `build-binaries.yml` checks the same right after compiling, and checks the
+  glibc builds against their 2.17 floor.
 - Staged `shopware-lsp` / `shopware-lsp.exe` files inside
   `editors/vscode/` are build scratch space and are always removed in a
   `finally` block; do not commit them.
-- `make release` runs the real `goreleaser release --clean` (publishing
-  enabled). Only CI should run it — it needs `GITHUB_TOKEN` and
-  `HOMEBREW_TAP_GITHUB_TOKEN`.
+- Only CI publishes: GoReleaser with `GITHUB_TOKEN`, and the cask push with
+  the octo-sts token for `shopware/homebrew-tap`.
 
 ## Troubleshooting
 
-- **Neither workflow ran after pushing a tag.** The tag must match
+- **The workflow did not run after pushing a tag.** The tag must match
   `[0-9]+.[0-9]+.[0-9]+` exactly. A `v` prefix (`v0.2.1`) or a suffix
-  (`0.2.1-rc.1`) matches neither pipeline and is silently ignored.
-- **GoReleaser fails with "dirty worktree".** Commit or stash first, then
-  re-tag. In CI this cannot happen (fresh checkout), so it only affects
-  local `make release` / script runs on exact tags.
+  (`0.2.1-rc.1`) does not match and is silently ignored.
+- **`stage-binaries.sh` reports a missing binary, or GoReleaser cannot find a
+  prebuilt one.** A `server-<triple>` artifact was not built or downloaded;
+  re-run the failed `build-binaries` job.
+- **GoReleaser fails with a license error.** The `GORELEASER_KEY` secret is
+  missing or expired; the prebuilt builder needs GoReleaser Pro.
+- **The release build is slow.** It restores the caches `build-binaries.yml`
+  saves on `main`. If that workflow has not run for a week (GitHub evicts
+  unused caches), start it from *Actions* before tagging.
+- **The `goreleaser` job is re-run after it created the draft.** That is
+  safe: `replace_existing_artifacts` overwrites the draft's files.
 - **"Invalid VSCode extension version".** The version passed to
   `build-vsix-release.mjs` (or read from `editors/vscode/package.json`
   when no override is given) was not numeric `X.Y.Z`.
@@ -208,21 +260,23 @@ Notes:
 
 | File | Role in a release |
 |---|---|
-| `.github/workflows/release.yml` | stable pipeline (even minors) |
-| `.github/workflows/pre-release.yml` | pre-release pipeline (odd minors, runs `tests.yml` first) |
-| `.github/workflows/build-vsix.yml` | reusable VSIX build (`version` + `pre-release` inputs) |
-| `.github/workflows/tests.yml` | Go/race/lint/VS Code/Zed/build gates |
-| `scripts/build-vsix-release.mjs` | GoReleaser → stage binary → `vsce package` × 8 → `SHA256SUMS` |
-| `.goreleaser.yaml` | binary matrix, ldflags version injection, archives, Linux packages, draft release, changelog, Homebrew cask |
-| `Makefile` (`release`, `release-dry-run`) | Dockerized GoReleaser invocations |
-| `mise.toml` (`release` task) | local entry point: `node scripts/build-vsix-release.mjs` into `out/` |
+| `.github/workflows/release.yml` | the release pipeline for both channels |
+| `.github/workflows/build-binaries.yml` | native Rust builds, one `server-<triple>` artifact per target; also runs on `main` to keep the caches warm |
+| `.goreleaser.yaml` | archives, `deb`/`rpm`/`apk` packages, `checksums.txt` and the draft release from the prebuilt binaries |
+| `.github/workflows/build-vsix.yml` | reusable VSIX build (`version` + `pre-release` inputs) from those artifacts |
+| `.github/workflows/tests.yml` | Rust (Linux/macOS/Windows), lint, notices, VS Code, Zed gates |
+| `.github/actions/setup-rust` | installs the `rust-toolchain.toml` toolchain, extra targets, Cargo cache |
+| `scripts/release/stage-binaries.sh` | artifacts → `target/<triple>/release/` and `target/prebuilt/` |
+| `scripts/release/update-homebrew-cask.sh` | writes `Casks/shopware-lsp.rb` for the tap (stable only) |
+| `scripts/build-vsix-release.mjs` | stage binary → `vsce package` × 8 → `SHA256SUMS` |
+| `Makefile` (`release`, `release-dry-run`) | local host-only VSIX and archive packaging |
 | `editors/vscode/package.json` | extension manifest; `version` is overridden by the tag at release time |
-| `main.go` (`var version = "dev"`) | server version; release builds overwrite it via `-X main.version=` |
+| `crates/cli/src/main.rs` (`option_env!("SHOPWARE_LSP_VERSION")`) | server version; `dev` unless set at build time |
 
 ## Zed extension
 
 The Zed client lives in `editors/zed` and has its own version in
-`extension.toml`. `mise run zed:build` produces
+`extension.toml`. `make zed-build` produces
 `editors/zed/target/wasm32-wasip2/release/zed_shopware_lsp.wasm`; the normal test
 workflow checks this build plus Rust/Python tests and local server contracts.
 The Zed extension downloads the platform server from the existing Open VSX

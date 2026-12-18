@@ -42,6 +42,16 @@ document snapshot; no custom request is required.
 * **Action:** Forces a rebuild of all indexes by invoking `indexAll` with `forceReindex` set to `true`.
 * **Returns:** `{ "message": "Force reindexing started" }`
 
+### `shopware/cache/list`
+* **Parameters:** none
+* **Action:** Lists the workspace caches of this machine without opening them.
+* **Returns:** `{ directory, caches }`; each cache has `path`, `root` (the project it belongs to, `null` when the cache does not record one), `state` (`current`, `outdated`, `projectGone`, `unknown`), `inUse`, `bytes`, `files`, `idleSeconds` and `stale`.
+
+### `shopware/cache/clear`
+* **Parameters:** `{ scope?: "stale" | "all", dryRun?: boolean }`; the scope defaults to `stale`.
+* **Action:** Deletes the caches of other projects: the stale ones (the project is gone, or the cache is outdated or unidentified and was not written for a week) or all of them. A cache a workspace has open, including the server's own, is never deleted; `shopware/forceReindex` rebuilds the server's own cache in place.
+* **Returns:** `{ cleared, inUse, freedBytes, dryRun }`, with `cleared` and `inUse` holding cache entries as in `shopware/cache/list`.
+
 ### `shopware/extension/all`
 * **Parameters:** none
 * **Action:** Returns all detected Shopware extensions via the `ExtensionIndexer`.
@@ -99,7 +109,31 @@ document snapshot; no custom request is required.
 * **Action:** Builds the edit that creates or updates a Twig template in the selected extension so that it extends the given block, creating the file if necessary. The server writes nothing itself; the client must apply the returned edit.
 * **Returns:** on success `{ "uri": string, "line": number, "edit": WorkspaceEdit }`, where `uri` and `line` locate the block once the edit has been applied; otherwise an error object with `code` and `message`.
 
+### `shopware/admin/api-service/generate`
+* **Parameters:**
+  ```json
+  { "uri": string, "className": string, "method": string }
+  ```
+  `uri` is the PHP controller; `className` selects one class of the file, by its short or fully qualified name, and may be empty. `method` is the PHP method of one action and may be empty; it only matters when a service exists.
+* **Action:** Builds the edit that gives the Admin API actions of the controller a typed TypeScript API service. Without a service it creates one in the Administration of the bundle that owns the controller and imports it from the bundle's `main.ts` or `main.js` (creating `main.ts` when there is neither). A service exists when the file the generator would write is there (or the `.js` file of that name), or when a TypeScript or JavaScript `*.service.*` file of that Administration requests routes of the controller (the one that requests the most, TypeScript first). The command then adds one method for each action the service does not request yet, or for `method` alone, to the end of its class, and the types they need above the class; a JavaScript service gets the methods without types. Nothing the file holds is replaced. It fails when the service requests every selected action or declares no class. The edit uses the unsaved content of open documents. The server writes nothing itself; the client must apply the returned edit.
+* **Returns:** `{ "edit": WorkspaceEdit, "primaryFileUri": string, "created": boolean, "methods": string[] }`: whether the service file is new, and the names of the service methods the edit adds.
+
+### `shopware/admin/module/describe`
+* **Parameters:**
+  ```json
+  { "uri": string, "className": string }
+  ```
+  `uri` is the PHP file of an entity definition; `className` selects one class of the file, by its short or fully qualified name, and may be empty.
+* **Action:** Builds the edit that adds the entity to the Administration module description of its plugin (`src/Resources/shopware-lsp/admin-modules.yaml`, see [generated Administration modules](admin-modules.md)). It creates the description when the plugin has none, and otherwise adds the module below `modules` with the indentation the file uses. The module is named after the entity (`acme_review` gives `acme-review`). It fails when the file declares no entity of a plugin, the entity name has no prefix, the entity has a module already, or the description cannot be decoded. The edit uses the unsaved content of an open description. The server writes nothing itself; the client must apply the returned edit.
+* **Returns:** `{ "edit": WorkspaceEdit, "primaryFileUri": string, "created": boolean, "module": string }`: the description, whether it is new, and the name of the module.
+
 ## Notifications
+
+### `$/progress` (indexing)
+For clients that advertise `window.workDoneProgress`, a full workspace scan
+is a standard work-done progress: `begin`, then `report` values with the
+files looked at (`"message": "1,200/40,721 files"`, `percentage`) a few times
+per second, `"message": "finishing"` after the last file, and `end`.
 
 ### `shopware/indexingStarted`
 Sent when the server begins indexing. No parameters are required.
@@ -112,10 +146,10 @@ Sent when indexing finishes. Parameters:
 
 ## Using with Neovim
 
-The server produces a single binary. Build it using:
+The server is a single binary. Build it with:
 
 ```bash
-go build -o shopware-lsp
+cargo build --release -p swlsp-cli   # writes target/release/shopware-lsp
 ```
 
 In Neovim, configure the language server using `lspconfig`:

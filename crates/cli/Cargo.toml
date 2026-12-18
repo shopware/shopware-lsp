@@ -1,0 +1,66 @@
+[package]
+name = "swlsp-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# `--profile-cpu` writes a pprof CPU profile (read it with any pprof viewer).
+# Without the feature the flag only creates an empty file, as before.
+cpu-profile = ["dep:pprof"]
+
+[[bin]]
+name = "shopware-lsp"
+path = "src/main.rs"
+
+[dependencies]
+swlsp-ide-shopware = { path = "../ide-shopware" }
+tokio.workspace = true
+tokio-util.workspace = true
+rmcp.workspace = true
+thiserror.workspace = true
+swlsp-syntax.workspace = true
+swlsp-app = { path = "../app" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-indexer = { path = "../indexer" }
+swlsp-integration = { path = "../integration" }
+swlsp-language = { path = "../language" }
+swlsp-projectconfig = { path = "../projectconfig" }
+swlsp-projectdetect = { path = "../projectdetect" }
+swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
+swlsp-uriutil = { path = "../uriutil" }
+swlsp-textutil = { path = "../textutil" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+crossbeam-channel = "0.5"
+regex = "1"
+log = { version = "0.4", features = ["std"] }
+# Command-line parsing (src/args.rs). Only plain help and diagnostics: the CLI
+# declares no flatten_help/HelpAll actions and ships no completions yet.
+usage-rs = { version = "7.3.0", default-features = false, features = ["help", "diagnostics"] }
+# Unified diffs for workspace-edit previews (src/edit.rs).
+similar = "3.2"
+# `serve --listen-timeout` durations and the human-readable timings.
+humantime = "2.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+pprof = { version = "0.15", default-features = false, features = ["prost-codec"], optional = true }
+
+# The indexer allocates on its workers and frees on the writer and finisher
+# threads. musl's allocator serializes on one lock and glibc's contends on
+# cross-thread frees, so the Linux builds use mimalloc.
+[target.'cfg(target_os = "linux")'.dependencies.mimalloc]
+version = "0.1"
+default-features = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile = "3"

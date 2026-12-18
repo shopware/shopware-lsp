@@ -2,9 +2,9 @@ FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Stable system toolchain. The Go server needs a C compiler because
-# github.com/mattn/go-sqlite3 requires CGO; the Zed client is built for
-# wasm32-wasip2 with Rust; python3 backs the Zed task-adapter tests.
+# Stable system toolchain. The Rust server bundles SQLite, so it needs a C
+# compiler; the Zed client is built for wasm32-wasip2; python3 backs the Zed task-adapter
+# tests and scripts/bench.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
@@ -24,19 +24,17 @@ WORKDIR /home/ubuntu
 ENV HOME=/home/ubuntu \
     CARGO_HOME=/home/ubuntu/.cargo \
     RUSTUP_HOME=/home/ubuntu/.rustup \
-    MISE_DATA_DIR=/home/ubuntu/.local/share/mise \
-    CGO_ENABLED=1 \
-    PATH=/home/ubuntu/.local/share/mise/shims:/home/ubuntu/.local/bin:/home/ubuntu/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH=/home/ubuntu/.local/node/bin:/home/ubuntu/.local/bin:/home/ubuntu/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# mise is the repository's toolchain source of truth (Go, Node.js,
-# golangci-lint, vsce). The pinned versions from mise.toml are installed later
-# in the repo-aware install phase; here we only provide the mise binary and put
-# its shim directory on PATH for every shell.
-RUN curl -fsSL https://mise.run | sh
+# Toolchain pins mirror CI: Node.js 24 for the VS Code extension.
+ARG NODE_VERSION=24.18.1
+RUN mkdir -p /home/ubuntu/.local/node \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+        | tar -xJ --strip-components=1 -C /home/ubuntu/.local/node
 
-# rustup supplies the Rust toolchain for the Zed extension. Pin the same
-# channel and target declared in editors/zed/rust-toolchain.toml so the WASM
-# build is self-contained.
+# rustup supplies Rust. The server toolchain comes from rust-toolchain.toml
+# (installed on first cargo use); the Zed client pins its own channel and the
+# wasm32-wasip2 target in editors/zed/rust-toolchain.toml.
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.98.0 \
     && rustup component add clippy rustfmt \
     && rustup target add wasm32-wasip2

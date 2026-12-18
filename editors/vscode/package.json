@@ -56,7 +56,7 @@
             "never"
           ],
           "enumDescriptions": [
-            "Start only when the workspace root is detected as Shopware or Symfony, or contains .config/shopware/lsp.yaml.",
+            "Start only when the workspace root is detected as Shopware or Symfony, or contains .config/shopware-lsp.yaml.",
             "Always start for this workspace and explicitly allow unsupported project roots.",
             "Never start the language server or expose its MCP server for this workspace."
           ],
@@ -73,13 +73,6 @@
           "type": "string",
           "default": "php",
           "description": "PHP executable used by Symfony command code lenses."
-        },
-        "shopwareLSP.memoryLimitMiB": {
-          "type": "integer",
-          "default": 0,
-          "minimum": 0,
-          "scope": "machine-overridable",
-          "description": "Optional soft Go memory limit for the language-server process in MiB. Zero uses the server's balanced GC policy. A value of 512 is a low-memory starting point for large Shopware workspaces; lower values may increase indexing CPU substantially."
         },
         "shopwareLSP.mcp.enabled": {
           "type": "boolean",
@@ -100,8 +93,10 @@
             "shopware_definition": {"type": "boolean"},
             "shopware_references": {"type": "boolean"},
             "shopware_workspace_symbols": {"type": "boolean"},
+            "shopware_explain_diagnostic": {"type": "boolean"},
             "shopware_scaffold_catalog": {"type": "boolean"},
             "shopware_scaffold": {"type": "boolean"},
+            "shopware_admin_api_service": {"type": "boolean"},
             "shopware_entity_schema_bootstrap": {"type": "boolean"},
             "shopware_entity_schema_field_types": {"type": "boolean"},
             "shopware_entity_schema_search": {"type": "boolean"},
@@ -256,6 +251,10 @@
         "title": "Shopware: Force Reindex"
       },
       {
+        "command": "shopwareLSP.clearCache",
+        "title": "Shopware: Clear Index Cache…"
+      },
+      {
         "command": "shopwareLSP.configure",
         "title": "Shopware: Configure Language Server…"
       },
@@ -355,10 +354,38 @@
     },
     "yamlValidation": [
       {
-        "fileMatch": "**/.config/shopware/lsp.yaml",
+        "fileMatch": "**/.config/shopware-lsp.yaml",
         "url": "./dist/shopware-lsp.schema.json"
+      },
+      {
+        "fileMatch": "**/Resources/shopware-lsp/admin-modules.yaml",
+        "url": "./dist/admin-modules.schema.json"
       }
     ],
+    "languages": [
+      {
+        "id": "twig",
+        "aliases": ["Twig", "twig"],
+        "extensions": [".twig"],
+        "configuration": "./languages/twig.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "twig",
+        "scopeName": "text.html.twig",
+        "path": "./syntaxes/twig.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.css": "css",
+          "source.js": "javascript"
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "emmet.includeLanguages": {
+        "twig": "html"
+      }
+    },
     "snippets": [
       {
         "language": "php",

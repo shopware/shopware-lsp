@@ -25,7 +25,12 @@ After that, read the subsystem you are changing.
 | [`indexing.md`](indexing.md) | File discovery, change detection, the indexing run, transactions and the single-writer gate, `DataIndexer` repositories, cache versioning, the filesystem watcher, writing an indexer |
 | [`lsp-server.md`](lsp-server.md) | JSON-RPC transport and dispatch, the document manager, `SyntaxContext`, the provider pattern, registration, capabilities, gating, custom commands, the CLI and MCP frontends |
 | [`diagnostics-pipeline.md`](diagnostics-pipeline.md) | Inspections and problems, the reporter, the diagnostic envelope and element anchors, quick fixes, configuration gating, scheduling and caching, parse-error diagnostics |
+| [`inspections.md`](inspections.md) | Every inspection with its description, languages, domain and diagnostic codes (generated) |
+| [`tokio-migration.md`](tokio-migration.md) | Record of the move to Tokio and the official MCP SDK (`rmcp`): the decisions, the outcome, and the one phase still open |
+| [`diagnostics-roadmap.md`](diagnostics-roadmap.md) | Comparison with IntelliJ, Roslyn, rust-analyzer and PHPStan, and the five completed steps that shaped the inspection architecture (a record: it names code as it was before each step) |
 | [`refactoring-engine.md`](refactoring-engine.md) | Edits and conflict rules, document and workspace plans, element handles, plan validation, the PHP editor, rename, file rename, scaffolding |
+| [`admin-modules.md`](admin-modules.md) | Administration modules generated from a description and a DAL entity: the format, what is derived, how to adjust a generated module, and its limits |
+| [`php-formatter.md`](php-formatter.md) | The PHP formatter for PER Coding Style 2.0: the token stream, gaps and indentation, comments, the safety checks, and how a change is validated |
 | [`php-semantic-engine.md`](php-semantic-engine.md) | The PHP pipeline: binder, semantic generations, resolver, inference, the type algebra, generated runtime stubs |
 
 ## Reference and process
@@ -45,12 +50,16 @@ After that, read the subsystem you are changing.
 | [`phpstorm-integration.md`](phpstorm-integration.md) | The versioned editor-integration contract and the framework-only presentation profile |
 | [`symfony-plugin-roadmap.md`](symfony-plugin-roadmap.md) | Symfony feature coverage mapped against the PhpStorm Symfony plugin |
 | [`shopware-rector-parity.md`](shopware-rector-parity.md) | Shopware migration inspections and their Rector counterparts |
+| [`phpstan-shopware-parity.md`](phpstan-shopware-parity.md) | Store-review and future-compatibility inspections and their phpstan-shopware counterparts |
+| [`twigstan-parity.md`](twigstan-parity.md) | Twig type inference and strict inspections compared with TwigStan |
+| [`store-review-rules.md`](store-review-rules.md) | The LSP's own rules for recurring Store review findings, with what each leaves alone |
+| [`twig-markup-rules.md`](twig-markup-rules.md) | The Storefront template rules of `twig.markup`, with what each leaves alone |
 
 ## Reading paths by task
 
 **"I want to support new syntax."**
 [`parser-architecture.md`](parser-architecture.md) →
-`internal/parser/<lang>/{lexer,parser,syntax}` → add a lossless parser test and a
+`crates/parser-<lang>/src/{lexer,parser,syntax}.rs` → add a lossless parser test and a
 recovery test.
 
 **"I want to add a completion / hover / definition feature."**
@@ -68,7 +77,7 @@ helper you need → [`indexing.md`](indexing.md) if the data is not indexed yet.
 index-to-provider path.
 
 **"I want to change PHP type or inference behavior."**
-[`php-semantic-engine.md`](php-semantic-engine.md) → `internal/php/{types,resolver,inference}`.
+[`php-semantic-engine.md`](php-semantic-engine.md) → `crates/php-{types,resolver,inference}`.
 
 **"I need to understand why my quick fix is disabled."**
 [`refactoring-engine.md`](refactoring-engine.md#validation) and

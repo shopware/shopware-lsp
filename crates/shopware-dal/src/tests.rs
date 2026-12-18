@@ -1,0 +1,962 @@
+use swlsp_indexer::{Indexer, ParsedFile, PreparingIndexer};
+use swlsp_parser_js::{query as jsquery, syntax as js};
+use swlsp_parser_php::{query as phpquery, syntax as php};
+use swlsp_parser_twig::{query as twigquery, syntax as twig};
+use swlsp_syntax::SyntaxNode;
+
+use super::*;
+
+fn find(
+    root: &SyntaxNode,
+    kind: swlsp_syntax::Kind,
+    value: impl Fn(&SyntaxNode) -> bool,
+) -> SyntaxNode {
+    root.descendants()
+        .filter(|node| node.kind() == kind)
+        .find(value)
+        .expect("literal")
+}
+
+#[test]
+fn dal_reference_contexts() {
+    let js_root = swlsp_parser_js::parse("Shopware.Service('repositoryFactory').create('product')")
+        .tree
+        .root();
+    let entity = find(&js_root, js::JS_STRING, |node| {
+        jsquery::string_value(node) == "product"
+    });
+    assert!(is_js_entity_reference(&entity));
+
+    for (source, kind) in [
+        (
+            "Shopware.EntityDefinition.get('product')",
+            JsEntityReferenceKind::DefinitionGet,
+        ),
+        (
+            "const { EntityDefinition } = Shopware; EntityDefinition.has('product')",
+            JsEntityReferenceKind::DefinitionHas,
+        ),
+        (
+            "this.EntityDefinition.get('product')",
+            JsEntityReferenceKind::DefinitionGet,
+        ),
+    ] {
+        let root = swlsp_parser_js::parse(source).tree.root();
+        let literal = jsquery::nodes(&root, &[js::JS_STRING]).remove(0);
+        let reference = js_entity_reference_at(&literal).expect(source);
+        assert_eq!(reference.name, "product");
+        assert_eq!(reference.kind, kind, "{source}");
+    }
+
+    let php_root = swlsp_parser_php::parse("<?php new EqualsFilter('manufacturerId', $id);")
+        .tree
+        .root();
+    let php_string = find(&php_root, php::PHP_STRING, |node| {
+        phpquery::string_value(node) == "manufacturerId"
+    });
+    assert!(is_php_field_reference(&php_string));
+
+    let twig_root = swlsp_parser_twig::parse(
+        "{% set products = services.repository.search('product', hook.request) %}",
+    )
+    .tree
+    .root();
+    let twig_entity = find(&twig_root, twig::TWIG_LITERAL_STRING, |node| {
+        twigquery::string_value(node).as_deref() == Some("product")
+    });
+    assert!(is_twig_entity_reference(&twig_entity));
+}
+
+#[test]
+fn javascript_criteria_field_reference_contexts() {
+    for (source, key, kind) in [
+        (
+            "Criteria.equals('manufacturer.name', value)",
+            "manufacturer.name",
+            JsFieldReferenceKind::Field,
+        ),
+        (
+            "Criteria.equalsAny('id', ids)",
+            "id",
+            JsFieldReferenceKind::Field,
+        ),
+        (
+            "Criteria.sort('createdAt', 'DESC')",
+            "createdAt",
+            JsFieldReferenceKind::Field,
+        ),
+        (
+            "Criteria.max('latest', 'createdAt')",
+            "createdAt",
+            JsFieldReferenceKind::Field,
+        ),
+        (
+            "criteria.addAssociation('manufacturer.media')",
+            "manufacturer.media",
+            JsFieldReferenceKind::Association,
+        ),
+        (
+            "criteria.getAssociation('prices')",
+            "prices",
+            JsFieldReferenceKind::Association,
+        ),
+        (
+            "criteria.addFields('name', 'active')",
+            "active",
+            JsFieldReferenceKind::Field,
+        ),
+        ("Criteria.not('AND', [])", "AND", JsFieldReferenceKind::None),
+        (
+            "Criteria.max('aggregation-name', dynamicField)",
+            "aggregation-name",
+            JsFieldReferenceKind::None,
+        ),
+        (
+            "other.sort('createdAt')",
+            "createdAt",
+            JsFieldReferenceKind::None,
+        ),
+    ] {
+        let root = swlsp_parser_js::parse(source).tree.root();
+        let literal = find(&root, js::JS_STRING, |node| {
+            jsquery::string_value(node) == key
+        });
+        assert_eq!(js_field_reference_at(&literal), kind, "{source}");
+    }
+}
+
+#[test]
+fn javascript_criteria_field_reference_segment() {
+    let source = "Criteria.equals('manufacturer.media.url', value)";
+    let root = swlsp_parser_js::parse(source).tree.root();
+    let literal = jsquery::nodes(&root, &[js::JS_STRING]).remove(0);
+    for (needle, name, association) in [
+        ("manufacturer", "manufacturer", true),
+        ("media", "media", true),
+        ("url", "url", false),
+    ] {
+        let offset = (source.find(needle).unwrap() + 1) as u32;
+        assert_eq!(
+            js_field_reference_segment(&literal, offset),
+            (name.to_owned(), association)
+        );
+    }
+}
+
+fn index(source: &str, path: &str, idx: &Index) {
+    idx.index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+        .expect("index");
+}
+
+#[test]
+fn index_entity_definition_fields_and_associations() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let source = "<?php
+class ProductDefinition extends EntityDefinition
+{
+    public const ENTITY_NAME = 'product';
+
+    public function getEntityName(): string
+    {
+        return self::ENTITY_NAME;
+    }
+
+    public function isInheritanceAware(): bool
+    {
+        return true;
+    }
+
+    protected function defineFields(): FieldCollection
+    {
+\t\treturn new FieldCollection([
+\t\t\tnew IdField('id', 'id'),
+\t\t\tnew VersionField(),
+\t\t\tnew FkField('manufacturer_id', 'manufacturerId', ManufacturerDefinition::class),
+\t\t\tnew ManyToOneAssociationField('manufacturer', 'manufacturer_id', ManufacturerDefinition::class),
+\t\t\tnew TranslatedField('name'),
+\t\t\t(new StringField('runtime_label', 'runtimeLabel'))->addFlags(new Runtime()),
+\t\t]);
+    }
+}";
+    index(
+        source,
+        "/project/src/Core/Content/Product/ProductDefinition.php",
+        &idx,
+    );
+
+    let definitions = idx.definition("product").unwrap();
+    assert_eq!(definitions.len(), 1);
+    let product = &definitions[0];
+    assert_eq!(product.class, "ProductDefinition");
+    assert_eq!(product.kind, "entity");
+    assert!(product.version_aware);
+    assert!(product.inheritance_aware);
+    // The declared fields, then the timestamps every entity has.
+    assert_eq!(product.fields.len(), 8);
+    assert_eq!(product.fields[6].name, "createdAt");
+    assert_eq!(product.fields[6].storage_name, "created_at");
+    assert_eq!(product.fields[7].name, "updatedAt");
+    // They have no declaration, so they point at the entity name.
+    assert_eq!(product.fields[6].range, product.name_range);
+    assert!(product.fields[0].primary);
+    assert!(product.fields[0].stored);
+    assert_eq!(product.fields[1].name, "versionId");
+    assert_eq!(product.fields[1].storage_name, "version_id");
+    assert!(product.fields[1].primary);
+    assert_eq!(product.fields[2].name, "manufacturerId");
+    assert_eq!(product.fields[2].storage_name, "manufacturer_id");
+    assert_eq!(product.fields[3].name, "manufacturer");
+    assert!(product.fields[3].association);
+    assert!(!product.fields[3].stored);
+    assert!(!product.fields[4].stored);
+    assert!(!product.fields[5].stored);
+    let fields = idx.field_definitions("manufacturer", true).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].entity, "product");
+    assert_eq!(fields[0].field.type_, "ManyToOneAssociationField");
+
+    idx.close().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let restarted = idx.definition("product").unwrap();
+    assert_eq!(restarted.len(), 1);
+    assert_eq!(restarted[0].kind, "entity");
+    assert!(restarted[0].inheritance_aware);
+    idx.close().unwrap();
+}
+
+#[test]
+fn index_literal_entity_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let source = "<?php
+final class AcmeDefinition extends EntityDefinition {
+    public function getEntityName(): string { return 'acme'; }
+    protected function defineFields(): FieldCollection { return new FieldCollection([]); }
+}";
+    index(source, "/project/src/AcmeDefinition.php", &idx);
+    assert_eq!(idx.definition("acme").unwrap().len(), 1);
+    idx.close().unwrap();
+}
+
+#[test]
+fn index_explicit_version_awareness_overrides_field_inference() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    index(
+        "<?php
+class VersionDisabledDefinition extends EntityDefinition {
+    public const ENTITY_NAME = 'version_disabled';
+    public function isVersionAware(): bool { return false; }
+    protected function defineFields(): FieldCollection { return new FieldCollection([new VersionField()]); }
+}",
+        "/project/src/VersionDisabledDefinition.php",
+        &idx,
+    );
+    index(
+        "<?php
+class MappingDefinition extends MappingEntityDefinition {
+    public const ENTITY_NAME = 'version_mapping';
+    public function isVersionAware(): bool { return true; }
+    protected function defineFields(): FieldCollection { return new FieldCollection([new ReferenceVersionField(ProductDefinition::class)]); }
+}",
+        "/project/src/MappingDefinition.php",
+        &idx,
+    );
+    let disabled = idx.definition("version_disabled").unwrap();
+    assert_eq!(disabled.len(), 1);
+    assert!(!disabled[0].version_aware);
+    let mapping = idx.definition("version_mapping").unwrap();
+    assert_eq!(mapping.len(), 1);
+    assert!(mapping[0].version_aware);
+    idx.close().unwrap();
+}
+
+#[test]
+fn index_keeps_custom_base_candidate_out_of_ordinary_definitions() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    index(
+        "<?php
+namespace Acme;
+class CatalogModel extends AbstractRecord {
+    public const ENTITY_NAME = 'acme_catalog';
+    protected function defineFields(): FieldCollection { return new FieldCollection([new IdField('id', 'id')]); }
+}",
+        "/project/src/CatalogModel.php",
+        &idx,
+    );
+    assert!(idx.definitions().unwrap().is_empty());
+    let candidates = idx.unresolved_definitions().unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].kind, DEFINITION_KIND_UNRESOLVED);
+    assert_eq!(candidates[0].fully_qualified_class, "Acme\\CatalogModel");
+    idx.close().unwrap();
+}
+
+#[test]
+fn index_entity_hierarchy_fields() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    index(
+        "<?php
+namespace Acme\\Content\\Node;
+class NodeDefinition extends EntityDefinition {
+    public const ENTITY_NAME = 'acme_node';
+    protected function defineFields(): FieldCollection { return new FieldCollection([
+        new IdField('id', 'id'),
+        new ParentFkField(self::class),
+        new ParentAssociationField(self::class, 'id'),
+        new ChildrenAssociationField(self::class, 'queries'),
+    ]); }
+}",
+        "/project/src/NodeDefinition.php",
+        &idx,
+    );
+    let definitions = idx.definition("acme_node").unwrap();
+    assert_eq!(definitions.len(), 1);
+    let fields = &definitions[0].fields;
+    assert_eq!(fields.len(), 6);
+    assert_eq!(fields[1].name, "parentId");
+    assert_eq!(fields[1].storage_name, "parent_id");
+    assert_eq!(
+        fields[1].target_class,
+        "Acme\\Content\\Node\\NodeDefinition"
+    );
+    assert_eq!(fields[2].name, "parent");
+    assert!(fields[2].association);
+    assert_eq!(fields[3].name, "queries");
+    assert!(fields[3].association);
+    idx.close().unwrap();
+}
+
+#[test]
+fn reindexing_a_file_that_stops_defining_entities_clears_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let path = "/project/src/AcmeDefinition.php";
+    index(
+        "<?php
+final class AcmeDefinition extends EntityDefinition {
+    public function getEntityName(): string { return 'acme'; }
+    protected function defineFields(): FieldCollection { return new FieldCollection([]); }
+}",
+        path,
+        &idx,
+    );
+    assert_eq!(idx.definition("acme").unwrap().len(), 1);
+    index("<?php final class AcmeDefinition {}", path, &idx);
+    assert!(idx.definition("acme").unwrap().is_empty());
+    index(
+        "<?php class AcmeDefinition extends EntityDefinition { const ENTITY_NAME = 'acme'; function defineFields() {} }",
+        path,
+        &idx,
+    );
+    idx.removed_files(&[path.to_owned()]).unwrap();
+    assert!(idx.definition("acme").unwrap().is_empty());
+    idx.close().unwrap();
+}
+
+#[test]
+fn prepared_indexing_matches_direct_indexing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = "/project/src/AcmeDefinition.php";
+    let source = "<?php
+final class AcmeDefinition extends EntityDefinition {
+    public function getEntityName(): string { return 'acme'; }
+    protected function defineFields(): FieldCollection {
+        return new FieldCollection([new IdField('id', 'id'), new StringField('name', 'name')]);
+    }
+}";
+    let direct = Index::new(directory.path().join("direct"), None).unwrap();
+    index(source, path, &direct);
+    let prepared = Index::new(directory.path().join("prepared"), None).unwrap();
+    let file = ParsedFile::new(path, source.as_bytes().to_vec());
+    let data = prepared.prepare(&file).unwrap();
+    prepared.index_prepared(&file, data.as_ref()).unwrap();
+
+    let definitions = direct.definitions().unwrap();
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(prepared.definitions().unwrap(), definitions);
+
+    let cleared = ParsedFile::new(path, b"<?php final class AcmeDefinition {}".to_vec());
+    let data = prepared.prepare(&cleared).unwrap();
+    prepared.index_prepared(&cleared, data.as_ref()).unwrap();
+    assert!(prepared.definition("acme").unwrap().is_empty());
+    direct.close().unwrap();
+    prepared.close().unwrap();
+}
+
+#[test]
+fn index_entity_declared_by_attribute() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = Index::new(dir.path(), None).unwrap();
+    index(
+        r"<?php
+namespace Swag\Entity;
+
+use Shopware\Core\Framework\DataAbstractionLayer\Attribute\Entity;
+
+#[Package('inventory')]
+#[Entity('swag_measurement', since: '6.7.1.0')]
+class MeasurementEntity extends EntityStruct
+{
+    #[PrimaryKey]
+    #[Field(type: FieldType::UUID, api: true)]
+    public string $id;
+
+    #[Field(type: FieldType::STRING, api: true)]
+    public string $technicalName;
+
+    #[Field(type: FieldType::STRING, translated: true, api: true)]
+    public ?string $name = null;
+
+    #[OneToMany(entity: 'swag_unit', ref: 'measurement_id')]
+    public ?array $units = null;
+
+    #[Translations]
+    public ?array $translations = null;
+
+    public string $notAField = '';
+}
+
+#[Entity(name: 'swag_unit')]
+class UnitEntity extends EntityStruct
+{
+    #[ForeignKey(entity: 'swag_measurement')]
+    public string $measurementId;
+}
+
+#[Entity]
+class Nameless {}
+",
+        "/project/src/Entity/MeasurementEntity.php",
+        &idx,
+    );
+    let names: Vec<String> = idx
+        .definitions()
+        .unwrap()
+        .into_iter()
+        .map(|definition| definition.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "swag_measurement",
+            "swag_measurement_translation",
+            "swag_unit"
+        ]
+    );
+    let entity = idx.definition("swag_measurement").unwrap().remove(0);
+    assert_eq!(entity.kind, "entity");
+    assert_eq!(
+        entity.fully_qualified_class,
+        "Swag\\Entity\\MeasurementEntity"
+    );
+    let fields: Vec<(&str, &str, bool, bool)> = entity
+        .fields
+        .iter()
+        .map(|field| {
+            (
+                field.name.as_str(),
+                field.storage_name.as_str(),
+                field.association,
+                field.primary,
+            )
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("id", "id", false, true),
+            ("technicalName", "technical_name", false, false),
+            ("name", "name", false, false),
+            ("units", "units", true, false),
+            ("translations", "translations", true, false),
+            ("createdAt", "created_at", false, false),
+            ("updatedAt", "updated_at", false, false),
+        ]
+    );
+    // Associations name their target entity, so a path can be followed.
+    let targets: Vec<(&str, &str)> = entity
+        .fields
+        .iter()
+        .filter(|field| field.association)
+        .map(|field| (field.name.as_str(), field.target_entity.as_str()))
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            ("units", "swag_unit"),
+            ("translations", "swag_measurement_translation"),
+        ]
+    );
+    let definitions = idx.definitions().unwrap();
+    let reached =
+        resolve_association_path(&definitions, "swag_measurement", &["units".to_owned()]).unwrap();
+    assert_eq!(reached.name, "swag_unit");
+    assert!(
+        resolve_association_path(&definitions, "swag_measurement", &["name".to_owned()]).is_none()
+    );
+    // The generated translation entity holds the translated fields.
+    let translation = idx
+        .definition("swag_measurement_translation")
+        .unwrap()
+        .remove(0);
+    assert_eq!(translation.kind, "translation");
+    assert_eq!(
+        translation
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["name", "createdAt", "updatedAt"]
+    );
+    assert_eq!(
+        idx.definition("swag_unit").unwrap()[0].fields[0].name,
+        "measurementId"
+    );
+}
+
+fn criteria_root(source: &str, literal: &str) -> Option<JsCriteriaRoot> {
+    let root = swlsp_parser_js::parse(source).tree.root();
+    let string = find(&root, js::JS_STRING, |node| {
+        jsquery::string_value(node) == literal
+    });
+    js_criteria_root(&string)
+}
+
+fn root(entity: &str, associations: &[&str]) -> Option<JsCriteriaRoot> {
+    Some(JsCriteriaRoot {
+        entity: entity.to_owned(),
+        associations: associations.iter().map(|name| (*name).to_owned()).collect(),
+    })
+}
+
+#[test]
+fn criteria_root_follows_the_repository_that_receives_the_criteria() {
+    let component = r"export default {
+    computed: {
+        productRepository() { return this.repositoryFactory.create('product'); },
+        orderRepository() { return this.repositoryFactory.create('order'); },
+        productCriteria() {
+            const criteria = new Criteria(1, 25);
+            criteria.addAssociation('manufacturer.media');
+            criteria.getAssociation('prices').addSorting(Criteria.sort('quantityStart'));
+            const options = criteria.getAssociation('options');
+            options.addFilter(Criteria.multi('OR', [Criteria.equals('group.name', 1)]));
+            return criteria;
+        },
+    },
+    methods: {
+        async load() {
+            const criteria = new Criteria();
+            criteria.addFilter(Criteria.equals('orderNumber', 1));
+            const other = new Criteria();
+            other.addFilter(Criteria.equals('productNumber', 1));
+            await this.orderRepository.search(criteria, Shopware.Context.api);
+            await this.productRepository.search(other);
+            return this.productRepository.search(this.productCriteria);
+        },
+        unrelated() {
+            const criteria = new Criteria();
+            criteria.addFilter(Criteria.equals('neverSearched', 1));
+        },
+    },
+};";
+    // A computed criteria is resolved through the search that takes it.
+    assert_eq!(
+        criteria_root(component, "manufacturer.media"),
+        root("product", &[])
+    );
+    assert_eq!(
+        criteria_root(component, "quantityStart"),
+        root("product", &["prices"])
+    );
+    assert_eq!(
+        criteria_root(component, "group.name"),
+        root("product", &["options"])
+    );
+    // Two searches in one method are told apart by the variable they take.
+    assert_eq!(criteria_root(component, "orderNumber"), root("order", &[]));
+    assert_eq!(
+        criteria_root(component, "productNumber"),
+        root("product", &[])
+    );
+    // Never handed to a repository: the entity stays unknown.
+    assert_eq!(criteria_root(component, "neverSearched"), None);
+}
+
+#[test]
+fn criteria_root_reads_inline_and_assigned_repositories() {
+    assert_eq!(
+        criteria_root(
+            "function load() { const criteria = new Criteria(); criteria.addAssociation('media'); \
+             return this.repositoryFactory.create('product').search(criteria); }",
+            "media"
+        ),
+        root("product", &[])
+    );
+    assert_eq!(
+        criteria_root(
+            "export default { created() { this.taxRepository = Shopware.Service('repositoryFactory').create('tax'); }, \
+             methods: { taxCriteria() { return new Criteria().addSorting(Criteria.sort('taxRate')); } } };",
+            "taxRate"
+        ),
+        root("tax", &[])
+    );
+    assert_eq!(criteria_root("Criteria.equals('name', 1)", "name"), None);
+}
+
+#[test]
+fn field_reference_prefix_lists_the_segments_before_the_cursor() {
+    let source = "criteria.addAssociation('manufacturer.media.thumbnails')";
+    let root = swlsp_parser_js::parse(source).tree.root();
+    let string = find(&root, js::JS_STRING, |_| true);
+    let at = |needle: &str| source.find(needle).unwrap() as u32 + 1;
+    assert!(js_field_reference_prefix(&string, at("manufacturer")).is_empty());
+    assert_eq!(
+        js_field_reference_prefix(&string, at("media")),
+        ["manufacturer"]
+    );
+    assert_eq!(
+        js_field_reference_prefix(&string, at("thumbnails")),
+        ["manufacturer", "media"]
+    );
+}
+
+fn field_names(idx: &Index, entity: &str) -> Vec<String> {
+    idx.definition(entity)
+        .unwrap()
+        .remove(0)
+        .fields
+        .into_iter()
+        .map(|field| field.name)
+        .collect()
+}
+
+#[test]
+fn index_fields_named_by_their_type() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    index(
+        "<?php
+class CategoryDefinition extends EntityDefinition {
+    public const ENTITY_NAME = 'category';
+    protected function defineFields(): FieldCollection { return new FieldCollection([
+        new IdField('id', 'id'),
+        new ChildCountField(),
+        (new TranslationsAssociationField(CategoryTranslationDefinition::class, 'category_id'))->addFlags(new Required()),
+        new UpdatedAtField(),
+    ]); }
+}
+class NamedDefinition extends EntityDefinition {
+    public const ENTITY_NAME = 'named';
+    protected function defineFields(): FieldCollection { return new FieldCollection([
+        new TranslationsAssociationField(NamedTranslationDefinition::class, 'named_id', 'texts'),
+    ]); }
+    protected function defaultFields(): array { return []; }
+}
+class LinkDefinition extends MappingEntityDefinition {
+    public const ENTITY_NAME = 'link';
+    protected function defineFields(): FieldCollection { return new FieldCollection([
+        new FkField('category_id', 'categoryId', CategoryDefinition::class),
+    ]); }
+}",
+        "/project/src/CategoryDefinition.php",
+        &idx,
+    );
+    // A declared timestamp keeps its place and is not added twice.
+    assert_eq!(
+        field_names(&idx, "category"),
+        ["id", "childCount", "translations", "updatedAt", "createdAt"]
+    );
+    let category = idx.definition("category").unwrap().remove(0);
+    let child_count = &category.fields[1];
+    assert_eq!(child_count.storage_name, "child_count");
+    assert!(child_count.computed && child_count.stored);
+    let translations = &category.fields[2];
+    assert!(translations.association && !translations.stored);
+    assert_eq!(translations.target_class, "CategoryTranslationDefinition");
+    // An overridden `defaultFields()` replaces the timestamps, and a mapping
+    // definition has none.
+    assert_eq!(field_names(&idx, "named"), ["texts"]);
+    assert_eq!(field_names(&idx, "link"), ["categoryId"]);
+}
+
+#[test]
+fn index_entity_extension_associations() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    index(
+        "<?php
+namespace Core;
+class ProductDefinition extends EntityDefinition {
+    public const ENTITY_NAME = 'product';
+    protected function defineFields(): FieldCollection { return new FieldCollection([
+        new IdField('id', 'id'),
+    ]); }
+}
+class OrderDefinition extends EntityDefinition {
+    public function getEntityName(): string { return 'order'; }
+    protected function defineFields(): FieldCollection { return new FieldCollection([
+        new IdField('id', 'id'),
+    ]); }
+}",
+        "/project/src/Core/Definitions.php",
+        &idx,
+    );
+    index(
+        "<?php
+namespace Swag;
+use Core\\ProductDefinition;
+use Core\\OrderDefinition;
+class GalleryDefinition extends EntityDefinition {
+    public const ENTITY_NAME = 'swag_gallery';
+    public const EXTENSION_NAME = 'galleries';
+    protected function defineFields(): FieldCollection { return new FieldCollection([
+        new StringField('title', 'title'),
+    ]); }
+}
+class ProductGalleryExtension extends EntityExtension {
+    private const OWN = 'cover';
+    public function extendFields(FieldCollection $collection): void {
+        $collection->add(
+            (new OneToManyAssociationField(GalleryDefinition::EXTENSION_NAME, GalleryDefinition::class, 'product_id'))
+                ->addFlags(new CascadeDelete()),
+        );
+        $collection->add(new OneToOneAssociationField(self::OWN, 'id', 'product_id', GalleryDefinition::class));
+        $collection->add(new OneToOneAssociationField('id', 'id', 'product_id', GalleryDefinition::class));
+        $collection->add((new StringField('swag_label', 'swagLabel'))->addFlags(new Runtime()));
+    }
+    public function getEntityName(): string { return ProductDefinition::ENTITY_NAME; }
+}
+class LegacyExtension extends EntityExtension {
+    public function extendFields(FieldCollection $collection): void {
+        $collection->add(new OneToManyAssociationField('galleries', GalleryDefinition::class, 'order_id'));
+    }
+    public function getDefinitionClass(): string { return OrderDefinition::class; }
+}
+class Bulk extends BulkEntityExtension {
+    public function collect(): \\Generator {
+        yield OrderDefinition::ENTITY_NAME => [
+            new OneToManyAssociationField('notes', GalleryDefinition::class, 'order_id'),
+        ];
+        yield 'swag_gallery' => [
+            new ManyToOneAssociationField('product', 'product_id', ProductDefinition::class),
+        ];
+        yield 'unknown_entity' => [
+            new OneToManyAssociationField('lost', GalleryDefinition::class, 'x_id'),
+        ];
+    }
+}",
+        "/project/src/Swag/Extensions.php",
+        &idx,
+    );
+
+    // The definitions themselves stay as their own file declares them.
+    assert_eq!(
+        field_names(&idx, "product"),
+        ["id", "createdAt", "updatedAt"]
+    );
+    let names: Vec<String> = idx
+        .definitions()
+        .unwrap()
+        .into_iter()
+        .map(|definition| definition.name)
+        .collect();
+    assert_eq!(names, ["product", "order", "swag_gallery"]);
+    assert!(idx.definition("unknown_entity").unwrap().is_empty());
+
+    let extended = idx.extended_definitions().unwrap();
+    let fields = |entity: &str| -> Vec<&str> {
+        entity_definition(&extended, entity)
+            .unwrap()
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect()
+    };
+    // Named by a constant of another class, by an own constant; a name the
+    // entity already has and a field that is no association are left out.
+    assert_eq!(
+        fields("product"),
+        ["id", "createdAt", "updatedAt", "galleries", "cover"]
+    );
+    // `getDefinitionClass()` and a bulk extension keyed by a constant.
+    assert_eq!(
+        fields("order"),
+        ["id", "createdAt", "updatedAt", "galleries", "notes"]
+    );
+    assert_eq!(
+        fields("swag_gallery"),
+        ["title", "createdAt", "updatedAt", "product"]
+    );
+
+    // An added association leads on, and knows the file that declares it.
+    let product = entity_definition(&extended, "product").unwrap();
+    let galleries = &product.fields[3];
+    assert_eq!(
+        product.field_file(galleries),
+        "/project/src/Swag/Extensions.php"
+    );
+    assert_eq!(
+        product.field_file(&product.fields[0]),
+        "/project/src/Core/Definitions.php"
+    );
+    let reached =
+        resolve_association_path(&extended, "product", &["galleries".to_owned()]).unwrap();
+    assert_eq!(reached.name, "swag_gallery");
+    let found = idx.field_definitions("galleries", true).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(
+        found
+            .iter()
+            .all(|field| field.file == "/project/src/Swag/Extensions.php")
+    );
+
+    // Removing the extension file removes its associations.
+    idx.removed_files(&["/project/src/Swag/Extensions.php".to_owned()])
+        .unwrap();
+    let extended = idx.extended_definitions().unwrap();
+    assert_eq!(
+        entity_definition(&extended, "product")
+            .unwrap()
+            .fields
+            .len(),
+        3
+    );
+}
+
+const CUSTOMER_DETAIL: &str = r"Component.register('sw-customer-detail', {
+    computed: {
+        customerRepository() { return this.repositoryFactory.create('customer'); },
+        orderRepository() { return this.repositoryFactory.create('order'); },
+        defaultCriteria() { return new Criteria(); },
+        orderCriteria() { return new Criteria(); },
+        unusedCriteria() { return new Criteria(); },
+    },
+    methods: {
+        load() { return this.customerRepository.get(this.id, Shopware.Context.api, this.defaultCriteria); },
+    },
+});";
+
+#[test]
+fn criteria_members_map_a_component_member_to_its_entity() {
+    let root = swlsp_parser_js::parse(CUSTOMER_DETAIL).tree.root();
+    let members: Vec<(String, String)> = js_criteria_members(&root).into_iter().collect();
+    // Searched with a repository, or paired with one by name; a member no
+    // repository receives is left out.
+    assert_eq!(
+        members,
+        [
+            ("defaultCriteria".to_owned(), "customer".to_owned()),
+            ("orderCriteria".to_owned(), "order".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn criteria_root_asks_the_overridden_component() {
+    let base = |component: &str, member: &str| -> Option<String> {
+        (component == "sw-customer-detail").then(|| format!("entity-of-{member}"))
+    };
+    let resolve = |source: &str, literal: &str| {
+        let root = swlsp_parser_js::parse(source).tree.root();
+        let string = find(&root, js::JS_STRING, |node| {
+            jsquery::string_value(node) == literal
+        });
+        js_criteria_root_with(&string, &base)
+    };
+    let overriding = r"Shopware.Component.override('sw-customer-detail', {
+    computed: {
+        defaultCriteria() {
+            const criteria = this.$super('defaultCriteria');
+            criteria.addAssociation('details');
+            criteria.getAssociation('addresses').addSorting(Criteria.sort('city'));
+            return criteria;
+        },
+        replaced() {
+            const criteria = new Criteria();
+            criteria.addAssociation('group');
+            return criteria;
+        },
+        ownRepository() { return this.repositoryFactory.create('tax'); },
+        own() {
+            const criteria = new Criteria();
+            criteria.addAssociation('rules');
+            return this.ownRepository.search(criteria);
+        },
+    },
+});";
+    // Taken from `$super`, the member named there decides.
+    assert_eq!(
+        resolve(overriding, "details"),
+        root("entity-of-defaultCriteria", &[])
+    );
+    assert_eq!(
+        resolve(overriding, "city"),
+        root("entity-of-defaultCriteria", &["addresses"])
+    );
+    // A member the override replaces is still searched by the base component.
+    assert_eq!(
+        resolve(overriding, "group"),
+        root("entity-of-replaced", &[])
+    );
+    // What the file itself shows wins.
+    assert_eq!(resolve(overriding, "rules"), root("tax", &[]));
+
+    // `extend` builds on its second argument.
+    assert_eq!(
+        resolve(
+            "Component.extend('swag-detail', 'sw-customer-detail', { computed: { \
+             defaultCriteria() { const criteria = this.$super('defaultCriteria'); \
+             criteria.addAssociation('extra'); return criteria; } } });",
+            "extra"
+        ),
+        root("entity-of-defaultCriteria", &[])
+    );
+    // Outside an override nothing is asked.
+    assert_eq!(
+        resolve(
+            "Component.register('swag-own', { computed: { defaultCriteria() { \
+             const criteria = new Criteria(); criteria.addAssociation('lonely'); return criteria; } } });",
+            "lonely"
+        ),
+        None
+    );
+}
+
+#[test]
+fn index_criteria_members_of_administration_scripts() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let path = "/project/src/Administration/Resources/app/administration/src/page/index.js";
+    index(CUSTOMER_DETAIL, path, &idx);
+    assert_eq!(
+        idx.criteria_member_entity(path, "defaultCriteria").unwrap(),
+        Some("customer".to_owned())
+    );
+    assert_eq!(
+        idx.criteria_member_entity(path, "unusedCriteria").unwrap(),
+        None
+    );
+    assert_eq!(
+        idx.criteria_member_entity("/other.js", "defaultCriteria")
+            .unwrap(),
+        None
+    );
+
+    // A file that stops creating repositories loses its record.
+    index("export default {};", path, &idx);
+    assert_eq!(
+        idx.criteria_member_entity(path, "defaultCriteria").unwrap(),
+        None
+    );
+    index(CUSTOMER_DETAIL, path, &idx);
+    idx.removed_files(&[path.to_owned()]).unwrap();
+    assert_eq!(
+        idx.criteria_member_entity(path, "defaultCriteria").unwrap(),
+        None
+    );
+}

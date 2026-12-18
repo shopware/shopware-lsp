@@ -18,38 +18,37 @@ jobs:
     permissions:
       contents: read # required for actions/checkout
       id-token: write # required for OIDC authentication with CodSpeed
-    env:
-      CGO_ENABLED: '1'
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
-
-      - name: Set up Go
-        uses: actions/setup-go@v7.0.0
         with:
-          go-version: '1.27.0'
-          cache: true
+          persist-credentials: false
 
-      - name: Install dependencies
-        run: go mod download
+      - name: Set up Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          cache-key: codspeed
 
-      - name: Find benchmark packages
-        id: packages
-        # Only build packages that define benchmarks: the CodSpeed runner uses an
-        # isolated, cold GOCACHE, so every extra package is compiled from scratch.
-        run: |
-          packages="$(grep -rl --include='*_test.go' '^func Benchmark' internal \
-            | xargs -n1 dirname | sort -u | sed 's|^|./|' | tr '\n' ' ')"
-          echo "list=${packages}" >> "$GITHUB_OUTPUT"
+      # Compiling cargo-codspeed takes longer than the benchmarks; keep the
+      # binary until its version changes.
+      - name: Restore cargo-codspeed
+        id: cargo-codspeed
+        uses: actions/cache@v5.0.4
+        with:
+          path: ~/.cargo/bin/cargo-codspeed
+          key: cargo-codspeed-6.0.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-codspeed
+        if: steps.cargo-codspeed.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-codspeed --version 6.0.0
+
+      - name: Build the benchmarks
+        # Only swlsp-bench defines benchmarks.
+        run: cargo codspeed build -p swlsp-bench
 
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@v5.6.0
         with:
           mode: walltime
-          # The runner defaults to 3s per benchmark; 1s still yields 100 measured
-          # rounds per benchmark and keeps the run within a few minutes.
-          run: go test -run='^$' -bench=. -benchtime=1s ${{ steps.packages.outputs.list }}
-        env:
-          # Go on arm64 needs frame-pointer unwinding for complete flamegraphs.
-          CODSPEED_PERF_UNWINDING_MODE: fp
+          run: cargo codspeed run -p swlsp-bench

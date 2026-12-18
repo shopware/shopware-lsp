@@ -99,7 +99,7 @@ def read_lsp_message(stream):
 def fixture_project(workdir):
     """Smallest tree the server accepts, using its documented opt-in marker."""
     root = os.path.join(workdir, "project")
-    os.makedirs(os.path.join(root, ".config", "shopware"), exist_ok=True)
+    os.makedirs(os.path.join(root, ".config"), exist_ok=True)
     os.makedirs(os.path.join(root, "src"), exist_ok=True)
     # Something for a tool call to actually find, so the MCP checks prove the
     # server answers rather than merely starting.
@@ -111,7 +111,7 @@ def fixture_project(workdir):
             "    public function probeMethod(): void {}\n"
             "}\n"
         )
-    with open(os.path.join(root, ".config", "shopware", "lsp.yaml"), "w") as handle:
+    with open(os.path.join(root, ".config", "shopware-lsp.yaml"), "w") as handle:
         # `version` is required; the server rejects the file without it.
         handle.write("version: 1\nfeatures:\n  semanticTokens: true\n")
     return root
@@ -120,14 +120,14 @@ def fixture_project(workdir):
 def check_project_detection(binary, root):
     print("\nproject detection")
     result = subprocess.run(
-        [binary, "-root", root, "project-info"],
+        [binary, "--root", root, "info", "--project-only"],
         capture_output=True,
         text=True,
         timeout=120,
     )
     check(
-        ".config/shopware/lsp.yaml is accepted as a project marker",
-        "Supported: yes" in result.stdout,
+        ".config/shopware-lsp.yaml is accepted as a project marker",
+        "Supported:      yes" in result.stdout,
         (result.stdout or result.stderr).strip().replace("\n", " | ")[:90],
     )
 
@@ -257,16 +257,16 @@ def check_client_negotiation(binary, root):
 def check_mcp(binary, root):
     print("\nMCP server")
     rejected = subprocess.run(
-        [binary, "mcp", "-root", root], capture_output=True, text=True, timeout=120
+        [binary, "-root", root, "mcp"], capture_output=True, text=True, timeout=120
     )
     check(
-        "global flags must precede the subcommand",
-        "takes no arguments" in (rejected.stdout + rejected.stderr),
-        "mcp_args() relies on this ordering",
+        "single-dash long flags are rejected",
+        rejected.returncode == 2 and "'--root'" in rejected.stderr,
+        "clients must pass GNU-style flags such as --root",
     )
 
     process = subprocess.Popen(
-        [binary, "-root", root, "mcp"],
+        [binary, "--root", root, "mcp"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -309,7 +309,7 @@ def check_mcp(binary, root):
         if 2 in seen:
             break
 
-    if not check("`-root ... mcp` starts an MCP server", 1 in seen):
+    if not check("`--root ... mcp` starts an MCP server", 1 in seen):
         process.kill()
         return
     if not check("responds to tools/list", 2 in seen):

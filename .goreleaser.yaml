@@ -1,167 +1,109 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema-pro.json
 version: 2
+# GoReleaser only publishes here. The server is Rust; every target is compiled
+# natively by .github/workflows/build-binaries.yml, and
+# scripts/release/stage-binaries.sh lays the results out below target/prebuilt
+# before GoReleaser runs. The prebuilt builder (GoReleaser Pro) imports them
+# and fails when one is missing, so nothing is compiled in the release job.
+#
+# Linux ships two builds per architecture: `shopware-lsp` is the glibc build
+# (default archives, deb, rpm, Homebrew, linux-* VSIX), `shopware-lsp-musl`
+# the static musl build (*_musl archives, apk, alpine-* VSIX).
+project_name: shopware-lsp
+
 builds:
-  - id: darwin-amd64
-    main: ./
+  - id: shopware-lsp
+    builder: prebuilt
     binary: shopware-lsp
-    goos:
-      - darwin
-    goarch:
-      - amd64
-    goamd64:
-      - v3
-    env:
-      - PKG_CONFIG_SYSROOT_DIR=/sysroot/macos/amd64
-      - PKG_CONFIG_PATH=/sysroot/macos/amd64/usr/local/lib/pkgconfig
-      - CC=o64-clang
-      - CXX=o64-clang++
-      - CGO_ENABLED=1
-      - GOEXPERIMENT=simd
-    ldflags:
-      - -s -w -X main.version={{.Version}}
-  - id: darwin-arm64
-    main: ./
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64, arm]
+    goarm: ['7']
+    goamd64: [v1]
+    ignore:
+      - goos: darwin
+        goarch: arm
+      - goos: windows
+        goarch: arm
+      - goos: windows
+        goarch: arm64
+    prebuilt:
+      path: 'target/prebuilt/default/{{ .Os }}_{{ .Arch }}/shopware-lsp{{ if eq .Os "windows" }}.exe{{ end }}'
+  - id: shopware-lsp-musl
+    builder: prebuilt
     binary: shopware-lsp
-    goos:
-      - darwin
-    goarch:
-      - arm64
-    goarm64:
-      - v8.4,crypto
-    env:
-      - PKG_CONFIG_SYSROOT_DIR=/sysroot/macos/arm64
-      - PKG_CONFIG_PATH=/sysroot/macos/arm64/usr/local/lib/pkgconfig
-      - CC=oa64-clang
-      - CXX=oa64-clang++
-      - CGO_ENABLED=1
-      - GOEXPERIMENT=simd
-    ldflags:
-      - -s -w -X main.version={{.Version}}
-  - id: linux-amd64
-    main: ./
-    binary: shopware-lsp
-    goos:
-      - linux
-    goarch:
-      - amd64
-    goamd64:
-      - v3
-    ldflags:
-      - -s -w -linkmode external -extldflags -static -X main.version={{.Version}}
-    env:
-      - PKG_CONFIG_SYSROOT_DIR=/sysroot/linux/amd64
-      - PKG_CONFIG_PATH=/sysroot/linux/amd64/usr/local/lib/pkgconfig
-      - CC=x86_64-linux-gnu-gcc
-      - CXX=x86_64-linux-gnu-g++
-      - CGO_ENABLED=1
-      - GOEXPERIMENT=simd
-  - id: linux-arm64
-    main: ./
-    binary: shopware-lsp
-    goos:
-      - linux
-    goarch:
-      - arm64
-    ldflags:
-      - -s -w -linkmode external -extldflags -static -X main.version={{.Version}}
-    env:
-      - PKG_CONFIG_SYSROOT_DIR=/sysroot/linux/arm64
-      - PKG_CONFIG_PATH=/sysroot/linux/arm64/usr/local/lib/pkgconfig
-      - CC=aarch64-linux-gnu-gcc
-      - CXX=aarch64-linux-gnu-g++
-      - CGO_ENABLED=1
-      - GOEXPERIMENT=simd
-  - id: linux-armv7
-    main: ./
-    binary: shopware-lsp
-    goos:
-      - linux
-    goarch:
-      - arm
-    goarm:
-      - "7"
-    ldflags:
-      - -s -w -linkmode external -extldflags -static -X main.version={{.Version}}
-    env:
-      - CC=arm-linux-gnueabihf-gcc
-      - CXX=arm-linux-gnueabihf-g++
-      - CGO_ENABLED=1
-  - id: windows-amd64
-    main: ./
-    binary: shopware-lsp
-    goos:
-      - windows
-    goarch:
-      - amd64
-    goamd64:
-      - v3
-    ldflags:
-      - -s -w -X main.version={{.Version}}
-    env:
-      - CC=x86_64-w64-mingw32-gcc
-      - CXX=x86_64-w64-mingw32-g++
-      - CGO_ENABLED=1
-      - GOEXPERIMENT=simd
+    goos: [linux]
+    goarch: [amd64, arm64, arm]
+    goarm: ['7']
+    goamd64: [v1]
+    prebuilt:
+      path: 'target/prebuilt/musl/{{ .Os }}_{{ .Arch }}/shopware-lsp'
+
 archives:
-  - id: golang-cross
-    ids:
-      - darwin-amd64
-      - darwin-arm64
-      - linux-amd64
-      - linux-arm64
-      - linux-armv7
-      - windows-amd64
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    formats: [ 'zip' ]
-    wrap_in_directory: false
+  - id: default
+    ids: [shopware-lsp]
+    name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
+    formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_NOTICES.md
+  - id: musl
+    ids: [shopware-lsp-musl]
+    name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_musl'
+    formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_NOTICES.md
+
 nfpms:
-  - id: linux-packages
-    ids:
-      - linux-amd64
-      - linux-arm64
-      - linux-armv7
+  - id: glibc
+    ids: [shopware-lsp]
     package_name: shopware-lsp
-    file_name_template: "{{ .ConventionalFileName }}"
+    file_name_template: '{{ .ConventionalFileName }}'
     vendor: shopware AG
     homepage: https://github.com/shopware/shopware-lsp
-    maintainer: Soner Sayakci <s.sayakci@shopware.com>
+    maintainer: Shopware AG <info@shopware.com>
     description: Shopware Language Server
     license: MIT
-    formats:
-      - apk
-      - deb
-      - rpm
+    formats: [deb, rpm]
     bindir: /usr/bin
+    contents:
+      - src: LICENSE
+        dst: /usr/share/licenses/shopware-lsp/LICENSE
+      - src: THIRD_PARTY_NOTICES.md
+        dst: /usr/share/licenses/shopware-lsp/THIRD_PARTY_NOTICES.md
+  # Alpine links against musl, so its package carries the static build.
+  - id: musl
+    ids: [shopware-lsp-musl]
+    package_name: shopware-lsp
+    file_name_template: '{{ .ConventionalFileName }}'
+    vendor: shopware AG
+    homepage: https://github.com/shopware/shopware-lsp
+    maintainer: Shopware AG <info@shopware.com>
+    description: Shopware Language Server
+    license: MIT
+    formats: [apk]
+    bindir: /usr/bin
+    contents:
+      - src: LICENSE
+        dst: /usr/share/licenses/shopware-lsp/LICENSE
+      - src: THIRD_PARTY_NOTICES.md
+        dst: /usr/share/licenses/shopware-lsp/THIRD_PARTY_NOTICES.md
+
 checksum:
-  name_template: 'checksums.txt'
+  name_template: checksums.txt
+
 changelog:
-  sort: asc
-  filters:
-    exclude:
-      - '^docs:'
-      - '^test:'
+  # GitHub's generated release notes, as before.
+  use: github-native
+
 release:
   github:
     owner: shopware
     name: shopware-lsp
-  # The release stays a draft until the workflow has attached the VSIX
-  # packages; the workflow then publishes it as stable or pre-release.
-  # GoReleaser cannot detect the channel itself because both channels use
-  # plain X.Y.Z tags (minor parity decides).
+  # A draft until the workflow has attached the VSIX packages; it then
+  # publishes the release as stable or pre-release. Both channels use plain
+  # X.Y.Z tags (minor parity decides), so GoReleaser cannot tell them apart.
   draft: true
   replace_existing_artifacts: true
-
-homebrew_casks:
-  - repository:
-      owner: shopware
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    ids:
-      - golang-cross
-    binaries:
-      - shopware-lsp
-    commit_author:
-      name: shopwareBot
-      email: 4725494+shopwareBot@users.noreply.github.com
-    homepage: https://shopware.com
-    description: Shopware Language Server
-    directory: Casks

@@ -66,7 +66,7 @@ These paths are relative to `editors/zed` in the Shopware LSP repository.
 | `src/lib.rs` | The entire extension. Pure helpers, then `impl zed::Extension`, then unit tests |
 | `docs/` | Markdown and JSON schema shown in Zed's context-server UI, embedded via `include_str!` |
 | `scripts/contract-check.py` | Verifies assumptions about Open VSX and the server binary |
-| `build-server.sh` | Builds the server from `main`, for fixes that have merged but not shipped. Needs Go and CGO |
+| `build-server.sh` | Builds the server from `main`, for fixes that have merged but not shipped. Needs Rust (rustup) and a C compiler |
 | `install-tasks.sh` | Installs the generator tasks into `~/.config/zed/tasks.json`, pointing at this checkout. `--keymap` merges bindings too |
 | `update-server.sh` | Installs the published server into `~/.local/bin` |
 | `AGENTS.md` | Architecture, constraints, and conventions for contributors and agents |
@@ -76,10 +76,10 @@ These paths are relative to `editors/zed` in the Shopware LSP repository.
 
 ```bash
 # From the repository root:
-mise run zed:check
-mise run zed:test
-mise run zed:build
-mise run zed:contracts
+make zed-check
+make zed-test
+make zed-build
+make zed-contracts
 ```
 
 See [TESTING.md](../TESTING.md) for what each layer covers and the manual Zed
@@ -114,9 +114,9 @@ The server's `shopware/*` commands run over `workspace/executeCommand`
 and are reachable from the CLI in the meantime:
 
 ```bash
-shopware-lsp execute                                   # list commands
-shopware-lsp -root . execute shopware/extension/all
-shopware-lsp -root . codeaction -kind source.organizeImports -exec -d FILE:1:1
+shopware-lsp lsp execute                                   # list commands
+shopware-lsp --root . lsp execute shopware/extension/all
+shopware-lsp --root . lsp codeaction --kind source.organizeImports --exec -d FILE:1:1
 ```
 
 The shared server supplies standard edits and supports lazy code-action

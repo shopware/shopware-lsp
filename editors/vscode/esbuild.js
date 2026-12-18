@@ -8,8 +8,12 @@ const watch = process.argv.includes('--watch');
 async function main() {
   fs.mkdirSync('dist', {recursive: true});
   fs.copyFileSync(
-    path.join('..', '..', 'internal', 'projectconfig', 'schema.json'),
+    path.join('..', '..', 'crates', 'projectconfig', 'schema.json'),
     path.join('dist', 'shopware-lsp.schema.json')
+  );
+  fs.copyFileSync(
+    path.join('..', '..', 'crates', 'shopware-adminmodule', 'schema.json'),
+    path.join('dist', 'admin-modules.schema.json')
   );
   const extensionContext = await esbuild.context({
     entryPoints: ['src/extension.ts'],
@@ -58,9 +62,11 @@ async function main() {
       symfonyGenerationCommands: 'src/commands/symfonyGenerationCommands.ts',
       serverExecutable: 'src/serverExecutable.ts',
       projectDetection: 'src/projectDetection.ts',
+      cacheReport: 'src/cacheReport.ts',
       languageConfigurationModel: 'src/languageConfigurationModel.ts',
       workspaceRoots: 'src/workspaceRoots.ts',
-      workspaceClientManager: 'src/workspaceClientManager.ts'
+      workspaceClientManager: 'src/workspaceClientManager.ts',
+      yamlSupportModel: 'src/yamlSupportModel.ts'
     },
     bundle: true,
     format: 'cjs',

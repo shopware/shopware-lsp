@@ -18,7 +18,7 @@ default `shopwareLSP.activationMode: "auto"` it starts no language-server or
 MCP process until the workspace root is recognized as Shopware or Symfony.
 Detection uses only root metadata such as `composer.json`, `composer.lock`, a
 Shopware app `manifest.xml`, `config/bundles.php`, or the explicit
-`.config/shopware/lsp.yaml` opt-in. Unrelated PHP projects therefore do
+`.config/shopware-lsp.yaml` opt-in. Unrelated PHP projects therefore do
 not get indexed and produce no inactive-project notification.
 
 Use `"always"` for an unusual project layout that should deliberately run the
@@ -46,6 +46,8 @@ selection rule applies to MCP definitions.
 Autocomplete service IDs, tags, parameters, and class names in XML and YAML service definitions. Navigate to any service definition with a single click. PHP files show a code lens with service usage counts.
 
 ### Twig Templates
+
+The extension registers `.twig` files and highlights them itself: no separate Twig extension is needed.
 
 Complete template paths in `extends`, `include`, `sw_extends`, and `sw_include` tags. Autocomplete Twig filters and functions. Navigate to any template file from Twig or PHP (`renderStorefront`). See block usage at a glance with code lens indicators.
 
@@ -114,16 +116,15 @@ a write; entity changes retain the preview-revision and destructive-change
 confirmation checks used by the visual designer.
 
 Set `shopwareLSP.mcp.enabled` to `false` for a workspace folder to hide that
-server from VS Code AI clients. A custom `shopwareLSP.serverPath` and the
-`shopwareLSP.memoryLimitMiB` setting apply to both the editor server and the
-MCP process. Use `shopwareLSP.mcp.tools` to disable exact MCP tool names only
+server from VS Code AI clients. A custom `shopwareLSP.serverPath` applies to
+both the editor server and the MCP process. Use `shopwareLSP.mcp.tools` to disable exact MCP tool names only
 for the current user/workspace, or commit `mcp.tools` in
-`.config/shopware/lsp.yaml` so every MCP client uses the same policy.
+`.config/shopware-lsp.yaml` so every MCP client uses the same policy.
 
 ### Diagnostic configuration
 
 Use `Shopware: Open Configuration…` to create or open
-`.config/shopware/lsp.yaml`. Extensions nested inside a Shopware
+`.config/shopware-lsp.yaml`. Extensions nested inside a Shopware
 workspace can keep the same file in their own repository; its diagnostic rules
 and path overrides apply only below that extension directory. Override paths
 are relative to the configuration-owning directory and support `*`, `?`, `**`,
@@ -135,6 +136,15 @@ Suppressions may be committed to the root or extension configuration, or kept
 locally in VS Code workspace/user settings. Changes apply without restarting
 the language server, and VS Code's Shopware MCP process receives the same local
 diagnostic settings.
+
+### YAML schemas
+
+The extension ships JSON schemas for `.config/shopware-lsp.yaml` and for
+`src/Resources/shopware-lsp/admin-modules.yaml`. The
+[YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml)
+completes and validates their keys with them. It is optional: Shopware LSP
+suggests it once when such a file is opened without it, and completes the
+entities, properties and locales of your project either way.
 
 ### Diagnostics Overview
 
@@ -148,11 +158,3 @@ diagnostic settings.
 | Outdated block version | Warning | Twig |
 | Missing block version comment (opt-in) | Warning | Twig |
 
-## Resource usage
-
-`shopwareLSP.memoryLimitMiB` applies a soft memory limit to the language-server
-and MCP processes. Its default value of `0` uses the server's balanced GC
-policy. For large Shopware workspaces, `512` is an opt-in low-memory starting
-point when lower peak memory matters more than indexing CPU. Very low limits
-can cause frequent garbage collection and substantially increase CPU use.
-Restart the language server after changing this setting.

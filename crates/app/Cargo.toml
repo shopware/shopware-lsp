@@ -1,0 +1,69 @@
+[package]
+name = "swlsp-app"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Opt-in real-world suite; needs a Shopware
+# checkout at SHOPWARE_LSP_REAL_WORLD_ROOT or ~/Developer/sw-trunk.
+integration = []
+
+[dependencies]
+thiserror.workspace = true
+swlsp-admin = { path = "../admin" }
+swlsp-appscript = { path = "../appscript" }
+swlsp-asset = { path = "../asset" }
+swlsp-console = { path = "../console" }
+swlsp-doctrine = { path = "../doctrine" }
+swlsp-environment = { path = "../environment" }
+swlsp-event = { path = "../event" }
+swlsp-extension = { path = "../extension" }
+swlsp-feature = { path = "../feature" }
+swlsp-ide = { path = "../ide" }
+swlsp-ide-admin = { path = "../ide-admin" }
+swlsp-ide-php = { path = "../ide-php" }
+swlsp-ide-shopware = { path = "../ide-shopware" }
+swlsp-ide-style = { path = "../ide-style" }
+swlsp-ide-symfony = { path = "../ide-symfony" }
+swlsp-ide-twig = { path = "../ide-twig" }
+swlsp-indexer = { path = "../indexer" }
+swlsp-integration = { path = "../integration" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-lsp-phpsemantic = { path = "../lsp-phpsemantic" }
+swlsp-messenger = { path = "../messenger" }
+swlsp-php = { path = "../php" }
+swlsp-php-inference = { path = "../php-inference" }
+swlsp-serializer = { path = "../serializer" }
+swlsp-shopware = { path = "../shopware" }
+swlsp-shopware-dal = { path = "../shopware-dal" }
+swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
+swlsp-snippet = { path = "../snippet" }
+swlsp-style = { path = "../style" }
+swlsp-symfony = { path = "../symfony" }
+swlsp-symfonyconfig = { path = "../symfonyconfig" }
+swlsp-systemconfig = { path = "../systemconfig" }
+swlsp-theme = { path = "../theme" }
+swlsp-translation = { path = "../translation" }
+swlsp-twig = { path = "../twig" }
+swlsp-twigcomponent = { path = "../twigcomponent" }
+swlsp-uriutil = { path = "../uriutil" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+log = "0.4"
+
+# Marks new workspace cache directories no-copy-on-write (`cache.rs`).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+
+[dev-dependencies]
+swlsp-syntax.workspace = true
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
+swlsp-parser-twig = { path = "../parser-twig" }
+tempfile = "3"
+swlsp-php-semantic = { path = "../php-semantic" }
+swlsp-rewrite = { path = "../rewrite" }
+swlsp-httpclient = { path = "../httpclient" }

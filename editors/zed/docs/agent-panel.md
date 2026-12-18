@@ -6,10 +6,11 @@ same index the editor uses.
 ![An agent using the Shopware workspace symbols and diagnostics tools](images/agent-panel-tool-call.png)
 
 The extension also registers the server's MCP endpoint as a context server, so
-Zed's Agent Panel gets the same 16 Shopware tools the VS Code extension
-contributes: `shopware_diagnostics`, `shopware_hover`, `shopware_definition`,
+Zed's Agent Panel gets the same 18 Shopware tools the VS Code extension
+contributes: `shopware_diagnostics`, `shopware_explain_diagnostic`, `shopware_hover`, `shopware_definition`,
 `shopware_references`, `shopware_workspace_symbols`, `shopware_code_actions`,
 `shopware_apply_code_action`, `shopware_scaffold`, `shopware_scaffold_catalog`,
+`shopware_admin_api_service`,
 and the seven `shopware_entity_schema_*` tools.
 
 Nothing to install: it reuses the same binary as the language server.
@@ -34,7 +35,7 @@ To force a specific binary, set `command` -- **and set `args` with it**:
     "shopware-lsp": {
       "command": {
         "path": "/Users/you/.local/bin/shopware-lsp",
-        "args": ["-root", "/path/to/shopware", "mcp"]
+        "args": ["--root", "/path/to/shopware", "mcp"]
       }
     }
   }
@@ -51,7 +52,7 @@ the server rejects trailing global flags.
 
 For the same reason, `command` and the `root` setting below are mutually
 exclusive: pinning `command` makes `settings.root` dead config, and the root
-has to be passed as `-root` in `args`.
+has to be passed as `--root` in `args`.
 
 `shopware-lsp mcp` refuses to start outside a Shopware or Symfony project, and
 Zed's `Project` handle exposes worktree IDs but no paths, so the root is taken
