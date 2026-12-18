@@ -9,7 +9,7 @@ fn admin_root(root: &Path) -> std::path::PathBuf {
 }
 
 fn s(path: &Path) -> String {
-    path.to_str().expect("utf-8 path").to_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 /// Publishes `source` as the open document at `path`.

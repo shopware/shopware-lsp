@@ -463,7 +463,7 @@ fn resolve_import_path_cases() {
     for (name, registration_file, import_path, expected) in cases {
         assert_eq!(
             resolve_import_path(registration_file, import_path),
-            expected,
+            swlsp_uriutil::filepath::from_slash(expected),
             "{name}"
         );
     }
@@ -649,7 +649,9 @@ export default {
         .expect("definition");
     assert_eq!(
         def.template_path,
-        "/project/src/Administration/Resources/app/administration/src/app/component/test/sw-test-component/sw-test-component.html.twig"
+        swlsp_uriutil::filepath::from_slash(
+            "/project/src/Administration/Resources/app/administration/src/app/component/test/sw-test-component/sw-test-component.html.twig"
+        )
     );
     assert!(def.has_template);
     assert_eq!(def.emits, strings(&["change", "submit"]));
