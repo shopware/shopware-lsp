@@ -161,7 +161,12 @@ impl<'a> TypeParser<'a> {
             let value = self.parse_quoted()?;
             return Ok(Type::literal_string(&value));
         }
-        if is_number_start(self.peek()) {
+        let leading_dot_float = self.peek() == b'.'
+            && self
+                .bytes()
+                .get(self.position + 1)
+                .is_some_and(u8::is_ascii_digit);
+        if is_number_start(self.peek()) || leading_dot_float {
             let (number, floating_point) = self.parse_number();
             if floating_point {
                 return Ok(Type::literal_float(&number));
