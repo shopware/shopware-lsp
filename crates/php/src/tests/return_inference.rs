@@ -13,7 +13,7 @@ const ITEM: &str =
 const FILES: [(&str, &str); 4] = [
     ("Item.php", ITEM),
     (
-        "item.php",
+        "item_function.php",
         "<?php\nnamespace App;\nfunction item() { return new Item(); }\n",
     ),
     (
