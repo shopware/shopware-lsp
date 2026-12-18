@@ -78,7 +78,7 @@ impl InspectionResults {
 #[derive(Default)]
 pub(crate) struct DiagnosticsState {
     pub jobs: HashMap<String, DiagnosticsJob>,
-    generations: HashMap<String, u64>,
+    pub(crate) generations: HashMap<String, u64>,
     cache: HashMap<String, CacheEntry>,
     /// Per-inspection results; unlike `cache`, they survive a refresh.
     pub(crate) inspection_results: HashMap<String, InspectionResults>,
