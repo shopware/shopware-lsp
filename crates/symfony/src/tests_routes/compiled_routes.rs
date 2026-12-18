@@ -209,7 +209,8 @@ class appDevUrlGenerator implements \Symfony\Component\Routing\Generator\UrlGene
 fn write_compiled_route_fixture(project_root: &str, name: &str, path: &str) -> String {
     let cache_dir = format!("{project_root}/var/cache/dev_test");
     std::fs::create_dir_all(&cache_dir).unwrap();
-    let target = format!("{cache_dir}/url_generating_routes.php");
+    let target =
+        swlsp_uriutil::filepath::from_slash(&format!("{cache_dir}/url_generating_routes.php"));
     std::fs::write(
         &target,
         format!("<?php return [\"{name}\" => [[], [], [], [['text', \"{path}\"]], [], []]];"),
@@ -228,7 +229,7 @@ fn write_legacy_compiled_route_fixture(
 ) -> String {
     let cache_dir = format!("{project_root}/{cache_root}/{environment}");
     std::fs::create_dir_all(&cache_dir).unwrap();
-    let target = format!("{cache_dir}/{file_name}");
+    let target = swlsp_uriutil::filepath::from_slash(&format!("{cache_dir}/{file_name}"));
     let prefix = path.strip_suffix("/{id}").unwrap_or(path);
     std::fs::write(
         &target,
@@ -319,7 +320,7 @@ fn project_route_indexer_merges_compiled_fallback_with_source_priority() {
     assert_eq!(compiled[0].file_path, compiled_path);
     assert_eq!(index.get_compiled_routes().len(), 1);
 
-    let source_path = format!("{root}/config/routes.yaml");
+    let source_path = swlsp_uriutil::filepath::from_slash(&format!("{root}/config/routes.yaml"));
     index
         .index(&ParsedFile::new(
             source_path.clone(),

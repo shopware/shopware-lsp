@@ -12,7 +12,9 @@ fn compiled_container_scanner_persistence_and_removal() {
     let cache_dir = tempfile::tempdir().unwrap();
     let root = root_dir.path().to_str().unwrap().to_owned();
     let cache = cache_dir.path().to_path_buf();
-    let path = format!("{root}/var/cache/dev_test/Shopware_Core_KernelDevDebugContainer.xml");
+    let path = swlsp_uriutil::filepath::from_slash(&format!(
+        "{root}/var/cache/dev_test/Shopware_Core_KernelDevDebugContainer.xml"
+    ));
     std::fs::create_dir_all(format!("{root}/var/cache/dev_test")).unwrap();
     std::fs::write(
         &path,
@@ -112,7 +114,9 @@ fn service_index_includes_compiled_container_parameters() {
     let root = root_dir.path().to_str().unwrap();
     let cache = format!("{root}/var/cache/dev-test");
     std::fs::create_dir_all(&cache).unwrap();
-    let container_path = format!("{cache}/Shopware_Core_KernelDevDebugContainer.xml");
+    let container_path = swlsp_uriutil::filepath::from_slash(&format!(
+        "{cache}/Shopware_Core_KernelDevDebugContainer.xml"
+    ));
     std::fs::write(
         &container_path,
         r#"<container>
@@ -161,7 +165,9 @@ fn class_usages_fall_back_to_the_compiled_container() {
     let root = root_dir.path().to_str().unwrap();
     let cache = format!("{root}/var/cache/dev-test");
     std::fs::create_dir_all(&cache).unwrap();
-    let container_path = format!("{cache}/Shopware_Core_KernelDevDebugContainer.xml");
+    let container_path = swlsp_uriutil::filepath::from_slash(&format!(
+        "{cache}/Shopware_Core_KernelDevDebugContainer.xml"
+    ));
     std::fs::write(
         &container_path,
         r#"<container>
@@ -176,7 +182,7 @@ fn class_usages_fall_back_to_the_compiled_container() {
     let config = tempfile::tempdir().unwrap();
     let index = ServiceIndex::new(root, config.path(), None).unwrap();
     index.reload_compiled_container().unwrap();
-    let services_path = format!("{root}/config/services.xml");
+    let services_path = swlsp_uriutil::filepath::from_slash(&format!("{root}/config/services.xml"));
     index
         .index(&ParsedFile::new(
             services_path.clone(),
@@ -298,8 +304,12 @@ fn compiled_container_falls_back_to_next_environment_on_removal() {
     let cache_dir = tempfile::tempdir().unwrap();
     let root = root_dir.path().to_str().unwrap().to_owned();
     let cache = cache_dir.path().to_path_buf();
-    let dev_path = format!("{root}/var/cache/dev_h1/Shopware_Core_KernelDevDebugContainer.xml");
-    let test_path = format!("{root}/var/cache/test_h1/Shopware_Core_KernelTestDebugContainer.xml");
+    let dev_path = swlsp_uriutil::filepath::from_slash(&format!(
+        "{root}/var/cache/dev_h1/Shopware_Core_KernelDevDebugContainer.xml"
+    ));
+    let test_path = swlsp_uriutil::filepath::from_slash(&format!(
+        "{root}/var/cache/test_h1/Shopware_Core_KernelTestDebugContainer.xml"
+    ));
     std::fs::create_dir_all(format!("{root}/var/cache/dev_h1")).unwrap();
     std::fs::create_dir_all(format!("{root}/var/cache/test_h1")).unwrap();
     std::fs::write(

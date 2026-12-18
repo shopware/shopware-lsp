@@ -260,7 +260,7 @@ fn resource_target(current_path: &str, reference: &RouteResourceReference) -> Op
         return None;
     }
     let target = reference.path.replace('\\', "/");
-    if target.starts_with('/') {
+    if Path::new(&target).has_root() {
         return Some(clean_path(&target));
     }
     Some(join_path(&[&dir_path(current_path), &target]))
@@ -320,7 +320,7 @@ pub(crate) fn route_resource_matches_target(
         return route_resource_glob_expressions(target)
             .iter()
             .any(|expression| {
-                expression.is_match(&candidate)
+                expression.is_match(&swlsp_uriutil::filepath::to_slash_cow(&candidate))
                     && route_resource_file_accepted(&candidate, reference)
             });
     }
@@ -349,7 +349,7 @@ fn route_resource_directory_files(
         if !expressions.is_empty()
             && !expressions
                 .iter()
-                .any(|expression| expression.is_match(path))
+                .any(|expression| expression.is_match(&swlsp_uriutil::filepath::to_slash_cow(path)))
         {
             return true;
         }
@@ -422,7 +422,7 @@ fn route_resource_has_glob(path: &str) -> bool {
 fn route_resource_glob_root(pattern: &str) -> String {
     let first = pattern.find(['*', '?', '[', '{']).unwrap_or(pattern.len());
     let mut prefix = pattern[..first].to_owned();
-    if !prefix.ends_with('/') {
+    if !prefix.ends_with(std::path::is_separator) {
         prefix = dir_path(&prefix);
     }
     if prefix.is_empty() {
@@ -445,10 +445,11 @@ fn route_resource_glob_expressions(pattern: &str) -> Arc<[Regex]> {
     {
         return expressions.clone();
     }
-    let expressions: Arc<[Regex]> = expand_route_resource_braces(pattern, 0)
-        .iter()
-        .filter_map(|candidate| Regex::new(&route_resource_glob_regexp(candidate)).ok())
-        .collect();
+    let expressions: Arc<[Regex]> =
+        expand_route_resource_braces(&swlsp_uriutil::filepath::to_slash_cow(pattern), 0)
+            .iter()
+            .filter_map(|candidate| Regex::new(&route_resource_glob_regexp(candidate)).ok())
+            .collect();
     let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
     if cache.len() >= MAX_CACHED_PATTERNS {
         cache.clear();

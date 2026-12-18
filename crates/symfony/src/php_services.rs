@@ -900,7 +900,7 @@ fn unique_service_argument_references(
 
 /// Resolves a configuration-relative path.
 pub(crate) fn config_path(config_path: &str, value: &str) -> String {
-    if value.starts_with('/') {
+    if std::path::Path::new(value).has_root() {
         return clean_path(value);
     }
     join_path(&[&dir_path(config_path), value])

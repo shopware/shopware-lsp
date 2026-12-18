@@ -7,7 +7,7 @@ fn reader(
 ) -> impl FnMut(&str) -> std::io::Result<String> {
     move |path| {
         files
-            .get(path)
+            .get(swlsp_uriutil::filepath::to_slash(path).as_str())
             .map(|content| (*content).to_owned())
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
     }
@@ -45,15 +45,21 @@ fn plan_services_xml_conversion_includes_local_imports() {
     .unwrap();
     assert_eq!(plan.len(), 2);
     assert_eq!(
-        plan[0].source_path,
+        swlsp_uriutil::filepath::to_slash(&plan[0].source_path),
         "/project/config/packages/listeners.xml"
     );
     assert_eq!(
-        plan[0].target_path,
+        swlsp_uriutil::filepath::to_slash(&plan[0].target_path),
         "/project/config/packages/listeners.yaml"
     );
-    assert_eq!(plan[1].source_path, "/project/config/services.xml");
-    assert_eq!(plan[1].target_path, "/project/config/services.yaml");
+    assert_eq!(
+        swlsp_uriutil::filepath::to_slash(&plan[1].source_path),
+        "/project/config/services.xml"
+    );
+    assert_eq!(
+        swlsp_uriutil::filepath::to_slash(&plan[1].target_path),
+        "/project/config/services.yaml"
+    );
     assert!(
         plan[1]
             .content
@@ -75,7 +81,7 @@ fn plan_services_xml_conversion_refuses_existing_target() {
         &CancelToken::new(),
         "/project/config/services.xml",
         &mut |_| Ok("<container/>".to_owned()),
-        &mut |path| Ok(path == "/project/config/services.yaml"),
+        &mut |path| Ok(swlsp_uriutil::filepath::to_slash(path) == "/project/config/services.yaml"),
     )
     .unwrap_err();
     assert!(
@@ -170,19 +176,16 @@ fn plan_routes_xml_conversion_follows_imports_like_shopware_cli() {
         .iter()
         .map(|file| {
             (
-                file.target_path.strip_prefix(&root).unwrap().to_owned(),
+                swlsp_uriutil::filepath::to_slash(
+                    &swlsp_uriutil::filepath::rel_within(&root, &file.target_path).unwrap(),
+                ),
                 file.content.as_str(),
             )
         })
         .collect();
     assert_eq!(converted.len(), 2);
     for (relative, content) in converted {
-        let expected = std::fs::read_to_string(
-            fixture
-                .join("expected")
-                .join(relative.trim_start_matches('/')),
-        )
-        .unwrap();
+        let expected = std::fs::read_to_string(fixture.join("expected").join(&relative)).unwrap();
         assert_eq!(content, expected, "{relative}");
     }
 }

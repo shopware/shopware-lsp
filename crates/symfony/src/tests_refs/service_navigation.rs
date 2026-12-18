@@ -70,8 +70,16 @@ return static function (ContainerConfigurator $container): void {
         assert_eq!(config.prototypes.len(), 1, "{path}");
         let prototype = &config.prototypes[0];
         assert_eq!(prototype.namespace, "App\\", "{path}");
-        assert_eq!(prototype.resource, "/project/src", "{path}");
-        assert_eq!(prototype.excludes, vec!["/project/src/Excluded"], "{path}");
+        assert_eq!(
+            prototype.resource,
+            swlsp_uriutil::filepath::from_slash("/project/src"),
+            "{path}"
+        );
+        assert_eq!(
+            prototype.excludes,
+            ["/project/src/Excluded"].map(swlsp_uriutil::filepath::from_slash),
+            "{path}"
+        );
         assert!(!prototype.namespace_range.is_empty(), "{path}");
         assert!(!prototype.resource_range.is_empty(), "{path}");
     }

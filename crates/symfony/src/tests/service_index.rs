@@ -28,7 +28,10 @@ fn scanner_prepared_indexing_matches_direct_indexing() {
         let path = root.path().join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, source).unwrap();
-        paths.push((path.to_str().unwrap().to_owned(), source));
+        paths.push((
+            swlsp_uriutil::filepath::from_slash(path.to_str().unwrap()),
+            source,
+        ));
     }
 
     let store = Store::open(cache.path().join("indexes.db")).unwrap();

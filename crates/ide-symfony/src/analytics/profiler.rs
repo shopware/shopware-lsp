@@ -909,7 +909,7 @@ pub fn secure_workspace_path(root: &str, candidate: &str) -> Result<String, Work
     };
     let absolute_root = absolute(root)?;
     let absolute_candidate = absolute(candidate)?;
-    let outside = |relative: &str| relative == ".." || relative.starts_with("../");
+    let outside = |relative: &str| std::path::Path::new(relative).starts_with("..");
     if outside(&relate(&absolute_root, &absolute_candidate)?) {
         return Err(WorkspacePathError::Outside {
             path: candidate.to_owned(),

@@ -203,18 +203,24 @@ fn resource_files_resolve_relative_paths_and_globs() {
 
     assert_eq!(
         resource_files(current, "packages/*.yaml"),
-        [format!("{packages}/a.yaml"), format!("{packages}/b.yaml")]
+        [
+            swlsp_uriutil::filepath::join(&[packages, "a.yaml"]),
+            swlsp_uriutil::filepath::join(&[packages, "b.yaml"])
+        ]
     );
     assert_eq!(
         resource_files(current, "./packages/../packages/c.xml"),
-        [format!("{packages}/c.xml")]
+        [swlsp_uriutil::filepath::join(&[packages, "c.xml"])]
     );
     assert!(resource_files(current, "packages").is_empty());
     assert!(resource_files(current, "missing.yaml").is_empty());
     assert!(resource_files(current, "").is_empty());
     assert!(resource_files(current, "bad\0path").is_empty());
     assert_eq!(
-        resource_files(current, &format!("{packages}/sub/*.yaml")),
-        [format!("{packages}/sub/d.yaml")]
+        resource_files(
+            current,
+            &swlsp_uriutil::filepath::join(&[packages, "sub/*.yaml"])
+        ),
+        [swlsp_uriutil::filepath::join(&[packages, "sub/d.yaml"])]
     );
 }

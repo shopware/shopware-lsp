@@ -113,7 +113,7 @@ fn reference(path: &str) -> RouteResourceReference {
 fn route_resource_files_resolve_directories_and_recursive_globs() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_str().unwrap();
-    let config_path = format!("{root}/config/routes.yaml");
+    let config_path = swlsp_uriutil::filepath::from_slash(&format!("{root}/config/routes.yaml"));
     let controller_dir = format!("{root}/src");
     for (path, content) in [
         ("Controller/CatalogController.php", "<?php"),
@@ -121,7 +121,7 @@ fn route_resource_files_resolve_directories_and_recursive_globs() {
         ("Controller/Helper.php", "<?php"),
         ("Controller/notes.txt", "text"),
     ] {
-        let path = format!("{controller_dir}/{path}");
+        let path = swlsp_uriutil::filepath::from_slash(&format!("{controller_dir}/{path}"));
         std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
         std::fs::write(&path, content).unwrap();
     }
@@ -129,7 +129,7 @@ fn route_resource_files_resolve_directories_and_recursive_globs() {
     assert_eq!(directory_files.len(), 3);
     assert_eq!(
         directory_files[0],
-        format!("{controller_dir}/Api/AdminController.php")
+        swlsp_uriutil::filepath::from_slash(&format!("{controller_dir}/Api/AdminController.php"))
     );
     let glob_files = route_resource_files(
         &config_path,
@@ -138,8 +138,12 @@ fn route_resource_files_resolve_directories_and_recursive_globs() {
     assert_eq!(
         glob_files,
         vec![
-            format!("{controller_dir}/Api/AdminController.php"),
-            format!("{controller_dir}/Controller/CatalogController.php"),
+            swlsp_uriutil::filepath::from_slash(&format!(
+                "{controller_dir}/Api/AdminController.php"
+            )),
+            swlsp_uriutil::filepath::from_slash(&format!(
+                "{controller_dir}/Controller/CatalogController.php"
+            )),
         ]
     );
 }
@@ -181,7 +185,7 @@ fn route_indexer_persists_and_replaces_resource_imports() {
 fn route_resource_matches_without_directory_enumeration() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_str().unwrap();
-    let config_path = format!("{root}/config/routes.yaml");
+    let config_path = swlsp_uriutil::filepath::from_slash(&format!("{root}/config/routes.yaml"));
     let controller = format!("{root}/src/Api/CatalogController.php");
     std::fs::create_dir_all(Path::new(&controller).parent().unwrap()).unwrap();
     std::fs::write(&controller, "<?php").unwrap();

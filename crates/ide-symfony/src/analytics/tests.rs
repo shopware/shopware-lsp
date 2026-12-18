@@ -30,7 +30,7 @@ pub(crate) fn ctx() -> Context {
 }
 
 pub(crate) fn path_string(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 /// Writes `source` below `root` and returns the absolute path.
