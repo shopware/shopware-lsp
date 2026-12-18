@@ -117,7 +117,7 @@ class CatalogBatch extends BulkBase {
         *kinds
             .entry(definition.spec.definition_kind.clone())
             .or_default() += 1;
-        files.insert(definition.path.rsplit('/').next().unwrap().to_owned());
+        files.insert(swlsp_uriutil::filepath::base(&definition.path));
     }
     let expected: BTreeMap<String, usize> = [
         (DEFINITION_ENTITY, 1),

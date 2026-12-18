@@ -254,7 +254,7 @@ impl Inner {
         let final_root = cache_dir.join("files");
         let mut extracted: Vec<String> = entries
             .iter()
-            .map(|(_, relative)| final_root.join(relative).to_string_lossy().into_owned())
+            .map(|(_, relative)| paths::clean(&final_root.join(relative).to_string_lossy()))
             .collect();
         extracted.sort();
         Ok(extracted)

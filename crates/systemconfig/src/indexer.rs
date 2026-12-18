@@ -42,7 +42,11 @@ struct PreparedSystemConfig(Vec<SystemConfigEntry>);
 impl SystemConfigIndexer {
     fn extract(file: &ParsedFile) -> Result<Option<PreparedSystemConfig>> {
         let path = file.path();
-        if !path.ends_with(".xml") || path.contains("/_fixtures/") || path.contains("/_fixture/") {
+        if !path.ends_with(".xml")
+            || path
+                .split(std::path::is_separator)
+                .any(|part| matches!(part, "_fixtures" | "_fixture"))
+        {
             return Ok(None);
         }
         // Replacing with an empty set clears entries when a file stops being

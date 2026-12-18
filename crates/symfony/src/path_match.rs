@@ -14,7 +14,11 @@ pub(crate) fn path_matches_config_pattern(candidate: &str, pattern: &str) -> boo
             }
             continue;
         }
-        if swlsp_pathmatch::path_glob(&expanded, &candidate, true) {
+        if swlsp_pathmatch::path_glob(
+            &swlsp_uriutil::filepath::to_slash_cow(&expanded),
+            &swlsp_uriutil::filepath::to_slash_cow(&candidate),
+            true,
+        ) {
             return true;
         }
     }

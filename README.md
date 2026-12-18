@@ -170,7 +170,9 @@ shopware-lsp --root /path/to/project lsp definition src/Controller.php:24:18
 shopware-lsp --root /path/to/project lsp references src/Controller.php:24:18
 ```
 
-In GitHub Actions, findings appear as annotations on the pull request:
+Check reports and unified diff headers use forward slashes on every platform,
+including Windows. In GitHub Actions, findings appear as annotations on the
+pull request when you run the following step.
 
 ```yaml
 - run: shopware-lsp check src

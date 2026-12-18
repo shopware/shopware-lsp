@@ -47,7 +47,7 @@ pub(super) fn index(indexer: &dyn Indexer, path: &str, source: &str) {
 }
 
 pub(super) fn p(path: &std::path::Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 /// A request whose syntax node is looked up at `node_offset`, which may

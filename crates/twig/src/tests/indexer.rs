@@ -12,7 +12,8 @@ fn file(path: &str, source: &str) -> ParsedFile {
 }
 
 fn s(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    path.to_string_lossy()
+        .replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
 fn write(path: &Path, content: &str) {

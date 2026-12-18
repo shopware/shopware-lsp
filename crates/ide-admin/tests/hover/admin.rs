@@ -1,6 +1,7 @@
 //! Administration hover: components, props, registries and template members.
 
 use std::sync::Arc;
+use swlsp_uriutil::filepath::join;
 
 use swlsp_admin::{
     AdminComponentIndexer, AdminSymbolKind, ComponentRegistrationKind, TwigBlock,
@@ -43,7 +44,7 @@ impl Fixture {
     }
 
     fn path(&self, relative: &str) -> String {
-        format!("{}/{relative}", self.root)
+        swlsp_uriutil::filepath::join(&[&self.root, relative])
     }
 
     fn provider(&self) -> AdminHoverProvider {
@@ -251,12 +252,12 @@ fn admin_hover_extract_component_name() {
 fn admin_twig_block_hover_shows_parent_and_deprecation() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
-    let parent_template = format!("{admin_root}/sw-card.html.twig");
-    let child_template = format!("{admin_root}/acme-card.html.twig");
+    let parent_template = join(&[&admin_root, "sw-card.html.twig"]);
+    let child_template = join(&[&admin_root, "acme-card.html.twig"]);
     fixture.save(component! {
         name: "sw-card".into(),
         kind: ComponentRegistrationKind::Register,
-        file_path: format!("{admin_root}/sw-card.js"),
+        file_path: join(&[&admin_root, "sw-card.js"]),
         template_path: parent_template.clone(),
         blocks: vec![TwigBlock {
             name: "sw_card_legacy".into(),
@@ -271,7 +272,7 @@ fn admin_twig_block_hover_shows_parent_and_deprecation() {
         kind: ComponentRegistrationKind::Extend,
         target_component: "sw-card".into(),
         extends_component: "sw-card".into(),
-        file_path: format!("{admin_root}/acme-card.js"),
+        file_path: join(&[&admin_root, "acme-card.js"]),
         template_path: child_template.clone(),
     });
     let source = "{% block sw_card_legacy %}{% endblock %}";
@@ -599,7 +600,7 @@ fn admin_template_prop_hover() {
 fn admin_scoped_slot_binding_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Resources/app/administration/src");
-    let declaration_path = format!("{admin_root}/meteor/MtButton.d.ts");
+    let declaration_path = join(&[&admin_root, "meteor/MtButton.d.ts"]);
     fixture.save(component! {
         name: "mt-button".into(),
         file_path: declaration_path.clone(),
@@ -634,7 +635,7 @@ fn admin_scoped_slot_binding_hover() {
         };
         let result = hover(
             &provider,
-            &format!("{admin_root}/view.html.twig"),
+            &join(&[&admin_root, "view.html.twig"]),
             source,
             probe,
         )
@@ -687,18 +688,18 @@ fn admin_scoped_slot_hover_uses_dynamic_component_payload_intersection() {
     let admin_root = fixture.path("src/Resources/app/administration/src");
     fixture.save(slot_component(
         "sw-card-a",
-        format!("{admin_root}/a/index.ts"),
+        join(&[&admin_root, "a/index.ts"]),
         "row",
         Some(("item", "Product")),
-        format!("{admin_root}/a/card.twig"),
+        join(&[&admin_root, "a/card.twig"]),
         4,
     ));
     fixture.save(slot_component(
         "sw-card-b",
-        format!("{admin_root}/b/index.ts"),
+        join(&[&admin_root, "b/index.ts"]),
         "row",
         Some(("item", "Category")),
-        format!("{admin_root}/b/card.twig"),
+        join(&[&admin_root, "b/card.twig"]),
         8,
     ));
     let provider = fixture.provider();
@@ -723,7 +724,7 @@ fn admin_scoped_slot_hover_uses_dynamic_component_payload_intersection() {
         };
         let result = hover(
             &provider,
-            &format!("{admin_root}/consumer.html.twig"),
+            &join(&[&admin_root, "consumer.html.twig"]),
             source,
             probe,
         )
@@ -740,7 +741,7 @@ fn admin_scoped_slot_hover_uses_dynamic_component_payload_intersection() {
 fn admin_dynamic_slot_family_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Resources/app/administration/src");
-    let template_path = format!("{admin_root}/grid/sw-grid.html.twig");
+    let template_path = join(&[&admin_root, "grid/sw-grid.html.twig"]);
     fixture.save(component! {
         name: "sw-grid".into(),
         template_path: template_path.clone(),
@@ -791,7 +792,7 @@ fn admin_dynamic_slot_family_hover() {
         };
         let result = hover(
             &provider,
-            &format!("{admin_root}/consumer.html.twig"),
+            &join(&[&admin_root, "consumer.html.twig"]),
             source,
             probe,
         )
@@ -808,18 +809,18 @@ fn admin_slot_hover_resolves_dynamic_component_owner() {
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.save(slot_component(
         "sw-card-a",
-        format!("{admin_root}/a/index.ts"),
+        join(&[&admin_root, "a/index.ts"]),
         "header",
         None,
-        format!("{admin_root}/a/card.html.twig"),
+        join(&[&admin_root, "a/card.html.twig"]),
         4,
     ));
     fixture.save(slot_component(
         "sw-card-b",
-        format!("{admin_root}/b/index.ts"),
+        join(&[&admin_root, "b/index.ts"]),
         "header",
         None,
-        format!("{admin_root}/b/card.html.twig"),
+        join(&[&admin_root, "b/card.html.twig"]),
         8,
     ));
     let source =
@@ -827,7 +828,7 @@ fn admin_slot_hover_resolves_dynamic_component_owner() {
     let offset = index_of(source, "header") + 2;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/consumer.html.twig"),
+        &join(&[&admin_root, "consumer.html.twig"]),
         source,
         Probe::at(offset),
     )
@@ -952,7 +953,7 @@ fn admin_application_container_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/global.types.ts"),
+        &join(&[&admin_root, "global.types.ts"]),
         "export interface SubContainer<T extends string> { $list(): string[]; }
 declare global {
     interface FactoryContainer extends SubContainer<'factory'> {
@@ -964,11 +965,11 @@ declare global {
 }",
     );
     fixture.index_file(
-        &format!("{admin_root}/services.ts"),
+        &join(&[&admin_root, "services.ts"]),
         "Shopware.Application.addServiceProvider('acl', factory);",
     );
     let provider = fixture.provider();
-    let document_path = format!("{admin_root}/consumer.ts");
+    let document_path = join(&[&admin_root, "consumer.ts"]);
     let at = |source: &str, needle: &str| {
         let offset = last_index_of(source, needle) + 1;
         hover(
@@ -1005,7 +1006,7 @@ fn admin_shopware_context_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/app/composables/use-context.ts"),
+        &join(&[&admin_root, "app/composables/use-context.ts"]),
         "export interface ContextState {
     app: { environment: null | string };
     api: { languageId: null | string };
@@ -1015,7 +1016,7 @@ fn admin_shopware_context_hover() {
     let offset = last_index_of(source, "languageId") + 1;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/module/example/index.ts"),
+        &join(&[&admin_root, "module/example/index.ts"]),
         source,
         Probe::unpositioned(offset),
     )
@@ -1031,7 +1032,7 @@ fn admin_shopware_utils_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/core/service/util.service.ts"),
+        &join(&[&admin_root, "core/service/util.service.ts"]),
         "export const format = { date };
 export default { format };
 function date(value: string): string { return value; }",
@@ -1041,7 +1042,7 @@ formatDate('2026-01-01');";
     let offset = last_index_of(source, "formatDate") + 1;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/module/example/index.ts"),
+        &join(&[&admin_root, "module/example/index.ts"]),
         source,
         Probe::unpositioned(offset),
     )
@@ -1057,14 +1058,14 @@ fn admin_shopware_event_bus_event_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/core/service/util.service.ts"),
+        &join(&[&admin_root, "core/service/util.service.ts"]),
         "
 import EventBus from './utils/eventBus.utils';
 export default { EventBus };
 ",
     );
     fixture.index_file(
-        &format!("{admin_root}/core/service/utils/eventBus.utils.ts"),
+        &join(&[&admin_root, "core/service/utils/eventBus.utils.ts"]),
         "
 interface Events extends Record<string | symbol, unknown> {
     'language-change': { languageId: string };
@@ -1078,7 +1079,7 @@ bus.emit('language-change', { languageId });";
     let offset = last_index_of(source, "language-change") + 1;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/module/example/index.ts"),
+        &join(&[&admin_root, "module/example/index.ts"]),
         source,
         Probe::unpositioned(offset),
     )
@@ -1095,7 +1096,7 @@ fn admin_component_mixin_and_module_registry_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/main.ts"),
+        &join(&[&admin_root, "main.ts"]),
         "
 Shopware.Component.register('sw-card', { props: { title: String } });
 Shopware.Mixin.register('listing', { methods: { load() {} } });
@@ -1134,7 +1135,7 @@ Shopware.Module.register('sw-product', {
         let offset = index_of(source, needle) + 1;
         let result = hover(
             &provider,
-            &format!("{admin_root}/consumer.ts"),
+            &join(&[&admin_root, "consumer.ts"]),
             source,
             Probe::unpositioned(offset),
         )
@@ -1150,7 +1151,7 @@ fn admin_directive_hover_from_javascript_and_twig() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/app/directive/tooltip.directive.ts"),
+        &join(&[&admin_root, "app/directive/tooltip.directive.ts"]),
         "Shopware.Directive.register('tooltip', {});",
     );
     let provider = fixture.provider();
@@ -1165,7 +1166,7 @@ fn admin_directive_hover_from_javascript_and_twig() {
         let offset = index_of(source, needle) + 1;
         let result = hover(
             &provider,
-            &format!("{admin_root}/consumer{extension}"),
+            &join(&[&admin_root, &format!("consumer{extension}")]),
             source,
             Probe::at(offset),
         )
@@ -1182,14 +1183,14 @@ fn admin_filter_hover_shows_callable_contract() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/app/filter/currency.ts"),
+        &join(&[&admin_root, "app/filter/currency.ts"]),
         "Shopware.Filter.register('currency', (value: number): string => String(value));",
     );
     let source = "Shopware.Filter.getByName('currency')";
     let offset = index_of(source, "currency") + 1;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         source,
         Probe::at(offset),
     )
@@ -1202,7 +1203,7 @@ fn admin_filter_hover_shows_callable_contract() {
 fn admin_cms_registry_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let registration_path = format!("{admin_root}/cms/hero.ts");
+    let registration_path = join(&[&admin_root, "cms/hero.ts"]);
     let registration_source = "Shopware.Service('cmsService').registerCmsElement({
     name: 'hero', label: 'cms.hero', component: 'sw-cms-el-hero',
     configComponent: 'sw-cms-el-config-hero',
@@ -1210,14 +1211,14 @@ fn admin_cms_registry_hover() {
 });";
     fixture.index_file(&registration_path, registration_source);
     fixture.index_file(
-        &format!("{admin_root}/component/sw-cms-el-hero/index.ts"),
+        &join(&[&admin_root, "component/sw-cms-el-hero/index.ts"]),
         "Shopware.Component.register('sw-cms-el-hero', { props: ['config'] });",
     );
     let source = "cmsService.getCmsElementConfigByName('hero')";
     let offset = index_of(source, "hero") + 1;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         source,
         Probe::at(offset),
     )
@@ -1244,8 +1245,8 @@ fn admin_cms_registry_hover() {
 fn admin_directive_hover_identifies_template_local_declaration() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let local_path = format!("{admin_root}/component/sw-owner/index.ts");
-    let template_path = format!("{admin_root}/component/sw-owner/sw-owner.html.twig");
+    let local_path = join(&[&admin_root, "component/sw-owner/index.ts"]);
+    let template_path = join(&[&admin_root, "component/sw-owner/sw-owner.html.twig"]);
     fixture.save(component! {
         name: "sw-owner".into(),
         file_path: local_path.clone(),
@@ -1275,8 +1276,8 @@ fn admin_directive_hover_identifies_template_local_declaration() {
 fn admin_markup_event_and_slot_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Resources/app/administration/src");
-    let definition_path = format!("{admin_root}/component/sw-card/index.js");
-    let template_path = format!("{admin_root}/component/sw-card/sw-card.html.twig");
+    let definition_path = join(&[&admin_root, "component/sw-card/index.js"]);
+    let template_path = join(&[&admin_root, "component/sw-card/sw-card.html.twig"]);
     fixture.save(component! {
         name: "sw-card".into(),
         file_path: definition_path.clone(),
@@ -1649,7 +1650,7 @@ fn admin_vue_expression_member_hover_uses_unsaved_type_import() {
     let fixture = Fixture::new();
     let component_dir =
         fixture.path("src/Administration/Resources/app/administration/src/component/sw-draft-card");
-    let component_path = format!("{component_dir}/index.vue");
+    let component_path = join(&[&component_dir, "index.vue"]);
     fixture.index_file(
         &component_path,
         "<template>{{ title }}</template>
@@ -1658,16 +1659,16 @@ const { title } = defineProps<{ title: string }>();
 </script>",
     );
     fixture.index_file(
-        &format!("{component_dir}/index.ts"),
+        &join(&[&component_dir, "index.ts"]),
         "Shopware.Component.register('sw-draft-card', () => import('./index.vue'));",
     );
     fixture.index_file(
-        &format!("{component_dir}/draft-contracts.ts"),
+        &join(&[&component_dir, "draft-contracts.ts"]),
         "export interface DraftProfile { city: string; zip: string }
 export interface DraftProps { profile: DraftProfile }",
     );
     fixture.index_file(
-        &format!("{component_dir}/DraftPanel.vue"),
+        &join(&[&component_dir, "DraftPanel.vue"]),
         "<template><slot /></template>
 <script setup lang=\"ts\">
 defineProps<{ label: string; count?: number }>();
@@ -1721,7 +1722,7 @@ fn admin_twig_privilege_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/privileges.ts"),
+        &join(&[&admin_root, "privileges.ts"]),
         "Shopware.Service('privileges').addPrivilegeMappingEntry({
     key: 'product', roles: { viewer: { privileges: ['product:read'] } },
 });",
@@ -1730,7 +1731,7 @@ fn admin_twig_privilege_hover() {
     let offset = index_of(source, "product.viewer") + 2;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/view.html.twig"),
+        &join(&[&admin_root, "view.html.twig"]),
         source,
         Probe::at(offset).without_token(),
     )
@@ -1757,7 +1758,7 @@ fn admin_twig_module_route_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/module/sw-product/index.ts"),
+        &join(&[&admin_root, "module/sw-product/index.ts"]),
         "Shopware.Module.register('sw-product', {
     routes: {
         detail: { path: 'detail', component: 'sw-product-detail' },
@@ -1768,7 +1769,7 @@ fn admin_twig_module_route_hover() {
     let offset = index_of(source, "sw.product.detail") + 2;
     let result = hover(
         &fixture.provider(),
-        &format!("{admin_root}/view.html.twig"),
+        &join(&[&admin_root, "view.html.twig"]),
         source,
         Probe::at(offset).without_token(),
     )
@@ -1783,20 +1784,20 @@ fn admin_twig_module_route_hover() {
 fn admin_dynamic_component_selector_and_prop_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let template_path = format!("{admin_root}/consumer.html.twig");
+    let template_path = join(&[&admin_root, "consumer.html.twig"]);
     fixture.save(component! {
         name: "sw-card".into(),
-        file_path: format!("{admin_root}/sw-card/index.ts"),
+        file_path: join(&[&admin_root, "sw-card/index.ts"]),
         props: vec![prop("title", "String")],
     });
     fixture.save(component! {
         name: "sw-panel".into(),
-        file_path: format!("{admin_root}/sw-panel/index.ts"),
+        file_path: join(&[&admin_root, "sw-panel/index.ts"]),
         props: vec![prop("title", "String")],
     });
     fixture.save(component! {
         name: "sw-host".into(),
-        file_path: format!("{admin_root}/sw-host/index.ts"),
+        file_path: join(&[&admin_root, "sw-host/index.ts"]),
         template_path: template_path.clone(),
         members: vec![VueComponentMember {
             name: "dynamicCard".into(),
@@ -1845,7 +1846,7 @@ fn admin_dynamic_component_selector_and_prop_hover() {
     );
 
     fixture.index_file(
-        &format!("{admin_root}/module/sw-host/routes.js"),
+        &join(&[&admin_root, "module/sw-host/routes.js"]),
         "Shopware.Module.register('sw-host', {
     routes: {
         index: {

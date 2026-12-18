@@ -51,7 +51,7 @@ impl Drop for Fixture {
 }
 
 fn path_string(path: &Path) -> String {
-    path.to_str().expect("utf-8 path").to_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 fn fixture() -> Fixture {

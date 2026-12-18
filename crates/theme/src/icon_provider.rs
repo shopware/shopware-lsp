@@ -276,17 +276,17 @@ mod tests {
         assert_eq!(provider.icons("brand"), ["car"]);
         assert_eq!(
             provider.icon("brand", "car"),
-            format!("{source_icons}/car.svg")
+            filepath::join(&[&source_icons, "car.svg"])
         );
         assert_eq!(
             provider.icon("custom", "star"),
-            format!("{plugin_icons}/custom/star.svg")
+            filepath::join(&[&plugin_icons, "custom/star.svg"])
         );
         // Extension icons override the default Storefront icon of the same
         // pack and name.
         assert_eq!(
             provider.icon("default", "arrow"),
-            format!("{plugin_icons}/default/arrow.svg")
+            filepath::join(&[&plugin_icons, "default/arrow.svg"])
         );
         assert_eq!(provider.icon("default", "missing"), "");
         use swlsp_indexer::Indexer;

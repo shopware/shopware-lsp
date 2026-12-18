@@ -138,7 +138,12 @@ impl PhpAccessResolver<'_> {
         let snapshot = self.snapshot();
         let mut found: Option<String> = None;
         for class in snapshot.global_class_views() {
-            if class.kind() != SymbolKind::Class || class.path().contains("/vendor/") {
+            if class.kind() != SymbolKind::Class
+                || class
+                    .path()
+                    .split(['/', '\\'])
+                    .any(|segment| segment == "vendor")
+            {
                 continue;
             }
             let name = class.fully_qualified();

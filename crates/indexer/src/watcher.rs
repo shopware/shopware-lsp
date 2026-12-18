@@ -54,10 +54,8 @@ pub(crate) fn start(scanner: &Arc<Inner>) -> Result<()> {
     .map_err(Error::other)
     .context("create file watcher")?;
     let root = PathBuf::from(&scanner.project_root);
-    let resolved_root = std::fs::canonicalize(&root)
-        .ok()
-        .and_then(|path| path.to_str().map(paths::clean))
-        .unwrap_or_else(|| paths::clean(&scanner.project_root));
+    let resolved_root = swlsp_uriutil::filepath::canonicalize(&scanner.project_root)
+        .unwrap_or_else(|_| paths::clean(&scanner.project_root));
     if RECURSIVE {
         watcher
             .watch(&root, RecursiveMode::Recursive)

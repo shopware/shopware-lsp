@@ -104,8 +104,9 @@ struct AppAt(&'static str);
 
 impl AppLocator for AppAt {
     fn app_root(&self, path: &str) -> Option<String> {
-        path.starts_with(&format!("{}/", self.0))
-            .then(|| self.0.to_owned())
+        std::path::Path::new(path)
+            .starts_with(self.0)
+            .then(|| swlsp_uriutil::filepath::from_slash(self.0))
     }
 }
 

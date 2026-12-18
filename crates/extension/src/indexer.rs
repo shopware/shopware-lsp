@@ -88,9 +88,8 @@ impl ExtensionIndexer {
                 continue;
             }
             let root = filepath::clean(&current.path);
-            match filepath::rel(&root, &path) {
-                Ok(relative) if relative != ".." && !relative.starts_with("../") => {}
-                _ => continue,
+            if filepath::rel_within(&root, &path).is_none() {
+                continue;
             }
             if best.is_none_or(|best| root.len() > best.path.len()) {
                 best = Some(current);
@@ -255,10 +254,10 @@ mod tests {
         let indexed = extension_index.get_extension_by_name("DemoPlugin").unwrap();
         assert_eq!(indexed.kind, ShopwareExtensionType::Bundle);
         assert_eq!(indexed.path, file.path());
-        assert_eq!(indexed.root_path(), "/project/src");
+        assert_eq!(indexed.root_path(), filepath::from_slash("/project/src"));
         assert_eq!(
             indexed.administration_source_path(),
-            "/project/src/Resources/app/administration/src"
+            filepath::from_slash("/project/src/Resources/app/administration/src")
         );
         extension_index.close().unwrap();
         php_index.close().unwrap();
@@ -284,14 +283,17 @@ mod tests {
         let bundle = index.get_extension_by_name("DemoBundle").unwrap();
         assert_eq!(
             bundle.storefront_views_path(),
-            "/project/custom/plugins/Demo/src/Resources/views"
+            filepath::from_slash("/project/custom/plugins/Demo/src/Resources/views")
         );
         let app = index
             .find_app_for_file("/project/custom/apps/Acme/Resources/scripts/a.twig")
             .unwrap()
             .unwrap();
         assert_eq!(app.name, "Acme");
-        assert_eq!(app.root_path(), "/project/custom/apps/Acme");
+        assert_eq!(
+            app.root_path(),
+            filepath::from_slash("/project/custom/apps/Acme")
+        );
         assert_eq!(app.permissions.len(), 1);
         assert!(
             index

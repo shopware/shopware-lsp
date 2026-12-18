@@ -31,7 +31,7 @@ domain). The list covers every release target.
 
 | License | Crates |
 |---|---:|
-| MIT License | 336 |
+| MIT License | 337 |
 | Unicode License v3 | 20 |
 | Apache License 2.0 | 7 |
 | ISC License | 5 |
@@ -4696,6 +4696,7 @@ Used by:
 - [swlsp-rewrite 0.1.0](https://crates.io/crates/swlsp-rewrite)
 - [swlsp-serializer 0.1.0](https://crates.io/crates/swlsp-serializer)
 - [swlsp-shopware 0.1.0](https://crates.io/crates/swlsp-shopware)
+- [swlsp-shopware-adminmodule 0.1.0](https://crates.io/crates/swlsp-shopware-adminmodule)
 - [swlsp-shopware-dal 0.1.0](https://crates.io/crates/swlsp-shopware-dal)
 - [swlsp-shopware-entityschema 0.1.0](https://crates.io/crates/swlsp-shopware-entityschema)
 - [swlsp-snippet 0.1.0](https://crates.io/crates/swlsp-snippet)

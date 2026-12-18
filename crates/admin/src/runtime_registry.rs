@@ -904,7 +904,11 @@ pub(crate) fn prefer_runtime_definitions<T: Clone>(
 
 pub(crate) fn is_admin_test_path(file_path: &str) -> bool {
     let base = file_path.to_lowercase();
-    base.contains(".spec.") || base.contains(".test.") || base.contains("/__tests__/")
+    base.contains(".spec.")
+        || base.contains(".test.")
+        || base
+            .split(['/', '\\'])
+            .any(|segment| segment == "__tests__")
 }
 
 /// The string a top-level `const NAME = '…'` of the file holds.

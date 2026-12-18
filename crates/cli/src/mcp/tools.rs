@@ -905,10 +905,5 @@ impl McpRuntime {
 
 /// Whether `path` is `root` or lies below it.
 pub(crate) fn path_within_root(root: &str, path: &str) -> bool {
-    match filepath::rel(root, path) {
-        Ok(relative) => {
-            !filepath::is_abs(&relative) && relative != ".." && !relative.starts_with("../")
-        }
-        Err(_) => false,
-    }
+    filepath::rel_within(root, path).is_some()
 }

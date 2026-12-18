@@ -456,7 +456,7 @@ fn remove_files_batches_state_deletion() {
         })
         .collect();
     states.push(FileState {
-        path: "/survivor.php".into(),
+        path: crate::paths::clean("/survivor.php"),
         meta: FileMeta { size: 1, mtime: 1 },
         hash: 0,
     });
@@ -1018,19 +1018,19 @@ fn resource_paths_use_persisted_index() {
     seed_states(
         &scanner,
         &[
-            ("/w/public/a.css", 1, 1),
-            ("/w/public/b/c.js", 1, 1),
-            ("/w/public-other/x.css", 1, 1),
-            ("/w/publicity.css", 1, 1),
+            (&crate::paths::clean("/w/public/a.css"), 1, 1),
+            (&crate::paths::clean("/w/public/b/c.js"), 1, 1),
+            (&crate::paths::clean("/w/public-other/x.css"), 1, 1),
+            (&crate::paths::clean("/w/publicity.css"), 1, 1),
         ],
     );
     assert_eq!(
         scanner.resource_paths("/w/public", 10).unwrap(),
-        ["/w/public/a.css", "/w/public/b/c.js"]
+        ["/w/public/a.css", "/w/public/b/c.js"].map(crate::paths::clean)
     );
     assert_eq!(
         scanner.resource_paths("/w/public/", 1).unwrap(),
-        ["/w/public/a.css"]
+        [crate::paths::clean("/w/public/a.css")]
     );
     assert!(scanner.resource_paths("/w/public", 0).unwrap().is_empty());
 }

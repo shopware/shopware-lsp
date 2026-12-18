@@ -42,7 +42,7 @@ impl Fixture {
     }
 
     pub fn path(&self, relative: &str) -> String {
-        self.root.join(relative).to_str().expect("utf-8").to_owned()
+        swlsp_uriutil::filepath::from_slash(&self.root.join(relative).to_string_lossy())
     }
 
     pub fn index(&self, path: &str, source: &str) {

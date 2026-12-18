@@ -1,6 +1,7 @@
 //! Tests of the i18n, Twig migration, static-prop, missing-prop and slot fixes.
 
 use std::sync::Arc;
+use swlsp_uriutil::filepath::join;
 
 use swlsp_lsp::{Context, Inspection, TextDocument};
 use swlsp_shopware::ResolvedVersion;
@@ -39,12 +40,12 @@ fn admin_i18n_tc_inspection_builds_lossless_callee_rewrite() {
     let older = fixture.inspection();
     check_diagnostics(
         older.as_ref(),
-        &uri(&format!("{admin_root}/component.js")),
+        &uri(&join(&[&admin_root, "component.js"])),
         "this.$tc('translation.key', count); this.{|admin.vue-i18n.tc-deprecated:$tc|}('translation.key');",
     );
     check_diagnostics(
         older.as_ref(),
-        &uri(&format!("{admin_root}/component.html.twig")),
+        &uri(&join(&[&admin_root, "component.html.twig"])),
         "{{ $tc('translation.key', count) }}{{ {|admin.vue-i18n.tc-deprecated:$tc|}('translation.key') }}",
     );
     let inspection: Arc<dyn Inspection> = Arc::new(crate::inspections::test_support::Combined(
@@ -62,7 +63,7 @@ fn admin_i18n_tc_inspection_builds_lossless_callee_rewrite() {
             "{{ $t( 'translation.key' ) }}",
         ),
     ] {
-        let uri = uri(&format!("{admin_root}/{file}"));
+        let uri = uri(&join(&[&admin_root, file]));
         let (document, problems) = check_diagnostics(inspection.as_ref(), &uri, before);
         assert_eq!(problems[0].fixes.len(), 1);
         assert_eq!(problems[0].fixes[0].id.0, MIGRATE_ADMIN_I18N_TC_FIX_ID);

@@ -125,7 +125,7 @@ impl RouteResourceResolver {
             let name = catalog.names.get(key).map(String::as_str).unwrap_or("");
             for root in roots {
                 for conventional in BUNDLE_RESOURCE_ROOTS {
-                    let base = join_path(&[root, conventional]);
+                    let base = join_path(&[root.as_str(), *conventional]);
                     let Some(paths) = self.paths.as_ref() else {
                         continue;
                     };

@@ -11,7 +11,7 @@ use swlsp_lsp_protocol::SymbolKind;
 use swlsp_uriutil::file_uri;
 
 fn p(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 fn require_symbol<'a>(

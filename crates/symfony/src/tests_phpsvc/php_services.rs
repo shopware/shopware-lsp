@@ -188,10 +188,14 @@ return static function (ContainerConfigurator $container): void {
     assert_eq!(config.prototypes.len(), 1);
     let prototype = &config.prototypes[0];
     assert_eq!(prototype.namespace, "App\\");
-    assert_eq!(prototype.resource, "/project/src");
+    assert_eq!(
+        prototype.resource,
+        swlsp_uriutil::filepath::from_slash("/project/src")
+    );
     assert_eq!(
         prototype.excludes,
-        vec!["/project/src/Excluded", "/project/src/{Entity,Kernel.php}"]
+        ["/project/src/Excluded", "/project/src/{Entity,Kernel.php}"]
+            .map(swlsp_uriutil::filepath::from_slash)
     );
     assert_eq!(prototype.tags, tags(&[("app.prototype", "")]));
     assert_eq!(
@@ -341,8 +345,14 @@ return App::config([
     assert_eq!(config.prototypes.len(), 1);
     let prototype = &config.prototypes[0];
     assert_eq!(prototype.namespace, "App\\Feature\\");
-    assert_eq!(prototype.resource, "/project/src/Feature");
-    assert_eq!(prototype.excludes, vec!["/project/src/Feature/Excluded"]);
+    assert_eq!(
+        prototype.resource,
+        swlsp_uriutil::filepath::from_slash("/project/src/Feature")
+    );
+    assert_eq!(
+        prototype.excludes,
+        ["/project/src/Feature/Excluded"].map(swlsp_uriutil::filepath::from_slash)
+    );
     assert!(prototype.tags.contains_key("app.default"));
     assert!(prototype.tags.contains_key("app.prototype"));
 }

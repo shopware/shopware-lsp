@@ -425,7 +425,9 @@ fn index_refresh_skips_documents_whose_declared_inputs_are_unchanged() {
     server.register_inspection(inspection.clone());
     server.documents.open_document(&uri, "value: bad\n", 3);
     let document = server.documents.get_document(&uri).unwrap();
-    let scheduled = || lock(&server.diagnostics).jobs.contains_key(&uri);
+    // A zero-delay job can finish before the assertion. Its generation
+    // records the scheduling decision until cancellation.
+    let scheduled = || lock(&server.diagnostics).generations.contains_key(&uri);
 
     // Never diagnosed: nothing is known about its inputs.
     server.refresh_after_index_change();
@@ -452,7 +454,7 @@ fn index_refresh_keeps_documents_with_undeclared_inspections() {
     let document = server.documents.get_document(&uri).unwrap();
     server.diagnostics_for_document(&Context::background(), &document);
     server.refresh_after_index_change();
-    assert!(lock(&server.diagnostics).jobs.contains_key(&uri));
+    assert!(lock(&server.diagnostics).generations.contains_key(&uri));
     server.close_all().unwrap();
 }
 

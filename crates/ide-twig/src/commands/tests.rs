@@ -13,7 +13,7 @@ use swlsp_rewrite::WorkspacePlan;
 use swlsp_uriutil::file_uri;
 
 fn path_string(path: &std::path::Path) -> String {
-    path.to_str().expect("utf-8 path").to_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 // --- edits -----------------------------------------------------------------

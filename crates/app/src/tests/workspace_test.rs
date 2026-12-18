@@ -32,7 +32,7 @@ pub(super) fn write_files(root: &Path, files: &[(&str, &str)]) {
 }
 
 fn path_string(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 #[test]

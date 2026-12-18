@@ -16,7 +16,9 @@ use swlsp_rewrite::{Builder, DocumentPlan, WorkspacePlan};
 use swlsp_snippet::SnippetIndexer;
 use swlsp_translation::Index;
 
-use super::{base_name, clean_path, map_string};
+use swlsp_uriutil::filepath;
+
+use super::map_string;
 use crate::inspections::{BoundInspection, SuggestionFix, resolve_anchor, suggestion_bound_fixes};
 
 pub(crate) const ADD_TRANSLATION_FIX_ID: &str = "add-missing-translation";
@@ -114,7 +116,7 @@ impl QuickFix for AddTranslationFix {
             title: format!(
                 "Symfony: Add translation '{}' to {}",
                 payload.key,
-                base_name(&payload.file)
+                filepath::base_name(&payload.file)
             ),
             kind: Some(protocol::CodeActionKind::QUICKFIX),
             preferred: false,
@@ -134,11 +136,11 @@ impl RewriteQuickFix for AddTranslationFix {
         let Some(index) = &self.index else {
             return Err("translation target is no longer writable".into());
         };
-        let wanted = clean_path(&payload.file);
+        let wanted = filepath::clean(&payload.file);
         let Some(selected) = index
             .insertion_targets(&payload.domain)?
             .into_iter()
-            .find(|insertion| clean_path(&insertion.file) == wanted)
+            .find(|insertion| filepath::clean(&insertion.file) == wanted)
         else {
             return Err("translation target is no longer writable".into());
         };

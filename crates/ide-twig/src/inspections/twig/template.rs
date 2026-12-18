@@ -1,8 +1,9 @@
 //! Missing template inspection with suggestion and create-file quick fixes.
 
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
+use swlsp_uriutil::filepath;
 
 use crate::diagnostics::TemplateAnalyzer;
 use serde::{Deserialize, Serialize};
@@ -117,44 +118,6 @@ impl RewriteQuickFix for CreateTemplateFix {
     }
 }
 
-/// `path` made absolute against the working directory, then cleaned.
-fn absolute(path: &str) -> Option<String> {
-    let joined = if path.starts_with('/') {
-        path.to_owned()
-    } else {
-        let cwd = std::env::current_dir().ok()?;
-        format!("{}/{path}", cwd.to_string_lossy())
-    };
-    Some(clean_path(&joined))
-}
-
-/// `target` equals `root` or is below it (both clean and absolute).
-fn path_inside(root: &str, target: &str) -> bool {
-    if target == root {
-        return true;
-    }
-    if root == "/" {
-        return target.starts_with('/');
-    }
-    target
-        .strip_prefix(root)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
-
-fn canonical(path: &str) -> Option<String> {
-    std::fs::canonicalize(path)
-        .ok()
-        .map(|path| path.to_string_lossy().into_owned())
-}
-
-fn parent_dir(path: &str) -> String {
-    match path.rfind('/') {
-        Some(0) => "/".to_owned(),
-        Some(index) => path[..index].to_owned(),
-        None => ".".to_owned(),
-    }
-}
-
 /// A non-existing `templates/<name>` file below the workspace root, also after
 /// resolving symlinks.
 fn safe_template_creation_target(root: &str, name: &str) -> Option<String> {
@@ -174,34 +137,28 @@ fn safe_template_creation_target(root: &str, name: &str) -> Option<String> {
     if clean == "." || clean == ".." || clean.starts_with("../") {
         return None;
     }
-    let root_path = absolute(root)?;
-    let target = clean_path(&format!("{root_path}/templates/{clean}"));
-    if !path_inside(&root_path, &target) {
-        return None;
-    }
+    let root_path = filepath::abs(root).ok()?;
+    let target = filepath::join(&[root_path.as_str(), "templates", &clean]);
+    filepath::rel_within(&root_path, &target)?;
     match std::fs::metadata(&target) {
         Ok(_) => return None,
         Err(error) if error.kind() != ErrorKind::NotFound => return None,
         Err(_) => {}
     }
-    let canonical_root = canonical(&root_path)?;
-    let mut existing = parent_dir(&target);
+    let canonical_root = std::fs::canonicalize(&root_path).ok()?;
+    let mut existing = Path::new(&target).parent()?;
     loop {
-        match std::fs::metadata(&existing) {
+        match std::fs::metadata(existing) {
             Ok(_) => break,
             Err(error) if error.kind() != ErrorKind::NotFound => return None,
             Err(_) => {}
         }
-        let parent = parent_dir(&existing);
-        if parent == existing {
-            return None;
-        }
-        existing = parent;
+        existing = existing.parent()?;
     }
-    let canonical_existing = canonical(&existing)?;
-    let remainder = Path::new(&target).strip_prefix(&existing).ok()?;
-    let canonical_target: PathBuf = Path::new(&canonical_existing).join(remainder);
-    if !path_inside(&canonical_root, &canonical_target.to_string_lossy()) {
+    if !std::fs::canonicalize(existing)
+        .ok()?
+        .starts_with(canonical_root)
+    {
         return None;
     }
     Some(target)

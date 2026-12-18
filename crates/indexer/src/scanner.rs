@@ -420,7 +420,7 @@ pub fn should_skip_relative_path(relative_path: &str) -> bool {
         return false;
     }
     let mut inside_vendor = false;
-    for part in relative_path.split(SEPARATOR) {
+    for part in relative_path.split(std::path::is_separator) {
         if part == "vendor" {
             inside_vendor = true;
         }

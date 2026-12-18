@@ -2109,32 +2109,8 @@ fn available_migration_timestamp(source_root: &str, mut timestamp: i64) -> i64 {
 
 pub(crate) fn safe_plugin_target(plugin_root: &str, target: &str) -> bool {
     let canonical_root = paths::resolved_directory_path(plugin_root);
-    let canonical_target = resolved_path_through_existing_ancestor(target);
+    let canonical_target = paths::resolved_directory_path(target);
     paths::rel_within(&canonical_root, &canonical_target).is_some()
-}
-
-fn resolved_path_through_existing_ancestor(path: &str) -> String {
-    let path = paths::clean(path);
-    let mut probe = path.clone();
-    let mut suffix: Vec<String> = Vec::new();
-    loop {
-        if std::fs::symlink_metadata(&probe).is_ok() {
-            if let Some(mut resolved) = paths::canonical_path(&probe) {
-                for part in suffix.iter().rev() {
-                    resolved = paths::join(&[&resolved, part]);
-                }
-                return paths::clean(&resolved);
-            }
-            break;
-        }
-        let parent = paths::dir(&probe);
-        if parent == probe {
-            break;
-        }
-        suffix.push(paths::base(&probe));
-        probe = parent;
-    }
-    path
 }
 
 fn same_entity_schema(left: &es::Schema, right: &es::Schema) -> bool {

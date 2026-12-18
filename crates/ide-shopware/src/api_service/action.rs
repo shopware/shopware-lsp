@@ -119,7 +119,7 @@ impl ServiceTarget {
             .as_ref()
             .and_then(|service| swlsp_uriutil::path(&service.document.uri).ok())
             .unwrap_or_else(|| self.path.clone());
-        path.rsplit('/').next().unwrap_or(&path).to_owned()
+        paths::base(&path)
     }
 }
 
@@ -178,7 +178,11 @@ impl ApiServiceProvider {
             return Some((owner.administration_source_path(), Flavour::Extension));
         }
         // An installed Shopware is not the place for new files.
-        if !namespace.starts_with("Shopware\\") || path.contains("/vendor/") {
+        if !namespace.starts_with("Shopware\\")
+            || path
+                .split(std::path::is_separator)
+                .any(|part| part == "vendor")
+        {
             return None;
         }
         let bundle = snapshot.classes(ADMINISTRATION_BUNDLE).into_iter().next()?;
@@ -269,7 +273,7 @@ impl ApiServiceProvider {
                 .filter(|file| {
                     // A component or a helper that sends a request is no
                     // place for the methods of a service.
-                    let name = file.rsplit('/').next().unwrap_or(file);
+                    let name = paths::base(file);
                     name.contains(".service.")
                         && (name.ends_with(".ts") || name.ends_with(".js"))
                         && paths::rel_within(source_directory, file).is_some()

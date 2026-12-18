@@ -50,7 +50,7 @@ pub(crate) fn is_valid_for_index(path: &str) -> bool {
     if has_excluded_bundle_path_component(path) {
         return false;
     }
-    let file_name = path.rsplit('/').next().unwrap_or(path);
+    let file_name = swlsp_uriutil::filepath::base_name(path);
     if file_name.starts_with('.') || CORE_BUNDLES.contains(&file_name) {
         return false;
     }

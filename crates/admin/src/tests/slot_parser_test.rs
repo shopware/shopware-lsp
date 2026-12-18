@@ -434,7 +434,7 @@ fn resolve_template_path_test() {
     ] {
         assert_eq!(
             resolve_template_path(definition_path, template_import),
-            expected,
+            swlsp_uriutil::filepath::from_slash(expected),
             "{name}"
         );
     }

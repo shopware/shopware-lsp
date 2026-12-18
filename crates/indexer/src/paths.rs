@@ -6,88 +6,10 @@
 //! checks stay stable.
 
 use std::borrow::Cow;
-use std::path::MAIN_SEPARATOR;
-
-pub(crate) const SEPARATOR: char = MAIN_SEPARATOR;
+pub(crate) use swlsp_uriutil::filepath::SEPARATOR;
+use swlsp_uriutil::filepath::clean_cow;
+pub use swlsp_uriutil::filepath::{clean, ext};
 pub(crate) const SEPARATOR_STR: &str = std::path::MAIN_SEPARATOR_STR;
-
-/// Whether `path` is already in [`clean`] form on a `/`-separated
-/// platform: non-empty, no empty, `.` or `..` elements, and no trailing
-/// separator except for the root. Lets [`clean`] skip rebuilding the most
-/// common input, an already clean absolute path.
-fn is_clean_slash_path(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    if bytes.is_empty() {
-        return false;
-    }
-    if bytes == b"/" {
-        return true;
-    }
-    if bytes[bytes.len() - 1] == b'/' {
-        return false;
-    }
-    let body = bytes.strip_prefix(b"/").unwrap_or(bytes);
-    body.split(|byte| *byte == b'/')
-        .all(|segment| !segment.is_empty() && segment != b"." && segment != b"..")
-}
-
-/// The shortest lexically equivalent path for the platform separator: drops
-/// empty and `.` elements, resolves `..` against the preceding element (never
-/// above a root) and returns `.` for an empty result. Volume names are not
-/// interpreted.
-pub fn clean(path: &str) -> String {
-    clean_cow(path).into_owned()
-}
-
-fn clean_cow(path: &str) -> Cow<'_, str> {
-    if SEPARATOR == '/' && is_clean_slash_path(path) {
-        return Cow::Borrowed(path);
-    }
-    Cow::Owned(clean_general(path))
-}
-
-fn clean_general(path: &str) -> String {
-    if path.is_empty() {
-        return ".".to_owned();
-    }
-    let rooted = path.starts_with(SEPARATOR) || (SEPARATOR != '/' && path.starts_with('/'));
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split([SEPARATOR, '/']) {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|last| *last != "..") {
-                    parts.pop();
-                } else if !rooted {
-                    parts.push("..");
-                }
-            }
-            other => parts.push(other),
-        }
-    }
-    let joined = parts.join(SEPARATOR_STR);
-    if rooted {
-        format!("{SEPARATOR}{joined}")
-    } else if joined.is_empty() {
-        ".".to_owned()
-    } else {
-        joined
-    }
-}
-
-/// The extension: the suffix starting at the final dot of the last path
-/// element, or an empty string.
-pub fn ext(path: &str) -> &str {
-    for (index, character) in path.char_indices().rev() {
-        if character == '.' {
-            return &path[index..];
-        }
-        if character == SEPARATOR || character == '/' {
-            break;
-        }
-    }
-    ""
-}
 
 /// Joins non-empty elements with the separator and cleans the result; empty
 /// when every element is empty.
@@ -188,7 +110,7 @@ mod tests {
         );
         assert_eq!(
             relative_path_within("/workspace", "/workspace/src/a.php").as_deref(),
-            Some("src/a.php")
+            Some(["src", "a.php"].join(SEPARATOR_STR).as_str())
         );
         assert_eq!(
             relative_path_within("/workspace", "/workspace-other/a.php"),
@@ -199,24 +121,5 @@ mod tests {
             relative_path_within("/workspace/", "/workspace/a").as_deref(),
             Some("a")
         );
-    }
-}
-
-#[cfg(all(test, unix))]
-mod clean_fast_path_tests {
-    use super::*;
-
-    #[test]
-    fn fast_path_agrees_with_general_clean() {
-        let cases = [
-            "/", "/a", "/a/b", "a", "a/b", "/a/b/", "a//b", "/a/./b", "/a/../b", "./a", "../a",
-            "..", ".", "", "/..", "a/..", "//a", "a/b/.", "/a/b..", "/a/.b", "a/../..",
-        ];
-        for case in cases {
-            if is_clean_slash_path(case) {
-                assert_eq!(clean_general(case), case, "{case:?}");
-            }
-            assert_eq!(clean(case), clean_general(case), "{case:?}");
-        }
     }
 }

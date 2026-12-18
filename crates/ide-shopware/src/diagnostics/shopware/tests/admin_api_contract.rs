@@ -8,6 +8,7 @@ use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::Inspection;
 use swlsp_php::PhpIndex;
 use swlsp_symfony::RouteIndexer;
+use swlsp_uriutil::{file_uri, filepath};
 use tempfile::TempDir;
 
 use super::php_api_contract::{FRAMEWORK, HEADER};
@@ -23,8 +24,7 @@ struct Project {
 fn project() -> Project {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let base = root.path().canonicalize().unwrap();
-    let base = base.to_str().unwrap();
+    let base = root.path().to_str().unwrap();
     let source = format!(
         r"{HEADER}
 class ImportPayload
@@ -75,17 +75,18 @@ class SwagController
         php.index(&ParsedFile::new(*path, source.as_bytes().to_vec()))
             .unwrap();
     }
-    let controller = format!("{base}/src/Controller/SwagController.php");
-    std::fs::create_dir_all(format!("{base}/src/Controller")).unwrap();
+    let controller = filepath::join(&[base, "src/Controller/SwagController.php"]);
+    std::fs::create_dir_all(root.path().join("src/Controller")).unwrap();
     std::fs::write(&controller, &source).unwrap();
     let file = ParsedFile::new(controller, source.into_bytes());
     php.index(&file).unwrap();
     routes.index(&file).unwrap();
     Project {
         inspection: new_admin_api_contract(Some(Arc::new(routes)), Some(php)),
-        uri: format!(
-            "file://{base}/src/Resources/app/administration/src/service/swag.api.service.ts"
-        ),
+        uri: file_uri(&filepath::join(&[
+            base,
+            "src/Resources/app/administration/src/service/swag.api.service.ts",
+        ])),
         _root: root,
         _cache: cache,
     }

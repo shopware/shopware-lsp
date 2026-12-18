@@ -40,7 +40,11 @@ function publish(EventDispatcherInterface $dispatcher): void {
 }";
     let path = "/project/src/EventFeature.php";
     index_file(&php, path, source);
-    index_file(events.as_ref(), path, source);
+    index_file(
+        events.as_ref(),
+        &swlsp_uriutil::filepath::from_slash(path),
+        source,
+    );
     let document = document(&format!("file://{path}"), source);
     let provider = EventCompletionProvider::new(events.clone(), Some(php.clone()), None);
     for (needle, label) in [
@@ -118,7 +122,11 @@ interface EventSubscriberInterface {}",
             r#"event="""#,
         ),
     ] {
-        index_file(events.as_ref(), path, source);
+        index_file(
+            events.as_ref(),
+            &swlsp_uriutil::filepath::from_slash(path),
+            source,
+        );
         let document = document(&format!("file://{path}"), source);
         let provider = EventCompletionProvider::new(events.clone(), Some(php.clone()), None);
         let quote = |mark: &str| mark.find(['\'', '"']).unwrap();

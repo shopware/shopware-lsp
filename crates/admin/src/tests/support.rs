@@ -65,5 +65,5 @@ pub(crate) fn index_source(idx: &AdminComponentIndexer, path: &str, content: &st
 
 /// Joins a path below a temporary root into a `String`.
 pub(crate) fn path_string(root: &std::path::Path, relative: &str) -> String {
-    root.join(relative).to_str().expect("utf-8 path").to_owned()
+    swlsp_uriutil::filepath::from_slash(&root.join(relative).to_string_lossy())
 }

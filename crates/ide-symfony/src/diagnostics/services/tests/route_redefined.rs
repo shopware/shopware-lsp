@@ -34,7 +34,10 @@ fn routes(dir: &tempfile::TempDir) -> Arc<RouteIndexer> {
         ),
     ] {
         routes
-            .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+            .index(&ParsedFile::new(
+                swlsp_uriutil::filepath::from_slash(path),
+                source.as_bytes().to_vec(),
+            ))
             .unwrap();
     }
     routes
@@ -106,7 +109,7 @@ fn summary_follows_route_changes() {
     let before = analyzer.analysis().revision();
     routes
         .index(&ParsedFile::new(
-            "/project/config/routes.yaml",
+            swlsp_uriutil::filepath::from_slash("/project/config/routes.yaml"),
             b"product.index:\n  path: /all-products\n  controller: App\\Other::list\n".to_vec(),
         ))
         .unwrap();

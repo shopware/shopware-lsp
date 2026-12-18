@@ -406,3 +406,16 @@ Application.addServiceProvider('first', () => new FirstService())
     assert_eq!(by_name["first"].implementation_name, "FirstService");
     assert_eq!(by_name["second"].implementation_name, "SecondService");
 }
+
+#[test]
+fn admin_test_path_detects_unix_and_windows_test_directories() {
+    assert!(crate::runtime_registry::is_admin_test_path(
+        r"C:\project\src\Administration\Resources\app\administration\src\__tests__\store.ts"
+    ));
+    assert!(crate::runtime_registry::is_admin_test_path(
+        "/project/src/__tests__/store.ts"
+    ));
+    assert!(!crate::runtime_registry::is_admin_test_path(
+        r"C:\project\src\Administration\Resources\app\administration\src\store.ts"
+    ));
+}

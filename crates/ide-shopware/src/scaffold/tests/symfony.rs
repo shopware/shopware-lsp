@@ -458,6 +458,10 @@ fn rejects_unsafe_or_conflicting_targets() {
             .contains("unsupported Symfony scaffold kind")
     );
 
+    let missing = fixture.root.join("src/DoesNotExist");
+    let error = create(&fixture.provider, "command", &missing, "Missing").unwrap_err();
+    assert!(error.to_string().contains("does not exist"), "{error}");
+
     let outside = TempDir::new().unwrap();
     let error = create(&fixture.provider, "command", outside.path(), "Outside").unwrap_err();
     assert!(
@@ -466,10 +470,11 @@ fn rejects_unsafe_or_conflicting_targets() {
     );
 
     let link = fixture.root.join("linked-outside");
-    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
-    let error = create(&fixture.provider, "command", &link, "Outside").unwrap_err();
-    assert!(
-        error.to_string().contains("outside the workspace"),
-        "{error}"
-    );
+    if super::try_symlink_dir(outside.path(), &link) {
+        let error = create(&fixture.provider, "command", &link, "Outside").unwrap_err();
+        assert!(
+            error.to_string().contains("outside the workspace"),
+            "{error}"
+        );
+    }
 }

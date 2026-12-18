@@ -29,12 +29,12 @@ fn config_index_precedence_and_full_persistence() {
     };
     let mut index = ConfigIndex::new(cache.path(), None).unwrap();
     for location in CONFIG_LOCATIONS {
-        let path = format!("{root}/{location}");
+        let path = filepath::join(&[&root, location]);
         index.index(&file(&path, &source(location))).unwrap();
     }
     let check = |index: &ConfigIndex, location: &str| -> Arc<Config> {
         let config = index.get_config(&root).unwrap();
-        assert_eq!(config.storage_location, format!("{root}/{location}"));
+        assert_eq!(config.storage_location, filepath::join(&[&root, location]));
         assert_eq!(config.build.shopware_version_constraint, location);
         assert_eq!(
             config.changelog.variables,
@@ -48,7 +48,7 @@ fn config_index_precedence_and_full_persistence() {
     };
     let previous = check(&index, CONFIG_LOCATIONS[0]);
     // A lower-priority editor buffer does not displace the selected disk config.
-    let low = format!("{root}/{}", CONFIG_LOCATIONS[2]);
+    let low = filepath::join(&[&root, CONFIG_LOCATIONS[2]]);
     index.update_live_document(&low, &yaml("validation: {store_compliance: false}"));
     assert!(
         check(&index, CONFIG_LOCATIONS[0])
@@ -61,15 +61,15 @@ fn config_index_precedence_and_full_persistence() {
     index = ConfigIndex::new(cache.path(), None).unwrap();
     check(&index, CONFIG_LOCATIONS[0]);
     index
-        .removed_files(&[format!("{root}/{}", CONFIG_LOCATIONS[0])])
+        .removed_files(&[filepath::join(&[&root, CONFIG_LOCATIONS[0]])])
         .unwrap();
     check(&index, CONFIG_LOCATIONS[1]);
     index
-        .removed_files(&[format!("{root}/{}", CONFIG_LOCATIONS[1])])
+        .removed_files(&[filepath::join(&[&root, CONFIG_LOCATIONS[1]])])
         .unwrap();
     check(&index, CONFIG_LOCATIONS[2]);
     // An empty higher-priority file is still selected; files are never merged.
-    let high = format!("{root}/{}", CONFIG_LOCATIONS[0]);
+    let high = filepath::join(&[&root, CONFIG_LOCATIONS[0]]);
     index.update_live_document(&high, &yaml(""));
     let config = index.get_config(&root).unwrap();
     assert_eq!(config.storage_location, high);
@@ -89,7 +89,7 @@ fn store_compliance_persistence_and_overlay() {
     let cache = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let dir = format!("{}/Plugin", path_str(project.path()));
-    let path = format!("{dir}/.shopware-extension.yml");
+    let path = filepath::join(&[&dir, ".shopware-extension.yml"]);
     let check = |index: &ConfigIndex, want: bool| {
         assert_eq!(index.store_compliance_enabled(&dir).unwrap(), want);
     };
@@ -141,7 +141,7 @@ fn store_compliance_removal_publishes_after_commit() {
     let index = ConfigIndex::new(cache.path(), Some(&store)).unwrap();
     let project = tempfile::tempdir().unwrap();
     let dir = path_str(project.path());
-    let path = format!("{dir}/.shopware-extension.yml");
+    let path = filepath::join(&[&dir, ".shopware-extension.yml"]);
     index
         .index(&file(&path, "validation: {store_compliance: true}"))
         .unwrap();

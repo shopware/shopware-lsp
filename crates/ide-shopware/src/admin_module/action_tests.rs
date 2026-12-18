@@ -11,6 +11,7 @@ use swlsp_lsp::{ActionProvider, Context};
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
 use swlsp_shopware_adminmodule::parse;
+use swlsp_uriutil::filepath;
 use tempfile::TempDir;
 
 use super::{ADD_ADMIN_MODULE_ACTION, AdminModuleActionProvider, addition, module_name};
@@ -59,24 +60,21 @@ struct Project {
 fn project(description: Option<&str>) -> Project {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let base = root.path().canonicalize().unwrap();
-    let plugin = format!("{}/custom/plugins/AcmeReview/src", base.to_str().unwrap());
+    let base = root.path().to_str().unwrap();
+    let plugin = filepath::join(&[base, "custom/plugins/AcmeReview/src"]);
     let php = PhpIndex::open(cache.path().join("php"), None).unwrap();
     let extensions =
         Arc::new(ExtensionIndexer::new(cache.path().join("extensions"), None).unwrap());
     extensions.set_php_index(Some(php.clone()));
     let dal = Arc::new(swlsp_shopware_dal::Index::new(cache.path().join("dal"), None).unwrap());
-    let definition = format!("{plugin}/Core/Content/Review/ReviewDefinition.php");
+    let definition = filepath::join(&[&plugin, "Core/Content/Review/ReviewDefinition.php"]);
     let write = |path: &str, source: &str| {
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
         std::fs::write(path, source).unwrap();
     };
     for (path, source) in [
-        (
-            format!("{plugin}/../../../../vendor/framework.php"),
-            FRAMEWORK,
-        ),
-        (format!("{plugin}/AcmeReview.php"), PLUGIN),
+        (filepath::join(&[base, "vendor/framework.php"]), FRAMEWORK),
+        (filepath::join(&[&plugin, "AcmeReview.php"]), PLUGIN),
         (definition.clone(), DEFINITION),
     ] {
         write(&path, source);
@@ -85,7 +83,7 @@ fn project(description: Option<&str>) -> Project {
         extensions.index(&file).unwrap();
         dal.index(&file).unwrap();
     }
-    let description_path = format!("{plugin}/Resources/shopware-lsp/admin-modules.yaml");
+    let description_path = filepath::join(&[&plugin, "Resources/shopware-lsp/admin-modules.yaml"]);
     if let Some(source) = description {
         write(&description_path, source);
     }

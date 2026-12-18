@@ -14,7 +14,7 @@ const FILES: [(&str, &str); 4] = [
         "<?php\nnamespace App;\nclass Item { public function label(): string { return ''; } }\n",
     ),
     (
-        "item.php",
+        "item_function.php",
         "<?php\nnamespace App;\nfunction item() { return new Item(); }\n",
     ),
     (

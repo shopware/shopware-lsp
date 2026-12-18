@@ -1,6 +1,6 @@
 //! Helpers shared by several Symfony parsers.
 
-use std::path::{Component, Path, PathBuf};
+use swlsp_uriutil::filepath;
 
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_parser_xml::syntax as xmlsyntax;
@@ -114,82 +114,9 @@ pub(crate) fn yaml_scalar_content_range(node: Option<&SyntaxNode>) -> TextRange 
     unquoted_range(node.range_trimmed_trivia(), &node.text_string())
 }
 
-/// The shortest lexically equivalent slash-separated path: `.` and empty
-/// elements dropped, `..` resolved where possible; `.` for an empty result.
-pub(crate) fn clean_path(path: &str) -> String {
-    if path.is_empty() {
-        return ".".to_owned();
-    }
-    let rooted = path.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|last| *last != "..") {
-                    parts.pop();
-                } else if !rooted {
-                    parts.push("..");
-                }
-            }
-            other => parts.push(other),
-        }
-    }
-    let joined = parts.join("/");
-    if rooted {
-        format!("/{joined}")
-    } else if joined.is_empty() {
-        ".".to_owned()
-    } else {
-        joined
-    }
-}
-
-/// The cleaned directory part of a slash-separated path; `.` without one.
-pub(crate) fn dir_path(path: &str) -> String {
-    match path.rfind('/') {
-        Some(index) => clean_path(&path[..=index]),
-        None => ".".to_owned(),
-    }
-}
-
-/// The last element of a slash-separated path, ignoring trailing slashes;
-/// `.` for an empty path and `/` for the root.
-pub(crate) fn base_name(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return if path.is_empty() { "." } else { "/" };
-    }
-    match trimmed.rfind('/') {
-        Some(index) => &trimmed[index + 1..],
-        None => trimmed,
-    }
-}
-
-/// The non-empty `parts` joined with `/` and cleaned; empty when all parts
-/// are empty.
-pub(crate) fn join_path(parts: &[&str]) -> String {
-    let joined: Vec<&str> = parts
-        .iter()
-        .copied()
-        .filter(|part| !part.is_empty())
-        .collect();
-    if joined.is_empty() {
-        return String::new();
-    }
-    clean_path(&joined.join("/"))
-}
-
-/// The extension of the last element including its dot (`.xml`); empty
-/// without one. Callers lowercase it when needed.
-#[allow(dead_code)]
-pub(crate) fn extension(path: &str) -> &str {
-    let base_start = path.rfind('/').map_or(0, |index| index + 1);
-    match path[base_start..].rfind('.') {
-        Some(index) => &path[base_start + index..],
-        None => "",
-    }
-}
+pub(crate) use swlsp_uriutil::filepath::{
+    base_name, clean as clean_path, dir as dir_path, ext as extension, join as join_path,
+};
 
 /// Resolves a configuration-relative path.
 pub(crate) fn service_config_path(config_path: &str, value: &str) -> String {
@@ -197,7 +124,7 @@ pub(crate) fn service_config_path(config_path: &str, value: &str) -> String {
     if value.is_empty() {
         return String::new();
     }
-    if value.starts_with('/') {
+    if std::path::Path::new(value).has_root() {
         return clean_path(value);
     }
     join_path(&[&dir_path(config_path), value])
@@ -207,42 +134,9 @@ pub(crate) fn service_config_path(config_path: &str, value: &str) -> String {
 /// absolute and the other is not, or when `base` climbs above the common
 /// prefix.
 pub(crate) fn relative_path(base: &str, target: &str) -> Option<String> {
-    let base = clean_path(base);
-    let target = clean_path(target);
-    if base.starts_with('/') != target.starts_with('/') {
-        return None;
-    }
-    let base_path = PathBuf::from(&base);
-    let target_path = PathBuf::from(&target);
-    let base_parts: Vec<Component> = base_path.components().collect();
-    let target_parts: Vec<Component> = target_path.components().collect();
-    let base_parts: Vec<Component> = base_parts
-        .into_iter()
-        .filter(|part| *part != Component::CurDir)
-        .collect();
-    let target_parts: Vec<Component> = target_parts
-        .into_iter()
-        .filter(|part| *part != Component::CurDir)
-        .collect();
-    let common = base_parts
-        .iter()
-        .zip(target_parts.iter())
-        .take_while(|(left, right)| left == right)
-        .count();
-    if base_parts[common..].contains(&Component::ParentDir) {
-        return None;
-    }
-    let mut result: Vec<String> = Vec::new();
-    for _ in common..base_parts.len() {
-        result.push("..".to_owned());
-    }
-    for part in &target_parts[common..] {
-        result.push(Path::new(part.as_os_str()).to_string_lossy().into_owned());
-    }
-    if result.is_empty() {
-        return Some(".".to_owned());
-    }
-    Some(result.join("/"))
+    filepath::rel(base, target)
+        .ok()
+        .map(|relative| filepath::to_slash(&relative))
 }
 
 /// [`swlsp_textutil::lowercase`] as a method, for case-insensitive keys.

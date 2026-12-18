@@ -590,7 +590,7 @@ impl Index {
                 && path.starts_with(root.as_str())
                 && is_separator(path.as_bytes()[root.len()])
             {
-                return Some(path[root.len() + 1..].to_owned());
+                return Some(to_slash(&path[root.len() + 1..]));
             }
         }
         None

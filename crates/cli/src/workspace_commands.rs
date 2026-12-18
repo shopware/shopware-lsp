@@ -306,12 +306,9 @@ fn format_file_size_limit(bytes: i64) -> String {
 }
 
 pub(crate) fn display_workspace_path(root: &str, path: &str) -> String {
-    match filepath::rel(root, path) {
-        Ok(relative) if relative != ".." && !relative.starts_with("../") => {
-            filepath::to_slash(&relative)
-        }
-        _ => path.to_owned(),
-    }
+    filepath::rel_within(root, path)
+        .map(|relative| filepath::to_slash(&relative))
+        .unwrap_or_else(|| path.to_owned())
 }
 
 pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> {
@@ -661,10 +658,7 @@ fn relative_check_path(root: &str, candidate: &str) -> Option<String> {
     if root.is_empty() {
         return None;
     }
-    match filepath::rel(&filepath::clean(root), &filepath::clean(candidate)) {
-        Ok(relative) if relative != ".." && !relative.starts_with("../") => Some(relative),
-        _ => None,
-    }
+    filepath::rel_within(root, candidate)
 }
 
 fn findings_at_severity(findings: &[DiagnosticOutput], cutoff: i32) -> bool {

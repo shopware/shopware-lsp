@@ -32,13 +32,14 @@ impl AdminHoverProvider {
         }
     }
 
-    /// `path` relative to the project root, without slash
-    /// normalization, else unchanged.
+    /// Project-relative path for display in Markdown.
     pub(crate) fn make_relative_path(&self, path: &str) -> String {
         if self.project_root.is_empty() {
             return path.to_owned();
         }
-        filepath::rel(&self.project_root, path).unwrap_or_else(|_| path.to_owned())
+        filepath::rel(&self.project_root, path)
+            .map(|relative| filepath::to_slash(&relative))
+            .unwrap_or_else(|_| path.to_owned())
     }
 }
 

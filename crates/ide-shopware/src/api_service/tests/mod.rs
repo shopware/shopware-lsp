@@ -9,6 +9,7 @@ use swlsp_ide::codeaction::testing::{GenerationTestHost, path_string, request_at
 use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{ActionProvider, Context};
 use swlsp_php::PhpIndex;
+use swlsp_uriutil::filepath;
 use tempfile::TempDir;
 
 use super::{ApiServiceProvider, GENERATE_API_SERVICE_ACTION};
@@ -63,8 +64,8 @@ fn project(files: &[(&str, &str)]) -> Project {
 fn project_of(controller_source: &str, files: &[(&str, &str)]) -> Project {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let base = path_string(&root.path().canonicalize().unwrap());
-    let plugin = format!("{base}/custom/plugins/SwagExample/src");
+    let base = path_string(root.path());
+    let plugin = filepath::join(&[&base, "custom/plugins/SwagExample/src"]);
     let php = PhpIndex::open(cache.path().join("php"), None).unwrap();
     let extensions =
         Arc::new(ExtensionIndexer::new(cache.path().join("extensions"), None).unwrap());
@@ -73,10 +74,10 @@ fn project_of(controller_source: &str, files: &[(&str, &str)]) -> Project {
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
         std::fs::write(path, source).unwrap();
     };
-    let controller = format!("{plugin}/Controller/SyncController.php");
+    let controller = filepath::join(&[&plugin, "Controller/SyncController.php"]);
     for (path, source) in [
-        (format!("{base}/vendor/framework.php"), FRAMEWORK),
-        (format!("{plugin}/SwagExample.php"), PLUGIN),
+        (filepath::join(&[&base, "vendor/framework.php"]), FRAMEWORK),
+        (filepath::join(&[&plugin, "SwagExample.php"]), PLUGIN),
         (controller.clone(), controller_source),
     ] {
         write(&path, source);
@@ -84,10 +85,10 @@ fn project_of(controller_source: &str, files: &[(&str, &str)]) -> Project {
         php.index(&file).unwrap();
         extensions.index(&file).unwrap();
     }
-    let administration = format!("{plugin}/Resources/app/administration/src");
+    let administration = filepath::join(&[&plugin, "Resources/app/administration/src"]);
     let requests = Arc::new(ApiRequestIndex::new(cache.path().join("requests"), None).unwrap());
     for (path, source) in files {
-        let path = format!("{administration}/{path}");
+        let path = filepath::join(&[administration.as_str(), path]);
         write(&path, source);
         requests
             .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
@@ -119,10 +120,9 @@ fn generate(project: &Project) -> Vec<(String, String)> {
             } else {
                 change.text_document.as_ref()?.uri.clone()
             };
-            let relative = swlsp_uriutil::path(&uri)
-                .unwrap()
-                .strip_prefix(&format!("{}/", project.administration))?
-                .to_owned();
+            let path = swlsp_uriutil::path(&uri).unwrap();
+            let relative =
+                filepath::to_slash(&filepath::rel_within(&project.administration, &path)?);
             let text = change
                 .edits
                 .iter()

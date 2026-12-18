@@ -15,7 +15,7 @@ fn index_bundle_fixture(php: &PhpIndex, root: &str, namespace: &str, name: &str)
         interface_source.as_bytes().to_vec(),
     ))
     .unwrap();
-    let bundle_path = format!("{root}/{name}.php");
+    let bundle_path = swlsp_uriutil::filepath::from_slash(&format!("{root}/{name}.php"));
     let bundle_source = format!(
         "<?php\nnamespace {namespace};\nfinal class {name} implements \\Symfony\\Component\\HttpKernel\\Bundle\\BundleInterface {{}}\n"
     );
@@ -45,8 +45,11 @@ fn resolves_legacy_bundle_resources() {
     let php = PhpIndex::open(format!("{root}/.cache"), None).unwrap();
     let bundle_root = format!("{root}/vendor/acme/foo-bundle");
     index_bundle_fixture(&php, &bundle_root, r"Acme\Foo", "FooBundle");
-    let route_path = format!("{bundle_root}/Resources/config/routes.xml");
-    let controller_path = format!("{bundle_root}/Controller/CatalogController.php");
+    let route_path =
+        swlsp_uriutil::filepath::from_slash(&format!("{bundle_root}/Resources/config/routes.xml"));
+    let controller_path = swlsp_uriutil::filepath::from_slash(&format!(
+        "{bundle_root}/Controller/CatalogController.php"
+    ));
     write(&route_path, "<routes/>");
     write(&controller_path, "<?php final class CatalogController {}");
 
@@ -94,7 +97,7 @@ fn refreshes_bundle_catalog_by_php_revision() {
     let php = PhpIndex::open(format!("{root}/.cache"), None).unwrap();
     let first_root = format!("{root}/first");
     index_bundle_fixture(&php, &first_root, "First", "SharedBundle");
-    let first_route = format!("{first_root}/routes.xml");
+    let first_route = join_path(&[first_root.as_str(), "routes.xml"]);
     write(&first_route, "<routes/>");
     let resolver = RouteResourceResolver::new(Some(php.clone()), None);
     let shared = reference("@SharedBundle/routes.xml", "");
@@ -105,7 +108,7 @@ fn refreshes_bundle_catalog_by_php_revision() {
 
     let second_root = format!("{root}/second");
     index_bundle_fixture(&php, &second_root, "Second", "SharedBundle");
-    let second_route = format!("{second_root}/routes.xml");
+    let second_route = join_path(&[second_root.as_str(), "routes.xml"]);
     write(&second_route, "<routes/>");
     assert_eq!(
         resolver.files("/project/config/routes.xml", &shared),

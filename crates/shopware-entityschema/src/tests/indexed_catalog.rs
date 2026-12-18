@@ -8,7 +8,7 @@ use swlsp_php::PhpIndex;
 use crate::*;
 
 fn path_string(path: &std::path::Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::clean(&path.to_string_lossy())
 }
 
 #[test]

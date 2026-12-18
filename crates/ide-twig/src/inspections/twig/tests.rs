@@ -29,7 +29,7 @@ use crate::inspections::test_support::{
 };
 
 fn s(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 fn index_file(indexer: &dyn Indexer, path: &str, source: &str) {
@@ -290,9 +290,16 @@ fn translation_fix_preserves_unsaved_target() {
         .unwrap(),
     );
     context.documents = Arc::new(StaticDocumentResolver(documents));
-    let plan = AddTranslationFix { index: Some(index) }
-        .build(&Context::background(), &context)
-        .unwrap();
+    let fix = AddTranslationFix { index: Some(index) };
+    let presentation = fix
+        .present(&Context::background(), &context)
+        .unwrap()
+        .expect("available");
+    assert_eq!(
+        presentation.title,
+        "Symfony: Add translation 'missing' to messages.en.yaml"
+    );
+    let plan = fix.build(&Context::background(), &context).unwrap();
     assert_eq!(plan.documents.len(), 1);
     assert_eq!(plan.documents[0].version, Some(2));
     assert_eq!(

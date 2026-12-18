@@ -76,15 +76,13 @@ impl DisplayPaths {
 
     pub(crate) fn display(&self, uri: &str) -> String {
         let path = swlsp_uriutil::path(uri).unwrap_or_else(|_| uri.to_owned());
-        let parent = format!("..{}", filepath::SEPARATOR);
         self.bases
             .iter()
-            .find_map(|base| {
-                filepath::rel(base, &path).ok().filter(|relative| {
-                    relative != "." && relative != ".." && !relative.starts_with(&parent)
-                })
-            })
-            .unwrap_or(path)
+            .find_map(|base| filepath::rel_within(base, &path).filter(|relative| relative != "."))
+            .map_or_else(
+                || filepath::to_slash(&path),
+                |relative| filepath::to_slash(&relative),
+            )
     }
 }
 

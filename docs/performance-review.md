@@ -107,7 +107,7 @@ and `shopware-lsp check src/Core/Checkout` reports identical diagnostics in
 - `crates/bench` holds the CodSpeed suite (`codspeed-criterion-compat`):
   parser throughput and PHP parsing, binding, and semantic analysis on
   `crates/bench/data/01.php`. Run it locally with `cargo bench -p swlsp-bench`,
-  or with `cargo codspeed build -p swlsp-bench && cargo codspeed run -p swlsp-bench`
+  or with `cargo codspeed build -m walltime -p swlsp-bench && cargo codspeed run -m walltime -p swlsp-bench`
   as CI does.
 - `scripts/bench/lsp_bench.py` drives a server binary over stdio with a fixed
   request mix on a real checkout and records index time, RSS, and per-request

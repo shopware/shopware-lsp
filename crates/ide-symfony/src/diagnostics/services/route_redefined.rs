@@ -50,7 +50,7 @@ impl RouteRedefinedAnalysis {
 
 /// Whether definitions in `path` are left out: dependencies and tests.
 fn is_excluded(path: &str) -> bool {
-    path.split('/')
+    path.split(std::path::is_separator)
         .any(|segment| matches!(segment, "vendor" | "tests" | "Tests" | "Test" | "test"))
 }
 
@@ -193,7 +193,7 @@ impl ProjectAnalysis for RouteRedefinedAnalysis {
 }
 
 fn base_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    swlsp_uriutil::filepath::base_name(path)
 }
 
 fn related(location: &RouteLocation, name: &str) -> protocol::DiagnosticRelatedInformation {

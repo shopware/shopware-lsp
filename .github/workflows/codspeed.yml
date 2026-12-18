@@ -45,10 +45,10 @@ jobs:
 
       - name: Build the benchmarks
         # Only swlsp-bench defines benchmarks.
-        run: cargo codspeed build -p swlsp-bench
+        run: cargo codspeed build -m walltime -p swlsp-bench
 
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@v5.6.0
         with:
           mode: walltime
-          run: cargo codspeed run -p swlsp-bench
+          run: cargo codspeed run -m walltime -p swlsp-bench

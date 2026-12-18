@@ -3,10 +3,10 @@
 //! cache files are admitted; cache pools and generated container classes
 //! remain excluded.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use swlsp_uriutil::filepath::clean_cow;
 
 use serde::{Deserialize, Serialize};
 use swlsp_indexer::{
@@ -21,7 +21,7 @@ use crate::container_catalog::{ContainerCatalog, is_compiled_container_file_name
 use crate::model::{ContainerTwigComponent, ContainerTwigGlobal, Parameter, Route, Service};
 use crate::twig_components::parse_xml_twig_components_tree;
 use crate::twig_globals::parse_xml_twig_globals_tree;
-use crate::util::{base_name, clean_path, dir_path, join_path};
+use crate::util::{base_name, dir_path, join_path};
 use crate::xml_services::parse_xml_services_tree;
 
 /// One persisted compiled catalog file.
@@ -448,26 +448,7 @@ impl TransactionalClearer for CompiledCatalogIndex {
     }
 }
 
-/// `path` cleaned, borrowed when already clean (scanner paths are).
-fn clean_cow(path: &str) -> Cow<'_, str> {
-    let clean = path.starts_with('/')
-        && (path.len() == 1 || !path.ends_with('/'))
-        && !path
-            .split('/')
-            .skip(1)
-            .any(|part| part.is_empty() || part == "." || part == "..");
-    if clean || path == "/" {
-        Cow::Borrowed(path)
-    } else {
-        Cow::Owned(clean_path(path))
-    }
-}
-
 /// The parent of a clean absolute path, without allocating.
 fn parent(path: &str) -> Option<&str> {
-    match path.rfind('/') {
-        Some(0) if path.len() > 1 => Some("/"),
-        Some(0) | None => None,
-        Some(index) => Some(&path[..index]),
-    }
+    Path::new(path).parent()?.to_str()
 }

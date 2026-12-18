@@ -149,10 +149,12 @@ fn string_value(
     }
 }
 
-/// The directory part of a `/`-separated path, cleaned; `.` when there is
+/// The directory part of a path, cleaned; `.` when there is
 /// none (PHP `dirname()` and `__DIR__`).
 fn dirname(path: &str) -> String {
-    let separator = path.rfind('/').map_or(0, |index| index + 1);
+    let separator = path
+        .rfind(std::path::is_separator)
+        .map_or(0, |index| index + 1);
     let directory = clean(Path::new(&path[..separator]));
     let directory = directory.to_string_lossy().into_owned();
     if directory.is_empty() {
@@ -275,8 +277,8 @@ mod tests {
 
     #[test]
     fn dirname_returns_the_cleaned_parent() {
-        assert_eq!(dirname("/a/b/c.php"), "/a/b");
-        assert_eq!(dirname("/a"), "/");
+        assert_eq!(Path::new(&dirname("/a/b/c.php")), Path::new("/a/b"));
+        assert_eq!(dirname("/a"), std::path::MAIN_SEPARATOR_STR);
         assert_eq!(dirname("file"), ".");
     }
 }

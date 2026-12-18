@@ -151,12 +151,16 @@ fn snippet_plan_failure_does_not_write_earlier_files() {
 
 #[test]
 fn possible_snippet_files_prefer_en_gb_and_suggest_default() {
+    use swlsp_uriutil::filepath::from_slash;
+
     let root = "/project/custom/plugins/Demo/src/Resources";
+    let de = from_slash(&format!("{root}/snippet/de_DE/storefront.de-DE.json"));
+    let en = from_slash(&format!("{root}/snippet/en_GB/storefront.en-GB.json"));
     let host = Arc::new(EditTestHost {
         resources: vec![
-            format!("{root}/snippet/de_DE/storefront.de-DE.json"),
-            format!("{root}/snippet/en_GB/storefront.en-GB.json"),
-            format!("{root}/snippet/readme.md"),
+            de.clone(),
+            en.clone(),
+            from_slash(&format!("{root}/snippet/readme.md")),
         ],
         ..EditTestHost::default()
     });
@@ -170,8 +174,8 @@ fn possible_snippet_files_prefer_en_gb_and_suggest_default() {
     assert_eq!(
         value,
         json!({"paths": [
-            {"path": format!("{root}/snippet/en_GB/storefront.en-GB.json"), "name": "storefront.en-GB.json", "value": ""},
-            {"path": format!("{root}/snippet/de_DE/storefront.de-DE.json"), "name": "storefront.de-DE.json", "value": ""},
+            {"path": en, "name": "storefront.en-GB.json", "value": ""},
+            {"path": de, "name": "storefront.de-DE.json", "value": ""},
         ]})
     );
     let admin_args =
@@ -181,7 +185,7 @@ fn possible_snippet_files_prefer_en_gb_and_suggest_default() {
             .unwrap();
     assert_eq!(
         value,
-        json!({"paths": [{"path": "/x/Resources/app/administration/src/snippet/en-GB.json", "name": "en-GB.json", "value": ""}]})
+        json!({"paths": [{"path": from_slash("/x/Resources/app/administration/src/snippet/en-GB.json"), "name": "en-GB.json", "value": ""}]})
     );
     let error = (commands["shopware/snippet/storefront/getPossibleSnippetFiles"])(
         &ctx,
@@ -190,7 +194,10 @@ fn possible_snippet_files_prefer_en_gb_and_suggest_default() {
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "resources directory not found in any parent directory of /tmp/a.twig"
+        format!(
+            "resources directory not found in any parent directory of {}",
+            from_slash("/tmp/a.twig")
+        )
     );
 }
 
