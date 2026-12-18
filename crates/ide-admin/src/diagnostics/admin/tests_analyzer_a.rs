@@ -5,6 +5,7 @@ use swlsp_admin::{
 };
 use swlsp_lsp_protocol::{DiagnosticSeverity, DiagnosticTag};
 use swlsp_parser_js::{query as jsquery, syntax as jssyntax};
+use swlsp_uriutil::filepath::join;
 
 use super::test_fixture::*;
 
@@ -62,10 +63,10 @@ fn admin_analyzer_validates_vue_sfc_template_against_indexed_contracts() {
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.save(vue_component! {
         name: "sw-button".into(),
-        file_path: format!("{admin_root}/sw-button/index.ts"),
+        file_path: join(&[&admin_root, "sw-button/index.ts"]),
         props: vec![prop("label", "String", true)],
     });
-    let component_path = format!("{admin_root}/sw-host/index.vue");
+    let component_path = join(&[&admin_root, "sw-host/index.vue"]);
     let marked = r#"<template><{|admin.component.missing-required-prop:sw-button|}>{{ {|admin.component.unknown-template-member:titel|} }}</sw-button></template>
 <script setup lang="ts">
 const props = defineProps({ title: { type: String, required: true } });
@@ -73,7 +74,7 @@ const props = defineProps({ title: { type: String, required: true } });
     let (source, _) = swlsp_lsp::fixture::parse(marked);
     fixture.index(&component_path, &source);
     fixture.index(
-        &format!("{admin_root}/sw-host/index.ts"),
+        &join(&[&admin_root, "sw-host/index.ts"]),
         "Shopware.Component.register('sw-host', () => import('./index.vue'));",
     );
     fixture.check_path(&component_path, marked);
@@ -83,10 +84,10 @@ const props = defineProps({ title: { type: String, required: true } });
 fn admin_analyzer_uses_unsaved_legacy_definition_and_twig() {
     let fixture = Fixture::new();
     let admin_root = fixture.path(ADMIN_SRC);
-    let registration_path = format!("{admin_root}/component/index.js");
-    let component_dir = format!("{admin_root}/component/sw-legacy-live");
-    let definition_path = format!("{component_dir}/index.js");
-    let template_path = format!("{component_dir}/sw-legacy-live.html.twig");
+    let registration_path = join(&[&admin_root, "component/index.js"]);
+    let component_dir = join(&[&admin_root, "component/sw-legacy-live"]);
+    let definition_path = join(&[&component_dir, "index.js"]);
+    let template_path = join(&[&component_dir, "sw-legacy-live.html.twig"]);
     let persisted_definition = r#"import template from './sw-legacy-live.html.twig';
 export default {
     template,
@@ -120,7 +121,7 @@ export default {
     let live_template = "<slot name=\"live-slot\" :record=\"liveMember\" />\n{{ liveMember.id }}";
     fixture.update_live(&template_path, live_template);
 
-    let consumer_path = format!("{admin_root}/consumer.html.twig");
+    let consumer_path = join(&[&admin_root, "consumer.html.twig"]);
     fixture.check_path(
         &consumer_path,
         "<{|admin.component.missing-required-prop:sw-legacy-live|} {|admin.component.unknown-prop:live-requird|}=\"1\">\n    <template #{|admin.component.unknown-slot:live-solt|} />\n</sw-legacy-live>",
@@ -140,8 +141,8 @@ export default {
 fn admin_analyzer_uses_imported_script_setup_prop_contract() {
     let fixture = Fixture::new();
     let admin_root = fixture.path(ADMIN_SRC);
-    let component_dir = format!("{admin_root}/component/sw-imported-card");
-    let component_path = format!("{component_dir}/index.vue");
+    let component_dir = join(&[&admin_root, "component/sw-imported-card"]);
+    let component_path = join(&[&component_dir, "index.vue"]);
     let component_source = r#"<template>{{ heading }}<slot name="header" :item="heading" /></template>
 <script setup lang="ts">
 import type { CardProps, CardSlots } from './contracts';
@@ -150,19 +151,19 @@ defineSlots<CardSlots>();
 </script>"#;
     fixture.index(&component_path, component_source);
     fixture.index(
-        &format!("{component_dir}/index.ts"),
+        &join(&[&component_dir, "index.ts"]),
         "Shopware.Component.register('sw-imported-card', () => import('./index.vue'));",
     );
     fixture.index(
-        &format!("{component_dir}/contracts.ts"),
+        &join(&[&component_dir, "contracts.ts"]),
         "export interface CardProps { mode: string; optionalTitle?: string }\nexport interface CardSlots { header(props: { item: string }): unknown }",
     );
     fixture.index(
-        &format!("{component_dir}/draft-contracts.ts"),
+        &join(&[&component_dir, "draft-contracts.ts"]),
         "export interface DraftProfile { city: string; zip: string }\nexport interface DraftProps { profile: DraftProfile }",
     );
     fixture.index(
-        &format!("{component_dir}/DraftPanel.vue"),
+        &join(&[&component_dir, "DraftPanel.vue"]),
         r#"<template><slot /></template>
 <script setup lang="ts">
 defineProps<{ label: string; count?: number }>();
@@ -170,7 +171,7 @@ defineSlots<{ default(props: { item: string; active: boolean }): unknown }>();
 </script>"#,
     );
 
-    let consumer = format!("{admin_root}/consumer.html.twig");
+    let consumer = join(&[&admin_root, "consumer.html.twig"]);
     fixture.check_path(
         &consumer,
         "<{|admin.component.missing-required-prop:sw-imported-card|} {|admin.component.unknown-prop:mdoe|}=\"wrong\">\n    <template #header=\"{ {|admin.component.unknown-slot-prop:itme|} }\" />\n    <template #{|admin.component.unknown-slot:haeder|} />\n</sw-imported-card>",
@@ -208,7 +209,7 @@ import DraftPanel from './DraftPanel.vue';
 </script>"#,
     );
 
-    let draft_panel_path = format!("{component_dir}/DraftPanel.vue");
+    let draft_panel_path = join(&[&component_dir, "DraftPanel.vue"]);
     fixture.update_live(
         &draft_panel_path,
         r#"<template><slot name="preview" /></template>
@@ -235,7 +236,7 @@ fn admin_analyzer_reports_deprecated_components_and_props() {
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.save(vue_component! {
         name: "sw-legacy".into(),
-        file_path: format!("{admin_root}/sw-legacy.ts"),
+        file_path: join(&[&admin_root, "sw-legacy.ts"]),
         deprecated: "tag:v6.8.0 - Use mt-modern instead.".into(),
         props: vec![
             VueComponentProp {
@@ -246,7 +247,7 @@ fn admin_analyzer_reports_deprecated_components_and_props() {
         ],
     });
     let problems = fixture.check_path(
-        &format!("{admin_root}/consumer.html.twig"),
+        &join(&[&admin_root, "consumer.html.twig"]),
         r#"<{|admin.component.deprecated:sw-legacy|} :{|admin.component.deprecated-prop:old-value|}="value" :active="true" v-bind="{ {|admin.component.deprecated-prop:oldValue|}: fallback }"></sw-legacy>"#,
     );
     for problem in &problems {
@@ -261,7 +262,7 @@ fn admin_analyzer_requires_all_dynamic_contracts_to_deprecate_prop() {
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.save(vue_component! {
         name: "sw-a".into(),
-        file_path: format!("{admin_root}/a.ts"),
+        file_path: join(&[&admin_root, "a.ts"]),
         props: vec![VueComponentProp {
             deprecated: "Use heading instead.".into(),
             ..prop("title", "String", false)
@@ -269,11 +270,11 @@ fn admin_analyzer_requires_all_dynamic_contracts_to_deprecate_prop() {
     });
     fixture.save(vue_component! {
         name: "sw-b".into(),
-        file_path: format!("{admin_root}/b.ts"),
+        file_path: join(&[&admin_root, "b.ts"]),
         props: vec![prop("title", "String", false)],
     });
     fixture.check_path(
-        &format!("{admin_root}/consumer.html.twig"),
+        &join(&[&admin_root, "consumer.html.twig"]),
         r#"<component :is="active ? 'sw-a' : 'sw-b'" :title="title"></component>"#,
     );
 }
@@ -282,8 +283,8 @@ fn admin_analyzer_requires_all_dynamic_contracts_to_deprecate_prop() {
 fn admin_analyzer_reports_deprecated_members_in_script_and_markup() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
-    let definition_path = format!("{admin_root}/sw-card.ts");
-    let template_path = format!("{admin_root}/sw-card.html.twig");
+    let definition_path = join(&[&admin_root, "sw-card.ts"]);
+    let template_path = join(&[&admin_root, "sw-card.html.twig"]);
     fixture.save(vue_component! {
         name: "sw-card".into(),
         file_path: definition_path.clone(),
@@ -320,13 +321,13 @@ fn admin_analyzer_custom_directive_diagnostics() {
     let fixture = Fixture::new();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
-        &format!("{admin_root}/app/directive/tooltip.directive.ts"),
+        &join(&[&admin_root, "app/directive/tooltip.directive.ts"]),
         "Shopware.Directive.register('tooltip', {});",
     );
-    let template_path = format!("{admin_root}/consumer.html.twig");
+    let template_path = join(&[&admin_root, "consumer.html.twig"]);
     fixture.save(vue_component! {
         name: "sw-consumer".into(),
-        file_path: format!("{admin_root}/consumer.ts"),
+        file_path: join(&[&admin_root, "consumer.ts"]),
         template_path: template_path.clone(),
         local_directives: vec![VueLocalDirective {
             name: "hide".into(),
@@ -349,7 +350,7 @@ fn admin_analyzer_custom_directive_diagnostics() {
     assert_eq!(suggestions(hied), ["hide"]);
 
     let problems = fixture.check_path(
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         "Shopware.Directive.getByName('{|admin.directive.not-found:tooltpi|}');",
     );
     assert_eq!(suggestions(&problems[0]), ["tooltip"]);
@@ -360,7 +361,7 @@ fn admin_analyzer_registry_lookup_diagnostics() {
     let fixture = Fixture::new();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
-        &format!("{admin_root}/main.ts"),
+        &join(&[&admin_root, "main.ts"]),
         "\nShopware.Component.register('sw-card', {});\nShopware.Module.register('sw-product', { routes: {} });\nShopware.Filter.register('currency', value => value);",
     );
     let fixture_source = r#"
@@ -373,7 +374,7 @@ Shopware.Module.getModuleRegistry().get('{|admin.module.not-found:sw-prduct|}');
 Shopware.Filter.getByName('{|admin.filter.not-found:currncy|}');"#;
     let problems = check(
         &fixture.analyzer(),
-        &format!("file://{admin_root}/consumer.ts"),
+        &swlsp_uriutil::file_uri(&join(&[&admin_root, "consumer.ts"])),
         fixture_source,
     );
     for (problem, (typo, expected)) in problems.iter().zip([
@@ -391,7 +392,7 @@ fn admin_analyzer_cms_registry_diagnostics() {
     let fixture = Fixture::new();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
-        &format!("{admin_root}/cms.ts"),
+        &join(&[&admin_root, "cms.ts"]),
         "\nShopware.Component.register('sw-cms-el-hero', {});\ncmsService.registerCmsElement({ name: 'hero', component: 'sw-cms-el-hero' });\ncmsService.registerCmsBlock({ name: 'hero-grid', slots: { content: { type: 'hero' } } });",
     );
     let source = r#"
@@ -401,7 +402,7 @@ cmsService.getCmsElementConfigByName('{|admin.cms-element.not-found:herp|}');
 cmsService.getCmsBlockConfigByName('{|admin.cms-block.not-found:hero-gird|}');
 cmsService.registerCmsBlock({ name: 'other', slots: { content: { type: '{|admin.cms-element.not-found:herp|}' } } });
 cmsService.registerCmsElement({ name: 'other', component: '{|admin.component.registry-not-found:sw-cms-el-herp|}' });"#;
-    let problems = fixture.check_path(&format!("{admin_root}/consumer.ts"), source);
+    let problems = fixture.check_path(&join(&[&admin_root, "consumer.ts"]), source);
     for problem in &problems {
         assert!(!suggestions(problem).is_empty());
     }

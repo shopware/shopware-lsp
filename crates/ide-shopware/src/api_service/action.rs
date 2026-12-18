@@ -178,7 +178,11 @@ impl ApiServiceProvider {
             return Some((owner.administration_source_path(), Flavour::Extension));
         }
         // An installed Shopware is not the place for new files.
-        if !namespace.starts_with("Shopware\\") || path.contains("/vendor/") {
+        if !namespace.starts_with("Shopware\\")
+            || path
+                .split(std::path::is_separator)
+                .any(|part| part == "vendor")
+        {
             return None;
         }
         let bundle = snapshot.classes(ADMINISTRATION_BUNDLE).into_iter().next()?;

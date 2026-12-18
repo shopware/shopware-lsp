@@ -17,7 +17,7 @@ use swlsp_syntax::{LineIndex, SyntaxNodeExt, TextSize};
 use swlsp_uriutil::file_uri;
 
 pub(crate) fn path_string(path: &Path) -> String {
-    path.to_str().expect("utf-8 path").to_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 /// A rename request for `path` with the cursor at `offset`.
@@ -104,7 +104,7 @@ impl Fixture {
     }
 
     fn path(&self, relative: &str) -> String {
-        format!("{}/{relative}", self.admin)
+        swlsp_uriutil::filepath::join(&[&self.admin, relative])
     }
 
     fn index(&self, files: &[(&str, &str)]) {
@@ -680,7 +680,7 @@ fn admin_rename_updates_inherited_component_events_and_slots() {
     });
     fx.index
         .save_component_definition(
-            &definition_path[..definition_path.rfind('/').unwrap()],
+            &swlsp_uriutil::filepath::dir(&definition_path),
             &ComponentDefinition {
                 file_path: definition_path.clone(),
                 template_path: template_path.clone(),
@@ -788,7 +788,7 @@ fn admin_event_rename_quotes_object_keys_and_rejects_external_meteor() {
     });
     fx.index
         .save_component_definition(
-            &definition_path[..definition_path.rfind('/').unwrap()],
+            &swlsp_uriutil::filepath::dir(&definition_path),
             &ComponentDefinition {
                 file_path: definition_path.clone(),
                 emits: vec!["saved".into()],
@@ -839,7 +839,8 @@ fn admin_event_rename_quotes_object_keys_and_rejects_external_meteor() {
 #[test]
 fn admin_rename_vue_for_local_respects_shadowing() {
     let fx = Fixture::new();
-    let path = format!("{}/x/Resources/app/administration/view.html.twig", fx.root);
+    let path =
+        swlsp_uriutil::filepath::join(&[&fx.root, "x/Resources/app/administration/view.html.twig"]);
     let source = r#"<div v-for="(item, index) in items">
     {{ item.name }}
     <span v-for="item in item.children">{{ item.name }}</span>
@@ -991,7 +992,7 @@ fn admin_rename_from_declaration_updates_indexed_inferred_dynamic_usages() {
     });
     fx.index
         .save_component_definition(
-            &definition_path[..definition_path.rfind('/').unwrap()],
+            &swlsp_uriutil::filepath::dir(&definition_path),
             &ComponentDefinition {
                 file_path: definition_path.clone(),
                 template_path: component_template.clone(),

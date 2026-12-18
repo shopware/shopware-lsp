@@ -29,7 +29,7 @@ use crate::inspections::test_support::{
 };
 
 fn s(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 fn index_file(indexer: &dyn Indexer, path: &str, source: &str) {

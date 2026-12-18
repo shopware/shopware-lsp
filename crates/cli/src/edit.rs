@@ -194,15 +194,16 @@ fn finish_document(
     document: &PendingDocumentEdit,
 ) -> Result<(), CliError> {
     if mode.diff || !mode.write {
+        let path = swlsp_uriutil::filepath::to_slash(&document.path);
         let to_file = if document.deleted {
             "/dev/null"
         } else {
-            document.path.as_str()
+            path.as_str()
         };
         let diff = similar::TextDiff::from_lines(&document.before, &document.after)
             .unified_diff()
             .context_radius(3)
-            .header(&document.path, to_file)
+            .header(&path, to_file)
             .to_string();
         writer.write_all(diff.as_bytes()).map_err(|error| {
             CliError::fail(format!("write diff for {}: {error}", document.path))

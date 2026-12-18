@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use swlsp_uriutil::filepath::join;
 
 use swlsp_admin::{
     ADMIN_PRIVILEGE_ADMINISTRATOR, AdminCMSRegistrationKind, AdminComponentIndexer,
@@ -54,7 +55,7 @@ impl Fixture {
     }
 
     fn path(&self, relative: &str) -> String {
-        format!("{}/{relative}", self.root())
+        swlsp_uriutil::filepath::join(&[&self.root(), relative])
     }
 
     fn index(&self, path: &str, source: &str) {
@@ -265,7 +266,7 @@ fn vue_sfc_completion_routes_embedded_template_and_script() {
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.save(component! {
             name: "sw-card".into(),
-            file_path: format!("{admin_root}/sw-card/index.ts"),
+            file_path: join(&[&admin_root, "sw-card/index.ts"]),
             props: vec![prop("title", "String")],
     });
     let provider = fixture.provider();
@@ -273,7 +274,7 @@ fn vue_sfc_completion_routes_embedded_template_and_script() {
 <script setup>
 Shopware.Component.getComponentRegistry().get('sw-');
 </script>";
-    let path = format!("{admin_root}/Card.vue");
+    let path = join(&[&admin_root, "Card.vue"]);
     assert!(has(
         &labels(&complete_after(&provider, &path, source, ":tit")),
         ":title"
@@ -288,13 +289,13 @@ Shopware.Component.getComponentRegistry().get('sw-');
 fn filter_completion_uses_live_registry() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let registration_path = format!("{admin_root}/app/filter/currency.ts");
+    let registration_path = join(&[&admin_root, "app/filter/currency.ts"]);
     fixture.index(
         &registration_path,
         "Shopware.Filter.register('currency', (value: number): string => String(value));",
     );
     let provider = fixture.provider();
-    let consumer = format!("{admin_root}/consumer.ts");
+    let consumer = join(&[&admin_root, "consumer.ts"]);
     let run = || {
         let source = "Shopware.Filter.getByName('curr')";
         let offset = (source.find("curr").unwrap() + 2) as u32;
@@ -331,8 +332,8 @@ fn filter_completion_uses_live_registry() {
 fn completion_uses_imported_script_setup_props() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let component_dir = format!("{admin_root}/component/sw-imported-card");
-    let component_path = format!("{component_dir}/index.vue");
+    let component_dir = join(&[&admin_root, "component/sw-imported-card"]);
+    let component_path = join(&[&component_dir, "index.vue"]);
     let component_source = r#"<template>{{ hea }}<slot name="header" :item="heading" /></template>
 <script setup lang="ts">
 import type { CardProps, CardSlots } from './contracts';
@@ -341,22 +342,22 @@ defineSlots<CardSlots>();
 </script>"#;
     fixture.index(&component_path, component_source);
     fixture.index(
-        &format!("{component_dir}/index.ts"),
+        &join(&[&component_dir, "index.ts"]),
         "Shopware.Component.register('sw-imported-card', () => import('./index.vue'));",
     );
     fixture.index(
-        &format!("{component_dir}/contracts.ts"),
+        &join(&[&component_dir, "contracts.ts"]),
         "export interface CardProps { mode: 'small' | 'large'; optionalTitle?: string }
 export interface HeaderPayload { item: string; count?: number }
 export interface CardSlots { header(props: HeaderPayload): unknown }",
     );
     fixture.index(
-        &format!("{component_dir}/draft-contracts.ts"),
+        &join(&[&component_dir, "draft-contracts.ts"]),
         "export interface DraftProfile { city: string; zip: string }
 export interface DraftRow { label: string; active: boolean }
 export interface DraftProps { profile: DraftProfile; rows: DraftRow[] }",
     );
-    let draft_panel_path = format!("{component_dir}/DraftPanel.vue");
+    let draft_panel_path = join(&[&component_dir, "DraftPanel.vue"]);
     fixture.index(
         &draft_panel_path,
         r#"<template><slot :item="label" /></template>
@@ -370,7 +371,7 @@ defineSlots<{ default(props: { item: string; active: boolean }): unknown }>();
         labels(&complete_after(&provider, path, source, marker))
     };
 
-    let consumer = format!("{admin_root}/consumer.vue");
+    let consumer = join(&[&admin_root, "consumer.vue"]);
     let names = c(
         &consumer,
         "<template><sw-imported-card :mo /></template>",
@@ -489,10 +490,10 @@ defineSlots<{ preview(props: { record: { id: string } }): unknown }>();
 fn completion_composes_unsaved_legacy_definition_and_twig() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let registration_path = format!("{admin_root}/component/index.js");
-    let component_dir = format!("{admin_root}/component/sw-legacy-live");
-    let definition_path = format!("{component_dir}/index.js");
-    let template_path = format!("{component_dir}/sw-legacy-live.html.twig");
+    let registration_path = join(&[&admin_root, "component/index.js"]);
+    let component_dir = join(&[&admin_root, "component/sw-legacy-live"]);
+    let definition_path = join(&[&component_dir, "index.js"]);
+    let template_path = join(&[&component_dir, "sw-legacy-live.html.twig"]);
     std::fs::create_dir_all(&component_dir).unwrap();
     let files = [
         (
@@ -525,7 +526,7 @@ export default {
     let c = |path: &str, source: &str, marker: &str| {
         labels(&complete_after(&provider, path, source, marker))
     };
-    let consumer = format!("{admin_root}/consumer.html.twig");
+    let consumer = join(&[&admin_root, "consumer.html.twig"]);
     assert!(has(
         &c(&consumer, "<sw-legacy-live :old />", ":old"),
         ":old-required"
@@ -589,7 +590,7 @@ export default {
 fn completion_uses_unsaved_mixin_and_directive_across_documents() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let registry_path = format!("{admin_root}/app/runtime.ts");
+    let registry_path = join(&[&admin_root, "app/runtime.ts"]);
     fixture.index(
         &registry_path,
         "
@@ -599,7 +600,7 @@ Shopware.Mixin.register('shared-contract', {
 Shopware.Directive.register('old-focus', {});",
     );
     fixture.index(
-        &format!("{admin_root}/component/sw-live-card/index.ts"),
+        &join(&[&admin_root, "component/sw-live-card/index.ts"]),
         "Shopware.Component.register('sw-live-card', {
     mixins: [Shopware.Mixin.getByName('shared-contract')],
 });",
@@ -608,7 +609,7 @@ Shopware.Directive.register('old-focus', {});",
     let c = |source: &str, marker: &str| {
         labels(&complete_after(
             &provider,
-            &format!("{admin_root}/consumer.html.twig"),
+            &join(&[&admin_root, "consumer.html.twig"]),
             source,
             marker,
         ))
@@ -643,7 +644,7 @@ fn slot_completions_use_dynamic_component_intersection() {
     for (name, dir, only) in [("sw-card-a", "a", "a-only"), ("sw-card-b", "b", "b-only")] {
         fixture.save(component! {
                     name: name.into(),
-                    file_path: format!("{admin_root}/{dir}/index.ts"),
+                    file_path: join(&[&admin_root, &format!("{dir}/index.ts")]),
                     slots: vec![
                         VueComponentSlot {
                             name: "header".into(),
@@ -659,7 +660,7 @@ fn slot_completions_use_dynamic_component_intersection() {
     let source = r#"<component :is="active ? 'sw-card-a' : 'sw-card-b'"><template #hea></template></component>"#;
     let names = labels(&complete_after(
         &fixture.provider(),
-        &format!("{admin_root}/consumer.html.twig"),
+        &join(&[&admin_root, "consumer.html.twig"]),
         source,
         "#hea",
     ));
@@ -672,9 +673,9 @@ fn slot_completions_use_dynamic_component_intersection() {
 fn dynamic_component_completion_uses_router_view_route_contracts() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Resources/app/administration/src");
-    let template_path = format!("{admin_root}/module/sw-shell/template.html.twig");
+    let template_path = join(&[&admin_root, "module/sw-shell/template.html.twig"]);
     fixture.index(
-        &format!("{admin_root}/module/sw-shell/index.js"),
+        &join(&[&admin_root, "module/sw-shell/index.js"]),
         "
 import template from './template.html.twig';
 Shopware.Component.register('sw-shell', { template });
@@ -693,7 +694,7 @@ Shopware.Module.register('sw-shell', {
     for name in ["sw-shell-general", "sw-shell-history"] {
         fixture.save(component! {
                     name: name.into(),
-                    file_path: format!("{admin_root}/component/{name}/index.js"),
+                    file_path: join(&[&admin_root, &format!("component/{name}/index.js")]),
                     props: vec![
                         VueComponentProp {
                             name: "account".into(),
@@ -732,10 +733,14 @@ fn template_member_completions() {
     let fixture = Fixture::new(false);
     let template_path =
         fixture.path("src/Resources/app/administration/src/component/sw-card/sw-card.html.twig");
-    let dir = template_path.rsplit_once('/').unwrap().0.to_owned();
+    let dir = template_path
+        .rsplit_once(std::path::is_separator)
+        .unwrap()
+        .0
+        .to_owned();
     fixture.save(component! {
             name: "sw-card".into(),
-            file_path: format!("{dir}/index.js"),
+            file_path: join(&[&dir, "index.js"]),
             template_path: template_path.clone(),
             props: vec![prop("title", "String")],
             data: vec!["isLoading".into()],
@@ -770,10 +775,10 @@ fn composition_setup_member_completions() {
     let fixture = Fixture::new(true);
     let definition_path = fixture
         .path("src/Administration/Resources/app/administration/src/component/sw-setup/index.ts");
-    let template_path = format!(
-        "{}/sw-setup.html.twig",
-        definition_path.rsplit_once('/').unwrap().0
-    );
+    let template_path = join(&[
+        &swlsp_uriutil::filepath::dir(&definition_path),
+        "sw-setup.html.twig",
+    ]);
     fixture.index(
         &definition_path,
         "import template from './sw-setup.html.twig';
@@ -830,10 +835,10 @@ fn slot_member(name: &str, type_: &str) -> VueComponentSlotMember {
 fn scoped_slot_contract_and_lexical_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Resources/app/administration/src");
-    let consumer_template = format!("{admin_root}/view/consumer.html.twig");
+    let consumer_template = join(&[&admin_root, "view/consumer.html.twig"]);
     fixture.save(component! {
             name: "sw-grid".into(),
-            file_path: format!("{admin_root}/grid/index.js"),
+            file_path: join(&[&admin_root, "grid/index.js"]),
             slots: vec![
                 VueComponentSlot {
                     name: "result-item".into(),
@@ -853,7 +858,7 @@ fn scoped_slot_contract_and_lexical_completions() {
     });
     fixture.save(component! {
             name: "sw-consumer".into(),
-            file_path: format!("{admin_root}/consumer/index.js"),
+            file_path: join(&[&admin_root, "consumer/index.js"]),
             template_path: consumer_template.clone(),
             props: vec![prop("title", "String")],
             members: vec![VueComponentMember {
@@ -974,7 +979,7 @@ fn scoped_slot_contract_and_lexical_completions() {
 
     fixture.save(component! {
             name: "sw-card-a".into(),
-            file_path: format!("{admin_root}/a/index.ts"),
+            file_path: join(&[&admin_root, "a/index.ts"]),
             slots: vec![VueComponentSlot {
                 name: "row".into(),
                 members_complete: true,
@@ -984,7 +989,7 @@ fn scoped_slot_contract_and_lexical_completions() {
     });
     fixture.save(component! {
             name: "sw-card-b".into(),
-            file_path: format!("{admin_root}/b/index.ts"),
+            file_path: join(&[&admin_root, "b/index.ts"]),
             slots: vec![VueComponentSlot {
                 name: "row".into(),
                 members_complete: true,
@@ -1159,10 +1164,10 @@ fn vue_for_and_event_lexical_completions() {
 fn component_entity_member_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Resources/app/administration/src");
-    let template_path = format!("{admin_root}/component/view.html.twig");
-    let definition_path = format!("{admin_root}/component/index.ts");
+    let template_path = join(&[&admin_root, "component/view.html.twig"]);
+    let definition_path = join(&[&admin_root, "component/index.ts"]);
     fixture.index(
-        &format!("{admin_root}/entity-schema-definition.d.ts"),
+        &join(&[&admin_root, "entity-schema-definition.d.ts"]),
         "declare namespace EntitySchema {
 interface cms_page { id: string; name: string; sections: EntityCollection<'cms_section'>; }
 interface cms_section { id: string; name: string; position: number; }
@@ -1353,11 +1358,13 @@ fn prop_completion_uses_template_attribute_case() {
 #[test]
 fn completions_expose_component_and_prop_deprecations() {
     let fixture = Fixture::new(false);
-    let template_path = "/project/Resources/app/administration/src/consumer.html.twig";
+    let template_path: &str = &swlsp_uriutil::filepath::from_slash(
+        "/project/Resources/app/administration/src/consumer.html.twig",
+    );
     fixture.save(component! {
             name: "sw-legacy".into(),
-            file_path: "/project/sw-legacy/index.ts".into(),
-            definition_path: "/project/sw-legacy/index.ts".into(),
+            file_path: swlsp_uriutil::filepath::from_slash("/project/sw-legacy/index.ts"),
+            definition_path: swlsp_uriutil::filepath::from_slash("/project/sw-legacy/index.ts"),
             template_path: template_path.into(),
             deprecated: "tag:v6.8.0 - Use mt-modern instead.".into(),
             props: vec![
@@ -1420,13 +1427,14 @@ fn completions_expose_component_and_prop_deprecations() {
 #[test]
 fn completion_offers_parent_twig_blocks_with_deprecation() {
     let fixture = Fixture::new(false);
-    let admin_root = "/project/Resources/app/administration/src";
-    let parent_template = format!("{admin_root}/sw-card.html.twig");
-    let child_template = format!("{admin_root}/acme-card.html.twig");
+    let admin_root =
+        swlsp_uriutil::filepath::from_slash("/project/Resources/app/administration/src");
+    let parent_template = join(&[&admin_root, "sw-card.html.twig"]);
+    let child_template = join(&[&admin_root, "acme-card.html.twig"]);
     fixture.save(component! {
             name: "sw-card".into(),
             kind: ComponentRegistrationKind::Register,
-            file_path: format!("{admin_root}/sw-card.js"),
+            file_path: join(&[&admin_root, "sw-card.js"]),
             template_path: parent_template.clone(),
             blocks: vec![
                 TwigBlock {
@@ -1449,7 +1457,7 @@ fn completion_offers_parent_twig_blocks_with_deprecation() {
             kind: ComponentRegistrationKind::Extend,
             target_component: "sw-card".into(),
             extends_component: "sw-card".into(),
-            file_path: format!("{admin_root}/acme-card.js"),
+            file_path: join(&[&admin_root, "acme-card.js"]),
             template_path: child_template.clone(),
     });
     let items = by_label(complete_after(
@@ -1508,7 +1516,9 @@ fn text_edit_new_text(item: &protocol::CompletionItem) -> String {
 #[test]
 fn dynamic_component_selector_and_contract_completions() {
     let fixture = Fixture::new(false);
-    let template_path = "/project/Resources/app/administration/src/consumer.html.twig";
+    let template_path: &str = &swlsp_uriutil::filepath::from_slash(
+        "/project/Resources/app/administration/src/consumer.html.twig",
+    );
     fixture.save(component! {
             name: "sw-card".into(),
             file_path: "/project/sw-card/index.ts".into(),
@@ -1798,7 +1808,7 @@ fn application_container_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/global.types.ts"),
+        &join(&[&admin_root, "global.types.ts"]),
         "
 export interface SubContainer<T extends string> { $list(): string[]; }
 declare global {
@@ -1812,11 +1822,11 @@ declare global {
 }",
     );
     fixture.index(
-        &format!("{admin_root}/services.ts"),
+        &join(&[&admin_root, "services.ts"]),
         "Shopware.Application.addServiceProvider('runtimeService', factory);",
     );
     let provider = fixture.provider();
-    let document_path = format!("{admin_root}/consumer.ts");
+    let document_path = join(&[&admin_root, "consumer.ts"]);
     let c = |source: &str, needle: &str| {
         let offset = source.rfind(needle).unwrap() as u32;
         by_label(complete(
@@ -1854,14 +1864,14 @@ fn shopware_context_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/app/composables/use-context.ts"),
+        &join(&[&admin_root, "app/composables/use-context.ts"]),
         "export interface ContextState {
     app: { config: { version: null | string; shopId: null | string } };
     api: { languageId: null | string; versionId: null | string };
 }",
     );
     let provider = fixture.provider();
-    let document_path = format!("{admin_root}/module/example/index.ts");
+    let document_path = join(&[&admin_root, "module/example/index.ts"]);
     let c = |source: &str| {
         let offset = source.rfind('.').unwrap() as u32;
         by_label(complete(
@@ -1889,7 +1899,7 @@ fn shopware_utils_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/core/service/util.service.ts"),
+        &join(&[&admin_root, "core/service/util.service.ts"]),
         "export const format = { date, fileSize };
 export default { createId, format };
 function createId(): string { return 'id'; }
@@ -1897,7 +1907,7 @@ function date(value: string): string { return value; }
 function fileSize(bytes: number): string { return String(bytes); }",
     );
     let provider = fixture.provider();
-    let document_path = format!("{admin_root}/module/example/index.ts");
+    let document_path = join(&[&admin_root, "module/example/index.ts"]);
     let c = |source: &str| {
         let offset = source.rfind('.').unwrap() as u32;
         by_label(complete(
@@ -1930,14 +1940,14 @@ fn shopware_event_bus_event_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/core/service/util.service.ts"),
+        &join(&[&admin_root, "core/service/util.service.ts"]),
         "
 import EventBus from './utils/eventBus.utils';
 export default { EventBus };
 ",
     );
     fixture.index(
-        &format!("{admin_root}/core/service/utils/eventBus.utils.ts"),
+        &join(&[&admin_root, "core/service/utils/eventBus.utils.ts"]),
         "
 interface Events extends Record<string | symbol, unknown> {
     'save-event': { id: string };
@@ -1948,7 +1958,7 @@ export default emitter;
 ",
     );
     let provider = fixture.provider();
-    let document_path = format!("{admin_root}/module/example/index.ts");
+    let document_path = join(&[&admin_root, "module/example/index.ts"]);
     for (name, source, marker) in [
         (
             "direct",
@@ -1988,7 +1998,7 @@ fn twig_privilege_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/privileges.ts"),
+        &join(&[&admin_root, "privileges.ts"]),
         "Shopware.Service('privileges').addPrivilegeMappingEntry({
     key: 'product',
     roles: { viewer: { privileges: ['product:read'] } },
@@ -1998,7 +2008,7 @@ fn twig_privilege_completions() {
     let offset = after(source, "product.v");
     let items = by_label(complete(
         &fixture.provider(),
-        &format!("{admin_root}/view.html.twig"),
+        &join(&[&admin_root, "view.html.twig"]),
         source,
         Some(offset),
         offset - 1,
@@ -2018,7 +2028,7 @@ fn twig_module_route_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/module/sw-product/index.ts"),
+        &join(&[&admin_root, "module/sw-product/index.ts"]),
         "Shopware.Module.register('sw-product', {
     routes: {
         detail: { path: 'detail', component: 'sw-product-detail' },
@@ -2030,7 +2040,7 @@ fn twig_module_route_completions() {
     let offset = after(source, "sw.product.d");
     let items = by_label(complete(
         &fixture.provider(),
-        &format!("{admin_root}/view.html.twig"),
+        &join(&[&admin_root, "view.html.twig"]),
         source,
         Some(offset),
         offset - 1,
@@ -2044,9 +2054,9 @@ fn twig_module_route_completions() {
 fn imported_setup_store_member_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
-    let store_path = format!("{admin_root}/app/store/session.store.ts");
-    let factory_path = format!("{admin_root}/app/composables/use-session.ts");
-    std::fs::create_dir_all(factory_path.rsplit_once('/').unwrap().0).unwrap();
+    let store_path = join(&[&admin_root, "app/store/session.store.ts"]);
+    let factory_path = join(&[&admin_root, "app/composables/use-session.ts"]);
+    std::fs::create_dir_all(factory_path.rsplit_once(std::path::is_separator).unwrap().0).unwrap();
     std::fs::write(&factory_path, "").unwrap();
     fixture.index(
         &store_path,
@@ -2068,7 +2078,7 @@ export default function useSession() {
     let offset = source.rfind('.').unwrap() as u32;
     let items = by_label(complete(
         &fixture.provider(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         source,
         None,
         offset,
@@ -2084,7 +2094,7 @@ fn component_and_module_registry_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/main.ts"),
+        &join(&[&admin_root, "main.ts"]),
         "
 Shopware.Component.register('sw-card', { props: { title: String } });
 Shopware.Module.register('sw-product', {
@@ -2122,7 +2132,7 @@ Shopware.Module.register('sw-product', {
         let offset = (source.find(needle).unwrap() + 1) as u32;
         let items = by_label(complete(
             &provider,
-            &format!("{admin_root}/consumer.ts"),
+            &join(&[&admin_root, "consumer.ts"]),
             source,
             None,
             offset,
@@ -2140,7 +2150,7 @@ fn directive_completions_in_javascript_and_twig() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/app/directive/tooltip.directive.ts"),
+        &join(&[&admin_root, "app/directive/tooltip.directive.ts"]),
         "Shopware.Directive.register('tooltip', {});",
     );
     let provider = fixture.provider();
@@ -2163,7 +2173,7 @@ fn directive_completions_in_javascript_and_twig() {
         let offset = (source.find(needle).unwrap() + 2) as u32;
         let items = by_label(complete(
             &provider,
-            &format!("{admin_root}/consumer{extension}"),
+            &join(&[&admin_root, &format!("consumer{extension}")]),
             source,
             Some(offset),
             offset,
@@ -2179,7 +2189,7 @@ fn cms_registry_completions() {
     let fixture = Fixture::new(true);
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/cms.ts"),
+        &join(&[&admin_root, "cms.ts"]),
         "
 Shopware.Component.register('sw-cms-el-hero', {});
 Shopware.Component.register('sw-cms-el-config-hero', {});
@@ -2232,7 +2242,7 @@ Shopware.Service('cmsService').registerCmsBlock({ name: 'hero-grid', slots: { co
         let offset = (source.rfind(needle).unwrap() + needle.len()) as u32;
         let items = by_label(complete(
             &provider,
-            &format!("{admin_root}/consumer.ts"),
+            &join(&[&admin_root, "consumer.ts"]),
             source,
             Some(offset),
             offset,

@@ -57,11 +57,8 @@ pub fn range_contains(range: TextRange, offset: u32) -> bool {
 /// `path` relative to `root` with slash separators, or `None` when `path`
 /// lies outside `root`.
 pub fn relative_inside(root: &str, path: &str) -> Option<String> {
-    let relative = swlsp_uriutil::filepath::rel(root, path).ok()?;
-    if relative == ".." || relative.starts_with("../") {
-        return None;
-    }
-    Some(swlsp_uriutil::filepath::to_slash(&relative))
+    swlsp_uriutil::filepath::rel_within(root, path)
+        .map(|relative| swlsp_uriutil::filepath::to_slash(&relative))
 }
 
 /// Whether `candidate` matches the Ant-style `pattern` (`*`, `**`, `?`).

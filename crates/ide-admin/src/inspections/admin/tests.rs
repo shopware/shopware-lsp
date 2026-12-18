@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use swlsp_uriutil::filepath::join;
 
 use crate::diagnostics::{
     ADMIN_BLOCK_OVERRIDE_CONDITIONAL_CODE, ADMIN_BLOCK_OVERRIDE_NESTED_CODE,
@@ -56,7 +57,7 @@ impl Fixture {
     }
 
     pub fn path(&self, relative: &str) -> String {
-        self.root.join(relative).to_str().unwrap().to_owned()
+        swlsp_uriutil::filepath::from_slash(&self.root.join(relative).to_string_lossy())
     }
 
     pub fn index_file(&self, path: &str, source: &str) {
@@ -134,12 +135,12 @@ fn admin_twig_privilege_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/privileges.ts"),
+        &join(&[&admin_root, "privileges.ts"]),
         "Shopware.Service('privileges').addPrivilegeMappingEntry({\n    key: 'product', roles: { viewer: { privileges: ['product:read'] } },\n});",
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/view.html.twig"),
+        &join(&[&admin_root, "view.html.twig"]),
         r#"<mt-button :disabled="acl.can('{|admin.privilege.not-found:product.viwer|}')" />"#,
         r#"<mt-button :disabled="acl.can('product.viewer')" />"#,
     );
@@ -149,8 +150,8 @@ fn admin_twig_privilege_inspection_builds_typo_replacement() {
 fn admin_twig_block_inspection_builds_parent_block_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
-    let parent_template = format!("{admin_root}/sw-page.html.twig");
-    let child_template = format!("{admin_root}/acme-page.html.twig");
+    let parent_template = join(&[&admin_root, "sw-page.html.twig"]);
+    let child_template = join(&[&admin_root, "acme-page.html.twig"]);
     let block = TwigBlock {
         name: "sw_page_content".into(),
         file_path: parent_template.clone(),
@@ -160,7 +161,7 @@ fn admin_twig_block_inspection_builds_parent_block_typo_replacement() {
     fixture.save(vue_component! {
         name: "sw-page".into(),
         kind: ComponentRegistrationKind::Register,
-        file_path: format!("{admin_root}/sw-page.js"),
+        file_path: join(&[&admin_root, "sw-page.js"]),
         template_path: parent_template.clone(),
         blocks: vec![block],
     });
@@ -169,7 +170,7 @@ fn admin_twig_block_inspection_builds_parent_block_typo_replacement() {
         kind: ComponentRegistrationKind::Extend,
         target_component: "sw-page".into(),
         extends_component: "sw-page".into(),
-        file_path: format!("{admin_root}/acme-page.js"),
+        file_path: join(&[&admin_root, "acme-page.js"]),
         template_path: child_template.clone(),
     });
     assert_suggestion(
@@ -261,12 +262,12 @@ fn admin_directive_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/app/directive/tooltip.directive.ts"),
+        &join(&[&admin_root, "app/directive/tooltip.directive.ts"]),
         "Shopware.Directive.register('tooltip', {});",
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/view.html.twig"),
+        &join(&[&admin_root, "view.html.twig"]),
         r#"<div v-{|admin.directive.not-found:tooltpi|}.bottom="message"></div>"#,
         r#"<div v-tooltip.bottom="message"></div>"#,
     );
@@ -277,12 +278,12 @@ fn admin_filter_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/app/filter/currency.ts"),
+        &join(&[&admin_root, "app/filter/currency.ts"]),
         "Shopware.Filter.register('currency', value => value);",
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         "Shopware.Filter.getByName('{|admin.filter.not-found:currncy|}');",
         "Shopware.Filter.getByName('currency');",
     );
@@ -293,12 +294,12 @@ fn admin_cms_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/cms.ts"),
+        &join(&[&admin_root, "cms.ts"]),
         "cmsService.registerCmsElement({ name: 'hero' });",
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         "cmsService.getCmsElementConfigByName('{|admin.cms-element.not-found:herp|}');",
         "cmsService.getCmsElementConfigByName('hero');",
     );
@@ -309,11 +310,11 @@ fn admin_component_inspection_builds_tag_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/component/sw-button/index.js"),
+        &join(&[&admin_root, "component/sw-button/index.js"]),
         "Shopware.Component.register('sw-button', {});",
     );
     let inspection = fixture.inspection();
-    let uri = swlsp_uriutil::file_uri(&format!("{admin_root}/view.html.twig"));
+    let uri = swlsp_uriutil::file_uri(&join(&[&admin_root, "view.html.twig"]));
     let before = "<{|admin.component.not-found:sw-butotn|}>Save</sw-butotn>";
     check_diagnostics(inspection.as_ref(), &uri, before);
     check_fix(
@@ -379,12 +380,12 @@ fn admin_module_registry_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/main.ts"),
+        &join(&[&admin_root, "main.ts"]),
         "Shopware.Module.register('sw-product', { routes: {} });",
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/consumer.js"),
+        &join(&[&admin_root, "consumer.js"]),
         "Shopware.Module.getModuleRegistry().get('{|admin.module.not-found:sw-prduct|}');",
         "Shopware.Module.getModuleRegistry().get('sw-product');",
     );
@@ -395,7 +396,7 @@ fn admin_application_container_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/global.types.ts"),
+        &join(&[&admin_root, "global.types.ts"]),
         "
 export interface SubContainer<T extends string> { $list(): string[]; }
 declare global {
@@ -406,7 +407,7 @@ declare global {
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         "Application.getContainer('factory').{|admin.application-container.unknown-member:loacle|};",
         "Application.getContainer('factory').locale;",
     );
@@ -417,7 +418,7 @@ fn admin_shopware_context_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/app/composables/use-context.ts"),
+        &join(&[&admin_root, "app/composables/use-context.ts"]),
         "export interface ContextState {
     app: { environment: null | string };
     api: { languageId: null | string };
@@ -425,7 +426,7 @@ fn admin_shopware_context_inspection_builds_typo_replacement() {
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         "Shopware.Context.api.{|admin.shopware-context.unknown-member:langaugeId|};",
         "Shopware.Context.api.languageId;",
     );
@@ -436,12 +437,12 @@ fn admin_shopware_utils_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
     fixture.index_file(
-        &format!("{admin_root}/core/service/util.service.ts"),
+        &join(&[&admin_root, "core/service/util.service.ts"]),
         "export default { createId };\nfunction createId(): string { return 'id'; }",
     );
     assert_suggestion(
         fixture.inspection().as_ref(),
-        &format!("{admin_root}/consumer.ts"),
+        &join(&[&admin_root, "consumer.ts"]),
         "const utils = Shopware.Utils; utils.{|admin.shopware-utils.unknown-member:creatId|}();",
         "const utils = Shopware.Utils; utils.createId();",
     );

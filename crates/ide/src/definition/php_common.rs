@@ -74,7 +74,7 @@ pub mod test_support {
     use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
     pub fn p(path: &Path) -> String {
-        path.to_string_lossy().into_owned()
+        swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
     }
 
     pub fn write(path: &Path, source: &str) {

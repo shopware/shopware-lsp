@@ -161,7 +161,7 @@ pub mod testing {
     use super::{OPEN_REFERENCES_COMMAND, related_target};
 
     pub fn p(path: &Path) -> String {
-        path.to_string_lossy().into_owned()
+        swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
     }
 
     pub fn write(path: &Path, source: &str) {

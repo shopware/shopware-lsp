@@ -54,7 +54,7 @@ fn assert_tokens(source: &str, actual: &[SemanticToken], expected: &[(&str, u32)
 }
 
 fn path_string(path: &Path) -> String {
-    path.to_str().expect("utf-8 path").to_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 // --- Administration markup --------------------------------------------------

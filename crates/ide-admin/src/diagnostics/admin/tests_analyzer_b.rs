@@ -5,6 +5,7 @@ use swlsp_admin::{
     VueComponentProp, VueComponentSlot, twig_dynamic_component_selector,
 };
 use swlsp_parser_twig::{query as twigquery, syntax as twigsyntax};
+use swlsp_uriutil::filepath::join;
 
 use super::test_fixture::*;
 
@@ -119,12 +120,12 @@ fn admin_analyzer_unknown_shopware_component() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/component/sw-button/index.js"),
+        &join(&[&admin_root, "component/sw-button/index.js"]),
         "Shopware.Component.register('sw-button', {});",
     );
     let problems = check(
         &fixture.analyzer(),
-        &format!("file://{admin_root}/view.html.twig"),
+        &swlsp_uriutil::file_uri(&join(&[&admin_root, "view.html.twig"])),
         "<{|admin.component.not-found:sw-butotn|}></sw-butotn><plugin-widget></plugin-widget>",
     );
     assert!(problems[0].message.contains("sw-butotn"));
@@ -141,9 +142,9 @@ fn admin_analyzer_unknown_shopware_component_needs_indexed_catalog() {
 fn admin_analyzer_options_api_local_component_is_template_scoped() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Resources/app/administration/src");
-    let template_path = format!("{admin_root}/component/mt-card/mt-card.html.twig");
+    let template_path = join(&[&admin_root, "component/mt-card/mt-card.html.twig"]);
     fixture.index(
-        &format!("{admin_root}/component/mt-card/index.ts"),
+        &join(&[&admin_root, "component/mt-card/index.ts"]),
         r#"
 import { MtCard } from '@shopware-ag/meteor-component-library';
 import template from './mt-card.html.twig';
@@ -196,11 +197,11 @@ fn admin_analyzer_inherited_required_prop() {
     let fixture = Fixture::in_root();
     let admin_root = fixture.path("src/Resources/app/administration/src/component");
     fixture.index(
-        &format!("{admin_root}/sw-parent/index.js"),
+        &join(&[&admin_root, "sw-parent/index.js"]),
         "Component.register('sw-parent', {\n    props: { parentLabel: { type: String, required: true } },\n});",
     );
     fixture.index(
-        &format!("{admin_root}/sw-child/index.js"),
+        &join(&[&admin_root, "sw-child/index.js"]),
         "Component.extend('sw-child', 'sw-parent', {\n    props: { childLabel: String },\n});",
     );
     let problems = check(
@@ -343,7 +344,9 @@ fn admin_analyzer_dynamic_component_contracts() {
         file_path: fixture.path("sw-other/index.js"),
         props: vec![prop("account", "Object", false)],
     });
-    let template_path = "/project/Resources/app/administration/src/view.html.twig";
+    let template_path: &str = &swlsp_uriutil::filepath::from_slash(
+        "/project/Resources/app/administration/src/view.html.twig",
+    );
     fixture.save(vue_component! {
         name: "sw-host".into(),
         file_path: fixture.path("sw-host/index.js"),

@@ -176,7 +176,7 @@ fn slot(name: &str, file: &Path, line: u32) -> VueComponentSlot {
 }
 
 pub(crate) fn p(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 pub(crate) fn index(indexer: &dyn Indexer, path: &Path, source: &str) {

@@ -1,6 +1,7 @@
 //! Tests of the Administration analyzer (part 3).
 
 use std::collections::HashMap;
+use swlsp_uriutil::filepath::join;
 
 use swlsp_admin::{
     ComponentRegistrationKind, TwigBlock, TwigBlockScopeMember, VueComponentMember,
@@ -147,8 +148,8 @@ fn admin_analyzer_unknown_whole_slot_object_member() {
 fn admin_analyzer_unknown_typed_vue_binding_member() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src/component/sw-view");
-    let definition_path = format!("{admin_root}/index.ts");
-    let template_path = format!("{admin_root}/view.html.twig");
+    let definition_path = join(&[&admin_root, "index.ts"]);
+    let template_path = join(&[&admin_root, "view.html.twig"]);
     fixture.index(
         &definition_path,
         "\ninterface Manufacturer { name: string; }\ninterface Product { id: string; name: string; manufacturer: Manufacturer; getManufacturer(): Manufacturer; }\n",
@@ -331,10 +332,10 @@ fn admin_analyzer_treats_inherited_assignments_as_instance_members() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/component/sw-card/index.js"),
+        &join(&[&admin_root, "component/sw-card/index.js"]),
         "Component.register('sw-card', {\n    mounted() { this.runtimeHandle = window.setInterval(() => {}, 1000); },\n});",
     );
-    let override_path = format!("{admin_root}/extension/sw-card/index.js");
+    let override_path = join(&[&admin_root, "extension/sw-card/index.js"]);
     let source = "Component.override('sw-card', {
     methods: {
         stop() {
@@ -490,11 +491,11 @@ fn admin_analyzer_reports_unknown_twig_privilege_with_suggestion() {
     let fixture = Fixture::new();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
-        &format!("{admin_root}/privileges.ts"),
+        &join(&[&admin_root, "privileges.ts"]),
         "Shopware.Service('privileges').addPrivilegeMappingEntry({\n    key: 'product', roles: { viewer: { privileges: ['product:read'] } },\n});",
     );
     let source = "<div>\n    <mt-button :disabled=\"acl.can('admin')\" />\n    <mt-button :disabled=\"acl.can('{|admin.privilege.not-found:product.viwer|}')\" />\n</div>";
-    let problems = fixture.check_path(&format!("{admin_root}/view.html.twig"), source);
+    let problems = fixture.check_path(&join(&[&admin_root, "view.html.twig"]), source);
     assert!(suggestions(&problems[0]).contains(&"product.viewer".to_owned()));
 }
 
@@ -503,11 +504,11 @@ fn admin_analyzer_reports_unknown_administration_module_routes() {
     let fixture = Fixture::new();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
-        &format!("{admin_root}/module/sw-product/index.js"),
+        &join(&[&admin_root, "module/sw-product/index.js"]),
         "Module.register('sw-product', {\n    routes: { detail: { path: 'detail/:id', component: 'sw-product-detail' } },\n});",
     );
     fixture.index(
-        &format!("{admin_root}/module/sw-profile/index.js"),
+        &join(&[&admin_root, "module/sw-profile/index.js"]),
         "const options = {
     routeMiddleware(next, currentRoute) {
         const name = 'sw.profile.index.mfa';
@@ -527,22 +528,22 @@ Module.register('sw-profile-extension', options);",
             r#"<router-link :to="{ name: '{|admin.module-route.not-found:sw.product.detial|}' }" />"#,
         ),
     ] {
-        let problems = fixture.check_path(&format!("{admin_root}/{path}"), source);
+        let problems = fixture.check_path(&join(&[&admin_root, path]), source);
         assert!(suggestions(&problems[0]).contains(&"sw.product.detail".to_owned()));
     }
     for source in [
         "this.$router.push({ name: 'sw.product.detail' });",
         r#"<router-link :to="{ name: 'sw.profile.index.mfa' }" />"#,
     ] {
-        fixture.check_path(&format!("{admin_root}/known-route.html.twig"), source);
+        fixture.check_path(&join(&[&admin_root, "known-route.html.twig"]), source);
     }
     // A name without a dot is no module route.
     fixture.check_path(
-        &format!("{admin_root}/core-route.js"),
+        &join(&[&admin_root, "core-route.js"]),
         "this.$router.push({ name: 'error' });",
     );
     fixture.check_path(
-        &format!("{admin_root}/module/sw-other/index.js"),
+        &join(&[&admin_root, "module/sw-other/index.js"]),
         "Module.register('sw-other', {\n    name: 'Not a route',\n    routes: { detail: { path: 'detail/:id' } },\n});",
     );
 }
@@ -581,11 +582,11 @@ fn camel_to_kebab_conversion() {
 fn admin_analyzer_block_references() {
     let fixture = Fixture::in_root();
     let base = fixture.path("src/Resources/app/administration/src");
-    let extend_template_path = format!("{base}/extension/my-custom-page/my-custom-page.html.twig");
+    let extend_template_path = join(&[&base, "extension/my-custom-page/my-custom-page.html.twig"]);
     fixture.save(vue_component! {
         name: "sw-page".into(),
-        file_path: format!("{base}/component/sw-page/index.js"),
-        template_path: format!("{base}/component/sw-page/sw-page.html.twig"),
+        file_path: join(&[&base, "component/sw-page/index.js"]),
+        template_path: join(&[&base, "component/sw-page/sw-page.html.twig"]),
         blocks: vec![
             block("sw_page_content", 10),
             block("sw_page_smart_bar", 20),
@@ -594,7 +595,7 @@ fn admin_analyzer_block_references() {
     });
     fixture.save(vue_component! {
         name: "my-custom-page".into(),
-        file_path: format!("{base}/extension/my-custom-page/index.js"),
+        file_path: join(&[&base, "extension/my-custom-page/index.js"]),
         template_path: extend_template_path.clone(),
         extends_component: "sw-page".into(),
     });
@@ -649,10 +650,10 @@ fn admin_analyzer_block_references() {
 fn admin_analyzer_block_references_no_override() {
     let fixture = Fixture::in_root();
     let base = fixture.path("src/Resources/app/administration/src/component/my-component");
-    let template_path = format!("{base}/my-component.html.twig");
+    let template_path = join(&[&base, "my-component.html.twig"]);
     fixture.save(vue_component! {
         name: "my-component".into(),
-        file_path: format!("{base}/index.js"),
+        file_path: join(&[&base, "index.js"]),
         template_path: template_path.clone(),
     });
     fixture.check_path(
@@ -665,12 +666,12 @@ fn admin_analyzer_block_references_no_override() {
 fn admin_analyzer_override_blocks_report_deprecation_and_typo() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
-    let base_template = format!("{admin_root}/sw-card.html.twig");
-    let override_template = format!("{admin_root}/acme-card.html.twig");
+    let base_template = join(&[&admin_root, "sw-card.html.twig"]);
+    let override_template = join(&[&admin_root, "acme-card.html.twig"]);
     fixture.save(vue_component! {
         name: "sw-card".into(),
         kind: ComponentRegistrationKind::Register,
-        file_path: format!("{admin_root}/sw-card.js"),
+        file_path: join(&[&admin_root, "sw-card.js"]),
         template_path: base_template.clone(),
         blocks: vec![
             TwigBlock {
@@ -688,7 +689,7 @@ fn admin_analyzer_override_blocks_report_deprecation_and_typo() {
         name: "sw-card".into(),
         kind: ComponentRegistrationKind::Override,
         target_component: "sw-card".into(),
-        file_path: format!("{admin_root}/zz-acme-card.js"),
+        file_path: join(&[&admin_root, "zz-acme-card.js"]),
         template_path: override_template.clone(),
     });
     let problems = fixture.check_path(
@@ -709,7 +710,7 @@ fn admin_analyzer_reports_closed_application_container_typos() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/global.types.ts"),
+        &join(&[&admin_root, "global.types.ts"]),
         "
 export interface SubContainer<T extends string> { $list(): string[]; }
 declare global {
@@ -727,7 +728,7 @@ Application.getContainer('factory').{|admin.application-container.unknown-member
 Application.getContainer('factory').module;
 Application.getContainer('service').al;
 ";
-    let problems = fixture.check_path(&format!("{admin_root}/consumer.ts"), source);
+    let problems = fixture.check_path(&join(&[&admin_root, "consumer.ts"]), source);
     assert!(suggestions(&problems[0]).contains(&"locale".to_owned()));
 }
 
@@ -736,7 +737,7 @@ fn admin_analyzer_reports_closed_shopware_context_typos() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/app/composables/use-context.ts"),
+        &join(&[&admin_root, "app/composables/use-context.ts"]),
         "export interface ContextState {
     app: { environment: null | string };
     api: { languageId: null | string; versionId: null | string };
@@ -747,7 +748,7 @@ Shopware.Context.api.{|admin.shopware-context.unknown-member:langaugeId|};
 Shopware.Context.api.versionId;
 Shopware.Context.customRuntimeHelper;
 ";
-    let problems = fixture.check_path(&format!("{admin_root}/consumer.ts"), source);
+    let problems = fixture.check_path(&join(&[&admin_root, "consumer.ts"]), source);
     assert!(suggestions(&problems[0]).contains(&"languageId".to_owned()));
 }
 
@@ -756,7 +757,7 @@ fn admin_analyzer_reports_closed_shopware_utils_typos() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/core/service/util.service.ts"),
+        &join(&[&admin_root, "core/service/util.service.ts"]),
         "export const format = { date, fileSize };
 export default { createId, format };
 function createId(): string { return 'id'; }
@@ -772,7 +773,7 @@ utils.{|admin.shopware-utils.unknown-member:creatId|}();
 const { format } = Shopware.Utils;
 format.{|admin.shopware-utils.unknown-member:dtae|}('2026-01-01');
 ";
-    let problems = fixture.check_path(&format!("{admin_root}/consumer.ts"), source);
+    let problems = fixture.check_path(&join(&[&admin_root, "consumer.ts"]), source);
     let mut by_member = HashMap::new();
     for problem in &problems {
         by_member.insert(payload_str(problem, "memberName"), problem);
@@ -786,11 +787,11 @@ fn admin_analyzer_validates_known_shopware_event_bus_payloads() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
     fixture.index(
-        &format!("{admin_root}/core/service/util.service.ts"),
+        &join(&[&admin_root, "core/service/util.service.ts"]),
         "\nimport EventBus from './utils/eventBus.utils';\nexport default { EventBus };",
     );
     fixture.index(
-        &format!("{admin_root}/core/service/utils/eventBus.utils.ts"),
+        &join(&[&admin_root, "core/service/utils/eventBus.utils.ts"]),
         "
 interface Events extends Record<string | symbol, unknown> {
     save: string;
@@ -812,7 +813,7 @@ Shopware.Utils.EventBus.emit('extension-event', 42);
 const { EventBus } = Shopware.Utils;
 EventBus.emit('save', {|admin.event-bus.payload-type:false|});
 ";
-    let problems = fixture.check_path(&format!("{admin_root}/consumer.ts"), source);
+    let problems = fixture.check_path(&join(&[&admin_root, "consumer.ts"]), source);
     for problem in &problems {
         assert_eq!(payload_str(problem, "eventName"), "save");
     }

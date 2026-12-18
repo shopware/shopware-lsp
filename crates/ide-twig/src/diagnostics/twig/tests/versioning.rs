@@ -6,7 +6,7 @@ use super::*;
 use crate::diagnostics::twig::TwigVersioningAnalyzer;
 
 fn join(root: &Path, path: &str) -> String {
-    root.join(path).to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::join(&[&root.to_string_lossy(), path])
 }
 
 fn analyzer(root: &str, index: &Arc<TwigIndexer>, version: &str) -> TwigVersioningAnalyzer {
@@ -56,7 +56,7 @@ fn twig_versioning_analyzer_reports_deprecated_upstream_block() {
     let source = "{% sw_extends '@Storefront/storefront/page/example.html.twig' %}\n{% block {|twig.block.deprecated:{|twig.versioning.comment_missing:page_old|}|} %}custom{% endblock %}";
     let (_, problems) = check_problems(
         &analyzer("/project", &index, ""),
-        &format!("file://{path}"),
+        &swlsp_uriutil::file_uri(path),
         source,
     );
     for problem in problems
@@ -102,10 +102,10 @@ fn twig_versioning_analyzer_accepts_any_chain_candidate_and_reports_changes() {
     let matching = format!(
         "{{% sw_extends '@Theme/storefront/theme/base.html.twig' %}}\n{{# shopware-block: {core_hash}@6.7.2.0 #}}\n{{% block content %}}local{{% endblock %}}"
     );
-    check_problems(&analyzer, &format!("file://{plugin}"), &matching);
+    check_problems(&analyzer, &swlsp_uriutil::file_uri(&plugin), &matching);
 
     let outdated = "{% sw_extends '@Theme/storefront/theme/base.html.twig' %}\n{|twig.versioning.outdated:{# shopware-block: deadbeef@6.6.0.0 #}|}\n{% block content %}local{% endblock %}";
-    check_problems_v(&analyzer, &format!("file://{plugin}"), outdated, 2);
+    check_problems_v(&analyzer, &swlsp_uriutil::file_uri(&plugin), outdated, 2);
 }
 
 #[test]
@@ -120,14 +120,14 @@ fn twig_versioning_analyzer_reports_removal_only_for_resolvable_parent() {
     let analyzer = analyzer(&root.path().to_string_lossy(), &index, "");
     let plugin = join(root.path(), "custom/plugin.html.twig");
     let tracked = "{% sw_extends '@Storefront/storefront/page/base.html.twig' %}\n{# shopware-block: deadbeef@6.6.0.0 #}\n{% block {|twig.versioning.original_missing:removed|} %}local{% endblock %}";
-    check_problems(&analyzer, &format!("file://{plugin}"), tracked);
+    check_problems(&analyzer, &swlsp_uriutil::file_uri(&plugin), tracked);
 
     let standalone = plain(tracked).replacen(
         "@Storefront/storefront/page/base.html.twig",
         "@Missing/storefront/page/base.html.twig",
         1,
     );
-    check_problems_v(&analyzer, &format!("file://{plugin}"), &standalone, 2);
+    check_problems_v(&analyzer, &swlsp_uriutil::file_uri(&plugin), &standalone, 2);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn twig_versioning_analyzer_treats_malformed_comment_as_missing() {
     let source = "{% sw_extends '@Storefront/storefront/page/base.html.twig' %}\n{|twig.versioning.comment_missing:{# shopware-block: invalid-value@6.6.0.0 #}|}\n{% block content %}local{% endblock %}";
     check_problems(
         &analyzer(&root.path().to_string_lossy(), &index, ""),
-        &format!("file://{plugin}"),
+        &swlsp_uriutil::file_uri(&plugin),
         source,
     );
 }

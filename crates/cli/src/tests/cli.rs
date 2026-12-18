@@ -342,7 +342,10 @@ fn apply_workspace_edit_previews_a_unified_diff() {
     apply_workspace_edit(&mut preview, Some(&edit), EditMode::default()).unwrap();
     assert_eq!(
         String::from_utf8(preview).unwrap(),
-        format!("--- {file}\n+++ {file}\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n")
+        format!(
+            "--- {file}\n+++ {file}\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n",
+            file = swlsp_uriutil::filepath::to_slash(&file)
+        )
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\ntwo\nthree\n");
 }

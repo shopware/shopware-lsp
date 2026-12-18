@@ -143,10 +143,11 @@ impl Inner {
         };
         let original_path = swlsp_uriutil::path(&params.text_uri)
             .map_err(|error| format!("resolve document URI: {error}"))?;
-        let Some(resources_index) = original_path.find("Resources/views/storefront") else {
+        let normalized = filepath::to_slash(&original_path);
+        let Some(resources_index) = normalized.find("Resources/views/storefront") else {
             return lsp_error("Not a storefront view file", "view.not_storefront");
         };
-        let storefront_relative = &original_path[resources_index + 16..];
+        let storefront_relative = &normalized[resources_index + "Resources/views/".len()..];
         let view_path = filepath::join(&[
             extension.storefront_views_path().as_str(),
             storefront_relative,
@@ -260,22 +261,20 @@ impl Inner {
         if storefront.is_empty() {
             return Err(BlockHistoryError::StorefrontNotFound);
         }
-        let relative = absolute_path
-            .strip_prefix(storefront.as_str())
-            .unwrap_or(absolute_path);
-        let relative = relative.strip_prefix('/').unwrap_or(relative);
+        let relative = filepath::to_slash(
+            absolute_path
+                .strip_prefix(&storefront)
+                .unwrap_or(absolute_path),
+        );
+        let relative = relative.strip_prefix('/').unwrap_or(&relative);
         let git_ref = if version.starts_with('v') {
             version.to_owned()
         } else {
             format!("v{version}")
         };
-        let mut repository_path = filepath::to_slash(absolute_path);
-        if let Ok(rel) = filepath::rel(&self.project_root, absolute_path)
-            && !rel.starts_with("../")
-            && rel != ".."
-        {
-            repository_path = filepath::to_slash(&rel);
-        }
+        let repository_path = filepath::rel_within(&self.project_root, absolute_path)
+            .map(|path| filepath::to_slash(&path))
+            .unwrap_or_else(|| filepath::to_slash(absolute_path));
         let content = match git_show(&self.project_root, &repository_path, &git_ref) {
             Ok(content) => content,
             Err(_) => github_content(relative, &git_ref)?,

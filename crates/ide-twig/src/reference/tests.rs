@@ -14,7 +14,7 @@ fn php_index(dir: &Path) -> PhpIndex {
 }
 
 pub(crate) fn p(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 pub(crate) fn write(path: &Path, source: &str) {

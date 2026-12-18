@@ -632,7 +632,7 @@ pub mod testing {
     use swlsp_syntax::LineIndex;
 
     pub fn path_string(path: &std::path::Path) -> String {
-        path.to_str().expect("utf-8 path").to_owned()
+        swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
     }
 
     /// A code-action request whose selection spans the byte offsets

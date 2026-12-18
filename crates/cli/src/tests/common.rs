@@ -33,7 +33,7 @@ pub fn temp_dir() -> tempfile::TempDir {
 }
 
 pub fn path(root: &Path, relative: &str) -> String {
-    root.join(relative).to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::join(&[&root.to_string_lossy(), relative])
 }
 
 pub fn write(path: &str, content: &str) {
