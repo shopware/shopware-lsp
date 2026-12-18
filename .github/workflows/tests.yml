@@ -123,8 +123,8 @@ jobs:
 
     - name: Run tests
       # Doc-tests are skipped (there are none); see RUST_TEST_TARGETS in the
-      # Makefile.
-      run: cargo test --workspace --locked --lib --bins --tests --examples
+      # Makefile. Report failures across all crates in one run per platform.
+      run: cargo test --workspace --locked --lib --bins --tests --examples --no-fail-fast
 
     - name: Compile real-world integration suite
       run: make rust-test-integration-compile
