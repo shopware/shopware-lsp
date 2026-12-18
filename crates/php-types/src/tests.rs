@@ -547,6 +547,15 @@ fn parse_php_integer_literal_formats() {
 }
 
 #[test]
+fn parse_php_float_literal_formats() {
+    for source in [".8", "-.8", "1.", "1.5", "1e5"] {
+        let parsed = parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(parsed, Type::literal_float(source), "{source}");
+        assert_eq!(parsed.text(), source);
+    }
+}
+
+#[test]
 fn invalid_named_types_collapse_to_unknown() {
     for source in [
         "App\\",
