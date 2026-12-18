@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+swlsp-uriutil = { path = "../uriutil" }
 swlsp-syntax.workspace = true
 swlsp-language = { path = "../language" }
 rusqlite = { version = "0.37", features = ["bundled"] }

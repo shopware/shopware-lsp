@@ -272,6 +272,7 @@ pub(crate) fn base(path: &str) -> &str {
 
 /// The cleaned directory part; `.` without one.
 pub(crate) fn dir(path: &str) -> String {
+    let path = to_slash(path);
     let directory = match path.rfind('/') {
         Some(index) => &path[..=index],
         None => "",
@@ -282,6 +283,7 @@ pub(crate) fn dir(path: &str) -> String {
 /// The shortest lexically equivalent path: `.` and empty elements dropped,
 /// `..` resolved where possible; `.` for an empty result.
 pub(crate) fn clean(path: &str) -> String {
+    let path = to_slash(path);
     if path.is_empty() {
         return ".".to_owned();
     }

@@ -24,10 +24,15 @@ pub fn is_path_separator(byte: u8) -> bool {
 
 /// `path` with the host separator replaced by `/`.
 pub fn to_slash(path: &str) -> String {
-    if SEPARATOR == '/' {
-        return path.to_owned();
+    to_slash_cow(path).into_owned()
+}
+
+/// Borrow the original path when it already uses slash separators.
+pub fn to_slash_cow(path: &str) -> std::borrow::Cow<'_, str> {
+    if SEPARATOR == '/' || !path.contains(SEPARATOR) {
+        return std::borrow::Cow::Borrowed(path);
     }
-    path.replace(SEPARATOR, "/")
+    std::borrow::Cow::Owned(path.replace(SEPARATOR, "/"))
 }
 
 /// `path` with `/` replaced by the host separator.
@@ -35,7 +40,7 @@ pub fn from_slash(path: &str) -> String {
     if SEPARATOR == '/' {
         return path.to_owned();
     }
-    path.replace('/', &SEPARATOR.to_string())
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
 /// Length of the leading volume name (`C:` or `\\host\share`) on Windows;
@@ -133,10 +138,15 @@ pub fn dir(path: &str) -> String {
 /// `.` elements go away, `..` elements remove the element before them (not
 /// beyond the root), and an empty result becomes `.`.
 pub fn clean(path: &str) -> String {
+    clean_cow(path).into_owned()
+}
+
+/// Like [`clean`], borrowing a path that already has the expected form.
+pub fn clean_cow(path: &str) -> std::borrow::Cow<'_, str> {
     if !cfg!(windows) && is_clean_slash_path(path) {
-        return path.to_owned();
+        return std::borrow::Cow::Borrowed(path);
     }
-    clean_general(path)
+    std::borrow::Cow::Owned(clean_general(path))
 }
 
 fn clean_general(path: &str) -> String {
@@ -339,8 +349,13 @@ pub fn ext(path: &str) -> &str {
 /// The last element of `path` without trailing separators; `.` for an
 /// empty path and the separator for the root.
 pub fn base(path: &str) -> String {
+    base_name(path).to_owned()
+}
+
+/// Borrowed form of the last path element.
+pub fn base_name(path: &str) -> &str {
     if path.is_empty() {
-        return ".".to_owned();
+        return ".";
     }
     let mut path = path;
     while !path.is_empty() && is_path_separator(path.as_bytes()[path.len() - 1]) {
@@ -353,9 +368,9 @@ pub fn base(path: &str) -> String {
     }
     let path = &path[index..];
     if path.is_empty() {
-        return SEPARATOR.to_string();
+        return std::path::MAIN_SEPARATOR_STR;
     }
-    path.to_owned()
+    path
 }
 
 #[cfg(test)]

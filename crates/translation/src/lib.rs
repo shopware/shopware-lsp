@@ -103,29 +103,7 @@ pub(crate) fn sort_messages(messages: &mut [Message]) {
     });
 }
 
-/// The last element of a slash-separated path, ignoring trailing slashes;
-/// `.` for an empty path and `/` for the root.
-pub(crate) fn base_name(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return if path.is_empty() { "." } else { "/" };
-    }
-    trimmed.rsplit('/').next().unwrap_or(trimmed)
-}
-
-/// The suffix of the last slash-separated element from its final dot
-/// (`.yaml`); empty when there is none.
-pub(crate) fn extension(path: &str) -> &str {
-    let bytes = path.as_bytes();
-    for index in (0..bytes.len()).rev() {
-        match bytes[index] {
-            b'/' => break,
-            b'.' => return &path[index..],
-            _ => {}
-        }
-    }
-    ""
-}
+pub(crate) use swlsp_uriutil::filepath::{base_name, ext as extension};
 
 pub(crate) fn lower_extension(path: &str) -> String {
     lowercase(extension(path))

@@ -110,7 +110,10 @@ fn schema_top_level_properties_match_partial_fields() {
 fn load_uses_shopware_lsp_configuration_path() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().to_str().unwrap();
-    assert_eq!(path(root), format!("{root}/.config/shopware-lsp.yaml"));
+    assert_eq!(
+        path(root),
+        swlsp_uriutil::filepath::join(&[root, ".config/shopware-lsp.yaml"])
+    );
     write(
         &format!("{root}/.config/shopware-lsp.json"),
         r#"{"version":1}"#,
@@ -421,12 +424,12 @@ fn apply_diagnostics_uses_ordered_path_overrides() {
 fn load_scopes_discovers_nested_diagnostics_configurations() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().to_str().unwrap();
-    let plugin = format!("{root}/custom/plugins/Example");
+    let plugin = swlsp_uriutil::filepath::join(&[root, "custom/plugins/Example"]);
     write(
         &path(&plugin),
         r#"{"version":1,"diagnostics":{"rules":{"php.arguments":"off"}}}"#,
     );
-    let invalid = format!("{root}/custom/plugins/Invalid");
+    let invalid = swlsp_uriutil::filepath::join(&[root, "custom/plugins/Invalid"]);
     write(&path(&invalid), r#"{"version":1,"domains":{"php":false}}"#);
     // Skipped directories and the workspace root itself are ignored.
     write(&path(&format!("{root}/vendor/acme/lib")), "version: 1\n");
@@ -491,9 +494,9 @@ fn scopes_are_sorted_by_depth_then_path() {
     assert_eq!(
         roots,
         [
-            format!("{root}/a"),
-            format!("{root}/b"),
-            format!("{root}/a/deep")
+            swlsp_uriutil::filepath::join(&[root, "a"]),
+            swlsp_uriutil::filepath::join(&[root, "b"]),
+            swlsp_uriutil::filepath::join(&[root, "a/deep"])
         ]
     );
 }

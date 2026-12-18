@@ -7,6 +7,7 @@ use swlsp_indexer::{
     TransactionalClearer, TransactionalRemover,
 };
 use swlsp_language::LanguageId;
+use swlsp_uriutil::filepath::to_slash_cow;
 
 use crate::{Snippet, parse_snippet_tree};
 
@@ -92,9 +93,10 @@ impl SnippetIndexer {
         let mut frontend = Vec::new();
         let mut admin = Vec::new();
         for path in paths {
-            if path.contains(ADMINISTRATION) {
+            let normalized = to_slash_cow(path);
+            if normalized.contains(ADMINISTRATION) {
                 admin.push(path.as_str());
-            } else if path.contains(STOREFRONT_SNIPPETS) {
+            } else if normalized.contains(STOREFRONT_SNIPPETS) {
                 frontend.push(path.as_str());
             }
         }
@@ -124,12 +126,16 @@ struct PreparedSnippets(Option<(SnippetTarget, BTreeMap<String, Snippet>)>);
 /// Parses one snippet file without writing anything.
 fn extract_snippets(file: &ParsedFile) -> PreparedSnippets {
     let path = file.path();
-    if path.contains("/_fixtures/") {
+    if !path.contains("snippet") {
         return PreparedSnippets(None);
     }
-    let target = if path.contains(STOREFRONT_SNIPPETS) {
+    let normalized = to_slash_cow(path);
+    if normalized.contains("/_fixtures/") {
+        return PreparedSnippets(None);
+    }
+    let target = if normalized.contains(STOREFRONT_SNIPPETS) {
         SnippetTarget::Frontend
-    } else if is_admin_snippet_file(path) {
+    } else if is_admin_snippet_file(&normalized) {
         SnippetTarget::Admin
     } else {
         return PreparedSnippets(None);
@@ -150,6 +156,7 @@ fn extract_snippets(file: &ParsedFile) -> PreparedSnippets {
 /// Whether `path` is an Administration snippet file: a `.json` file directly
 /// inside a `snippet` directory below `Resources/app/administration/`.
 pub fn is_admin_snippet_file(path: &str) -> bool {
+    let path = to_slash_cow(path);
     if !path.contains(ADMINISTRATION) {
         return false;
     }
@@ -166,7 +173,7 @@ fn snippets_with_text(repository: &DataIndexer<Snippet>) -> Result<HashMap<Strin
             result.insert(snippet.key.clone(), snippet.text.clone());
             continue;
         };
-        let file = snippet.file.to_lowercase();
+        let file = to_slash_cow(&snippet.file).to_lowercase();
         let english = file.contains("en-gb")
             || file.contains("en_gb")
             || file.contains("/en.json")
@@ -326,6 +333,7 @@ mod tests {
             ),
         ];
         for (path, source) in files {
+            let path = swlsp_uriutil::filepath::from_slash(path);
             indexer
                 .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
                 .unwrap();
@@ -346,7 +354,7 @@ mod tests {
         assert_eq!(indexer.admin_snippet("sw-demo.label").unwrap()[0].line, 1);
 
         indexer
-            .removed_files(&[frontend_en.to_owned(), admin.to_owned()])
+            .removed_files(&[frontend_en, admin].map(swlsp_uriutil::filepath::from_slash))
             .unwrap();
         assert_eq!(
             indexer.frontend_snippets_with_text().unwrap()["general.title"],

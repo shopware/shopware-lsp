@@ -371,28 +371,7 @@ pub(crate) fn is_docker_compose_path(path: &str) -> bool {
         || has_prefix_fold(stem, "docker-compose.")
 }
 
-/// The last element of a slash-separated path, ignoring trailing slashes;
-/// `.` for an empty path and `/` for the root.
-pub(crate) fn base_name(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return if path.is_empty() { "." } else { "/" };
-    }
-    match trimmed.rfind('/') {
-        Some(separator) => &trimmed[separator + 1..],
-        None => trimmed,
-    }
-}
-
-/// The suffix of the last slash-separated element from its final dot
-/// (`.env`); empty when there is none.
-pub(crate) fn extension(path: &str) -> &str {
-    let base_start = path.rfind('/').map_or(0, |separator| separator + 1);
-    match path[base_start..].rfind('.') {
-        Some(dot) => &path[base_start + dot..],
-        None => "",
-    }
-}
+pub(crate) use swlsp_uriutil::filepath::{base_name, ext as extension};
 
 fn has_prefix_fold(source: &str, prefix: &str) -> bool {
     source.len() >= prefix.len()

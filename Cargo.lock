@@ -3356,6 +3356,7 @@ dependencies = [
  "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-syntax",
+ "swlsp-uriutil",
  "tempfile",
 ]
 
@@ -3766,6 +3767,7 @@ dependencies = [
  "swlsp-pathmatch",
  "swlsp-phar",
  "swlsp-syntax",
+ "swlsp-uriutil",
  "tempfile",
  "thiserror",
  "xxhash-rust",
@@ -4376,6 +4378,7 @@ dependencies = [
  "swlsp-parser-json",
  "swlsp-parser-twig",
  "swlsp-syntax",
+ "swlsp-uriutil",
  "tempfile",
 ]
 
@@ -4509,6 +4512,7 @@ dependencies = [
  "swlsp-php-types",
  "swlsp-syntax",
  "swlsp-textutil",
+ "swlsp-uriutil",
  "tempfile",
 ]
 

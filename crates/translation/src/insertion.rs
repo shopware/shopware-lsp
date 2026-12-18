@@ -128,7 +128,7 @@ pub fn insertion_for_source(file: &str, source: &str, key: &str, value: &str) ->
 
 fn insertion_file_priority(file: &str, locale: &str) -> u32 {
     let mut priority = 0;
-    let normalized = lowercase(file);
+    let normalized = lowercase(&swlsp_uriutil::filepath::to_slash_cow(file));
     if !normalized.contains("/vendor/")
         && !normalized.contains("/var/cache/")
         && !normalized.contains("/app/cache/")

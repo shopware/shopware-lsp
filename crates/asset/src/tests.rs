@@ -8,7 +8,7 @@ use super::*;
 use crate::index::slash_path_within;
 
 fn s(path: &Path) -> String {
-    path.to_str().unwrap().to_owned()
+    swlsp_uriutil::filepath::from_slash(&path.to_string_lossy())
 }
 
 fn write_files(files: &[(PathBuf, &str)]) {
@@ -578,8 +578,7 @@ fn parse_vite_config_direct_variables_and_spreads() {
             assert_eq!(&source[resource.range], resource.name);
             actual.insert(
                 resource.name.clone(),
-                resource
-                    .target
+                crate::paths::to_slash(&resource.target)
                     .strip_prefix("/project/")
                     .unwrap()
                     .to_owned(),

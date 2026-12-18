@@ -375,6 +375,8 @@ fn normalized_bundle_name(value: &str) -> String {
 }
 
 fn template_view_path(value: &str) -> String {
+    let normalized = crate::path::to_slash(value);
+    let value = normalized.as_ref();
     let marker = "/Resources/views/";
     if let Some(index) = value.rfind(marker) {
         let rest = &value[index + marker.len()..];

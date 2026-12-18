@@ -7,7 +7,7 @@ use swlsp_parser_php::syntax::{PHP_ARRAY, PHP_RETURN_STATEMENT};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize, Tree};
 
 use crate::model::{Kind, Resource, normalize_name};
-use crate::paths::{base, clean, dir, join};
+use crate::paths::{base, clean, dir, join, to_slash};
 use crate::reference::php_static_string_value;
 
 pub(crate) fn parse_manifest(path: &str, tree: Option<&Tree>) -> Vec<Resource> {
@@ -216,6 +216,7 @@ pub(crate) fn resolve_public_target(metadata_path: &str, target: &str) -> String
         return String::new();
     }
     if target.starts_with('/') {
+        let metadata_path = to_slash(metadata_path);
         for marker in ["/public/", "/web/"] {
             if let Some(position) = metadata_path.find(marker) {
                 let root = &metadata_path[..position + marker.len() - 1];

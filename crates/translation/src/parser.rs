@@ -46,7 +46,9 @@ pub(crate) fn catalogue_metadata(path: &str) -> Option<ResourceMetadata> {
         return Some(metadata);
     }
 
-    let in_translation_directory = lowercase(path).contains("/translations/");
+    let in_translation_directory = path
+        .split(std::path::is_separator)
+        .any(|part| part.eq_ignore_ascii_case("translations"));
     let domain_lower = lowercase(&metadata.domain);
     let is_conventional_domain = domain_lower == "messages" || domain_lower == "validators";
     let is_xliff = extension == ".xlf" || extension == ".xliff";

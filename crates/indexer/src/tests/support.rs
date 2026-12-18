@@ -9,7 +9,7 @@ use crate::{
 };
 
 pub(crate) fn text(path: &Path) -> String {
-    path.to_str().unwrap().to_owned()
+    crate::paths::clean(path.to_str().unwrap())
 }
 
 pub(crate) fn write(path: &Path, content: &str) -> PathBuf {
@@ -132,11 +132,11 @@ impl SupplementalPathIndexer for SupplementalMockIndexer {
             .to_str()
             .unwrap()
             .to_owned();
-        path == parent || path == root || path.starts_with(&format!("{root}/"))
+        path == parent || crate::paths::path_within(&root, &path)
     }
     fn should_index_path(&self, path: &str) -> bool {
-        crate::paths::clean(path)
-            .starts_with(&format!("{}/", crate::paths::clean(&self.public_build)))
+        crate::paths::relative_path_within(&self.public_build, path)
+            .is_some_and(|relative| relative != ".")
     }
     fn is_path_only(&self, path: &str) -> bool {
         self.path_only && self.should_index_path(path)

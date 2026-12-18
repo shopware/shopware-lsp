@@ -89,11 +89,28 @@ pub fn path(value: &str) -> Result<String, UriError> {
 /// Converts a path to a standards-compliant escaped file URI.
 pub fn file_uri(path: &str) -> String {
     let cleaned = filepath::clean(path);
-    let mut slash_path = filepath::to_slash(&cleaned);
-    if cfg!(windows) && slash_path.len() >= 2 && slash_path.as_bytes()[1] == b':' {
-        slash_path.insert(0, '/');
-    }
-    format!("file://{}", percent_encode(slash_path.as_bytes(), PATH))
+    let slash_path = filepath::to_slash(&cleaned);
+    let (prefix, path) = if cfg!(windows) {
+        // canonicalize() prefixes drive paths with \\?\ and UNC paths with
+        // \\?\UNC\. Neither prefix belongs in a file URI.
+        if let Some(unc) = slash_path.strip_prefix("//?/UNC/").or_else(|| {
+            slash_path
+                .strip_prefix("//")
+                .filter(|p| !p.starts_with("?/"))
+        }) {
+            ("file://", unc)
+        } else {
+            let path = slash_path.strip_prefix("//?/").unwrap_or(&slash_path);
+            if path.as_bytes().get(1) == Some(&b':') {
+                ("file:///", path)
+            } else {
+                ("file://", path)
+            }
+        }
+    } else {
+        ("file://", slash_path.as_str())
+    };
+    format!("{prefix}{}", percent_encode(path.as_bytes(), PATH))
 }
 
 /// Creates a file URI with `fragment`, which is given decoded.
@@ -137,6 +154,27 @@ pub fn escaped_path(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn canonical_windows_paths_use_editor_uris() {
+        for (canonical, plain, uri) in [
+            (
+                r"\\?\C:\project\a b",
+                r"C:\project\a b",
+                "file:///C:/project/a%20b",
+            ),
+            (
+                r"\\?\UNC\server\share\a",
+                r"\\server\share\a",
+                "file://server/share/a",
+            ),
+        ] {
+            assert_eq!(file_uri(canonical), uri);
+            assert_eq!(file_uri(plain), uri);
+            assert_eq!(path(uri).unwrap(), plain);
+        }
+    }
 
     #[test]
     fn file_uri_round_trip() {

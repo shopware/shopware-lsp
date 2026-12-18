@@ -110,7 +110,7 @@ fn parse_entire_extension_config() {
     };
     let expected = Config {
         compatibility_date: "2026-09-01".into(),
-        storage_location: "/plugin/.config/shopware-extension.yml".into(),
+        storage_location: filepath::from_slash("/plugin/.config/shopware-extension.yml"),
         decode_error: String::new(),
         build: ConfigBuild {
             extra_bundles: vec![ConfigExtraBundle {
@@ -226,8 +226,8 @@ fn extension_configuration_locations() {
     let root = "/tmp/project";
     for location in CONFIG_LOCATIONS {
         assert_eq!(
-            configuration_root(&format!("{root}/{location}")).as_deref(),
-            Some(root)
+            configuration_root(&format!("{root}/{location}")),
+            Some(filepath::from_slash(root))
         );
     }
     for location in [
