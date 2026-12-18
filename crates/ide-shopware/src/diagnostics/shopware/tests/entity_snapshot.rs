@@ -10,7 +10,7 @@ use crate::diagnostics::shopware::*;
 use crate::diagnostics::test_support::check_problems;
 
 fn path_string(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    swlsp_uriutil::filepath::clean(&path.to_string_lossy())
 }
 
 #[test]

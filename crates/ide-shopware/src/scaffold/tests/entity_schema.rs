@@ -1977,7 +1977,7 @@ fn safe_plugin_target_resolves_existing_symlink_ancestors() {
     let plugin = TempDir::new().unwrap();
     let outside = TempDir::new().unwrap();
     fs::create_dir_all(plugin.path().join("src")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), plugin.path().join("src/Migration")).unwrap();
+    super::symlink_dir(outside.path(), plugin.path().join("src/Migration")).unwrap();
     let plugin_path = path_string(plugin.path());
     assert!(!safe_plugin_target(
         &plugin_path,

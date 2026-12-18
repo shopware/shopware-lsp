@@ -291,6 +291,13 @@ pub fn rel(base_path: &str, target_path: &str) -> Result<String, RelError> {
     Ok(target[t0..].to_owned())
 }
 
+/// The relative path if `target` is `base` or a descendant, checked lexically.
+pub fn rel_within(base: &str, target: &str) -> Option<String> {
+    rel(base, target)
+        .ok()
+        .filter(|relative| !std::path::Path::new(relative).starts_with(".."))
+}
+
 /// Joins the non-empty `elements` with the host separator and cleans the
 /// result; empty when every element is empty.
 pub fn join<S: AsRef<str>>(elements: &[S]) -> String {
@@ -444,6 +451,14 @@ mod tests {
     }
 
     #[test]
+    fn rel_within_checks_parent_components() {
+        assert_eq!(rel_within("a/b", "a/b").as_deref(), Some("."));
+        assert_eq!(rel_within("a/b", "a/b/..data").as_deref(), Some("..data"));
+        assert_eq!(rel_within("a/b", "a"), None);
+        assert_eq!(rel_within("a/b", "a/c/file.php"), None);
+    }
+
+    #[test]
     fn ext_and_base() {
         assert_eq!(ext("path.php"), ".php");
         assert_eq!(ext("path.html.twig"), ".twig");
@@ -451,7 +466,7 @@ mod tests {
         assert_eq!(ext("a.dir/b.php"), ".php");
         assert_eq!(ext("a.dir/"), "");
         assert_eq!(base(""), ".");
-        assert_eq!(base("/"), "/");
+        assert_eq!(base("/"), std::path::MAIN_SEPARATOR_STR);
         assert_eq!(base("a/b/"), "b");
     }
 }
@@ -504,11 +519,11 @@ mod clean_fast_path_tests {
 mod dir_tests {
     #[test]
     fn dir_drops_the_last_element() {
-        use super::dir;
-        assert_eq!(dir("/a/b/c.js"), "/a/b");
+        use super::{dir, from_slash};
+        assert_eq!(dir("/a/b/c.js"), from_slash("/a/b"));
         assert_eq!(dir("c.js"), ".");
-        assert_eq!(dir("/c.js"), "/");
-        assert_eq!(dir("/a/b/"), "/a/b");
+        assert_eq!(dir("/c.js"), from_slash("/"));
+        assert_eq!(dir("/a/b/"), from_slash("/a/b"));
         assert_eq!(dir(""), ".");
     }
 }

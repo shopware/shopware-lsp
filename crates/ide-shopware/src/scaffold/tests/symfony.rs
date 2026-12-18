@@ -466,7 +466,7 @@ fn rejects_unsafe_or_conflicting_targets() {
     );
 
     let link = fixture.root.join("linked-outside");
-    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    super::symlink_dir(outside.path(), &link).unwrap();
     let error = create(&fixture.provider, "command", &link, "Outside").unwrap_err();
     assert!(
         error.to_string().contains("outside the workspace"),

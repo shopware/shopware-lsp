@@ -10,7 +10,7 @@ use swlsp_php::PhpIndex;
 use swlsp_rewrite::WorkspacePlan;
 use swlsp_shopware_adminmodule::CONFIG_RELATIVE_PATH;
 use swlsp_shopware_entityschema as entityschema;
-use swlsp_uriutil::file_uri;
+use swlsp_uriutil::{file_uri, filepath};
 
 use super::{Generator, new_admin_module};
 use crate::inspections::test_support::{check_diagnostics, fix_context, quick_fix_with_id};
@@ -102,11 +102,7 @@ impl Plugin {
     }
 
     pub(super) fn path(&self, relative: &str) -> String {
-        self.root
-            .path()
-            .join(relative)
-            .to_string_lossy()
-            .into_owned()
+        filepath::join(&[self.root.path().to_str().unwrap(), relative])
     }
 
     fn index(&self, relative: &str, source: &str) {
@@ -149,11 +145,7 @@ impl Plugin {
     fn apply(&self, plan: &WorkspacePlan) -> (Vec<String>, Vec<String>, Vec<String>) {
         let relative = |uri: &str| {
             let path = swlsp_uriutil::path(uri).unwrap();
-            let root = self.path("");
-            path.strip_prefix(root.trim_end_matches('/'))
-                .unwrap()
-                .trim_start_matches('/')
-                .to_owned()
+            filepath::to_slash(&filepath::rel_within(&self.path(""), &path).unwrap())
         };
         let mut result = (Vec::new(), Vec::new(), Vec::new());
         for create in &plan.creates {

@@ -2,7 +2,9 @@
 
 use std::io;
 
-pub(crate) use swlsp_uriutil::filepath::{abs, base, clean, dir, ext, join, rel, to_slash};
+pub(crate) use swlsp_uriutil::filepath::{
+    abs, base, clean, dir, ext, join, rel, rel_within, to_slash,
+};
 
 /// `path` with every symbolic link resolved, or `None` when it does not
 /// exist or cannot be resolved.
@@ -14,18 +16,6 @@ pub(crate) fn canonical_path(path: &str) -> Option<String> {
 
 pub(crate) fn resolved_directory_path(path: &str) -> String {
     canonical_path(path).unwrap_or_else(|| clean(path))
-}
-
-/// Whether a [`rel`] result leaves its base.
-pub(crate) fn escapes(relative: &str) -> bool {
-    relative == ".." || relative.starts_with("../")
-}
-
-/// `rel` that reports escaping (or an error) as `None`.
-pub(crate) fn rel_within(base_path: &str, target: &str) -> Option<String> {
-    rel(base_path, target)
-        .ok()
-        .filter(|relative| !escapes(relative))
 }
 
 /// A failed filesystem operation on `path`.

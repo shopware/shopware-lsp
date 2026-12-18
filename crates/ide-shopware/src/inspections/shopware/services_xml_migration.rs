@@ -170,7 +170,7 @@ fn conversion_plan(
         };
         plan(
             &ctx.token().indexer_token(),
-            entry_path,
+            &filepath::to_slash(entry_path),
             &mut read,
             &mut target_exists,
         )?

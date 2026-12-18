@@ -63,20 +63,9 @@ struct ComposerExtra {
     plugin_class: String,
 }
 
-fn absolute(path: &str) -> String {
-    if path.starts_with('/') {
-        return filepath::clean(path);
-    }
-    let current = std::env::current_dir()
-        .map(|current| current.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    filepath::join(&[current.as_str(), path])
-}
-
 /// Whether `candidate` is `root` or below it (lexically).
 pub(crate) fn within_directory(root: &str, candidate: &str) -> bool {
-    filepath::rel(root, candidate)
-        .is_ok_and(|relative| relative != ".." && !relative.starts_with("../"))
+    filepath::rel_within(root, candidate).is_some()
 }
 
 /// Locates the nearest Composer package without escaping the workspace.
@@ -84,8 +73,8 @@ pub fn find_plugin_context(
     workspace_root: &str,
     selected_directory: &str,
 ) -> Result<PluginContext> {
-    let workspace_root = absolute(workspace_root);
-    let selected_directory = absolute(selected_directory);
+    let workspace_root = filepath::abs(workspace_root)?;
+    let selected_directory = filepath::abs(selected_directory)?;
     let mut root = selected_directory.clone();
     while within_directory(&workspace_root, &root) {
         let composer_path = filepath::join(&[&root, "composer.json"]);
