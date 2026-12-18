@@ -6,16 +6,36 @@ pub(crate) use swlsp_uriutil::filepath::{
     abs, base, clean, dir, ext, join, rel, rel_within, to_slash,
 };
 
-/// `path` with every symbolic link resolved, or `None` when it does not
-/// exist or cannot be resolved.
+/// `path` with every symbolic link resolved and Windows verbatim prefixes
+/// stripped, or `None` when it does not exist or cannot be resolved.
 pub(crate) fn canonical_path(path: &str) -> Option<String> {
-    std::fs::canonicalize(path)
-        .ok()
-        .map(|resolved| resolved.to_string_lossy().into_owned())
+    swlsp_uriutil::filepath::canonicalize(path).ok()
 }
 
+/// Resolves symlinks in `path`, or in its nearest existing ancestor when
+/// `path` does not exist yet, preserving the trailing non-existent segments.
 pub(crate) fn resolved_directory_path(path: &str) -> String {
-    canonical_path(path).unwrap_or_else(|| clean(path))
+    let path = clean(path);
+    let mut probe = path.clone();
+    let mut suffix: Vec<String> = Vec::new();
+    loop {
+        if std::fs::symlink_metadata(&probe).is_ok() {
+            if let Some(mut resolved) = canonical_path(&probe) {
+                for part in suffix.iter().rev() {
+                    resolved = join(&[&resolved, part]);
+                }
+                return clean(&resolved);
+            }
+            break;
+        }
+        let parent = dir(&probe);
+        if parent == probe {
+            break;
+        }
+        suffix.push(base(&probe));
+        probe = parent;
+    }
+    path
 }
 
 /// A failed filesystem operation on `path`.

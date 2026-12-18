@@ -43,6 +43,51 @@ pub fn from_slash(path: &str) -> String {
     path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
+/// Strips a Windows verbatim prefix (`\\?\C:\...` -> `C:\...`,
+/// `\\?\UNC\server\share\...` -> `\\server\share\...`); unchanged elsewhere or
+/// for non-drive/non-UNC device paths.
+pub fn strip_verbatim(path: &str) -> std::borrow::Cow<'_, str> {
+    if !cfg!(windows) {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    strip_windows_verbatim(path)
+}
+
+fn strip_windows_verbatim(path: &str) -> std::borrow::Cow<'_, str> {
+    let sep = |b: u8| b == b'\\' || b == b'/';
+    let bytes = path.as_bytes();
+    if bytes.len() < 6 || !sep(bytes[0]) || !sep(bytes[1]) || bytes[2] != b'?' || !sep(bytes[3]) {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    let rest = &path[4..];
+    let rest_bytes = rest.as_bytes();
+    if rest_bytes.len() > 4
+        && rest[..3].eq_ignore_ascii_case("UNC")
+        && sep(rest_bytes[3])
+        && !sep(rest_bytes[4])
+    {
+        let prefix = if bytes[0] == b'/' { "//" } else { r"\\" };
+        return std::borrow::Cow::Owned(format!("{prefix}{}", &rest[4..]));
+    }
+    if rest_bytes.len() >= 2
+        && rest_bytes[0].is_ascii_alphabetic()
+        && rest_bytes[1] == b':'
+        && (rest_bytes.len() == 2 || sep(rest_bytes[2]))
+    {
+        return std::borrow::Cow::Borrowed(rest);
+    }
+    std::borrow::Cow::Borrowed(path)
+}
+
+/// Resolves symbolic links in `path` and returns the cleaned OS path,
+/// stripping Windows verbatim prefixes (`\\?\`, `\\?\UNC\`) so the result
+/// shares the spelling of editor and scanner paths.
+pub fn canonicalize(path: &str) -> std::io::Result<String> {
+    let resolved = std::fs::canonicalize(path)?;
+    let text = resolved.to_string_lossy();
+    Ok(clean(&strip_verbatim(&text)))
+}
+
 /// Length of the leading volume name (`C:` or `\\host\share`) on Windows;
 /// always zero elsewhere.
 pub fn volume_name_len(path: &str) -> usize {
@@ -119,6 +164,30 @@ fn is_clean_slash_path(path: &str) -> bool {
         .all(|segment| !segment.is_empty() && segment != b"." && segment != b"..")
 }
 
+/// Whether `path` is already in `filepath.Clean` form on Windows: uses `\`
+/// separators only, no empty, `.` or `..` elements, and no trailing separator
+/// except for a volume or drive root.
+fn is_clean_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    if bytes.is_empty() || bytes.contains(&b'/') {
+        return false;
+    }
+    let volume = windows_volume_name_len(path);
+    if volume == bytes.len() {
+        return volume > 2;
+    }
+    let rest = &bytes[volume..];
+    if rest == b"\\" {
+        return true;
+    }
+    if rest[rest.len() - 1] == b'\\' {
+        return false;
+    }
+    let body = rest.strip_prefix(b"\\").unwrap_or(rest);
+    body.split(|byte| *byte == b'\\')
+        .all(|segment| !segment.is_empty() && segment != b"." && segment != b"..")
+}
+
 /// Every element of `path` but the last, cleaned; `.` when there is none.
 pub fn dir(path: &str) -> String {
     let volume = volume_name(path);
@@ -143,7 +212,12 @@ pub fn clean(path: &str) -> String {
 
 /// Like [`clean`], borrowing a path that already has the expected form.
 pub fn clean_cow(path: &str) -> std::borrow::Cow<'_, str> {
-    if !cfg!(windows) && is_clean_slash_path(path) {
+    let already_clean = if cfg!(windows) {
+        is_clean_windows_path(path)
+    } else {
+        is_clean_slash_path(path)
+    };
+    if already_clean {
         return std::borrow::Cow::Borrowed(path);
     }
     std::borrow::Cow::Owned(clean_general(path))
@@ -471,6 +545,121 @@ mod tests {
         assert_eq!(rel_within("a/b", "a/b/..data").as_deref(), Some("..data"));
         assert_eq!(rel_within("a/b", "a"), None);
         assert_eq!(rel_within("a/b", "a/c/file.php"), None);
+    }
+
+    #[test]
+    fn strip_windows_verbatim_handles_drives_and_unc() {
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\C:\project\a b"),
+            r"C:\project\a b"
+        );
+        assert_eq!(strip_windows_verbatim(r"\\?\C:\"), r"C:\");
+        assert_eq!(strip_windows_verbatim(r"\\?\c:"), r"c:");
+        assert_eq!(strip_windows_verbatim("//?/C:/project/a"), "C:/project/a");
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\UNC\server\share\a"),
+            r"\\server\share\a"
+        );
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\unc\server\share\a"),
+            r"\\server\share\a"
+        );
+        assert_eq!(
+            strip_windows_verbatim("//?/UNC/server/share/a"),
+            "//server/share/a"
+        );
+        // Non-drive / non-UNC device paths stay verbatim.
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\Volume{1234}\a"),
+            r"\\?\Volume{1234}\a"
+        );
+        assert_eq!(strip_windows_verbatim(r"C:\project\a"), r"C:\project\a");
+        assert_eq!(
+            strip_windows_verbatim(r"\\server\share\a"),
+            r"\\server\share\a"
+        );
+    }
+
+    #[test]
+    fn windows_volume_name_recognizes_drives_and_unc() {
+        assert_eq!(windows_volume_name_len(r"C:\project"), 2);
+        assert_eq!(windows_volume_name_len("c:/project"), 2);
+        assert_eq!(windows_volume_name_len(r"\\server\share\a"), 14);
+        assert_eq!(windows_volume_name_len("//server/share/a"), 14);
+        assert_eq!(windows_volume_name_len(r"\project"), 0);
+        assert_eq!(windows_volume_name_len("relative/path"), 0);
+    }
+
+    #[test]
+    fn canonicalize_matches_non_existent_descendant_in_rel_within() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonicalize(dir.path().to_str().unwrap()).unwrap();
+        let missing = join(&[&root, "sub/missing.php"]);
+        assert_eq!(
+            rel_within(&root, &missing).as_deref(),
+            Some(from_slash("sub/missing.php").as_str())
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_clean_dir_and_rel_within() {
+        assert_eq!(clean(r"C:\a\b\..\c"), r"C:\a\c");
+        assert_eq!(clean(r"C:\a\..\..\b"), r"C:\b");
+        assert_eq!(clean("C:/"), r"C:\");
+        assert_eq!(clean("C:"), "C:.");
+        assert_eq!(clean(r"\\server\share\a\..\b"), r"\\server\share\b");
+        assert_eq!(dir(r"C:\a\b.php"), r"C:\a");
+        assert_eq!(dir(r"C:\a.php"), r"C:\");
+        assert_eq!(dir(r"C:\"), r"C:\");
+        assert_eq!(base_name(r"C:\a\b.php"), "b.php");
+        assert_eq!(base_name(r"C:\"), r"\");
+        assert_eq!(ext(r"C:\a.dir\b"), "");
+        assert_eq!(ext(r"C:\a.dir\b.php"), ".php");
+        assert!(is_abs(r"C:\a"));
+        assert!(is_abs(r"\\server\share\a"));
+        assert!(!is_abs(r"\a"));
+        assert!(!is_abs("C:relative"));
+
+        assert_eq!(
+            rel_within(r"C:\project", r"c:\PROJECT\src\a.php").as_deref(),
+            Some(r"src\a.php")
+        );
+        assert_eq!(rel_within(r"C:\project", r"D:\project\src\a.php"), None);
+        assert_eq!(
+            rel_within(r"\\server\share", r"\\server\share\a\b").as_deref(),
+            Some(r"a\b")
+        );
+
+        for case in [
+            "",
+            ".",
+            "..",
+            "C:",
+            r"C:\",
+            r"C:\a\b",
+            r"C:\a\b\",
+            "C:/a/b",
+            r"C:\a\..\b",
+            r"C:\a\.\b",
+            r"C:\a\\b",
+            r"C:a\b",
+            r"\\server\share",
+            r"\\server\share\",
+            r"\\server\share\a\b",
+            r"\\a",
+            r"\a\b",
+            r"a\b",
+            r"a\b..",
+            r"a\.b",
+        ] {
+            if is_clean_windows_path(case) {
+                assert_eq!(clean_general(case), case, "{case:?}");
+            }
+            assert_eq!(clean(case), clean_general(case), "{case:?}");
+        }
+        assert!(is_clean_windows_path(r"C:\a\b") && is_clean_windows_path(r"\\server\share\a"));
+        assert!(!is_clean_windows_path("C:") && !is_clean_windows_path("C:/a/b"));
     }
 
     #[test]

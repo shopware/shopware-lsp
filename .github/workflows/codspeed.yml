@@ -51,4 +51,4 @@ jobs:
         uses: CodSpeedHQ/action@v5.6.0
         with:
           mode: walltime
-          run: cargo codspeed run -p swlsp-bench
+          run: cargo codspeed run -m walltime -p swlsp-bench

@@ -461,8 +461,9 @@ fn resolve_import_path_cases() {
         ),
     ];
     for (name, registration_file, import_path, expected) in cases {
+        let registration_file = swlsp_uriutil::filepath::from_slash(registration_file);
         assert_eq!(
-            resolve_import_path(registration_file, import_path),
+            resolve_import_path(&registration_file, import_path),
             swlsp_uriutil::filepath::from_slash(expected),
             "{name}"
         );
@@ -594,9 +595,10 @@ Component.extend('my-extended', 'sw-base', {
 fn admin_component_indexer_indexes_registration_and_definition() {
     let dir = temp_dir();
     let indexer = new_indexer(dir.path());
+    let registration_path = swlsp_uriutil::filepath::from_slash(COMPONENT_INDEX);
     index_source(
         &indexer,
-        COMPONENT_INDEX,
+        &registration_path,
         "
 Shopware.Component.register('sw-test-component', () => import('src/app/component/test/sw-test-component/index'));
 ",
@@ -636,15 +638,17 @@ export default {
     },
 };
 ";
-    let definition_path = "/project/src/Administration/Resources/app/administration/src/app/component/test/sw-test-component/index.js";
-    index_source(&indexer, definition_path, definition_code);
+    let definition_path = swlsp_uriutil::filepath::from_slash(
+        "/project/src/Administration/Resources/app/administration/src/app/component/test/sw-test-component/index.js",
+    );
+    index_source(&indexer, &definition_path, definition_code);
 
     let components = indexer.get_component("sw-test-component").unwrap();
     assert_eq!(components.len(), 1);
     assert_eq!(components[0].name, "sw-test-component");
 
     let def = indexer
-        .get_component_definition(definition_path)
+        .get_component_definition(&definition_path)
         .unwrap()
         .expect("definition");
     assert_eq!(

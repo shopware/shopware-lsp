@@ -13,7 +13,10 @@ use crate::*;
 
 const FRAMEWORK: &str = r"<?php
 namespace Symfony\Component\HttpFoundation { class Request { public string $locale; } }
-namespace Symfony\Component\Security\Core\User { interface UserInterface {} }
+namespace Symfony\Component\Security\Core\User {
+    interface UserInterface {}
+    class InMemoryUser implements UserInterface {}
+}
 namespace Symfony\Component\Security\Http\Attribute { #[\Attribute] class IsGranted { public function __construct(public string $attribute) {} } }
 namespace Symfony\Component\Form {
     class FormError {}
@@ -75,8 +78,21 @@ class AccountController
 
 fn project(root: &Path, templates: &[(&str, &str)]) -> (PhpIndex, TwigIndexer) {
     let php = php_index(&root.join("cache"));
-    index_php(&php, "/project/vendor/symfony/framework.php", FRAMEWORK);
-    index_php(&php, "/project/src/Controllers.php", CONTROLLERS);
+    index_php(
+        &php,
+        &swlsp_uriutil::filepath::from_slash("/project/vendor/symfony/framework.php"),
+        FRAMEWORK,
+    );
+    index_php(
+        &php,
+        r"C:\project\vendor\symfony\WindowsVendorUser.php",
+        r"<?php namespace Symfony\Component\Security\Core\User; class WindowsVendorUser implements UserInterface {}",
+    );
+    index_php(
+        &php,
+        &swlsp_uriutil::filepath::from_slash("/project/src/Controllers.php"),
+        CONTROLLERS,
+    );
     let twig = TwigIndexer::new(root.join("cache"), None).unwrap();
     twig.set_dependencies(Some(php.clone()), None);
     for (name, source) in templates {

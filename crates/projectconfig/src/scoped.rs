@@ -48,7 +48,7 @@ const SCOPED_DISCOVERY_SKIP_DIRECTORIES: &[&str] = &[
 
 /// The canonical path of an existing path, with every symlink resolved.
 fn eval_symlinks(path: &str) -> io::Result<String> {
-    Ok(std::fs::canonicalize(path)?.to_string_lossy().into_owned())
+    filepath::canonicalize(path)
 }
 
 struct Discovery {

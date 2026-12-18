@@ -183,7 +183,7 @@ pub fn temp_dir() -> tempfile::TempDir {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/agent-lsp/tmp");
     std::fs::create_dir_all(&base).unwrap();
     // Keep the same spelling as the workspace root decoded from the editor URI.
-    let base = swlsp_uriutil::path(&file_uri(&std::fs::canonicalize(base).unwrap())).unwrap();
+    let base = swlsp_uriutil::filepath::canonicalize(&base.to_string_lossy()).unwrap();
     tempfile::Builder::new()
         .prefix("lsp-test")
         .tempdir_in(base)

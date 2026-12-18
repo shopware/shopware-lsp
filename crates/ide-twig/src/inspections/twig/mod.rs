@@ -53,20 +53,6 @@ pub(crate) fn clean_path(path: &str) -> String {
     }
 }
 
-pub(crate) fn base_name(path: &str) -> String {
-    if path.is_empty() {
-        return ".".to_owned();
-    }
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return "/".to_owned();
-    }
-    match trimmed.rfind('/') {
-        Some(index) => trimmed[index + 1..].to_owned(),
-        None => trimmed.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod path_tests {
     use super::*;
@@ -77,6 +63,5 @@ mod path_tests {
         assert_eq!(clean_path("/a/../.."), "/");
         assert_eq!(clean_path("a//b/./c/"), "a/b/c");
         assert_eq!(clean_path(""), ".");
-        assert_eq!(base_name("/x/y.yaml"), "y.yaml");
     }
 }

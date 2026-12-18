@@ -848,10 +848,11 @@ pub(crate) fn resolve_import_path(registration_file: &str, import_path: &str) ->
     }
     let base_path = if import_path.starts_with("src/") {
         const ADMIN_ROOT: &str = "Resources/app/administration/";
-        let Some(admin_index) = registration_file.find(ADMIN_ROOT) else {
+        let normalized = filepath::to_slash_cow(registration_file);
+        let Some(admin_index) = normalized.find(ADMIN_ROOT) else {
             return import_path.to_owned();
         };
-        let admin_root = &registration_file[..admin_index + ADMIN_ROOT.len()];
+        let admin_root = &normalized[..admin_index + ADMIN_ROOT.len()];
         filepath::join(&[admin_root, import_path])
     } else if import_path.starts_with("./") || import_path.starts_with("../") {
         filepath::join(&[&filepath::dir(registration_file), import_path])

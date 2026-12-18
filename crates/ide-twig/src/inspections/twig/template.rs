@@ -118,7 +118,6 @@ impl RewriteQuickFix for CreateTemplateFix {
     }
 }
 
-/// `path` made absolute against the working directory, then cleaned.
 /// A non-existing `templates/<name>` file below the workspace root, also after
 /// resolving symlinks.
 fn safe_template_creation_target(root: &str, name: &str) -> Option<String> {

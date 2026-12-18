@@ -183,7 +183,7 @@ impl VersioningService {
         let mut hasher = DefaultHasher::new();
         let mut directory = dir(&path);
         while path_inside(&search_root, &directory) {
-            let composer = format!("{directory}/composer.json");
+            let composer = swlsp_uriutil::filepath::join(&[&directory, "composer.json"]);
             if let Ok(metadata) = std::fs::metadata(&composer) {
                 composer.hash(&mut hasher);
                 metadata.len().hash(&mut hasher);
@@ -226,7 +226,10 @@ impl VersioningService {
         let search_root = package_search_root(&self.root, &path);
         let mut directory = dir(&path);
         while path_inside(&search_root, &directory) {
-            if let Ok(content) = std::fs::read(format!("{directory}/composer.json")) {
+            if let Ok(content) = std::fs::read(swlsp_uriutil::filepath::join(&[
+                &directory,
+                "composer.json",
+            ])) {
                 #[derive(serde::Deserialize)]
                 struct Composer {
                     #[serde(default)]
@@ -392,23 +395,7 @@ fn template_view_path(value: &str) -> String {
 /// Whether `candidate` is `root` or lies below it, compared lexically after
 /// cleaning both.
 fn path_inside(root: &str, candidate: &str) -> bool {
-    let root = clean(root);
-    let candidate = clean(candidate);
-    if root == candidate {
-        return true;
-    }
-    if root.starts_with('/') != candidate.starts_with('/') {
-        return false;
-    }
-    if root == "." {
-        return !candidate.starts_with("../") && candidate != "..";
-    }
-    let prefix = if root.ends_with('/') {
-        root.clone()
-    } else {
-        format!("{root}/")
-    };
-    candidate.starts_with(&prefix)
+    swlsp_uriutil::filepath::rel_within(root, candidate).is_some()
 }
 
 fn package_search_root(workspace_root: &str, path: &str) -> String {

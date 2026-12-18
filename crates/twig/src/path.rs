@@ -12,15 +12,9 @@ const TEMPLATE_ROOT_MARKERS: [&str; 3] =
 
 pub const VERSION_COMMENT_PREFIX: &str = "shopware-block:";
 
-/// `path` with `\` separators replaced by `/` on Windows; unchanged
-/// elsewhere.
-pub(crate) fn to_slash(path: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(windows) && path.contains('\\') {
-        std::borrow::Cow::Owned(path.replace('\\', "/"))
-    } else {
-        std::borrow::Cow::Borrowed(path)
-    }
-}
+/// `path` with the host separator replaced by `/` on Windows; borrowed when
+/// already using slash separators.
+pub(crate) use swlsp_uriutil::filepath::to_slash_cow as to_slash;
 
 /// The namespace-relative name of a file below a bundle's storefront dist
 /// root, without the bundle namespace itself.
@@ -239,79 +233,41 @@ pub fn format_version_comment(hash: &str, version: &str) -> String {
     comment
 }
 
-// --- Lexical helpers for slash-separated paths ---
+// --- Lexical helpers ---
 
 /// The extension of the last element including its dot; empty without one.
-pub(crate) fn ext(path: &str) -> &str {
-    for (index, byte) in path.bytes().enumerate().rev() {
-        if byte == b'/' {
-            break;
-        }
-        if byte == b'.' {
-            return &path[index..];
-        }
-    }
-    ""
-}
+pub(crate) use swlsp_uriutil::filepath::ext;
 
-/// The last element, ignoring trailing slashes; `.` for an empty path and
-/// `/` for the root.
-pub(crate) fn base(path: &str) -> &str {
-    if path.is_empty() {
-        return ".";
-    }
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return "/";
-    }
-    match trimmed.rfind('/') {
-        Some(index) => &trimmed[index + 1..],
-        None => trimmed,
-    }
-}
+/// The last element, ignoring trailing separators; `.` for an empty path and
+/// the separator for the root.
+pub(crate) use swlsp_uriutil::filepath::base_name as base;
 
-/// The cleaned directory part; `.` without one.
+/// The cleaned directory part with slash separators; `.` without one.
 pub(crate) fn dir(path: &str) -> String {
-    let path = to_slash(path);
-    let directory = match path.rfind('/') {
-        Some(index) => &path[..=index],
-        None => "",
-    };
-    clean(directory)
+    let directory = swlsp_uriutil::filepath::dir(path);
+    if cfg!(windows) {
+        swlsp_uriutil::filepath::to_slash(&directory)
+    } else {
+        directory
+    }
 }
 
-/// The shortest lexically equivalent path: `.` and empty elements dropped,
-/// `..` resolved where possible; `.` for an empty result.
+/// The shortest lexically equivalent path with slash separators: `.` and empty
+/// elements dropped, `..` resolved where possible; `.` for an empty result.
 pub(crate) fn clean(path: &str) -> String {
-    let path = to_slash(path);
-    if path.is_empty() {
-        return ".".to_owned();
-    }
-    let rooted = path.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|last| *last != "..") {
-                    parts.pop();
-                } else if !rooted {
-                    parts.push("..");
-                }
-            }
-            other => parts.push(other),
-        }
-    }
-    let joined = parts.join("/");
-    if rooted {
-        format!("/{joined}")
-    } else if joined.is_empty() {
-        ".".to_owned()
-    } else {
-        joined
+    let cleaned = swlsp_uriutil::filepath::clean_cow(path);
+    match swlsp_uriutil::filepath::to_slash_cow(&cleaned) {
+        std::borrow::Cow::Borrowed(_) => cleaned.into_owned(),
+        std::borrow::Cow::Owned(slashed) => slashed,
     }
 }
 
 pub(crate) fn same_path(left: &str, right: &str) -> bool {
-    clean(left) == clean(right)
+    let left = swlsp_uriutil::filepath::clean_cow(left);
+    let right = swlsp_uriutil::filepath::clean_cow(right);
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(&right)
+    } else {
+        left == right
+    }
 }

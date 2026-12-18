@@ -261,11 +261,9 @@ impl Inner {
         if storefront.is_empty() {
             return Err(BlockHistoryError::StorefrontNotFound);
         }
-        let relative = filepath::to_slash(
-            absolute_path
-                .strip_prefix(&storefront)
-                .unwrap_or(absolute_path),
-        );
+        let relative = filepath::rel_within(&storefront, absolute_path)
+            .map(|path| filepath::to_slash(&path))
+            .unwrap_or_else(|| filepath::to_slash(absolute_path));
         let relative = relative.strip_prefix('/').unwrap_or(&relative);
         let git_ref = if version.starts_with('v') {
             version.to_owned()

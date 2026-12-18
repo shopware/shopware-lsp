@@ -2,11 +2,31 @@ mod entity_schema;
 mod shopware;
 mod symfony;
 
-#[cfg(unix)]
-use std::os::unix::fs::symlink as symlink_dir;
-#[cfg(windows)]
-use std::os::windows::fs::symlink_dir;
 use std::path::Path;
+
+/// Creates a directory symlink. On Windows without Developer Mode or elevation
+/// this returns `false` so local unprivileged test runs can skip symlink checks.
+pub(super) fn try_symlink_dir(original: impl AsRef<Path>, link: impl AsRef<Path>) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(original, link).unwrap();
+        true
+    }
+    #[cfg(windows)]
+    {
+        const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+        match std::os::windows::fs::symlink_dir(original, link) {
+            Ok(()) => true,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+                    || error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) =>
+            {
+                false
+            }
+            Err(error) => panic!("create directory symlink: {error}"),
+        }
+    }
+}
 
 use serde::Serialize;
 use serde_json::Value;

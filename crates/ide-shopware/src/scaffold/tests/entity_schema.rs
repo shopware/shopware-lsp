@@ -1977,16 +1977,22 @@ fn safe_plugin_target_resolves_existing_symlink_ancestors() {
     let plugin = TempDir::new().unwrap();
     let outside = TempDir::new().unwrap();
     fs::create_dir_all(plugin.path().join("src")).unwrap();
-    super::symlink_dir(outside.path(), plugin.path().join("src/Migration")).unwrap();
     let plugin_path = path_string(plugin.path());
-    assert!(!safe_plugin_target(
-        &plugin_path,
-        &path_string(plugin.path().join("src/Migration/Nested/Migration1.php"))
-    ));
     assert!(safe_plugin_target(
         &plugin_path,
         &path_string(plugin.path().join("src/Entity/Example.php"))
     ));
+    let uncreated_plugin = path_string(plugin.path().join("NewPlugin"));
+    assert!(safe_plugin_target(
+        &uncreated_plugin,
+        &path_string(plugin.path().join("NewPlugin/src/Entity/Example.php"))
+    ));
+    if super::try_symlink_dir(outside.path(), plugin.path().join("src/Migration")) {
+        assert!(!safe_plugin_target(
+            &plugin_path,
+            &path_string(plugin.path().join("src/Migration/Nested/Migration1.php"))
+        ));
+    }
 }
 
 #[test]

@@ -4537,6 +4537,7 @@ dependencies = [
  "swlsp-symfony",
  "swlsp-syntax",
  "swlsp-textutil",
+ "swlsp-uriutil",
  "tempfile",
 ]
 

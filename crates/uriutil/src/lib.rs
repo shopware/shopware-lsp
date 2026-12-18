@@ -88,24 +88,18 @@ pub fn path(value: &str) -> Result<String, UriError> {
 
 /// Converts a path to a standards-compliant escaped file URI.
 pub fn file_uri(path: &str) -> String {
-    let cleaned = filepath::clean(path);
+    let cleaned = filepath::clean(&filepath::strip_verbatim(path));
     let slash_path = filepath::to_slash(&cleaned);
     let (prefix, path) = if cfg!(windows) {
-        // canonicalize() prefixes drive paths with \\?\ and UNC paths with
-        // \\?\UNC\. Neither prefix belongs in a file URI.
-        if let Some(unc) = slash_path.strip_prefix("//?/UNC/").or_else(|| {
-            slash_path
-                .strip_prefix("//")
-                .filter(|p| !p.starts_with("?/"))
-        }) {
+        if let Some(unc) = slash_path
+            .strip_prefix("//")
+            .filter(|p| !p.starts_with("?/"))
+        {
             ("file://", unc)
+        } else if slash_path.as_bytes().get(1) == Some(&b':') {
+            ("file:///", slash_path.as_str())
         } else {
-            let path = slash_path.strip_prefix("//?/").unwrap_or(&slash_path);
-            if path.as_bytes().get(1) == Some(&b':') {
-                ("file:///", path)
-            } else {
-                ("file://", path)
-            }
+            ("file://", slash_path.as_str())
         }
     } else {
         ("file://", slash_path.as_str())

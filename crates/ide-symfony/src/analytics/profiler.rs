@@ -916,12 +916,9 @@ pub fn secure_workspace_path(root: &str, candidate: &str) -> Result<String, Work
             root: root.to_owned(),
         });
     }
-    if let Ok(evaluated_root) = std::fs::canonicalize(&absolute_root)
-        && let Ok(evaluated_candidate) = std::fs::canonicalize(&absolute_candidate)
-        && outside(&relate(
-            &evaluated_root.to_string_lossy(),
-            &evaluated_candidate.to_string_lossy(),
-        )?)
+    if let Ok(evaluated_root) = filepath::canonicalize(&absolute_root)
+        && let Ok(evaluated_candidate) = filepath::canonicalize(&absolute_candidate)
+        && outside(&relate(&evaluated_root, &evaluated_candidate)?)
     {
         return Err(WorkspacePathError::ResolvesOutside {
             path: candidate.to_owned(),
