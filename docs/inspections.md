@@ -251,13 +251,14 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 ## `shopware.admin.code_quality`
 
-Administration code an extension should not contain: imports of core sources, manual snippet registration, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
+Administration code an extension should not contain: imports of core sources, manual snippet registration, inline lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
 
 Languages: javascript, twig, vue. Domain: `administration`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
 | `admin.component.extension-manager-override` | warning | yes |
+| `admin.component.inline-lifecycle` | hint | yes |
 | `admin.component.undeclared-emit` | warning | yes |
 | `admin.import.core-source` | warning | yes |
 | `admin.locale.manual-registration` | warning | yes |
@@ -267,6 +268,12 @@ Languages: javascript, twig, vue. Domain: `administration`.
 **`admin.component.extension-manager-override`**
 
 - Fix: Remove the override. The Store rejects extensions that change the Extension Manager.
+
+**`admin.component.inline-lifecycle`**
+
+- Fix: Move initialization into a component method such as createdComponent or mountedComponent and delegate to it so extensions can override it.
+- Exceptions: Empty hooks and hooks that delegate directly to a component method are left alone.
+- Opt out: Suppress the hook if its logic must stay inline.
 
 **`admin.component.undeclared-emit`**
 
