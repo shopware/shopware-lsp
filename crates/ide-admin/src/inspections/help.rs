@@ -372,6 +372,12 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "Suppress the call if the explicit registration is required by a custom loader.",
     ),
     help(
+        "admin.component.legacy-unmount",
+        "Rename beforeDestroy to beforeUnmount and destroyed to unmounted in a registered Vue 3 component.",
+        "Requires a minimum Shopware target of 6.7. Compatibility pairs that already declare the new hook are skipped.",
+        "Keep the older hook for supported Vue 2 versions or suppress it for a compatibility adapter.",
+    ),
+    help(
         "admin.component.inline-lifecycle",
         "Move initialization into a component method such as createdComponent or mountedComponent and delegate to it so extensions can override it.",
         "Empty hooks and hooks that delegate directly to a component method are left alone.",

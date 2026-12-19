@@ -318,3 +318,19 @@ fn lifecycle_only_in_registered_components_and_direct_hooks() {
     "#,
     );
 }
+
+#[test]
+fn vue_three_unmount_hooks_preserve_compatibility_pairs() {
+    problems(
+        6,
+        "Component.register('x', { beforeDestroy() {}, destroyed() {} });",
+    );
+    problems(
+        7,
+        "Component.register('x', { {|admin.component.legacy-unmount:beforeDestroy|}() {}, {|admin.component.legacy-unmount:destroyed|}() {} });",
+    );
+    problems(
+        7,
+        "Component.register('x', { beforeDestroy() {}, beforeUnmount() {}, destroyed() {}, unmounted() {} });",
+    );
+}
