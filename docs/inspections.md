@@ -1342,8 +1342,9 @@ Languages: php. Domain: `shopware`.
 
 **`shopware.php.listener.route_condition`**
 
-- Fix: Subscribe to the event Shopware dispatches for that route, named in the message (for example frontend.home.page.request), and drop the route check.
-- Exceptions: A listener that compares the route with === (acts on one route but does not return for the others) is not reported.
+- Fix: For a listener restricted to one route, subscribe to the named event, such as frontend.home.page.request. Check the execution order before removing the route guard. For repository writes in kernel.controller_arguments, consider a domain event after validation. Shopware has no route-specific controller_arguments event.
+- Exceptions: Requires a leading return for other routes. Skips global work, nested checks, route prefixes and argument listeners without a direct repository write. Route-specific controller events require a minimum Shopware version of 6.6.10.
+- Opt out: If the original timing is intentional, disable this rule for the listener file.
 
 **`shopware.php.message.entity_payload`**
 
