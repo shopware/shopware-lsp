@@ -26,6 +26,7 @@ mod php_migration_step;
 mod php_preflight;
 mod php_routes;
 mod php_semantic;
+mod php_store;
 mod services_xml;
 mod snippet_files;
 mod store_composer;

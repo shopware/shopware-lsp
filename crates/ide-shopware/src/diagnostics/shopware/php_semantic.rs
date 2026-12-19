@@ -53,7 +53,7 @@ pub const SHOPWARE_PHP_GETCWD_CODE: &str = "shopware.php.filesystem.getcwd";
 pub const SHOPWARE_PHP_DEBUG_OUTPUT_CODE: &str = "shopware.php.function.debug_output";
 pub const SHOPWARE_PHP_EMPTY_CATCH_CODE: &str = "shopware.php.catch.empty";
 
-const ENTITY_REPOSITORY_CLASS: &str =
+pub(super) const ENTITY_REPOSITORY_CLASS: &str =
     "Shopware\\Core\\Framework\\DataAbstractionLayer\\EntityRepository";
 const PAYMENT_HANDLER_CLASS: &str =
     "Shopware\\Core\\Checkout\\Payment\\Cart\\PaymentHandler\\AbstractPaymentHandler";
@@ -186,7 +186,7 @@ impl ProblemAnalyzer for ShopwarePhpSemanticAnalyzer {
                         run.check_default_context(node);
                         run.check_cookie_creation(node);
                     }
-                    PHP_CATCH_CLAUSE => run.check_empty_catch(node),
+                    PHP_CATCH_CLAUSE => run.check_catch(node),
                     PHP_OBJECT_CREATION => {
                         run.check_cookie_creation(node);
                         run.check_empty_response(node);
@@ -478,6 +478,18 @@ impl Run<'_> {
         class_node.range_trimmed_trivia()
     }
 
+    /// A reference lies inside the name it resolves, so the ones touching
+    /// `range` start in it.
+    pub(super) fn references_in(&self, range: TextRange) -> impl Iterator<Item = &Reference> {
+        let first = self
+            .references
+            .partition_point(|reference| reference.range.start() < range.start());
+        self.references[first..]
+            .iter()
+            .copied()
+            .take_while(move |r| r.range.start() < range.end() || r.range == range)
+    }
+
     pub(super) fn resolved_symbols(
         &self,
         node: Option<&SyntaxNode>,
@@ -489,15 +501,7 @@ impl Run<'_> {
         let range = node.range_trimmed_trivia();
         let mut seen: HashSet<SymbolId> = HashSet::new();
         let mut result = Vec::new();
-        // A reference lies inside the name it resolves, so the ones touching
-        // `range` start in it.
-        let first = self
-            .references
-            .partition_point(|reference| reference.range.start() < range.start());
-        for reference in &self.references[first..] {
-            if reference.range.start() >= range.end() && reference.range != range {
-                break;
-            }
+        for reference in self.references_in(range) {
             if !reference_can_resolve_symbol_kind(reference, kind)
                 || !ranges_touch(range, reference.range)
             {
