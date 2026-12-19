@@ -45,6 +45,7 @@ the comparison between routes and role grants.
 | Code | Severity | What to review |
 | --- | --- | --- |
 | `shopware.php.catch.silent_fallback` | warning | Explain or handle broad catches that return only `[]`, `false` or `null`. A comment in the block records an intentional fallback. |
+| `shopware.php.plugin.empty_hook` | warning | A direct Plugin subclass repeats an empty inherited hook. The rule needs an indexed empty parent implementation and leaves attributed, final, commented and trait-based overrides alone. |
 
 ## Opting out of the privilege check
 

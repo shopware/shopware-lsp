@@ -1,13 +1,93 @@
 //! Store checks for broad catch handlers and plugin lifecycle overrides.
 
 use swlsp_parser_php::{query as php, syntax::*};
+use swlsp_php_semantic::{Flags, Symbol, SymbolKind};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 use super::php_local::php_boolean_literal;
-use super::php_semantic::{Run, SHOPWARE_PHP_EMPTY_CATCH_CODE, SHOPWARE_PHP_SILENT_CATCH_CODE};
+use super::php_semantic::{
+    Run, SHOPWARE_PHP_EMPTY_CATCH_CODE, SHOPWARE_PHP_EMPTY_HOOK_CODE,
+    SHOPWARE_PHP_SILENT_CATCH_CODE,
+};
 use super::util::equal_php_name;
 
+const PLUGIN: &str = r"Shopware\Core\Framework\Plugin";
+const HOOKS: &[&str] = &[
+    "install",
+    "postInstall",
+    "update",
+    "postUpdate",
+    "activate",
+    "deactivate",
+    "uninstall",
+];
+
 impl Run<'_> {
+    pub(super) fn check_plugin_hooks(&mut self, class: &Symbol, node: &SyntaxNode) {
+        // Removing an override can expose a trait or an intermediate implementation.
+        if !class.traits().is_empty()
+            || !class
+                .extends()
+                .iter()
+                .any(|base| equal_php_name(base, PLUGIN))
+        {
+            return;
+        }
+        let bases = self.snapshot.classes(PLUGIN);
+        let [base] = bases.as_slice() else { return };
+        for method in php::methods(node) {
+            let name = php::method_name(&method);
+            if !HOOKS.contains(&name.as_str()) {
+                continue;
+            }
+            let Some(id) = php::direct_child(&method, PHP_NAME) else {
+                continue;
+            };
+            let range = id.range_trimmed_trivia();
+            let Some(hook) = self
+                .semantic
+                .symbols
+                .iter()
+                .find(|s| s.selection_range == range && s.container == class.id)
+            else {
+                continue;
+            };
+            if !hook.flags.has(Flags::EMPTY_BODY)
+                || hook.flags.has(Flags::FINAL | Flags::STATIC)
+                || !php::attributes(&method).is_empty()
+                || has_comment(&method)
+            {
+                continue;
+            }
+            let parents = self.snapshot.members(base.id.as_str(), &name);
+            if let [parent] = parents.as_slice()
+                && parent.kind == SymbolKind::Method
+                && parent.flags.has(Flags::EMPTY_BODY)
+                && parent.visibility == hook.visibility
+                && parent.native_type == hook.native_type
+                && parent.parameters.len() == hook.parameters.len()
+                && parent
+                    .parameters
+                    .iter()
+                    .zip(&hook.parameters)
+                    .all(|(base, local)| {
+                        base.name == local.name
+                            && base.native_type == local.native_type
+                            && base.optional == local.optional
+                            && local.attributes.is_empty()
+                    })
+            {
+                self.add(
+                    SHOPWARE_PHP_EMPTY_HOOK_CODE,
+                    range,
+                    format!(
+                        "Plugin::{name}() already has an empty body. Remove this redundant override"
+                    ),
+                );
+            }
+        }
+    }
+
     pub(super) fn check_catch(&mut self, clause: &SyntaxNode) {
         let Some(block) = php::direct_child(clause, PHP_BLOCK) else {
             return;

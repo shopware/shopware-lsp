@@ -1243,7 +1243,7 @@ Languages: php. Domain: `shopware`.
 
 ## `shopware.php.semantic`
 
-Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output and silent catches.
+Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches and empty plugin hooks.
 
 Languages: php. Domain: `shopware`.
 
@@ -1262,6 +1262,7 @@ Languages: php. Domain: `shopware`.
 | `shopware.php.internal.method_call` | warning | yes |
 | `shopware.php.listener.route_condition` | warning | yes |
 | `shopware.php.message.entity_payload` | warning | yes |
+| `shopware.php.plugin.empty_hook` | warning | yes |
 | `shopware.php.repository.in_loop` | warning | yes |
 | `shopware.php.repository.unbounded_search` | warning | yes |
 | `shopware.php.response.empty` | warning | yes |
@@ -1339,6 +1340,12 @@ Languages: php. Domain: `shopware`.
 
 - Fix: Put the ID in the message and load the entity in the handler. For a sales channel context carry the sales channel ID and the context token, or the values the handler needs.
 - Exceptions: Only properties and constructor parameters of AsyncMessageInterface messages are checked. A Context is not reported.
+
+**`shopware.php.plugin.empty_hook`**
+
+- Fix: Remove the empty lifecycle override when the inherited Plugin method already does nothing.
+- Exceptions: Only direct Plugin subclasses with a verified empty parent method are checked. Trait users, attributed hooks and final methods are skipped.
+- Opt out: Document why the override is needed in a comment in the method.
 
 **`shopware.php.repository.in_loop`**
 
