@@ -377,3 +377,18 @@ fn admin_state_fix_rewrites_but_is_not_applied_on_its_own() {
         assert_eq!(reparse_errors(&document, after), 0);
     }
 }
+
+#[test]
+fn legacy_hook_fix_only_replaces_the_method_name() {
+    let inspection = crate::inspections::test_support::Combined(new_admin_inspections(
+        None,
+        known_version(6, 7, 0),
+    ));
+    check_fix(
+        &inspection,
+        "file:///plugin/src/Resources/app/administration/src/main.js",
+        "Component.register('x', { {|admin.component.legacy-unmount:beforeDestroy|}() { this.stop(); } });",
+        crate::inspections::REWRITE_NODE_FIX_ID,
+        "Component.register('x', { beforeUnmount() { this.stop(); } });",
+    );
+}

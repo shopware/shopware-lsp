@@ -10,6 +10,7 @@ use swlsp_uriutil::filepath;
 use super::{literal_argument, problem, trimmed};
 
 pub const LOCALE: &str = "admin.locale.manual-registration";
+pub const LEGACY: &str = "admin.component.legacy-unmount";
 pub const HOOK: &str = "admin.component.inline-lifecycle";
 
 /// Only module-scope imports and calls participate. A local parameter named
@@ -157,11 +158,38 @@ fn top_level_call(call: &SyntaxNode) -> bool {
     })
 }
 
-pub(super) fn hooks(options: &SyntaxNode, result: &mut Vec<Problem>) {
+pub(super) fn hooks(options: &SyntaxNode, vue3: bool, result: &mut Vec<Problem>) {
     for method in options.children().filter(|child| child.kind() == JS_METHOD) {
         let Some(hook) = js::method_name(&method) else {
             continue;
         };
+        if vue3 && matches!(hook.as_str(), "beforeDestroy" | "destroyed") {
+            let replacement = if hook == "beforeDestroy" {
+                "beforeUnmount"
+            } else {
+                "unmounted"
+            };
+            if js::property(options, replacement).is_none()
+                && let Some(name) = js::property_name_node(&method)
+                && name.kind() == JS_IDENTIFIER
+                && method
+                    .child_node_of_kind(JS_BLOCK)
+                    .is_some_and(|body| body.child_token_of_kind(TK_CLOSE_BRACE).is_some())
+            {
+                let mut finding = problem(
+                    LEGACY,
+                    &name,
+                    format!("Vue 3 calls {replacement}() in place of {hook}()"),
+                );
+                finding.payload = Some(super::rewrite_payload(
+                    &format!("Rename {hook} to {replacement}"),
+                    &name,
+                    replacement,
+                ));
+                result.push(finding);
+            }
+            continue;
+        }
         if !matches!(hook.as_str(), "created" | "mounted") {
             continue;
         }

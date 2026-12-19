@@ -14,7 +14,7 @@ use crate::diagnostics::{
     ADMIN_BLOCK_OVERRIDE_CONDITIONAL_CODE, ADMIN_BLOCK_OVERRIDE_NESTED_CODE,
     ADMIN_BLOCK_OVERRIDE_REPEATED_CODE, ADMIN_BLOCK_PARENT_CONDITIONAL_CODE,
     ADMIN_BLOCK_PARENT_REPEATED_CODE, ADMIN_CODE_QUALITY_CODES, ADMIN_INLINE_LIFECYCLE_CODE,
-    ADMIN_STATE_DEPRECATED_CODE, ADMIN_UNDECLARED_EMIT_CODE, AdminAnalyzer,
+    ADMIN_LEGACY_HOOK_CODE, ADMIN_STATE_DEPRECATED_CODE, ADMIN_UNDECLARED_EMIT_CODE, AdminAnalyzer,
     AdminBlockOverrideAnalyzer, AdminCodeQualityAnalyzer, AdminI18nDeprecationAnalyzer,
     AdminSlotMigrationAnalyzer, AdminTwigMigrationAnalyzer, AdminTwigMigrationPayload, CodeGroup,
     ProblemAnalyzer, SharedAnalysis,
@@ -279,7 +279,7 @@ pub(super) fn admin_inspections_with_snippets(
     );
     let code_quality = inspection(
         "shopware.admin.code_quality",
-        "Administration code an extension should not contain: imports of core sources, manual snippet registration, inline lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
+        "Administration code an extension should not contain: imports of core sources, manual snippet registration, inline or outdated lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
         ADMIN_CODE_QUALITY_CODES
             .iter()
             .map(|code| (*code).to_owned())
@@ -353,7 +353,7 @@ fn bind_admin_problem(code: &DiagnosticId, payload: &Map<String, Value>) -> Vec<
     if SUGGESTION_CODES.contains(&code) {
         return suggestion_bound_fixes(payload);
     }
-    if code == ADMIN_STATE_DEPRECATED_CODE {
+    if code == ADMIN_STATE_DEPRECATED_CODE || code == ADMIN_LEGACY_HOOK_CODE {
         return rewrite_node_bound_fixes(payload);
     }
     if code == ADMIN_UNDECLARED_EMIT_CODE {
