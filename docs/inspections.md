@@ -1243,7 +1243,7 @@ Languages: php. Domain: `shopware`.
 
 ## `shopware.php.semantic`
 
-Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches, unnecessary entity hydration, redundant configuration cleanup and empty plugin hooks.
+Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches, CLI contexts in routes, unnecessary entity hydration, redundant configuration cleanup and empty plugin hooks.
 
 Languages: php. Domain: `shopware`.
 
@@ -1251,6 +1251,7 @@ Languages: php. Domain: `shopware`.
 |---|---|---|
 | `shopware.php.catch.empty` | warning | yes |
 | `shopware.php.catch.silent_fallback` | warning | yes |
+| `shopware.php.context.cli_in_route` | warning | yes |
 | `shopware.php.context.default` | warning | yes |
 | `shopware.php.cookie.symfony_insecure` | warning | yes |
 | `shopware.php.decorator.concrete_extension` | warning | yes |
@@ -1290,6 +1291,12 @@ Languages: php. Domain: `shopware`.
 - Fix: Handle or log the failure before returning a fallback, or catch only the expected exception.
 - Exceptions: Only a broad catch returning just [], null or false is checked.
 - Opt out: Document an intentional fallback with a comment in the block.
+
+**`shopware.php.context.cli_in_route`**
+
+- Fix: Accept the request Context in the route action or use the framework context from its SalesChannelContext.
+- Exceptions: Checks resolved Context::createCLIContext() calls in HTTP actions. Commands, task handlers and unannotated helpers are left alone.
+- Opt out: Suppress the call if an independent CLI context is intentional.
 
 **`shopware.php.context.default`**
 
