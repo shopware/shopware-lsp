@@ -1,5 +1,7 @@
 //! PHP semantic diagnostics.
 
+mod redundant_override;
+
 use std::collections::HashSet;
 
 use serde_json::json;
@@ -40,7 +42,7 @@ pub const SOURCE: &str = "shopware-php";
 /// The `php.semantic` inspection: every diagnostic in [`DIAGNOSTIC_IDS`].
 pub const INSPECTION: InspectionSpec = InspectionSpec {
     id: "php.semantic",
-    description: "Core PHP checks: undefined symbols, wrong argument counts and types, return types, visibility, inheritance and abstract-member rules, duplicate declarations, deprecations, and features or extensions the configured PHP version lacks.",
+    description: "Core PHP checks: undefined symbols, wrong argument counts and types, return types, visibility, redundant overrides, inheritance and abstract-member rules, duplicate declarations, deprecations, and features or extensions the configured PHP version lacks.",
     domain: "php",
     scope: InspectionScope::Language,
     languages: &[LanguageId::Php],
@@ -59,6 +61,7 @@ pub const DIAGNOSTIC_IDS: &[&str] = &[
     "php.inheritance",
     "php.override",
     "php.parse",
+    "php.redundantOverride",
     "php.returnType",
     "php.undefined",
     "php.version",
@@ -93,7 +96,7 @@ impl Provider {
             suppressions: swlsp_php_suppression::parse(document.source()),
             diagnostics: Vec::new(),
         };
-        let problems = run.analyze();
+        let problems = run.analyze(ctx);
         if ctx.is_cancelled() {
             return Err(Box::new(Cancelled));
         }
@@ -171,12 +174,13 @@ struct DiagnosticRun<'a> {
 }
 
 impl DiagnosticRun<'_> {
-    fn analyze(mut self) -> Vec<Problem> {
+    fn analyze(mut self, ctx: &Context) -> Vec<Problem> {
         self.add_parse_errors();
         self.add_language_level_problems();
         self.add_reference_problems();
         self.add_semantic_issues();
         self.add_duplicate_declarations();
+        self.add_redundant_overrides(ctx);
         self.diagnostics
     }
 

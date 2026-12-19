@@ -89,6 +89,43 @@ impl<'a> MemberResolver<'a> {
         }
     }
 
+    /// The declaration a class would inherit if it removed its own method.
+    /// Unlike ordinary completion, this needs a unique chain of classes. Stop
+    /// at unresolved or ambiguous parents and potential trait substitutions.
+    pub fn inherited_method(&self, class: SymbolView<'a>, name: &str) -> Option<SymbolView<'a>> {
+        let snapshot = self.snapshot?;
+        let mut owner = class;
+        let mut visited = FxHashSet::default();
+        loop {
+            let (traits, parents, _) = owner.hierarchy_names();
+            let [parent] = parents else { return None };
+            if owner.kind() != SymbolKind::Class
+                || !traits.is_empty()
+                || !visited.insert(owner.id())
+            {
+                return None;
+            }
+            let mut base = None;
+            if !snapshot.visit_class_views(parent, |class| base.replace(class).is_none()) {
+                return None;
+            }
+            owner = base?;
+            if owner.kind() != SymbolKind::Class || visited.contains(owner.id()) {
+                return None;
+            }
+            let mut method = None;
+            let unique = snapshot.visit_member_views(owner.id(), name, |member| {
+                member.kind() != SymbolKind::Method || method.replace(member).is_none()
+            });
+            if !unique {
+                return None;
+            }
+            if method.is_some() {
+                return method;
+            }
+        }
+    }
+
     pub fn methods(&self, receiver: &Type, name: &str) -> Vec<ResolvedMember> {
         self.members(receiver, name, Some(SymbolKind::Method))
     }

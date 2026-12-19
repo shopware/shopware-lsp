@@ -1006,3 +1006,36 @@ fn constant_types_and_all_members_skip_type_aliases() {
     assert_eq!(kinds.len(), 2);
     assert!(MemberResolver::default().methods(&receiver, "x").is_empty());
 }
+
+#[test]
+fn inherited_method_requires_a_unique_acyclic_class_chain() {
+    let extends = |id, name, parent| {
+        with_hierarchy(
+            sym(id, SymbolKind::Class, name, name),
+            &[parent],
+            &[],
+            &[],
+            Vec::new(),
+            Vec::new(),
+        )
+    };
+    let snapshot = Snapshot::new(
+        1,
+        &[document(
+            "/types.php",
+            vec![
+                extends("a", "A", "B"),
+                extends("b", "B", "A"),
+                extends("child", "Child", "Duplicate"),
+                sym("one", SymbolKind::Class, "Duplicate", "Duplicate"),
+                sym("two", SymbolKind::Class, "Duplicate", "Duplicate"),
+                member("foo", SymbolKind::Method, "foo", "Duplicate::foo", "one"),
+            ],
+        )],
+    );
+    let resolver = MemberResolver::new(&snapshot);
+    for id in ["a", "child"] {
+        let class = snapshot.symbol_view(id).unwrap();
+        assert!(resolver.inherited_method(class, "foo").is_none());
+    }
+}

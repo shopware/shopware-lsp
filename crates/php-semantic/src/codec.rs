@@ -36,7 +36,7 @@ use crate::symbol::{
 };
 use crate::workspace::{WorkspaceGraphDecoder, WorkspaceGraphLoader};
 
-const FORMAT_VERSION: u8 = 3;
+const FORMAT_VERSION: u8 = 4;
 const MAX_COLLECTION: u64 = 1 << 24;
 const MAX_STRING: u64 = 128 << 20;
 const MAX_ATTRIBUTE_DEPTH: usize = 64;
@@ -238,6 +238,7 @@ impl Encoder<'_> {
     }
 
     fn detail(&mut self, detail: &SymbolDetail) {
+        self.w.uint(detail.method_body_hash);
         self.w.len(detail.parameters.len());
         for parameter in detail.parameters.iter() {
             self.parameter(parameter);
@@ -246,6 +247,7 @@ impl Encoder<'_> {
     }
 
     fn source_detail(&mut self, symbol: &Symbol) {
+        self.w.uint(symbol.method_body_hash);
         self.w.len(symbol.parameters.len());
         for parameter in &symbol.parameters {
             self.source_parameter(parameter, &symbol.id);
@@ -1091,6 +1093,7 @@ impl<'a> Decoder<'a, '_> {
     }
 
     fn detail(&mut self) -> Result<SymbolDetail, DecodeError> {
+        let method_body_hash = self.r.uint()?;
         let length = self.r.len("parameters")?;
         let parameters = (0..length)
             .map(|_| self.parameter())
@@ -1187,6 +1190,7 @@ impl<'a> Decoder<'a, '_> {
             Shared::default()
         };
         Ok(SymbolDetail {
+            method_body_hash,
             parameters: parameters.into_boxed_slice(),
             signature,
             metadata,

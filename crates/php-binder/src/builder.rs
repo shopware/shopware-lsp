@@ -13,7 +13,7 @@ use swlsp_php_resolver::{ImportKind, NameContext, parse_use_declaration};
 use swlsp_php_semantic::{
     Confidence, ConstantArrayItem, ConstantReturn, Document, Flags, ImportTable, LiteralReturn,
     NodeId, Parameter, Scope, ScopeId, ScopeKind, Str, Symbol, SymbolId, SymbolKind, TypeFact,
-    TypeSource, attribute_named, new_symbol_id, node_identity,
+    TypeSource, Visibility, attribute_named, new_symbol_id, node_identity,
 };
 use swlsp_php_types::{Kind as TypeKind, Type};
 use swlsp_syntax::rowan::NodeOrToken;
@@ -564,6 +564,11 @@ impl<'s> Builder<'s> {
                         .is_some_and(|body| body.trim().is_empty())
                 {
                     symbol.flags.insert(Flags::EMPTY_BODY);
+                } else if kind == SymbolKind::Method
+                    && symbol.visibility != Visibility::Private
+                    && !symbol.flags.has(Flags::FINAL)
+                {
+                    symbol.method_body_hash = crate::method_body::fingerprint(body);
                 }
                 return_metadata(body, context, self.source)
             }

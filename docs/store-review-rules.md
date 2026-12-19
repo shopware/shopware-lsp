@@ -11,8 +11,11 @@ and cleanup on uninstall.
 Install the plugin's Composer dependencies before running the checks, or open
 the plugin inside a Shopware project. The LSP uses the indexed Shopware
 sources to resolve framework methods and inspect their implementations.
-For example, it only suggests removing an empty lifecycle override when it
-can verify that the inherited method is also empty.
+The PHP rule `php.redundantOverride` checks all classes, including plugins.
+It warns when an override repeats the inherited implementation or only
+forwards the same arguments and result to the parent. For example, an empty
+`install()` is redundant only when the inherited method is also empty.
+An empty override of a method that does work can be intentional.
 
 ## PHP preflight checks
 
@@ -45,7 +48,6 @@ the comparison between routes and role grants.
 | Code | Severity | What to review |
 | --- | --- | --- |
 | `shopware.php.catch.silent_fallback` | warning | Explain or handle broad catches that return only `[]`, `false` or `null`. A comment in the block records an intentional fallback. |
-| `shopware.php.plugin.empty_hook` | warning | A direct Plugin subclass repeats an empty inherited hook. The rule needs an indexed empty parent implementation and leaves attributed, final, commented and trait-based overrides alone. |
 
 ## Opting out of the privilege check
 

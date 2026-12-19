@@ -584,6 +584,8 @@ pub struct Symbol {
     pub range: TextRange,
     pub selection_range: TextRange,
     pub body_range: TextRange,
+    /// Fingerprint of a comparable nonempty method body, or zero when unavailable.
+    pub method_body_hash: u64,
     pub visibility: Visibility,
     pub write_visibility: Visibility,
     pub has_write_visibility: bool,

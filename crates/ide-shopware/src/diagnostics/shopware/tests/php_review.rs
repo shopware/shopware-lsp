@@ -410,36 +410,3 @@ function files(Filesystem $filesystem, \ZipArchive $zip, string $path, string $t
         "file_put_contents() writes to the local disk; use Flysystem, or a path below sys_get_temp_dir() for temporary files"
     );
 }
-
-#[test]
-fn only_redundant_empty_plugin_hooks() {
-    let (_dir, index) = php_index_with(&[(
-        "/project/vendor/Plugin.php",
-        r"<?php
-namespace Shopware\Core\Framework;
-class Plugin {
-    public function activate(): void {}
-    public function deactivate(): void {}
-    public function install(): void { setup(); }
-    public function uninstall(): void {}
-    public function update(): void {}
-}",
-    )]);
-    check_problems(
-        &ShopwarePhpSemanticAnalyzer::new(Some(index)),
-        "file:///project/src/MyPlugin.php",
-        r"<?php
-namespace App;
-use Shopware\Core\Framework\Plugin;
-class MyPlugin extends Plugin {
-    public function {|shopware.php.plugin.empty_hook:deactivate|}(): void {}
-    public function activate(): void { /* intentionally empty */ }
-    public function install(): void {}
-    #[Keep]
-    public function uninstall(): void {}
-    public function update(): void { parent::update(); }
-    public function helper(): void {}
-}
-class Child extends MyPlugin { public function deactivate(): void {} }",
-    );
-}

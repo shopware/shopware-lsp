@@ -494,6 +494,7 @@ pub(crate) struct PackedDocument {
 /// declaration. Shared between the packed graph and decoded summaries.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct SymbolDetail {
+    pub method_body_hash: u64,
     pub parameters: Box<[PackedParameter]>,
     pub signature: Shared<SignatureExtras>,
     pub metadata: Shared<SymbolMetadata>,
@@ -1045,6 +1046,7 @@ impl PackedDocument {
             doc_type,
             return_type,
             parameters: Vec::new(),
+            method_body_hash: 0,
             signature: Shared::default(),
             hierarchy: match &symbol.hierarchy {
                 Some(hierarchy) => Shared::<SymbolHierarchy>::new(hierarchy.materialize()),
@@ -1058,6 +1060,7 @@ impl PackedDocument {
                 .iter()
                 .map(|parameter| parameter.materialize(&result.id))
                 .collect();
+            result.method_body_hash = detail.method_body_hash;
             result.signature = detail.signature.clone();
             result.metadata = detail.metadata.clone();
         }
@@ -1270,6 +1273,7 @@ impl PackedBuilder {
                     .iter()
                     .map(|parameter| PackedParameter::pack(parameter, &source.id))
                     .collect(),
+                method_body_hash: source.method_body_hash,
                 signature: source.signature.clone(),
                 metadata: source.metadata.clone(),
             })
@@ -1422,6 +1426,7 @@ impl PackedBuilder {
 
 pub(crate) fn symbol_has_detail(source: &Symbol) -> bool {
     !source.parameters.is_empty()
+        || source.method_body_hash != 0
         || source.signature.get().is_some()
         || source.metadata.get().is_some()
 }

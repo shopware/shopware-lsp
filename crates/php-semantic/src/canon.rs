@@ -146,6 +146,7 @@ pub(crate) trait CanonSink {
             Arc::new(value)
         });
         *detail = Arc::new(SymbolDetail {
+            method_body_hash: source.method_body_hash,
             parameters: parameters.into_boxed_slice(),
             signature: Shared::from_arc(signature),
             metadata: Shared::from_arc(metadata),

@@ -28,7 +28,7 @@ Languages: php. Domain: `php`.
 
 ## `php.semantic`
 
-Core PHP checks: undefined symbols, wrong argument counts and types, return types, visibility, inheritance and abstract-member rules, duplicate declarations, deprecations, and features or extensions the configured PHP version lacks.
+Core PHP checks: undefined symbols, wrong argument counts and types, return types, visibility, redundant overrides, inheritance and abstract-member rules, duplicate declarations, deprecations, and features or extensions the configured PHP version lacks.
 
 Languages: php. Domain: `php`.
 
@@ -42,6 +42,7 @@ Languages: php. Domain: `php`.
 | `php.inheritance` | warning | yes |
 | `php.override` | warning | yes |
 | `php.parse` | warning | yes |
+| `php.redundantOverride` | warning | yes |
 | `php.returnType` | warning | yes |
 | `php.undefined` | warning | yes |
 | `php.version` | warning | yes |
@@ -83,6 +84,12 @@ Languages: php. Domain: `php`.
 **`php.parse`**
 
 - Fix: Correct the syntax at the reported position; the message names what the parser expected.
+
+**`php.redundantOverride`**
+
+- Fix: Remove the override to inherit the same implementation. This includes empty methods over empty parents, copied bodies and exact calls to the parent that preserve the result.
+- Exceptions: Requires a unique concrete parent method and matching native signatures. Skips possible trait substitutions, default arguments, comments, attributes other than #[Override] and copied code with scope-dependent names or unresolved members.
+- Opt out: Document why the override is intentional or disable diagnostics.rules.php.redundantOverride.
 
 **`php.returnType`**
 
@@ -1243,7 +1250,7 @@ Languages: php. Domain: `shopware`.
 
 ## `shopware.php.semantic`
 
-Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches and empty plugin hooks.
+Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output and silent catches.
 
 Languages: php. Domain: `shopware`.
 
@@ -1262,7 +1269,6 @@ Languages: php. Domain: `shopware`.
 | `shopware.php.internal.method_call` | warning | yes |
 | `shopware.php.listener.route_condition` | warning | yes |
 | `shopware.php.message.entity_payload` | warning | yes |
-| `shopware.php.plugin.empty_hook` | warning | yes |
 | `shopware.php.repository.in_loop` | warning | yes |
 | `shopware.php.repository.unbounded_search` | warning | yes |
 | `shopware.php.response.empty` | warning | yes |
@@ -1340,12 +1346,6 @@ Languages: php. Domain: `shopware`.
 
 - Fix: Put the ID in the message and load the entity in the handler. For a sales channel context carry the sales channel ID and the context token, or the values the handler needs.
 - Exceptions: Only properties and constructor parameters of AsyncMessageInterface messages are checked. A Context is not reported.
-
-**`shopware.php.plugin.empty_hook`**
-
-- Fix: Remove the empty lifecycle override when the inherited Plugin method already does nothing.
-- Exceptions: Only direct Plugin subclasses with a verified empty parent method are checked. Trait users, attributed hooks and final methods are skipped.
-- Opt out: Document why the override is needed in a comment in the method.
 
 **`shopware.php.repository.in_loop`**
 
