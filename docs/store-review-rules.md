@@ -50,6 +50,24 @@ the comparison between routes and role grants.
 | `shopware.php.plugin.redundant_config_delete` | warning | From 6.3.5, check explicit `deletePluginConfiguration($this)` in a plugin's `uninstall` method. Shopware handles declared settings when user data may be deleted. Review SQL deletes matching the whole plugin namespace for custom keys that still need cleanup. Individual keys and additional filters are skipped. |
 | `shopware.php.repository.ids_only` | warning | Consider `searchIds()` when a DAL or sales channel search is followed by `getIds()` or `getEntities()->getIds()`. Stored results may have other consumers and are left alone. |
 
+### Kernel listeners for a single route
+
+The `shopware.php.listener.route_condition` rule looks for a listener that returns
+early unless the request matches one literal route. It follows a local request
+or route variable and recognizes Symfony event constants, aliases and listener
+attributes even in standalone plugins. Global work before the guard, nested
+checks and route prefixes are left alone.
+
+For request and response listeners, prefer the named event for the route,
+such as `frontend.home.page.request`. Check listener ordering before switching.
+The corresponding `.controller` event is available from Shopware 6.6.10.
+
+Shopware has no per-route `kernel.controller_arguments` equivalent. The rule
+only reports these listeners when the guarded method writes directly to an
+entity repository. If a write depends on validation, prefer a domain event
+that runs afterwards. For example, on Shopware 6.5 and later, profile field
+changes can use `CustomerEvents::MAPPING_CUSTOMER_PROFILE_SAVE`.
+
 ### Configuration reads in event handlers
 
 When a parameter implements `ShopwareSalesChannelEvent`,

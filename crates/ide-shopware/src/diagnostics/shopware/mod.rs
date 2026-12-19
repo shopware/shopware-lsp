@@ -21,6 +21,7 @@ mod php_api_contract;
 mod php_conventions;
 mod php_filesystem;
 mod php_http;
+mod php_listeners;
 mod php_local;
 mod php_migration_step;
 mod php_preflight;
