@@ -216,8 +216,9 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "shopware.php.repository.unbounded_search",
         "Restrict the Criteria: pass IDs, add a filter or setLimit(), or iterate with \
          RepositoryIterator. When only IDs or a count are needed use searchIds() or an aggregation.",
-        "searchIds(), a Criteria created with IDs, one that had any method called on it or \
-         was passed to another function, and one received as a parameter are not reported. \
+        "Sorting and loading associations alone do not restrict the rows. The rule skips \
+         searchIds(), Criteria with IDs, other method calls on the Criteria, and Criteria \
+         passed to or received from another function. \
          Neither is a search of a configuration table that stays small, such as app, \
          language, currency or sales_channel: the entity is read from the collection the \
          repository is typed with (EntityRepository<AppCollection>) or from the name of \
