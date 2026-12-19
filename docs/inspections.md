@@ -1424,7 +1424,8 @@ Languages: php. Domain: `shopware`.
 **`shopware.php.system_config.sales_channel`**
 
 - Fix: Pass $context->getSalesChannelId() as the second argument, so a value overridden for the sales channel is used.
-- Exceptions: Reported only inside a function that has a SalesChannelContext parameter. A string variable as the second argument is accepted.
+- Exceptions: Checks a direct SalesChannelContext parameter and omitted channel IDs when a ShopwareSalesChannelEvent parameter provides the context. The event check respects an explicit scope. String variables are accepted as IDs.
+- Opt out: For an event, pass null explicitly for an intentionally global setting.
 
 **`shopware.php.user.store_token`**
 
