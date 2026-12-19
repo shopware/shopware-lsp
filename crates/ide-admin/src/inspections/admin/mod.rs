@@ -279,7 +279,7 @@ pub(super) fn admin_inspections_with_snippets(
     );
     let code_quality = inspection(
         "shopware.admin.code_quality",
-        "Administration code an extension should not contain: imports of core sources, manual snippet registration, inline or outdated lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
+        "Administration code an extension should not contain: imports of core sources, manual snippet registration, inline or outdated lifecycle hooks, console-only error handling, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
         ADMIN_CODE_QUALITY_CODES
             .iter()
             .map(|code| (*code).to_owned())

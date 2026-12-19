@@ -320,6 +320,22 @@ fn lifecycle_only_in_registered_components_and_direct_hooks() {
 }
 
 #[test]
+fn console_only_catches_leave_actual_handling_and_other_blocks_alone() {
+    problems(
+        7,
+        r#"function save() {
+        try { submit(); } catch (e) { {|admin.component.console-only-catch:console.error|}(e); }
+        try { console.error('try'); } catch (e) { console.warn(e); throw e; } finally { console.warn('done'); }
+        saveData().catch(e => {|admin.component.console-only-catch:console.warn|}(e));
+        saveData().catch(e => { {|admin.component.console-only-catch:console.error|}(e); });
+        saveData().catch(e => { console.error(e); this.notify(e); });
+        saveData().then(e => console.warn(e));
+        console.warn('warning');
+    }"#,
+    );
+}
+
+#[test]
 fn vue_three_unmount_hooks_preserve_compatibility_pairs() {
     problems(
         6,
