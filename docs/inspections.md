@@ -1250,7 +1250,7 @@ Languages: php. Domain: `shopware`.
 
 ## `shopware.php.semantic`
 
-Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output and silent catches.
+Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches and redundant configuration cleanup.
 
 Languages: php. Domain: `shopware`.
 
@@ -1269,6 +1269,7 @@ Languages: php. Domain: `shopware`.
 | `shopware.php.internal.method_call` | warning | yes |
 | `shopware.php.listener.route_condition` | warning | yes |
 | `shopware.php.message.entity_payload` | warning | yes |
+| `shopware.php.plugin.redundant_config_delete` | warning | yes |
 | `shopware.php.repository.in_loop` | warning | yes |
 | `shopware.php.repository.unbounded_search` | warning | yes |
 | `shopware.php.response.empty` | warning | yes |
@@ -1346,6 +1347,12 @@ Languages: php. Domain: `shopware`.
 
 - Fix: Put the ID in the message and load the entity in the handler. For a sales channel context carry the sales channel ID and the context token, or the values the handler needs.
 - Exceptions: Only properties and constructor parameters of AsyncMessageInterface messages are checked. A Context is not reported.
+
+**`shopware.php.plugin.redundant_config_delete`**
+
+- Fix: Let Shopware remove declared settings when uninstalling without retaining user data. Keep cleanup for custom keys where needed.
+- Exceptions: From 6.3.5, checks deletePluginConfiguration($this) and simple SQL deletes of the plugin’s own configuration namespace during uninstall. Individual keys and additional predicates are skipped.
+- Opt out: Suppress intentional cleanup when the timing or scope matters.
 
 **`shopware.php.repository.in_loop`**
 

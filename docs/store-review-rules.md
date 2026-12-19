@@ -48,6 +48,7 @@ the comparison between routes and role grants.
 | Code | Severity | What to review |
 | --- | --- | --- |
 | `shopware.php.catch.silent_fallback` | warning | Explain or handle broad catches that return only `[]`, `false` or `null`. A comment in the block records an intentional fallback. |
+| `shopware.php.plugin.redundant_config_delete` | warning | From 6.3.5, check explicit `deletePluginConfiguration($this)` in a plugin's `uninstall` method. Shopware handles declared settings when user data may be deleted. Review SQL deletes matching the whole plugin namespace for custom keys that still need cleanup. Individual keys and additional filters are skipped. |
 
 ## Opting out of the privilege check
 

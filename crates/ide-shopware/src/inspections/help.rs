@@ -383,6 +383,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
          defaults: ['_acl' => []]. Shopware treats it like no _acl.",
     ),
     help(
+        "shopware.php.plugin.redundant_config_delete",
+        "Let Shopware remove declared settings when uninstalling without retaining user data. Keep cleanup for custom keys where needed.",
+        "From 6.3.5, checks deletePluginConfiguration($this) and simple SQL deletes of the plugin’s own configuration namespace during uninstall. Individual keys and additional predicates are skipped.",
+        "Suppress intentional cleanup when the timing or scope matters.",
+    ),
+    help(
         "shopware.php.catch.silent_fallback",
         "Handle or log the failure before returning a fallback, or catch only the expected exception.",
         "Only a broad catch returning just [], null or false is checked.",
