@@ -1815,27 +1815,28 @@ is tracked in [`symfony-plugin-roadmap.md`](symfony-plugin-roadmap.md).
 - Rust via rustup; `rust-toolchain.toml` pins the toolchain (1.98.0, with
   clippy and rustfmt) and rustup installs it on first use
 - A C compiler (SQLite is compiled into the binary through `rusqlite`)
-- Node.js 24 for VSCode extension development
+- [mise](https://mise.jdx.dev/) for the local tasks, Node.js and Python
 
-Common tasks live in the `Makefile`:
+Run `mise install` at the repository root, then `mise tasks` to list the
+commands in `mise.toml`.
 
 ```bash
-make build        # target/release/shopware-lsp
-make rust-check   # cargo fmt --check, clippy -D warnings, cargo test,
-                  # and compilation of the real-world integration suite
-make check        # Rust, VS Code and Zed validation
+mise run build        # target/release/shopware-lsp
+mise run rust-check   # cargo fmt --check, clippy -D warnings, cargo test,
+                      # and compilation of the real-world integration suite
+mise run check        # Rust, VS Code and Zed validation
 ```
 
 Release binaries are compiled natively per target in CI
 (`.github/workflows/build-binaries.yml`) for macOS, Linux (a glibc build and
 a static musl build for Alpine), and Windows, then packaged by GoReleaser
 (`.goreleaser.yaml`: archives and `deb`/`rpm`/`apk` packages) and
-`scripts/build-vsix-release.mjs`. `make release` builds the host binary and
-packages only the host VSIX plus `SHA256SUMS` into `out/`; pass
-`--pre-release` to the script to mark it as a VSCode pre-release:
+`scripts/build-vsix-release.mjs`. `mise run release` builds the host binary and
+packages the host VSIX and `SHA256SUMS` into `out/`. Add `--pre-release`
+to mark the VSIX as a pre-release.
 
 ```bash
-node scripts/build-vsix-release.mjs --local --pre-release
+mise run release -- --pre-release
 ```
 
 See [RELEASING.md](../RELEASING.md) for the full pipeline.
@@ -1905,7 +1906,7 @@ cargo test --release -p swlsp-app --features integration --lib \
 ```
 
 The feature keeps ordinary tests and CI independent of a developer-local
-Shopware checkout; `make rust-test-integration-compile` only compiles it.
+Shopware checkout. `mise run rust-test-integration-compile` only compiles it.
 
 Set `SHOPWARE_LSP_TRACE_DIAGNOSTICS=1` when launching the server to log the
 elapsed time and finding count of every inspection plus normalization and

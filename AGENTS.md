@@ -47,52 +47,52 @@ Keep these invariants intact:
 
 ## Toolchain and common commands
 
-`rust-toolchain.toml` pins the Rust toolchain (rustup installs it on first
-use; keep it in step with `rust-version` in `Cargo.toml`). CI pins Node.js 24
-for the VS Code client. The `Makefile` holds the common tasks. The Zed
-client's Rust toolchain and WASM target are pinned separately in
-`editors/zed/rust-toolchain.toml` for compatibility with Zed's rustup build.
+`mise.toml` defines local tasks and pins Node.js 24, Python and mbx.
+Run `mise install` once and `mise tasks` to list the tasks. Use `mise run`
+even in non-interactive shells. For individual Cargo commands, activate
+mise or use `mise exec -- cargo test -p swlsp-twig` to share the mbx cache.
 
-With mise activated, the commands below use the local mbx build cache.
-In non-interactive shells with mise installed, use `mise exec -- make rust-check`
-or `mise exec -- cargo test -p swlsp-twig` to load the same project wrapper.
+Rustup installs the server toolchain from `rust-toolchain.toml` on first use.
+Keep the pin in step with `rust-version` in `Cargo.toml`. The Zed client
+pins its toolchain and WASM target separately in
+`editors/zed/rust-toolchain.toml` for compatibility with Zed's rustup build.
 
 ```bash
 # Server
-make build                       # cargo build --locked --release -p swlsp-cli
-cargo test -p swlsp-twig         # one crate while iterating
-cargo test -p swlsp-twig name    # tests whose path contains "name"
-make rust-test                   # cargo test --locked --workspace (no doc-tests)
-make rust-clippy                 # cargo clippy --workspace --all-targets -D warnings
-make rust-fmt-check              # cargo fmt --all --check
-make rust-test-integration-compile   # clippy over the opt-in real-world suite
-make rust-check                  # all of the above
-make notices                     # regenerate THIRD_PARTY_NOTICES.md (cargo-about)
+mise run build                         # cargo build --locked --release -p swlsp-cli
+cargo test -p swlsp-twig               # one crate while iterating
+cargo test -p swlsp-twig name          # tests whose path contains "name"
+mise run rust-test                     # cargo test --locked --workspace (no doc-tests)
+mise run rust-clippy                   # cargo clippy --workspace --all-targets -D warnings
+mise run rust-fmt-check                # cargo fmt --all --check
+mise run rust-test-integration-compile # clippy over the opt-in real-world suite
+mise run rust-check                    # fmt, Clippy, tests and integration compile
+mise run notices                       # regenerate THIRD_PARTY_NOTICES.md (cargo-about)
 echo FILE | cargo run -q -p swlsp-parser-php --bin dump-cst-php   # print a CST
 scripts/bench/lsp_bench.py --server BIN --root ~/shopware --out OUT.json
 scripts/bench/compare.py A.json B.json       # end-to-end comparison of two runs
 
 # VS Code extension
-npm --prefix editors/vscode ci
-npm --prefix editors/vscode run check-types
-npm --prefix editors/vscode run compile
-npm --prefix editors/vscode test
-npm --prefix editors/vscode run test:configuration
-npm --prefix editors/vscode run test:entity-designer
-npm --prefix editors/vscode run test:mcp
+mise run vscode-install
+mise run vscode-check
+mise run vscode-build
+mise run vscode-test
+mise exec -- npm --prefix editors/vscode run test:configuration
+mise exec -- npm --prefix editors/vscode run test:entity-designer
+mise exec -- npm --prefix editors/vscode run test:mcp
 
 # Zed extension (requires rustup and Python 3)
-make zed-check
-make zed-test
-make zed-build
-make zed-contracts               # builds the server, checks LSP/MCP contracts
+mise run zed-check
+mise run zed-test
+mise run zed-build
+mise run zed-contracts                 # builds the server, checks LSP/MCP contracts
 
 # Releases
-make release                     # local VSIX build
-make release-dry-run             # GoReleaser snapshot of staged binaries into dist/
+mise run release                       # local VSIX build
+mise run release-dry-run               # GoReleaser snapshot of staged binaries into dist/
 
 # Full local validation
-make check
+mise run check
 ```
 
 Set `SHOPWARE_LSP_VERSION=<version>` when building to embed a version (the
@@ -118,7 +118,7 @@ functions focused on one responsibility; split a module by responsibility
 instead of reformatting code or adding `#[allow]` to quiet a lint.
 
 Prefer targeted tests while iterating, then run validation proportional to the
-change. `make rust-check` (fmt, clippy, tests, integration-suite compile) is
+change. `mise run rust-check` (fmt, clippy, tests, integration-suite compile) is
 the normal backend pre-handoff check. Run the VS Code checks when protocol
 shape, configuration, commands, server startup, MCP wiring, or extension code
 changes, and the Zed checks when the Zed client or the server's LSP/MCP
@@ -502,7 +502,7 @@ Before handing off a change, confirm that:
 - diagnostics and actions respect configuration and domain toggles;
 - user-visible edits are represented as validated workspace edits;
 - focused regression tests pass;
-- `make rust-check`, and the VS Code and Zed checks, were run as
+- `mise run rust-check`, and the VS Code and Zed checks, were run as
   appropriate;
 - index or request-time performance was measured for potentially expensive
   changes;

@@ -31,35 +31,32 @@ Please keep PRs focused. Smaller PRs are easier to review and merge.
 
 Branch from `main` and target `main` with your pull request.
 
-Before submitting, make sure your changes work locally as they should, and run the checks below:
+### Local tooling
+
+Install [mise](https://mise.jdx.dev/) 2026.8.16 or newer, rustup and a C
+compiler for bundled SQLite. Run these commands from the repository root.
 
 ```sh
-make rust-check   # cargo fmt --check, clippy -D warnings, cargo test, integration-suite compile
+mise install           # Install the pinned Node.js, Python and mbx versions
+mise tasks             # List tasks from mise.toml
+mise run rust-check    # Check the Rust workspace before submitting
+mise run check         # Also validate the VS Code and Zed clients
 ```
+
+Rustup reads the server and Zed toolchains from their respective
+`rust-toolchain.toml` files. The VS Code tasks run `npm ci` when dependencies
+are missing or the package files change. For a clean install, use
+`mise run --force vscode-install`. Mise installs cargo-about, vsce and
+GoReleaser Pro when you run the tasks that need them.
+
+Mise wraps Cargo with [Mr. Boxington](https://mr-boxington.jdx.dev/setup)
+to reuse compiled artifacts across worktrees. Its first build can move an
+existing `target/` into the cache and leave a symlink. Set
+`MBX_TARGET_VIEWS=0` before building to keep the directory in place.
+Tasks load the project environment automatically. For individual commands
+outside an activated shell, use `mise exec -- cargo test -p swlsp-twig`.
 
 Add or update tests for bug fixes and new behavior.
-
-### Local Rust builds with mise
-
-With [mise](https://mise.jdx.dev/) 2026.8.16 or newer, run these commands
-from the repository root to install [Mr. Boxington](https://mr-boxington.jdx.dev/setup)
-and share compiled artifacts across worktrees.
-
-```sh
-mise install
-mise exec -- make rust-check
-```
-
-In a shell with mise activated, use `cargo` and `make` as usual. In scripts
-or shells without activation, prefix commands with `mise exec --`. Leave
-`CARGO` unset so mbx can find the underlying Cargo executable.
-
-By default, mbx [manages local targets](https://mr-boxington.jdx.dev/managed-targets)
-in its cache and links `target/` to them. The first build can move an existing
-`target/` into the cache. Set `MBX_TARGET_VIEWS=0` before building to keep
-it in place. Rustup still selects the toolchain from each `rust-toolchain.toml`,
-including the one in `editors/zed`. Without mise, the same build commands
-still work with plain Cargo.
 
 ### Running and measuring tests
 
@@ -68,10 +65,9 @@ before submitting backend changes:
 
 ```sh
 cargo test -p swlsp-cli mcp
-make rust-test
-make rust-test-integration-compile
-npm --prefix editors/vscode ci
-npm --prefix editors/vscode test
+mise run rust-test
+mise run rust-test-integration-compile
+mise run vscode-test
 ```
 
 The VS Code `test` command type-checks and compiles once, then runs every
@@ -95,26 +91,18 @@ the server, and verifies `THIRD_PARTY_NOTICES.md`. The `Test` check aggregates
 its prerequisites and fails if any of them fails, is cancelled, or is skipped.
 CodSpeed runs only the benchmarks in `crates/bench`.
 
-### Using make
+### Formatting and dependency changes
 
-The `Makefile` collects the common tasks. The Rust toolchain comes from
-`rust-toolchain.toml` (rustup installs it automatically); Node.js 24 and
-Python 3 are only needed for the editor clients.
-
-```sh
-make check            # Rust, VS Code and Zed validation
-make build            # Build target/release/shopware-lsp
-make rust-check       # cargo fmt --check, clippy -D warnings, cargo test
-make rust-fmt         # Format Rust sources
-make notices          # Regenerate THIRD_PARTY_NOTICES.md after dependency changes
-```
+Run `mise run rust-fmt` to format Rust sources. After changing dependencies,
+run `mise run notices` to regenerate `THIRD_PARTY_NOTICES.md`. Use
+`mise run notices-check` to check it without writing to the working tree.
 
 ### Running your build in an editor
 
 Build the binary and point your LSP client at it instead of the released one:
 
 ```sh
-make build   # then use target/release/shopware-lsp
+mise run build   # then use target/release/shopware-lsp
 ```
 
 Server logs go to the client's LSP output channel — the VS Code "Shopware Language Server" channel, or `:LspLog` in Neovim.

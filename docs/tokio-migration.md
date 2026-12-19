@@ -35,7 +35,7 @@ for a concrete crate or feature that needs them (see the open questions).
 | MCP → analysis | the MCP process starts an in-process LSP server and talks to it over OS pipes with its own JSON-RPC client, the same path `check` uses | `crates/cli/src/session.rs` |
 | Indexing | `notify` watcher thread, scanner and settle workers on OS threads | `crates/indexer`, `crates/php/src/settle.rs` |
 | HTTP | blocking `ureq`, one call site | `crates/ide-twig/src/commands/twig.rs` |
-| MCP tests | 15 Rust tests, the VS Code `test:mcp` suite, `make zed-contracts` | `crates/cli/src/tests/mcp.rs`, `editors/vscode/test/mcpServer.test.js`, `editors/zed` |
+| MCP tests | 15 Rust tests, the VS Code `test:mcp` suite, `mise run zed-contracts` | `crates/cli/src/tests/mcp.rs`, `editors/vscode/test/mcpServer.test.js`, `editors/zed` |
 
 Two properties are deliberate and must survive (`crates/lsp/src/lib.rs`
 explains why `tower-lsp-server` was rejected):
@@ -140,10 +140,10 @@ Build a throwaway `rmcp` server next to the current one and answer:
 4. **Protocol versions.** Check which versions `rmcp` 3.x negotiates
    (`2025-11-25`, `2026-07-28`) against what the VS Code and Zed clients send.
 5. **Contract diff.** Run `crates/cli/src/tests/mcp.rs`, `npm run test:mcp`
-   and `make zed-contracts` against the spike and list every difference
+   and `mise run zed-contracts` against the spike and list every difference
    (error texts, validation messages, initialization gate).
 6. **Cost.** Release binary size, clean and incremental build time, and
-   `musl` and Windows builds (`make release-dry-run`).
+   `musl` and Windows builds (`mise run release-dry-run`).
 
 Exit criteria: a pinned `rmcp` version and feature set (expected: `server`,
 `transport-io`, no `macros` and no `schemars` unless they help), the list of
@@ -168,7 +168,7 @@ tools or structured output do not fit, stop here and report.
   phase 3) start a runtime, so `check` and the feature commands keep their
   startup cost.
 
-Exit: `make rust-check` green, no behaviour change, `crossbeam` still used
+Exit: `mise run rust-check` green, no behaviour change, `crossbeam` still used
 inside the LSP transport.
 
 ## Phase 2: MCP on `rmcp`
@@ -217,7 +217,7 @@ Semantics stay identical:
 - **Measure:** `scripts/bench/lsp_bench.py` before and after on `~/shopware`;
   request latency and throughput must not regress.
 
-Exit: transport and server tests green, `make zed-contracts` and the VS Code
+Exit: transport and server tests green, `mise run zed-contracts` and the VS Code
 tests green, benchmark within noise.
 
 ## Phase 4: ecosystem crates
@@ -263,7 +263,7 @@ Driven by need, each its own change:
 | Ordering regressions in the LSP transport | phase 3 keeps the single ordered worker; transport tests cover order and cancellation |
 | `rmcp` churn (3.x moved fast in 2026) | pin the version, keep `rmcp` confined to `crates/cli/src/mcp` |
 | Binary size and build time | measured in phase 0; minimal features |
-| `musl` and Windows release builds | `make release-dry-run` in phase 0 and before each phase lands |
+| `musl` and Windows release builds | `mise run release-dry-run` in phase 0 and before each phase lands |
 
 ## Effort
 

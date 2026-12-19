@@ -1,9 +1,132 @@
 min_version = "2026.8.16"
 
+[settings]
+# Give the project's tools precedence over earlier entries such as Homebrew.
+activate_aggressive = true
+
 [tools]
 mr-boxington = "2.3.0"
+node = "24.18.1"
+python = "3.14.11"
 
 # Leave toolchain selection to rustup in both the server and editors/zed.
 [wrappers.cargo]
 command = "mbx"
 env = { MBX_CARGO_SHIM_MODE = "1" }
+
+[tasks.all]
+description = "Build the server and VS Code extension"
+run = [{ task = "build" }, { task = "vscode-build" }]
+
+[tasks.build]
+description = "Build the release server in target/release"
+run = "cargo build --locked --release -p swlsp-cli --bin shopware-lsp"
+
+[tasks.rust-build]
+description = "Build the Rust workspace in debug mode"
+run = "cargo build --locked --workspace"
+
+[tasks.rust-test]
+description = "Run the workspace tests without doc-tests"
+run = "cargo test --locked --workspace --lib --bins --tests --examples"
+
+[tasks.rust-clippy]
+description = "Lint all Rust workspace targets"
+run = "cargo clippy --locked --workspace --all-targets -- -D warnings"
+
+[tasks.rust-fmt]
+description = "Format Rust sources"
+run = "cargo fmt --all"
+
+[tasks.rust-fmt-check]
+description = "Check Rust formatting"
+run = "cargo fmt --all --check"
+
+[tasks.rust-test-integration-compile]
+description = "Compile and lint the opt-in real-world suite"
+run = "cargo clippy --locked -p swlsp-app --features integration --all-targets -- -D warnings"
+
+[tasks.rust-check]
+description = "Check formatting, lint, run Rust tests and compile the integration suite"
+# Keep Cargo tasks sequential so they do not compete for the build directory.
+run = [
+  { task = "rust-fmt-check" },
+  { task = "rust-clippy" },
+  { task = "rust-test" },
+  { task = "rust-test-integration-compile" },
+]
+
+[tasks.notices]
+description = "Regenerate the third-party notices embedded in the server"
+tools = { "github:EmbarkStudios/cargo-about" = "0.9.2" }
+run = "bash scripts/generate-notices.sh"
+
+[tasks.notices-check]
+description = "Check the committed third-party notices"
+run = [{ task = "notices", args = ["--check"] }]
+
+[tasks.vscode-install]
+description = "Install the locked VS Code dependencies"
+dir = "editors/vscode"
+sources = ["package.json", "package-lock.json"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci"
+
+[tasks.vscode-check]
+description = "Check VS Code extension types"
+dir = "editors/vscode"
+depends = ["vscode-install"]
+run = "npm run check-types"
+
+[tasks.vscode-build]
+description = "Compile the VS Code extension"
+dir = "editors/vscode"
+depends = ["vscode-install"]
+run = "npm run compile"
+
+[tasks.vscode-test]
+description = "Type-check, compile and test the VS Code extension"
+dir = "editors/vscode"
+depends = ["vscode-install"]
+run = "npm test"
+
+[tasks.zed-check]
+description = "Check formatting and lint the Zed extension"
+dir = "editors/zed"
+run = ["cargo fmt --check", "cargo clippy --locked --all-targets -- -D warnings"]
+
+[tasks.zed-test]
+description = "Run the Zed extension and task adapter tests"
+dir = "editors/zed"
+run = ["cargo test --locked", "python3 scripts/test-sw-action.py"]
+
+[tasks.zed-build]
+description = "Build the Zed extension for WASI"
+dir = "editors/zed"
+run = "cargo build --locked --release --target wasm32-wasip2"
+
+[tasks.zed-contracts]
+description = "Check Zed against the local server and VS Code manifest"
+run = "bash editors/zed/scripts/check-local.sh"
+
+[tasks.check]
+description = "Validate the Rust server, VS Code extension and Zed extension"
+# npm test already checks types and compiles the extension.
+run = [
+  { task = "rust-check" },
+  { task = "vscode-test" },
+  { task = "zed-check" },
+  { task = "zed-test" },
+  { task = "zed-build" },
+  { task = "zed-contracts" },
+]
+
+[tasks.release]
+description = "Build the host server and package a local VSIX in out/"
+tools = { "npm:@vscode/vsce" = "3.9.1" }
+run = ["npm --prefix editors/vscode ci", "node scripts/build-vsix-release.mjs --local"]
+
+[tasks.release-dry-run]
+description = "Package previously staged release binaries in dist/ without publishing"
+tools = { "github:goreleaser/goreleaser-pro" = "2.20.6" }
+run = "goreleaser release --snapshot --clean --skip=publish"

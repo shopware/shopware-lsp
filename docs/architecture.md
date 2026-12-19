@@ -550,10 +550,10 @@ cache.
 Commands:
 
 ```bash
-cargo test -p swlsp-twig                 # one crate while iterating
-make rust-check                           # fmt, clippy, tests, integration-suite compile
-make build                                # release build of swlsp-cli
-make check                                # Rust, VS Code and Zed validation
+cargo test -p swlsp-twig                      # one crate while iterating
+mise run rust-check                           # fmt, clippy, tests, integration-suite compile
+mise run build                                # release build of swlsp-cli
+mise run check                                # Rust, VS Code and Zed validation
 ```
 
 Opt-in real-world tests run against a Shopware checkout behind the

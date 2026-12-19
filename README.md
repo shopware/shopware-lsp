@@ -241,19 +241,19 @@ searchable settings UI. See the
 
 ## Contributing
 
-The server is a Rust workspace under `crates/`; `rust-toolchain.toml` pins the
-toolchain and rustup installs it on first use. SQLite is bundled, so a C
-compiler is the only other requirement. To reuse compiled artifacts across
-worktrees, see [local Rust builds with mise](CONTRIBUTING.md#local-rust-builds-with-mise).
+Install [mise](https://mise.jdx.dev/), rustup and a C compiler. From the
+repository root, run the following commands.
 
 ```bash
-cargo build --locked --release -p swlsp-cli   # target/release/shopware-lsp
-make check                                    # server, VS Code and Zed clients
+mise install          # Install the project tools
+mise run build        # Build target/release/shopware-lsp
+mise run check        # Check the server and both editor clients
 ```
 
-`make check` needs Node.js 24 and Python 3 for the editor clients. Read
-[AGENTS.md](AGENTS.md) for the rules of the codebase and
-[docs/architecture.md](docs/architecture.md) for how it works.
+Run `mise tasks` to list the available commands. See the
+[local development guide](CONTRIBUTING.md#local-tooling) for the build
+cache and toolchains, [AGENTS.md](AGENTS.md) for contributor rules and
+[the architecture guide](docs/architecture.md) for how the server works.
 
 ## License
 
