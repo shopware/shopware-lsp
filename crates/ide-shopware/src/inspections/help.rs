@@ -383,6 +383,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
          defaults: ['_acl' => []]. Shopware treats it like no _acl.",
     ),
     help(
+        "shopware.php.repository.ids_only",
+        "Use searchIds(criteria, context) when the caller reads only the IDs.",
+        "Checks direct search(...)->getIds() and search(...)->getEntities()->getIds() chains on repositories. Stored results are left alone.",
+        "Suppress the suggestion if the entity hydration events are required.",
+    ),
+    help(
         "shopware.php.plugin.redundant_config_delete",
         "Let Shopware remove declared settings when uninstalling without retaining user data. Keep cleanup for custom keys where needed.",
         "From 6.3.5, checks deletePluginConfiguration($this) and simple SQL deletes of the plugin’s own configuration namespace during uninstall. Individual keys and additional predicates are skipped.",

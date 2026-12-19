@@ -107,6 +107,49 @@ impl Run<'_> {
         );
     }
 
+    /// Limit the suggestion to direct consumption of a search result.
+    /// An assignment might have other consumers that need hydrated entities.
+    pub(super) fn check_result_ids(&mut self, call: &SyntaxNode) {
+        if !eq_ignore_case(&phpquery::call_method_name(call), "getIds")
+            || phpquery::arguments(call).next().is_some()
+        {
+            return;
+        }
+        let Some(result) =
+            phpquery::call_receiver(call).filter(|node| node.kind() == PHP_MEMBER_CALL)
+        else {
+            return;
+        };
+        let search = if eq_ignore_case(&phpquery::call_method_name(&result), "getEntities")
+            && phpquery::arguments(&result).next().is_none()
+        {
+            let Some(inner) =
+                phpquery::call_receiver(&result).filter(|node| node.kind() == PHP_MEMBER_CALL)
+            else {
+                return;
+            };
+            inner
+        } else {
+            result
+        };
+        if !eq_ignore_case(&phpquery::call_method_name(&search), "search") {
+            return;
+        };
+        let Some(receiver) = phpquery::call_receiver(&search) else {
+            return;
+        };
+        if !self.is_instance(&receiver, ENTITY_REPOSITORY_CLASS)
+            && !self.is_instance(&receiver, SALES_CHANNEL_REPOSITORY_CLASS)
+        {
+            return;
+        }
+        self.add(
+            super::php_semantic::SEARCH_IDS,
+            name_range(&search),
+            "Only IDs are read. Use searchIds() to avoid loading full entities".into(),
+        );
+    }
+
     /// The entity a repository expression holds: the collection its type
     /// names (`EntityRepository<AppCollection>`), or else what the variable
     /// or property is called (`$this->appRepository`), following the
