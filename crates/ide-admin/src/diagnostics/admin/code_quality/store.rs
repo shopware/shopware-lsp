@@ -89,6 +89,37 @@ impl Locales {
         Ok(bindings)
     }
 
+    /// A component can also bundle a dictionary by hand. Unlike module
+    /// registration, require proof that a locale repeats an automatic import.
+    pub(super) fn check_component(
+        &self,
+        call: &SyntaxNode,
+        options: &SyntaxNode,
+        result: &mut Vec<Problem>,
+    ) {
+        if self.snippets.is_empty() || !top_level_call(call) {
+            return;
+        }
+        let Some(property) = js::property(options, "snippets") else {
+            return;
+        };
+        let Some(map) = js::property_value(&property).filter(|v| v.kind() == JS_OBJECT) else {
+            return;
+        };
+        for entry in js::properties(&map) {
+            if let Some(locale) = js::property_name(&entry)
+                && let Some(binding) =
+                    js::property_value(&entry).filter(|v| v.kind() == JS_IDENTIFIER)
+                && self.snippets.get(&trimmed(&binding)) == Some(&locale)
+                && let Some(name) = js::property_name_node(&property)
+            {
+                result.push(problem(super::ADMIN_MODULE_SNIPPETS_CODE, &name,
+                    "Shopware already loads imported snippet files. Remove duplicate locale entries from the component".into()));
+                return;
+            }
+        }
+    }
+
     pub(super) fn check(&self, call: &SyntaxNode, owner: &str, result: &mut Vec<Problem>) {
         if self.snippets.is_empty()
             || !(owner == "Shopware.Locale" || self.aliases.iter().any(|a| a == owner))

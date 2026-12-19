@@ -292,7 +292,9 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 **`admin.module.snippets-import`**
 
-- Fix: Remove the snippets option and its imports, and keep the snippet files in a directory named snippet: they are loaded automatically.
+- Fix: Keep translations in a directory named snippet. Remove duplicate entries and unused imports.
+- Exceptions: Checks the module snippets option. From Shopware 6.1 it also checks top-level component registrations that map a locale directly to its matching snippet import. Extensionless imports require indexed JSON translations.
+- Opt out: Keep custom dictionaries and suppress intentional duplicates.
 
 **`admin.state.deprecated`**
 

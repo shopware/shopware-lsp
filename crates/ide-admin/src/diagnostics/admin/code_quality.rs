@@ -134,8 +134,27 @@ impl ProblemAnalyzer for AdminCodeQualityAnalyzer {
                             "Module.register" | "Shopware.Module.register" => {
                                 module_snippets(&call, &mut result)
                             }
-                            "Component.override" | "Shopware.Component.override" => {
-                                extension_manager_override(&call, &mut result)
+                            "Component.override"
+                            | "Shopware.Component.override"
+                            | "Component.register"
+                            | "Shopware.Component.register"
+                            | "Component.extend"
+                            | "Shopware.Component.extend"
+                            | "Component.wrapComponentConfig"
+                            | "Shopware.Component.wrapComponentConfig" => {
+                                if name.ends_with(".override") {
+                                    extension_manager_override(&call, &mut result);
+                                }
+                                let index = match name.rsplit('.').next() {
+                                    Some("extend") => 2,
+                                    Some("wrapComponentConfig") => 0,
+                                    _ => 1,
+                                };
+                                if let Some(options) = jsquery::object_argument(&call, index)
+                                    && let Some(locales) = &locales
+                                {
+                                    locales.check_component(&call, &options, &mut result);
+                                }
                             }
                             _ => {
                                 if let Some(locales) = &locales

@@ -373,10 +373,11 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
     ),
     help(
         "admin.module.snippets-import",
-        "Remove the snippets option and its imports, and keep the snippet files in a \
-         directory named snippet: they are loaded automatically.",
-        "",
-        "",
+        "Keep translations in a directory named snippet. Remove duplicate entries and unused imports.",
+        "Checks the module snippets option. From Shopware 6.1 it also checks top-level \
+         component registrations that map a locale directly to its matching snippet import. \
+         Extensionless imports require indexed JSON translations.",
+        "Keep custom dictionaries and suppress intentional duplicates.",
     ),
     help(
         "admin.component.extension-manager-override",
