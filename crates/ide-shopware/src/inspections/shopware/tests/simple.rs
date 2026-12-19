@@ -34,5 +34,10 @@ fn shopware_php_semantic_inspection_declares_independent_rules() {
     for problem in &definition.problems {
         assert!(seen.insert(problem.id.as_str()), "{}", problem.id);
     }
-    assert!(seen.contains("shopware.php.catch.silent_fallback"));
+    for code in [
+        "shopware.php.context.cli_in_route",
+        "shopware.php.catch.silent_fallback",
+    ] {
+        assert!(seen.contains(code), "{code}");
+    }
 }
