@@ -402,6 +402,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "Document an intentional fallback with a comment in the block.",
     ),
     help(
+        "shopware.php.context.cli_in_route",
+        "Accept the request Context in the route action or use the framework context from its SalesChannelContext.",
+        "Checks resolved Context::createCLIContext() calls in HTTP actions. Commands, task handlers and unannotated helpers are left alone.",
+        "Suppress the call if an independent CLI context is intentional.",
+    ),
+    help(
         "shopware.php.plugin.empty_hook",
         "Remove the empty lifecycle override when the inherited Plugin method already does nothing.",
         "Only direct Plugin subclasses with a verified empty parent method are checked. Trait users, attributed hooks and final methods are skipped.",
