@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
+use swlsp_indexer::FileScanner;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
 use swlsp_syntax::SyntaxNode;
@@ -38,14 +39,46 @@ impl StoreComplianceResolver for swlsp_extension::ConfigIndex {
 
 #[derive(Clone)]
 pub struct ShopwareStoreComposerAnalyzer {
+    paths: Option<Arc<FileScanner>>,
     compliance: Option<Arc<dyn StoreComplianceResolver>>,
 }
 
 impl ShopwareStoreComposerAnalyzer {
     pub fn new(compliance: Option<Arc<dyn StoreComplianceResolver>>) -> Self {
-        Self { compliance }
+        Self {
+            compliance,
+            paths: None,
+        }
+    }
+
+    pub fn with_paths(mut self, paths: Arc<FileScanner>) -> Self {
+        self.paths = Some(paths);
+        self
+    }
+
+    /// Editing an existing entry file cannot change the package requirement.
+    fn assets(&self, dir: &str) -> Result<u64, BoxError> {
+        let Some(index) = &self.paths else {
+            return Ok(0);
+        };
+        let mut bits = 0;
+        for (bit, app) in ASSETS {
+            'layouts: for base in ["src/Resources/app", "Resources/app"] {
+                for main in ["main.js", "main.ts"] {
+                    let path = filepath::join(&[dir, base, app, "src", main]);
+                    if index.is_indexed(&path)? {
+                        bits |= bit;
+                        break 'layouts;
+                    }
+                }
+            }
+        }
+        Ok(bits)
     }
 }
+
+const ASSETS: [(u64, &str); 2] = [(1, "administration"), (2, "storefront")];
+const ASSET_DEPENDENCY: &str = "shopware.store.asset-dependency";
 
 /// Whether the extension rooted at `dir` opted into the Store checks.
 pub(crate) fn store_compliance_enabled(
@@ -58,12 +91,13 @@ pub(crate) fn store_compliance_enabled(
 impl DeclaredAnalyzer for ShopwareStoreComposerAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec {
         id: "shopware.store_composer",
-        description: "Store requirements for an extension's composer.json: name, description, license, version, authors, plugin class, autoloading, localized label and description, manufacturer and support links, a shopware/core requirement and the extension icon. Opt-in per extension.",
+        description: "Store requirements for an extension's composer.json: name, description, license, version, authors, plugin class, autoloading, localized label and description, manufacturer and support links, core and asset package requirements and the extension icon. Opt-in per extension.",
         domain: "shopware.store",
         scope: InspectionScope::Framework,
         languages: &[LanguageId::Json],
         source: "shopware-lsp",
         codes: &[
+            ASSET_DEPENDENCY,
             "shopware.store.authors",
             "shopware.store.autoload",
             "shopware.store.composer-description",
@@ -85,7 +119,7 @@ impl DeclaredAnalyzer for ShopwareStoreComposerAnalyzer {
 impl ProblemAnalyzer for ShopwareStoreComposerAnalyzer {
     fn input_revision(&self, document: &swlsp_lsp::TextDocument) -> Option<u64> {
         // Only a plugin's `composer.json` is checked: against the extension
-        // configuration and its open overlays, and the icon file on disk.
+        // configuration and open overlays, indexed entry points and the icon.
         if swlsp_uriutil::filepath::base(&document.uri) != "composer.json"
             || !document.source().contains("shopware-platform-plugin")
         {
@@ -101,8 +135,17 @@ impl ProblemAnalyzer for ShopwareStoreComposerAnalyzer {
         ) else {
             return Some(revision);
         };
-        let icon = filepath::join(&[filepath::dir(&path).as_str(), icon_path(&composer)]);
-        Some(revision.wrapping_add(file_stamp(&icon)))
+        let dir = filepath::dir(&path);
+        if !store_compliance_enabled(self.compliance.as_ref(), &dir) {
+            return Some(revision);
+        }
+        let icon = filepath::join(&[dir.as_str(), icon_path(&composer)]);
+        Some(
+            revision
+                .wrapping_add(file_stamp(&icon))
+                .wrapping_mul(4)
+                .wrapping_add(self.assets(&dir).ok()?),
+        )
     }
 
     fn analyze(
@@ -124,8 +167,9 @@ impl ProblemAnalyzer for ShopwareStoreComposerAnalyzer {
         {
             return Ok(Vec::new());
         }
-        let source = document.source();
-        let root = swlsp_parser_json::parse(source).root();
+        let Some(root) = document.root() else {
+            return Ok(Vec::new());
+        };
         let problem =
             |id: &str, key: &str, message: &str| store_problem(&root, id, &[key], message);
         let mut result = Vec::new();
@@ -198,6 +242,33 @@ impl ProblemAnalyzer for ShopwareStoreComposerAnalyzer {
                 "require",
                 "Store: composer require must contain shopware/core",
             ));
+        }
+        let assets = self.assets(&extension_root)?;
+        let requires = |package: &str| {
+            composer
+                .get("require")
+                .and_then(|r| r.get(package))
+                .and_then(Value::as_str)
+                .is_some_and(|constraint| !constraint.trim().is_empty())
+        };
+        if assets != 0 && !requires("shopware/platform") {
+            let missing: Vec<_> = ASSETS
+                .into_iter()
+                .filter(|(bit, _)| assets & bit != 0)
+                .map(|(_, app)| format!("shopware/{app}"))
+                .filter(|package| {
+                    !requires(package)
+                        && composer
+                            .get("suggest")
+                            .and_then(|s| s.get(package))
+                            .is_none()
+                })
+                .collect();
+            if !missing.is_empty() {
+                result.push(problem(ASSET_DEPENDENCY, "require", &format!(
+                    "This plugin ships application entry points. Declare {} in Composer require or document optional integrations in suggest", missing.join(" and ")
+                )));
+            }
         }
         result.extend(metadata_problems(&root, &composer, &extension_root));
         Ok(result)

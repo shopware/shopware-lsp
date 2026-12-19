@@ -352,7 +352,14 @@ impl FileScanner {
         self.inner.resource_paths(directory, limit)
     }
 
-    /// Whether `path` would be indexed by a workspace scan.
+    /// Whether the last committed scan includes this exact file. Does not
+    /// touch the file system or enumerate any sibling paths.
+    pub fn is_indexed(&self, path: &str) -> Result<bool> {
+        self.inner
+            .query_file_state(path)
+            .map(|state| state.is_some())
+    }
+
     /// Whether the index already reflects `content` for `path`: the last scan
     /// recorded the file's current size and modification time, and the file
     /// on disk holds exactly `content`. Editor overlays of such documents

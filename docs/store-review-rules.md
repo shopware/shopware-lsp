@@ -90,6 +90,21 @@ locale and a default import from a snippet directory. An extensionless import
 requires matching translations in the JSON index. Merged dictionaries and
 different locale names are skipped.
 
+## Composer dependencies for shipped scripts
+
+Enable Store validation in the extension's `.shopware-extension.yml` to include
+the `shopware.store.asset-dependency` warning.
+
+```yaml
+validation:
+  store_compliance: true
+```
+
+An indexed `main.js` or `main.ts` under `Resources/app/administration/src`
+or `Resources/app/storefront/src` signals a dependency on the corresponding
+Composer package. Both the root and `src/` layouts are supported. The
+check respects `shopware/platform` and skips optional packages in `suggest`.
+
 ## Opting out of the privilege check
 
 A missing `_acl` does not prove a missing check: when the route writes

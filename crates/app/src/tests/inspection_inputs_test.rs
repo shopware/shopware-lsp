@@ -63,11 +63,16 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 13] = [
+const CHANGES: [(&str, Option<&str>, &str); 14] = [
     (
         "src/Storefront/Resources/snippet/storefront.en-GB.json",
         None,
         r#"{"checkout":{"label":"Shopware"}}"#,
+    ),
+    (
+        "src/Resources/app/administration/src/main.ts",
+        None,
+        "export default {};",
     ),
     (
         "src/Resources/app/administration/src/acl/index.js",
@@ -209,6 +214,11 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     write_file(root, "src/Consumer.php", CONSUMER);
     write_file(
         root,
+        ".shopware-extension.yml",
+        "validation:\n  store_compliance: true\n",
+    );
+    write_file(
+        root,
         "src/Resources/snippet/acme.en-GB.json",
         r#"{"checkout":{"label":"Pay"}}"#,
     );
@@ -243,6 +253,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     client.wait_notification("shopware/indexingCompleted");
     let uris = [
         open(&client, root, "src/Consumer.php"),
+        open(&client, root, "composer.json"),
         open(&client, root, "src/Resources/snippet/acme.en-GB.json"),
         open(
             &client,
@@ -255,6 +266,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
             root,
             "src/Resources/app/storefront/src/scss/base.scss",
         ),
+        open(&client, root, "composer.json"),
         open(
             &client,
             root,
@@ -310,6 +322,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     for id in [
         "shopware.admin.route_privilege",
         "shopware.snippet_collisions",
+        "shopware.store_composer",
     ] {
         assert!(
             changed_inspections.contains(id),
