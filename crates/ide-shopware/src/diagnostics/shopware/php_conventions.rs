@@ -23,6 +23,13 @@ const SYSTEM_CONFIG_SERVICE_CLASS: &str =
     "Shopware\\Core\\System\\SystemConfig\\SystemConfigService";
 const SALES_CHANNEL_CONTEXT_CLASS: &str =
     "Shopware\\Core\\System\\SalesChannel\\SalesChannelContext";
+const SALES_CHANNEL_EVENT: &str = r"Shopware\Core\Framework\Event\ShopwareSalesChannelEvent";
+
+enum ChannelSource {
+    Context,
+    Event,
+}
+
 const EVENT_LISTENER_ATTRIBUTE: &str =
     "Symfony\\Component\\EventDispatcher\\Attribute\\AsEventListener";
 
@@ -106,26 +113,35 @@ impl Run<'_> {
         let Some(receiver) = phpquery::call_receiver(call) else {
             return;
         };
-        if !self.is_instance(&receiver, SYSTEM_CONFIG_SERVICE_CLASS)
-            || !self.receives_sales_channel_context(call)
-        {
+        if !self.is_instance(&receiver, SYSTEM_CONFIG_SERVICE_CLASS) {
             return;
         }
+        let Some(source) = self.channel_source(call) else {
+            return;
+        };
         let Some(sales_channel) = local_call_argument(call, "salesChannelId", 1) else {
             let range = call_target_name(call).map_or_else(
                 || call.range_trimmed_trivia(),
                 |name| name.range_trimmed_trivia(),
             );
+            let advice = match source {
+                ChannelSource::Context => "pass the sales channel ID of the SalesChannelContext",
+                ChannelSource::Event => {
+                    "pass the ID from the event’s getSalesChannelContext()->getSalesChannelId()"
+                }
+            };
             self.add(
                 SHOPWARE_PHP_SYSTEM_CONFIG_SALES_CHANNEL_CODE,
                 range,
-                format!(
-                    "SystemConfigService::{method}() reads the global value; pass the sales \
-                     channel ID of the SalesChannelContext"
-                ),
+                format!("SystemConfigService::{method}() reads the global value; {advice}"),
             );
             return;
         };
+        // A subscriber can explicitly choose another scope, including
+        // global settings, or derive the channel ID from a different event.
+        if matches!(source, ChannelSource::Event) {
+            return;
+        }
         let sales_channel = unwrap_php_parentheses(&sales_channel);
         if self.is_sales_channel_id(&sales_channel) {
             return;
@@ -140,10 +156,12 @@ impl Run<'_> {
         );
     }
 
-    /// Whether a function around `node` has a `SalesChannelContext`
-    /// parameter.
-    fn receives_sales_channel_context(&self, node: &SyntaxNode) -> bool {
-        node.ancestors()
+    /// Prefer a direct context over an event. Do not guess from a class
+    /// suffix or from an arbitrary getSalesChannelContext method.
+    fn channel_source(&self, node: &SyntaxNode) -> Option<ChannelSource> {
+        let mut event = None;
+        for name in node
+            .ancestors()
             .filter(|ancestor| {
                 matches!(
                     ancestor.kind(),
@@ -156,7 +174,24 @@ impl Run<'_> {
             .flat_map(|function| phpquery::parameters(&function))
             .filter_map(|parameter| phpquery::direct_child(&parameter, PHP_TYPE))
             .flat_map(|ty| phpquery::nodes(&ty, &[PHP_NAME]))
-            .any(|name| self.names_subtype(Some(&name), SALES_CHANNEL_CONTEXT_CLASS))
+        {
+            for class in self
+                .references_in(name.range_trimmed_trivia())
+                .filter(|r| r.kind == swlsp_php_semantic::NameKind::Class)
+                .flat_map(|r| r.qualified_names())
+            {
+                if self
+                    .snapshot
+                    .is_subtype_of(class, SALES_CHANNEL_CONTEXT_CLASS)
+                {
+                    return Some(ChannelSource::Context);
+                }
+                if self.snapshot.is_subtype_of(class, SALES_CHANNEL_EVENT) {
+                    event = Some(ChannelSource::Event);
+                }
+            }
+        }
+        event
     }
 
     /// `$context->getSalesChannelId()`, `$context->getSalesChannel()->getId()`
