@@ -430,6 +430,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "Document why the override is needed in a comment in the method.",
     ),
     help(
+        "shopware.migration_step.timestamp_sequence",
+        "Generate new steps with bin/console database:create-migration. Keep the timestamps of released migrations unchanged.",
+        "Requires a regular sequence of at least three literal timestamps in the same directory. An isolated round number is accepted.",
+        "Suppress the hint for deliberately sequenced or already shipped migrations.",
+    ),
+    help(
         "shopware.php.catch.empty",
         "Handle the failure, log it, or rethrow. When ignoring it is right, catch the \
          specific exception.",
