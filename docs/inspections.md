@@ -1192,6 +1192,22 @@ Languages: php. Domain: `shopware`.
 - Fix: Use INSERT IGNORE or ON DUPLICATE KEY UPDATE, or read the row first and insert only when it is missing.
 - Exceptions: Off unless configured. Not reported after a read of rows or a check in the same method, in a try block, or for a table the migration creates itself.
 
+## `shopware.migration_step.timestamps`
+
+Suggests using the migration generator when several nearby migrations have evenly spaced, round timestamps.
+
+Languages: php. Domain: `shopware`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.migration_step.timestamp_sequence` | hint | yes |
+
+**`shopware.migration_step.timestamp_sequence`**
+
+- Fix: Generate new steps with bin/console database:create-migration. Keep the timestamps of released migrations unchanged.
+- Exceptions: Requires a regular sequence of at least three literal timestamps in the same directory. An isolated round number is accepted.
+- Opt out: Suppress the hint for deliberately sequenced or already shipped migrations.
+
 ## `shopware.php.local`
 
 Store review rules checkable in one file: disallowed functions, superglobals, session functions, insecure cookies, disabled TLS verification, weak crypto and disabled foreign key checks.

@@ -66,6 +66,9 @@ fn summaries_are_lazy_and_memoized_per_revision() {
     let ctx = Context::background();
     let summaries = || project.analysis().summaries.load(Ordering::SeqCst);
 
+    assert!(project.workspace_paths(&ctx).is_empty());
+    assert_eq!(summaries(), 0, "no closed files to report");
+
     run(&project, &ctx, "<?php other").unwrap();
     assert_eq!(summaries(), 0, "documents that do not ask never summarize");
 
@@ -74,6 +77,12 @@ fn summaries_are_lazy_and_memoized_per_revision() {
     assert_eq!(summaries(), 1);
 
     project.analysis().revision.store(1, Ordering::SeqCst);
+    assert!(project.workspace_paths(&ctx).is_empty());
+    assert_eq!(
+        summaries(),
+        1,
+        "a workspace pull must not rebuild the summary"
+    );
     run(&project, &ctx, "<?php needs").unwrap();
     assert_eq!(summaries(), 2);
 

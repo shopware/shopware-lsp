@@ -271,3 +271,36 @@ fn inserts_that_add_a_row_again_are_found() {
         ),
     );
 }
+
+#[test]
+fn timestamp_hints_need_a_sequence_in_the_same_directory() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = PhpIndex::open(cache.path(), None).unwrap();
+    let inspection = super::super::new_migration_timestamps(Some(php.clone()));
+    let source = |dir: &str, n: &str| {
+        format!(
+            r"<?php namespace Acme\{dir}; class Migration{n}Example extends \Shopware\Core\Framework\Migration\MigrationStep {{
+        public function getCreationTimestamp(): int {{ return {n}; }}
+    }}"
+        )
+    };
+    let add = |dir: &str, n: &str| {
+        let path = format!("/project/src/{dir}/Migration{n}Example.php");
+        php.index(&ParsedFile::new(&path, source(dir, n).into_bytes()))
+            .unwrap();
+        path
+    };
+    add("Migration", "1700000001");
+    add("Other", "1700000002");
+    check_diagnostics(inspection.as_ref(), URI, &source("Migration", "1700000000"));
+    let path = add("Migration", "1700000002");
+    let marked = source("Migration", "1700000000").replace(
+        "return 1700000000",
+        "return {|shopware.migration_step.timestamp_sequence:1700000000|}",
+    );
+    check_diagnostics(inspection.as_ref(), URI, &marked);
+    check_diagnostics(inspection.as_ref(), URI, &source("Migration", "1700001234"));
+    php.removed_files(&[path]).unwrap();
+    check_diagnostics(inspection.as_ref(), URI, &source("Migration", "1700000000"));
+    php.close().unwrap();
+}
