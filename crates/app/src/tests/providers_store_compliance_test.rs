@@ -104,3 +104,63 @@ fn extension_config_overlay(location: &str) {
     client.shutdown().unwrap();
     Indexer::close(compliance.as_ref()).unwrap();
 }
+
+#[test]
+fn store_review_rules_apply_to_live_documents_and_follow_configuration() {
+    use super::support::{workspace_server, write_file};
+    for (configuration, hook, locale) in [
+        (json!({}), Some(4), Some(2)),
+        (
+            json!({"diagnostics":{"rules":{"admin.component.inline-lifecycle":"warning"}}}),
+            Some(2),
+            Some(2),
+        ),
+        (
+            json!({"diagnostics":{"rules":{"admin.component.inline-lifecycle":"off"}}}),
+            None,
+            Some(2),
+        ),
+        (json!({"domains":{"administration":false}}), None, None),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let root = project.path();
+        write_file(
+            root,
+            "composer.json",
+            r#"{"name":"acme/plugin","type":"shopware-platform-plugin","require":{"shopware/core":"6.7.0.0"}}"#,
+        );
+        let server = workspace_server(root, cache.path());
+        let client = TestClient::start(&server);
+        client.initialize(root, json!({"configuration":configuration}));
+        client.wait_notification("shopware/indexingCompleted");
+        let uri = file_uri(&root.join("src/Resources/app/administration/src/main.js"));
+        client.open(
+            &uri,
+            1,
+            "import de from './snippet/de-DE.json';
+             Shopware.Locale.extend('de-DE', de);
+             Component.register('acme', { created() { this.ready = true; } });",
+        );
+        let diagnostics = client.wait_diagnostics(&[&uri]);
+        let severity = |code: &str| {
+            diagnostics[&uri]["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|item| item["code"] == code)
+                .and_then(|item| item["severity"].as_i64())
+        };
+        assert_eq!(
+            severity("admin.component.inline-lifecycle"),
+            hook,
+            "{configuration}"
+        );
+        assert_eq!(
+            severity("admin.locale.manual-registration"),
+            locale,
+            "{configuration}"
+        );
+        client.shutdown().unwrap();
+    }
+}
