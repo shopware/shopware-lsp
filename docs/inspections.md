@@ -894,6 +894,22 @@ Languages: json. Domain: `shopware.entitySchema`.
 
 - Fix: The entity definitions were changed without a snapshot and migration. Apply the change through the entity schema tools (shopware_entity_schema_load, _preview, _apply), which write both.
 
+## `shopware.javascript.debug_output`
+
+Unguarded console output in Administration and Storefront extension sources.
+
+Languages: javascript. Domain: `shopware`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.javascript.debug_output` | hint | yes |
+
+**`shopware.javascript.debug_output`**
+
+- Fix: Remove temporary console.log, console.debug or console.trace calls from shipped scripts or guard them for development.
+- Exceptions: Checks standalone calls in extension Administration and Storefront sources. Conditional branches, test files and error logging are skipped.
+- Opt out: Suppress intentional console output.
+
 ## `shopware.migration.announced`
 
 Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, and return and property types that are widened.

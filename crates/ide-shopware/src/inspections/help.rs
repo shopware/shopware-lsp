@@ -400,6 +400,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "Suppress intentional cleanup when the timing or scope matters.",
     ),
     help(
+        "shopware.javascript.debug_output",
+        "Remove temporary console.log, console.debug or console.trace calls from shipped scripts or guard them for development.",
+        "Checks standalone calls in extension Administration and Storefront sources. Conditional branches, test files and error logging are skipped.",
+        "Suppress intentional console output.",
+    ),
+    help(
         "shopware.php.catch.silent_fallback",
         "Handle or log the failure before returning a fallback, or catch only the expected exception.",
         "Only a broad catch returning just [], null or false is checked.",
