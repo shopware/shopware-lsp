@@ -17,7 +17,7 @@ pub fn new_shopware_migration_step(php_index: Option<PhpIndex>) -> Arc<dyn Inspe
     Arc::new(BoundInspection {
         definition: InspectionDefinition {
             id: "shopware.migration_step".to_owned(),
-            description: "Database migrations that fail when they run again (CREATE TABLE without IF NOT EXISTS, a column or key added without a check) or that break the previous version of the code during a deployment (drops and renames outside of updateDestructive()). Opt-in: inserts that add a row again.",
+            description: "Database migrations that fail when they run again (CREATE TABLE without IF NOT EXISTS, a column or key added without a check) or that break the previous version of the code during a deployment (drops and renames outside of updateDestructive()). Hints for steps creating multiple permanent tables. Opt-in: inserts that add a row again.",
             domain: "shopware",
             scope: InspectionScope::Framework,
             languages: vec![LanguageId::Php],
@@ -26,7 +26,11 @@ pub fn new_shopware_migration_step(php_index: Option<PhpIndex>) -> Arc<dyn Inspe
                 .map(|(code, enabled)| ProblemDefinition {
                     id: DiagnosticId::from(*code),
                     source: "shopware-lsp".to_owned(),
-                    default_severity: DiagnosticSeverity::WARNING,
+                    default_severity: if *code == crate::diagnostics::MULTIPLE_TABLES {
+                        DiagnosticSeverity::HINT
+                    } else {
+                        DiagnosticSeverity::WARNING
+                    },
                     disabled_by_default: !enabled,
                 })
                 .collect(),

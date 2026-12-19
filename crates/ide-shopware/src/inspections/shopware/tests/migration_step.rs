@@ -34,7 +34,7 @@ fn statements_that_fail_on_a_second_run_are_reported() {
         r#"    public function update(Connection $connection): void
     {
         $connection->executeStatement('{|shopware.migration_step.create_unguarded:CREATE TABLE|} `swag_example` (`id` BINARY(16) NOT NULL)');
-        $connection->executeStatement('CREATE TABLE IF NOT EXISTS `swag_other` (`id` BINARY(16) NOT NULL)');
+        $connection->executeStatement('{|shopware.migration_step.multiple_tables:CREATE TABLE|} IF NOT EXISTS `swag_other` (`id` BINARY(16) NOT NULL)');
         $connection->executeStatement('CREATE TEMPORARY TABLE `swag_tmp` (`id` INT)');
         // The migration creates the table itself: what it adds is new too.
         $connection->executeStatement('ALTER TABLE `swag_other` ADD COLUMN `name` VARCHAR(255) NULL');
@@ -61,9 +61,10 @@ fn statements_that_fail_on_a_second_run_are_reported() {
         problems
             .iter()
             .map(|problem| problem.message.as_str())
-            .collect::<Vec<_>>()[..2],
+            .collect::<Vec<_>>()[..3],
         [
             "CREATE TABLE `swag_example` fails when the migration runs again; write CREATE TABLE IF NOT EXISTS",
+            "This step creates both swag_example and swag_other. Consider a separate migration for each new table. Keep shipped steps intact",
             "Adding the column `swag_a` to `product` fails when the migration runs again; check columnExists() first",
         ]
     );
