@@ -57,7 +57,9 @@ pub use entity_snapshot::EntitySnapshotAnalyzer;
 pub(crate) use json_keys::{pair_key, pair_value, pairs, root_object};
 pub(crate) use php_api_contract::{ApiAction, ApiController, api_controller};
 pub use php_local::*;
-pub use php_migration_step::{MIGRATION_STEP_CODES, ShopwareMigrationStepAnalyzer};
+pub use php_migration_step::{
+    MIGRATION_STEP_CODES, MULTIPLE_TABLES, ShopwareMigrationStepAnalyzer,
+};
 pub use php_routes::{ROUTE_CODES, ShopwareRouteAnalyzer};
 pub(crate) use php_semantic::same_php_namespace_package;
 pub use php_semantic::{

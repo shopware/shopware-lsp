@@ -32,19 +32,21 @@ use crate::diagnostics::common::call_target_name;
 pub const MIGRATION_CREATE_CODE: &str = "shopware.migration_step.create_unguarded";
 pub const MIGRATION_ADD_CODE: &str = "shopware.migration_step.add_unguarded";
 pub const MIGRATION_DESTRUCTIVE_CODE: &str = "shopware.migration_step.destructive_update";
+pub const MULTIPLE_TABLES: &str = "shopware.migration_step.multiple_tables";
 pub const MIGRATION_INSERT_CODE: &str = "shopware.migration_step.insert_unguarded";
 
 /// The codes of [`ShopwareMigrationStepAnalyzer`], and whether each is
 /// reported unless configured.
 pub const MIGRATION_STEP_CODES: &[(&str, bool)] = &[
     (MIGRATION_CREATE_CODE, true),
+    (MULTIPLE_TABLES, true),
     (MIGRATION_ADD_CODE, true),
     (MIGRATION_DESTRUCTIVE_CODE, true),
     // Inserting a row with a fresh ID is often meant; the rule is opt-in.
     (MIGRATION_INSERT_CODE, false),
 ];
 
-const MIGRATION_STEP_CLASS: &str = "Shopware\\Core\\Framework\\Migration\\MigrationStep";
+pub(super) const MIGRATION_STEP_CLASS: &str = "Shopware\\Core\\Framework\\Migration\\MigrationStep";
 const DESTRUCTIVE_METHOD: &str = "updatedestructive";
 /// Schema manager calls that read what exists.
 const INTROSPECTION_CALLS: &[&str] = &[
@@ -304,6 +306,33 @@ fn check_migration(source: &str, class: &SyntaxNode, problems: &mut Vec<Problem>
             _ => None,
         })
         .collect();
+    // Only one hint per step. Count distinct permanent tables in the
+    // forward migration even if each CREATE has its own existence guard.
+    let mut first = None;
+    for item in &found {
+        if let Kind::CreateTable {
+            table,
+            temporary: false,
+            keywords,
+            ..
+        } = &item.statement.kind
+            && !table.is_empty()
+            && !destructive(&methods[item.method])
+        {
+            let initial = first.get_or_insert(table.as_str());
+            if !eq_ignore_case(initial, table) {
+                problems.push(Problem {
+                    id: MULTIPLE_TABLES.into(),
+                    range: item.range(keywords),
+                    severity: Some(DiagnosticSeverity::HINT),
+                    source: "shopware-lsp".into(),
+                    message: format!("This step creates both {initial} and {table}. Consider a separate migration for each new table. Keep shipped steps intact"),
+                    ..Problem::default()
+                });
+                break;
+            }
+        }
+    }
     let own = |table: &str| created.contains(&lowercase(table));
     let mut report = |code: &str, range: TextRange, message: String| -> usize {
         problems.push(Problem {

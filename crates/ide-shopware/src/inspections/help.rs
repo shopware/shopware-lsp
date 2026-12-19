@@ -400,6 +400,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "Suppress intentional cleanup when the timing or scope matters.",
     ),
     help(
+        "shopware.migration_step.multiple_tables",
+        "Consider creating each new table in a separate migration step. Leave already released migrations unchanged.",
+        "Only distinct permanent tables count. Repeated creation of one table, temporary tables and destructive updates are excluded.",
+        "Suppress the hint for a group of tables that must be created together.",
+    ),
+    help(
         "shopware.javascript.debug_output",
         "Remove temporary console.log, console.debug or console.trace calls from shipped scripts or guard them for development.",
         "Checks standalone calls in extension Administration and Storefront sources. Conditional branches, test files and error logging are skipped.",
