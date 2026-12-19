@@ -12,7 +12,7 @@ it only with correctness fixtures and performance measurements in place.
 - Diagnostics and fixes use typed inspections and validated rewrite plans.
 - The editor, CLI, and MCP surfaces reuse the same application composition
   (`swlsp-app`).
-- `make rust-check` (rustfmt, `clippy -D warnings`, the workspace test suite,
+- `mise run rust-check` (rustfmt, `clippy -D warnings`, the workspace test suite,
   and compilation of the real-world integration suite) is the safety net for
   structural refactors.
 
@@ -44,4 +44,4 @@ lints apply.
    change.
 
 For mechanical module splits, preserve declaration order where it affects
-registration or persistence, and run `make rust-check` before merging.
+registration or persistence, and run `mise run rust-check` before merging.

@@ -119,10 +119,9 @@ Plus a `SHA256SUMS` file covering all eight `.vsix` files.
 - Approval rights for the `release` (stable) or `preview` (pre-release)
   GitHub environment, if environment reviewers are configured. The publish
   jobs do not run until the environment gate passes.
-- For local reproduction only: rustup (the toolchain comes from
-  `rust-toolchain.toml`), a C compiler, Node.js 24, `@vscode/vsce@3.9.1`,
-  and GoReleaser Pro for `make release-dry-run` (a snapshot needs no license
-  key).
+- For local reproduction, install mise, rustup and a C compiler, then run
+  `mise install`. The release tasks supply the pinned vsce and GoReleaser
+  Pro binaries. A local snapshot needs no license key.
 
 CI secrets and identities (maintainers normally never touch these, but this is
 where publishing credentials live):
@@ -144,10 +143,8 @@ where publishing credentials live):
 2. **Make sure `main` is green.** The pipeline runs the full `tests.yml`
    suite (Rust fmt/clippy/tests on Linux, macOS and Windows, the third-party
    notices check, VS Code and Zed checks) before it builds anything, on both
-   channels. To find a failure before tagging, run the equivalent locally:
-   ```sh
-   make check
-   ``` See `AGENTS.md` for the full validation policy.
+   channels. Run `mise run check` locally before tagging. See `AGENTS.md` for
+   the full validation policy.
 3. **Update `editors/vscode/package.json` if needed.** The release script
    applies the tag as a version override (`npm version <tag>
    --no-git-tag-version`) before packaging, so a manual bump
@@ -197,18 +194,18 @@ the packaging itself.
 ```sh
 # Host-only VSIX: builds target/release/shopware-lsp with the package version
 # embedded and packages the VSIX for this machine into out/.
-make release
-node scripts/build-vsix-release.mjs --local --version=0.2.1
+mise run release
+mise run release -- --version=0.2.1
 
 # All 8 VSIX targets from CI binaries: download the server-<triple>
 # artifacts of a build-binaries run into one directory, then
 scripts/release/stage-binaries.sh /path/to/artifacts
-node scripts/build-vsix-release.mjs --version=0.3.59 --pre-release
-node scripts/build-vsix-release.mjs --dry-run   # check binaries, print the plan
+mise exec npm:@vscode/vsce@3.9.1 -- node scripts/build-vsix-release.mjs --version=0.3.59 --pre-release
+mise exec -- node scripts/build-vsix-release.mjs --dry-run   # check binaries, print the plan
 
 # Archives, packages and checksums.txt from the staged binaries into dist/,
 # exactly as the release builds them, without publishing (GoReleaser Pro)
-make release-dry-run
+mise run release-dry-run
 ```
 
 Notes:
@@ -269,14 +266,14 @@ Notes:
 | `scripts/release/stage-binaries.sh` | artifacts → `target/<triple>/release/` and `target/prebuilt/` |
 | `scripts/release/update-homebrew-cask.sh` | writes `Casks/shopware-lsp.rb` for the tap (stable only) |
 | `scripts/build-vsix-release.mjs` | stage binary → `vsce package` × 8 → `SHA256SUMS` |
-| `Makefile` (`release`, `release-dry-run`) | local host-only VSIX and archive packaging |
+| `mise.toml` (`release`, `release-dry-run`) | local host-only VSIX and archive packaging |
 | `editors/vscode/package.json` | extension manifest; `version` is overridden by the tag at release time |
 | `crates/cli/src/main.rs` (`option_env!("SHOPWARE_LSP_VERSION")`) | server version; `dev` unless set at build time |
 
 ## Zed extension
 
 The Zed client lives in `editors/zed` and has its own version in
-`extension.toml`. `make zed-build` produces
+`extension.toml`. `mise run zed-build` produces
 `editors/zed/target/wasm32-wasip2/release/zed_shopware_lsp.wasm`; the normal test
 workflow checks this build plus Rust/Python tests and local server contracts.
 The Zed extension downloads the platform server from the existing Open VSX

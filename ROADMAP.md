@@ -272,7 +272,7 @@ are measured bottlenecks. SQLite remains the storage and crash-recovery layer.
 
 ## Validation
 
-Roadmap work is verified by `make rust-check` (rustfmt, clippy, the workspace
+Roadmap work is verified by `mise run rust-check` (rustfmt, clippy, the workspace
 tests and the real-world suite's compilation), the VS Code checks, and
 byte-for-byte repeated stub generation from the pinned JetBrains revision. The
 sole unchecked item is

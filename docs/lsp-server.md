@@ -762,7 +762,7 @@ error-prone part of the stack.
 cargo test -p swlsp-lsp
 cargo test -p swlsp-ide-twig completion
 cargo test -p swlsp-app providers
-make rust-test
+mise run rust-test
 ```
 
 ## Further reading
