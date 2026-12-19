@@ -3519,6 +3519,7 @@ dependencies = [
  "swlsp-php",
  "swlsp-rewrite",
  "swlsp-shopware",
+ "swlsp-snippet",
  "swlsp-suggestion",
  "swlsp-symfony",
  "swlsp-syntax",

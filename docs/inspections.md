@@ -251,7 +251,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 ## `shopware.admin.code_quality`
 
-Administration code an extension should not contain: imports of core sources, snippets passed to a module, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
+Administration code an extension should not contain: imports of core sources, manual snippet registration, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
 
 Languages: javascript, twig, vue. Domain: `administration`.
 
@@ -260,6 +260,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.component.extension-manager-override` | warning | yes |
 | `admin.component.undeclared-emit` | warning | yes |
 | `admin.import.core-source` | warning | yes |
+| `admin.locale.manual-registration` | warning | yes |
 | `admin.module.snippets-import` | warning | yes |
 | `admin.state.deprecated` | warning | yes |
 
@@ -275,6 +276,12 @@ Languages: javascript, twig, vue. Domain: `administration`.
 **`admin.import.core-source`**
 
 - Fix: Take the class or service from the global Shopware object instead of importing the core file.
+
+**`admin.locale.manual-registration`**
+
+- Fix: Remove the duplicate Locale.extend call and any unused import. Shopware loads the matching JSON file from the snippet directory.
+- Exceptions: Only top-level calls with a matching literal locale and relative default import are checked, from Shopware 6.1. Runtime dictionaries and unknown versions are skipped.
+- Opt out: Suppress the call if the explicit registration is required by a custom loader.
 
 **`admin.module.snippets-import`**
 

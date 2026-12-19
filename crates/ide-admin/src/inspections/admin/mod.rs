@@ -151,7 +151,14 @@ pub fn new_admin_inspections(
     index: Option<Arc<AdminComponentIndexer>>,
     versions: impl Into<SupportedVersions>,
 ) -> Vec<Arc<dyn Inspection>> {
-    let versions: SupportedVersions = versions.into();
+    admin_inspections_with_snippets(index, versions.into(), None)
+}
+
+pub(super) fn admin_inspections_with_snippets(
+    index: Option<Arc<AdminComponentIndexer>>,
+    versions: SupportedVersions,
+    snippets: Option<Arc<swlsp_snippet::SnippetIndexer>>,
+) -> Vec<Arc<dyn Inspection>> {
     let version = versions.installed();
     let mut admin_analyzer = AdminAnalyzer::new(index.clone());
     if version.at_least(6, 7, 0) {
@@ -271,15 +278,14 @@ pub fn new_admin_inspections(
     );
     let code_quality = inspection(
         "shopware.admin.code_quality",
-        "Administration code an extension should not contain: imports of core sources, snippets passed to a module, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
+        "Administration code an extension should not contain: imports of core sources, manual snippet registration, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
         ADMIN_CODE_QUALITY_CODES
             .iter()
             .map(|code| (*code).to_owned())
             .collect(),
-        vec![Arc::new(AdminCodeQualityAnalyzer::new(
-            index.clone(),
-            version,
-        ))],
+        vec![Arc::new(
+            AdminCodeQualityAnalyzer::new(index.clone(), versions).with_snippets(snippets),
+        )],
     );
     vec![
         component,
