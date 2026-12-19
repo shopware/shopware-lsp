@@ -1158,7 +1158,7 @@ Languages: php. Domain: `shopware.migrations`.
 
 ## `shopware.migration_step`
 
-Database migrations that fail when they run again (CREATE TABLE without IF NOT EXISTS, a column or key added without a check) or that break the previous version of the code during a deployment (drops and renames outside of updateDestructive()). Opt-in: inserts that add a row again.
+Database migrations that fail when they run again (CREATE TABLE without IF NOT EXISTS, a column or key added without a check) or that break the previous version of the code during a deployment (drops and renames outside of updateDestructive()). Hints for steps creating multiple permanent tables. Opt-in: inserts that add a row again.
 
 Languages: php. Domain: `shopware`.
 
@@ -1168,6 +1168,7 @@ Languages: php. Domain: `shopware`.
 | `shopware.migration_step.create_unguarded` | warning | yes |
 | `shopware.migration_step.destructive_update` | warning | yes |
 | `shopware.migration_step.insert_unguarded` | warning | no |
+| `shopware.migration_step.multiple_tables` | hint | yes |
 
 **`shopware.migration_step.add_unguarded`**
 
@@ -1191,6 +1192,12 @@ Languages: php. Domain: `shopware`.
 
 - Fix: Use INSERT IGNORE or ON DUPLICATE KEY UPDATE, or read the row first and insert only when it is missing.
 - Exceptions: Off unless configured. Not reported after a read of rows or a check in the same method, in a try block, or for a table the migration creates itself.
+
+**`shopware.migration_step.multiple_tables`**
+
+- Fix: Consider creating each new table in a separate migration step. Leave already released migrations unchanged.
+- Exceptions: Only distinct permanent tables count. Repeated creation of one table, temporary tables and destructive updates are excluded.
+- Opt out: Suppress the hint for a group of tables that must be created together.
 
 ## `shopware.php.local`
 
