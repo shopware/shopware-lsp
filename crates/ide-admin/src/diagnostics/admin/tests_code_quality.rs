@@ -249,3 +249,33 @@ fn emits_follow_parents_mixins_and_templates_through_the_index() {
     );
     let _ = Arc::strong_count(&fixture.indexer);
 }
+
+#[test]
+fn locale_registration_requires_matching_automatic_import_and_binding() {
+    let fixture = r#"import de from './snippet/de-DE.json';
+import en from './other/en-GB.json';
+import * as fr from './snippet/fr-FR.json';
+const { Locale: Lang } = Shopware;
+const { Locale, Component } = Shopware;
+{|admin.locale.manual-registration:Shopware.Locale.extend|}('de-DE', de);
+{|admin.locale.manual-registration:Lang.extend|}('de-DE', de);
+{|admin.locale.manual-registration:Locale.extend|}('de-DE', de);
+Locale.extend('en-GB', de);
+Locale.extend('en-GB', en);
+Locale.extend('fr-FR', fr);
+Other.extend('de-DE', de);
+Locale.extend('de-DE', {...de});
+Locale.extend(lang, de);
+function f(Locale) { Locale.extend('de-DE', de); }
+"#;
+    problems(1, fixture);
+    let unmarked = fixture
+        .replace("{|admin.locale.manual-registration:", "")
+        .replace("|}", "");
+    problems(0, &unmarked);
+    check_problems(
+        &AdminCodeQualityAnalyzer::new(None, ResolvedVersion::default()),
+        URI,
+        &unmarked,
+    );
+}

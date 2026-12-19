@@ -2,6 +2,8 @@
 //! core sources, snippets passed to a module, overrides of the Extension
 //! Manager, the deprecated Vuex `State`, and events missing from `emits`.
 
+mod store;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -34,6 +36,7 @@ pub const ADMIN_UNDECLARED_EMIT_CODE: &str = "admin.component.undeclared-emit";
 pub const ADMIN_CODE_QUALITY_CODES: &[&str] = &[
     ADMIN_CORE_IMPORT_CODE,
     ADMIN_MODULE_SNIPPETS_CODE,
+    store::LOCALE,
     ADMIN_EXTENSION_MANAGER_OVERRIDE_CODE,
     ADMIN_STATE_DEPRECATED_CODE,
     ADMIN_UNDECLARED_EMIT_CODE,
@@ -57,6 +60,7 @@ pub struct AdminCodeQualityAnalyzer {
     index: Option<Arc<AdminComponentIndexer>>,
     /// Vuex is deprecated and `emits` is required from Shopware 6.7 on.
     versions: SupportedVersions,
+    snippets: Option<Arc<swlsp_snippet::SnippetIndexer>>,
 }
 
 impl AdminCodeQualityAnalyzer {
@@ -67,7 +71,16 @@ impl AdminCodeQualityAnalyzer {
         Self {
             index,
             versions: versions.into(),
+            snippets: None,
         }
+    }
+
+    pub(crate) fn with_snippets(
+        mut self,
+        snippets: Option<Arc<swlsp_snippet::SnippetIndexer>>,
+    ) -> Self {
+        self.snippets = snippets;
+        self
     }
 }
 
@@ -76,7 +89,11 @@ impl ProblemAnalyzer for AdminCodeQualityAnalyzer {
         if !document.uri.contains("Resources/app/administration") {
             Some(0)
         } else {
-            Some(crate::diagnostics::inputs(&self.index))
+            let mut revision = crate::diagnostics::inputs(&self.index);
+            if document.source().contains("snippet/") {
+                revision = revision.wrapping_add(crate::diagnostics::inputs(&self.snippets));
+            }
+            Some(revision)
         }
     }
 
@@ -99,22 +116,41 @@ impl ProblemAnalyzer for AdminCodeQualityAnalyzer {
         let mut result = Vec::new();
         match lowercase(filepath::ext(&document.uri)).as_str() {
             ".js" | ".ts" => {
+                let minimum = self.versions.minimum_for_uri(&document.uri);
                 if !core {
                     core_imports(&root, &mut result);
+                    let locales = (document.source().contains("snippet/")
+                        && minimum.at_least(6, 1, 0))
+                    .then(|| {
+                        store::Locales::collect(&root, &document.uri, self.snippets.as_deref())
+                    })
+                    .transpose()?;
                     for call in jsquery::iter_calls(&root, &[]) {
                         ctx.check()?;
-                        module_snippets(&call, &mut result);
-                        extension_manager_override(&call, &mut result);
+                        let Some(name) = jsquery::call_name(&call) else {
+                            continue;
+                        };
+                        match name.as_str() {
+                            "Module.register" | "Shopware.Module.register" => {
+                                module_snippets(&call, &mut result)
+                            }
+                            "Component.override" | "Shopware.Component.override" => {
+                                extension_manager_override(&call, &mut result)
+                            }
+                            _ => {
+                                if let Some(locales) = &locales
+                                    && let Some(owner) = name.strip_suffix(".extend")
+                                {
+                                    locales.check(&call, owner, &mut result);
+                                }
+                            }
+                        }
                     }
                 }
                 // The Pinia stores replace Vuex from 6.7 on: an extension
                 // that still supports 6.6 keeps State. Declaring emits is
                 // valid on every Vue 3 Administration.
-                if self
-                    .versions
-                    .minimum_for_uri(&document.uri)
-                    .at_least(6, 7, 0)
-                {
+                if minimum.at_least(6, 7, 0) {
                     deprecated_state(&root, &mut result);
                 }
                 if vue3_only {
@@ -175,12 +211,6 @@ fn core_imports(root: &SyntaxNode, result: &mut Vec<Problem>) {
 /// `Module.register(name, { snippets: … })`: snippets below a `snippet`
 /// directory are loaded on their own.
 fn module_snippets(call: &SyntaxNode, result: &mut Vec<Problem>) {
-    if !matches!(
-        jsquery::call_name(call).as_deref(),
-        Some("Shopware.Module.register" | "Module.register")
-    ) {
-        return;
-    }
     let Some(options) = jsquery::object_argument(call, 1) else {
         return;
     };
@@ -198,12 +228,6 @@ fn module_snippets(call: &SyntaxNode, result: &mut Vec<Problem>) {
 /// `Component.override('sw-extension-…')`: the Extension Manager must not be
 /// changed.
 fn extension_manager_override(call: &SyntaxNode, result: &mut Vec<Problem>) {
-    if !matches!(
-        jsquery::call_name(call).as_deref(),
-        Some("Shopware.Component.override" | "Component.override")
-    ) {
-        return;
-    }
     let Some(name) = literal_argument(call, 0) else {
         return;
     };

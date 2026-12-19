@@ -12,7 +12,11 @@ pub(crate) use swlsp_ide::inspections::*;
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     server.rule_help("admin", help::ADMIN);
-    for inspection in new_admin_inspections(s.admin.clone(), s.supported_versions.clone()) {
+    for inspection in admin_inspections_with_snippets(
+        s.admin.clone(),
+        s.supported_versions.clone(),
+        Some(s.snippets.clone()),
+    ) {
         server.inspection(inspection);
     }
     server.inspection(new_admin_api_routes(Some(s.routes.clone())));
