@@ -51,6 +51,7 @@ pub const SHOPWARE_PHP_GET_MUTATION_CODE: &str = "shopware.php.route.get_mutatio
 pub const SHOPWARE_PHP_ROUTE_ACL_CODE: &str = "shopware.php.route.acl_missing";
 pub const SHOPWARE_PHP_GETCWD_CODE: &str = "shopware.php.filesystem.getcwd";
 pub const SHOPWARE_PHP_DEBUG_OUTPUT_CODE: &str = "shopware.php.function.debug_output";
+pub const SHOPWARE_PHP_SILENT_CATCH_CODE: &str = "shopware.php.catch.silent_fallback";
 pub const SHOPWARE_PHP_EMPTY_CATCH_CODE: &str = "shopware.php.catch.empty";
 
 pub(super) const ENTITY_REPOSITORY_CLASS: &str =
@@ -90,7 +91,7 @@ impl ShopwarePhpSemanticAnalyzer {
 impl DeclaredAnalyzer for ShopwarePhpSemanticAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec {
         id: "shopware.php.semantic",
-        description: "Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output and empty catch blocks.",
+        description: "Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output and silent catches.",
         domain: "shopware",
         scope: InspectionScope::Framework,
         languages: &[LanguageId::Php],
@@ -121,6 +122,7 @@ impl DeclaredAnalyzer for ShopwarePhpSemanticAnalyzer {
             SHOPWARE_PHP_GETCWD_CODE,
             SHOPWARE_PHP_DEBUG_OUTPUT_CODE,
             SHOPWARE_PHP_EMPTY_CATCH_CODE,
+            SHOPWARE_PHP_SILENT_CATCH_CODE,
         ],
     };
 }

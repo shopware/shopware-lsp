@@ -383,6 +383,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
          defaults: ['_acl' => []]. Shopware treats it like no _acl.",
     ),
     help(
+        "shopware.php.catch.silent_fallback",
+        "Handle or log the failure before returning a fallback, or catch only the expected exception.",
+        "Only a broad catch returning just [], null or false is checked.",
+        "Document an intentional fallback with a comment in the block.",
+    ),
+    help(
         "shopware.php.catch.empty",
         "Handle the failure, log it, or rethrow. When ignoring it is right, catch the \
          specific exception.",
