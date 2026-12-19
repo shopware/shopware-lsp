@@ -555,6 +555,16 @@ impl<'s> Builder<'s> {
         let (literal_returns, constant_returns) = match &body {
             Some(body) => {
                 symbol.body_range = body.trimmed();
+                if kind == SymbolKind::Method
+                    && self
+                        .source
+                        .get(std::ops::Range::<usize>::from(symbol.body_range))
+                        .and_then(|body| body.strip_prefix('{'))
+                        .and_then(|body| body.strip_suffix('}'))
+                        .is_some_and(|body| body.trim().is_empty())
+                {
+                    symbol.flags.insert(Flags::EMPTY_BODY);
+                }
                 return_metadata(body, context, self.source)
             }
             None => (Vec::new(), Vec::new()),

@@ -597,3 +597,37 @@ fn reopened_references_stream_without_populating_detail_cache() {
     assert!(reopened.inner.loader.cached_paths().is_empty());
     reopened.close().unwrap();
 }
+
+#[test]
+fn empty_method_bodies_survive_restart_and_reindexing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = "/project/Base.php";
+    let idx = open(directory.path());
+    index(
+        &idx,
+        path,
+        "<?php abstract class Base {
+        public function hook() {  }
+        abstract public function missing();
+        public function documented() { /* intended */ }
+    }",
+    );
+    let empty = |idx: &crate::PhpIndex, name| {
+        idx.find_methods("Base", name)[0]
+            .flags
+            .has(Flags::EMPTY_BODY)
+    };
+    assert!(empty(&idx, "hook"));
+    idx.close().unwrap();
+    let reopened = open(directory.path());
+    assert!(empty(&reopened, "hook"));
+    assert!(!empty(&reopened, "missing"));
+    assert!(!empty(&reopened, "documented"));
+    index(
+        &reopened,
+        path,
+        "<?php class Base { public function hook() { run(); } }",
+    );
+    assert!(!empty(&reopened, "hook"));
+    reopened.close().unwrap();
+}
