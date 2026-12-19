@@ -135,3 +135,44 @@ fn snippet_files_pair_by_stem() {
 fn plain_main() -> String {
     MAIN.to_owned()
 }
+
+#[test]
+fn collisions_need_a_core_leaf_in_the_same_catalog() {
+    use crate::diagnostics::Project;
+    use std::sync::Arc;
+    use swlsp_indexer::{Indexer, ParsedFile};
+    use swlsp_snippet::SnippetIndexer;
+
+    let directory = tempfile::tempdir().unwrap();
+    let index = Arc::new(SnippetIndexer::new(directory.path(), None).unwrap());
+    let analyzer = Project::new(CoreSnippets(index.clone()));
+    let core = "/shop/vendor/shopware/storefront/Resources/snippet/storefront.en-GB.json";
+    let plugin = "file:///shop/custom/plugins/Test/src/Resources/snippet/test.en-GB.json";
+    let content = r#"{"checkout":{"title":"My title","other":"Local"}}"#;
+    check_problems(&analyzer, plugin, content);
+    index
+        .index(&ParsedFile::new(
+            core,
+            b"{\"checkout\":{\"title\":\"Core\"}}".to_vec(),
+        ))
+        .unwrap();
+    let (_, problems) = check_problems(
+        &analyzer,
+        plugin,
+        r#"{"checkout":{"{|shopware.snippet.core-collision:title|}":"My title","other":"Local"}}"#,
+    );
+    assert_eq!(
+        problems[0].related_information[0].location.uri,
+        file_uri(core)
+    );
+    check_problems(&analyzer, &file_uri(core), content);
+    check_problems(&analyzer, &plugin.replace("en-GB", "de-DE"), content);
+    check_problems(
+        &analyzer,
+        "file:///shop/src/Resources/app/administration/src/snippet/en-GB.json",
+        content,
+    );
+    index.removed_files(&[core.to_owned()]).unwrap();
+    check_problems(&analyzer, plugin, content);
+    index.close().unwrap();
+}

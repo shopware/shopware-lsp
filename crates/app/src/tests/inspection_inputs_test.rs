@@ -63,7 +63,12 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 12] = [
+const CHANGES: [(&str, Option<&str>, &str); 13] = [
+    (
+        "src/Storefront/Resources/snippet/storefront.en-GB.json",
+        None,
+        r#"{"checkout":{"label":"Shopware"}}"#,
+    ),
     (
         "src/Resources/app/administration/src/acl/index.js",
         Some(
@@ -202,6 +207,11 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "<?php\nnamespace Acme;\nclass AcmePlugin {}\n",
     );
     write_file(root, "src/Consumer.php", CONSUMER);
+    write_file(
+        root,
+        "src/Resources/snippet/acme.en-GB.json",
+        r#"{"checkout":{"label":"Pay"}}"#,
+    );
     // Missing services are only judged against a compiled container.
     write_file(
         root,
@@ -233,6 +243,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     client.wait_notification("shopware/indexingCompleted");
     let uris = [
         open(&client, root, "src/Consumer.php"),
+        open(&client, root, "src/Resources/snippet/acme.en-GB.json"),
         open(
             &client,
             root,
@@ -296,7 +307,15 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         previous = current;
     }
     // The changes must exercise the inputs, or the audit proves nothing.
-    assert!(changed_inspections.contains("shopware.admin.route_privilege"));
+    for id in [
+        "shopware.admin.route_privilege",
+        "shopware.snippet_collisions",
+    ] {
+        assert!(
+            changed_inspections.contains(id),
+            "no diagnostics changed for {id}"
+        );
+    }
     assert!(
         changed_results >= CHANGES.len(),
         "only {changed_results} results changed"
