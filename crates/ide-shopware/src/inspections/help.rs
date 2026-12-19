@@ -389,6 +389,12 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "Document an intentional fallback with a comment in the block.",
     ),
     help(
+        "shopware.php.plugin.empty_hook",
+        "Remove the empty lifecycle override when the inherited Plugin method already does nothing.",
+        "Only direct Plugin subclasses with a verified empty parent method are checked. Trait users, attributed hooks and final methods are skipped.",
+        "Document why the override is needed in a comment in the method.",
+    ),
+    help(
         "shopware.php.catch.empty",
         "Handle the failure, log it, or rethrow. When ignoring it is right, catch the \
          specific exception.",
