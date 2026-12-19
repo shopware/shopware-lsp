@@ -46,6 +46,7 @@ the comparison between routes and role grants.
 | --- | --- | --- |
 | `admin.locale.manual-registration` | warning | From Shopware 6.1, remove a top-level `Shopware.Locale.extend` call that repeats a matching JSON import from a `snippet` directory. Destructured aliases are recognized. Dynamic dictionaries and unknown versions are skipped. |
 | `admin.component.inline-lifecycle` | hint | Move inline `created` or `mounted` logic into an overridable method. Empty hooks and a single call to a component method are fine. |
+| `admin.privilege.route-mismatch` | warning | Check a literal Symfony route `_acl` permission when a single local grant differs by one character or one trailing name segment. The operation and vendor prefix must agree. A known external grant prevents the warning. |
 | `shopware.php.context.cli_in_route` | warning | Use the request context in route actions. Commands, scheduled tasks and other methods without route attributes are skipped. |
 | `shopware.php.catch.silent_fallback` | warning | Explain or handle broad catches that return only `[]`, `false` or `null`. A comment in the block records an intentional fallback. |
 | `shopware.php.plugin.empty_hook` | warning | A direct Plugin subclass repeats an empty inherited hook. The rule needs an indexed empty parent implementation and leaves attributed, final, commented and trait-based overrides alone. |

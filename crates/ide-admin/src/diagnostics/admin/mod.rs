@@ -8,6 +8,7 @@ mod components;
 mod i18n_deprecation;
 mod privilege;
 mod registry;
+mod route_privilege;
 mod slot_migration;
 mod super_call;
 mod twig;
@@ -44,6 +45,7 @@ pub use code_quality::{
 };
 pub(crate) use code_quality::{component_object, line_indent};
 pub use i18n_deprecation::AdminI18nDeprecationAnalyzer;
+pub(crate) use route_privilege::RoutePrivilege;
 pub use slot_migration::AdminSlotMigrationAnalyzer;
 pub use twig_migration::{AdminTwigMigrationAnalyzer, AdminTwigMigrationPayload};
 
