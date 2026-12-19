@@ -10,18 +10,15 @@ use swlsp_textutil::{eq_ignore_case, lowercase};
 
 use super::php_local::{normalized_local_function_name, php_boolean_literal};
 use super::php_semantic::{
-    Run, SHOPWARE_PHP_DEBUG_OUTPUT_CODE, SHOPWARE_PHP_EMPTY_CATCH_CODE,
-    SHOPWARE_PHP_GET_MUTATION_CODE, SHOPWARE_PHP_GETCWD_CODE, SHOPWARE_PHP_MESSAGE_PAYLOAD_CODE,
-    SHOPWARE_PHP_ROUTE_ACL_CODE, SHOPWARE_PHP_STATE_NAME_CODE,
-    SHOPWARE_PHP_SYSTEM_CONFIG_CONSTRUCTOR_CODE, SHOPWARE_PHP_UNBOUNDED_SEARCH_CODE,
+    ENTITY_REPOSITORY_CLASS, Run, SHOPWARE_PHP_DEBUG_OUTPUT_CODE, SHOPWARE_PHP_GET_MUTATION_CODE,
+    SHOPWARE_PHP_GETCWD_CODE, SHOPWARE_PHP_MESSAGE_PAYLOAD_CODE, SHOPWARE_PHP_ROUTE_ACL_CODE,
+    SHOPWARE_PHP_STATE_NAME_CODE, SHOPWARE_PHP_SYSTEM_CONFIG_CONSTRUCTOR_CODE,
+    SHOPWARE_PHP_UNBOUNDED_SEARCH_CODE,
 };
 use super::util::equal_php_name;
 use crate::diagnostics::common::{
     call_target_name, local_call_argument, short_php_name, unwrap_php_parentheses,
 };
-
-const ENTITY_REPOSITORY_CLASS: &str =
-    "Shopware\\Core\\Framework\\DataAbstractionLayer\\EntityRepository";
 const SALES_CHANNEL_REPOSITORY_CLASS: &str =
     "Shopware\\Core\\System\\SalesChannel\\Entity\\SalesChannelRepository";
 const CRITERIA_CLASS: &str = "Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Criteria";
@@ -475,42 +472,6 @@ impl Run<'_> {
                 format!("{name}() prints debug output into the response; remove it or log instead"),
             );
         }
-    }
-
-    /// `catch (\Throwable) {}` without even a comment.
-    pub(super) fn check_empty_catch(&mut self, clause: &SyntaxNode) {
-        let Some(block) = phpquery::direct_child(clause, PHP_BLOCK) else {
-            return;
-        };
-        let text = block.text().to_string();
-        let body = text
-            .trim()
-            .trim_start_matches('{')
-            .trim_end_matches('}')
-            .trim();
-        if !body.is_empty() || block.children().next().is_some() {
-            return;
-        }
-        // Ignoring one expected exception is a decision; ignoring every
-        // failure is not.
-        let broad = phpquery::nodes(clause, &[PHP_NAME])
-            .iter()
-            .filter(|name| !block.text_range().contains_range(name.text_range()))
-            .any(|name| {
-                let name = phpquery::name_value(name);
-                ["throwable", "exception"]
-                    .contains(&lowercase(name.trim_start_matches('\\')).as_str())
-            });
-        if !broad {
-            return;
-        }
-        self.add(
-            SHOPWARE_PHP_EMPTY_CATCH_CODE,
-            block.range_trimmed_trivia(),
-            "This empty catch block hides every failure; handle it, log it, or say in a comment \
-             why it can be ignored"
-                .to_owned(),
-        );
     }
 }
 
