@@ -500,3 +500,24 @@ function run() {
 }",
     );
 }
+
+#[test]
+fn only_direct_repository_id_consumption_needs_search_ids() {
+    check(
+        "file:///project/src/Ids.php",
+        r"<?php
+use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
+function ids(EntityRepository $repo, Other $other, $criteria, $context) {
+    $ids = $repo->{|shopware.php.repository.ids_only:search|}($criteria, $context)->getIds();
+    $ids = $repo->{|shopware.php.repository.ids_only:search|}($criteria, $context)->getEntities()->getIds();
+    $other->search($criteria, $context)->getIds();
+    $other->search($criteria, $context)->getEntities()->getIds();
+    $repo->search($criteria, $context)->getEntities()->filter($predicate)->getIds();
+    $repo->searchIds($criteria, $context)->getIds();
+    $repo->search($criteria, $context)->getEntities();
+    $result = $repo->search($criteria, $context);
+    $result->getIds();
+    $result->getAggregations();
+}",
+    );
+}

@@ -52,6 +52,7 @@ pub const SHOPWARE_PHP_ROUTE_ACL_CODE: &str = "shopware.php.route.acl_missing";
 pub const SHOPWARE_PHP_GETCWD_CODE: &str = "shopware.php.filesystem.getcwd";
 pub const SHOPWARE_PHP_DEBUG_OUTPUT_CODE: &str = "shopware.php.function.debug_output";
 pub const SHOPWARE_PHP_SILENT_CATCH_CODE: &str = "shopware.php.catch.silent_fallback";
+pub const SEARCH_IDS: &str = "shopware.php.repository.ids_only";
 pub const CONFIG_CLEANUP: &str = "shopware.php.plugin.redundant_config_delete";
 pub const SHOPWARE_PHP_EMPTY_CATCH_CODE: &str = "shopware.php.catch.empty";
 
@@ -99,7 +100,7 @@ impl ShopwarePhpSemanticAnalyzer {
 impl DeclaredAnalyzer for ShopwarePhpSemanticAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec {
         id: "shopware.php.semantic",
-        description: "Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches and redundant configuration cleanup.",
+        description: "Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches, unnecessary entity hydration and redundant configuration cleanup.",
         domain: "shopware",
         scope: InspectionScope::Framework,
         languages: &[LanguageId::Php],
@@ -131,6 +132,7 @@ impl DeclaredAnalyzer for ShopwarePhpSemanticAnalyzer {
             SHOPWARE_PHP_DEBUG_OUTPUT_CODE,
             SHOPWARE_PHP_EMPTY_CATCH_CODE,
             SHOPWARE_PHP_SILENT_CATCH_CODE,
+            SEARCH_IDS,
             CONFIG_CLEANUP,
         ],
     };
@@ -187,6 +189,7 @@ impl ProblemAnalyzer for ShopwarePhpSemanticAnalyzer {
                         run.check_cookie_secure_call(node);
                         run.check_filesystem_method(node);
                         run.check_unbounded_search(node);
+                        run.check_result_ids(node);
                         if automatic_cleanup {
                             run.check_plugin_cleanup(node);
                         }
