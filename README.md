@@ -243,7 +243,8 @@ searchable settings UI. See the
 
 The server is a Rust workspace under `crates/`; `rust-toolchain.toml` pins the
 toolchain and rustup installs it on first use. SQLite is bundled, so a C
-compiler is the only other requirement.
+compiler is the only other requirement. To reuse compiled artifacts across
+worktrees, see [local Rust builds with mise](CONTRIBUTING.md#local-rust-builds-with-mise).
 
 ```bash
 cargo build --locked --release -p swlsp-cli   # target/release/shopware-lsp

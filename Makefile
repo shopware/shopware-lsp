@@ -8,6 +8,12 @@ NPM          ?= npm
 VSCODE_DIR   := editors/vscode
 ZED_DIR      := editors/zed
 
+# Make exports command-line variables. mbx reads CARGO to find the real
+# Cargo executable, so exporting CARGO=mbx would make it call itself.
+ifeq ($(CARGO),mbx)
+unexport CARGO
+endif
+
 .PHONY: all
 all: build vscode-build
 

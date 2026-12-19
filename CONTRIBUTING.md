@@ -39,6 +39,28 @@ make rust-check   # cargo fmt --check, clippy -D warnings, cargo test, integrati
 
 Add or update tests for bug fixes and new behavior.
 
+### Local Rust builds with mise
+
+With [mise](https://mise.jdx.dev/) 2026.8.16 or newer, run these commands
+from the repository root to install [Mr. Boxington](https://mr-boxington.jdx.dev/setup)
+and share compiled artifacts across worktrees.
+
+```sh
+mise install
+mise exec -- make rust-check
+```
+
+In a shell with mise activated, use `cargo` and `make` as usual. In scripts
+or shells without activation, prefix commands with `mise exec --`. Leave
+`CARGO` unset so mbx can find the underlying Cargo executable.
+
+By default, mbx [manages local targets](https://mr-boxington.jdx.dev/managed-targets)
+in its cache and links `target/` to them. The first build can move an existing
+`target/` into the cache. Set `MBX_TARGET_VIEWS=0` before building to keep
+it in place. Rustup still selects the toolchain from each `rust-toolchain.toml`,
+including the one in `editors/zed`. Without mise, the same build commands
+still work with plain Cargo.
+
 ### Running and measuring tests
 
 Use a crate and a test-name filter while iterating, then run the full suite

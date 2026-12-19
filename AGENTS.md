@@ -53,6 +53,10 @@ for the VS Code client. The `Makefile` holds the common tasks. The Zed
 client's Rust toolchain and WASM target are pinned separately in
 `editors/zed/rust-toolchain.toml` for compatibility with Zed's rustup build.
 
+With mise activated, the commands below use the local mbx build cache.
+In non-interactive shells with mise installed, use `mise exec -- make rust-check`
+or `mise exec -- cargo test -p swlsp-twig` to load the same project wrapper.
+
 ```bash
 # Server
 make build                       # cargo build --locked --release -p swlsp-cli

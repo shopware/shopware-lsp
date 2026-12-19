@@ -11,6 +11,10 @@ inputs:
       workflow; the runner's OS and architecture, the toolchain and Cargo.lock
       are part of the cache key already.
     required: true
+  use-rust-cache:
+    description: Use Swatinem/rust-cache. Set to false when the caller manages the cache.
+    required: false
+    default: 'true'
   save-cache:
     description: >-
       Whether to save the cache after the job. A cache saved by a tag run can
@@ -38,6 +42,7 @@ runs:
     # Caches ~/.cargo (registry index, crate sources, git checkouts) and the
     # dependency artifacts in target/; workspace crates are rebuilt.
     - uses: Swatinem/rust-cache@v2.9.3
+      if: ${{ inputs.use-rust-cache == 'true' }}
       with:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache == 'true' }}
