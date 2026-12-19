@@ -206,3 +206,60 @@ fn shopware_store_composer_icon() {
         ),
     );
 }
+
+#[test]
+fn asset_requirements_follow_indexed_entry_paths_and_optional_packages() {
+    use swlsp_indexer::{CancelToken, FileScanner};
+    let directory = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    write_png(
+        &root.join("src/Resources/config/plugin.png"),
+        128,
+        128,
+        1024,
+    );
+    let uri = file_uri(root.join("composer.json").to_str().unwrap());
+    let paths = Arc::new(
+        FileScanner::new(root.to_str().unwrap(), cache.path().join("paths.db"), None).unwrap(),
+    );
+    let cancel = CancelToken::new();
+    let rule = analyzer(Some(true)).with_paths(paths.clone());
+    let source = complete("");
+    let document = swlsp_lsp::TextDocument::new(uri.clone(), &source, 1);
+    let before = rule.input_revision(&document);
+    check_problems(&rule, &uri, &source);
+    let app = root.join("src/Resources/app");
+    for file in ["administration/src/main.js", "storefront/src/main.ts"] {
+        let path = app.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "export default {};").unwrap();
+    }
+    paths.index_all(&cancel).unwrap();
+    assert_ne!(before, rule.input_revision(&document));
+    let (_, items) = check_problems(
+        &rule,
+        &uri,
+        &source.replace(
+            "\"require\"",
+            "\"{|shopware.store.asset-dependency:require|}\"",
+        ),
+    );
+    assert!(
+        items[0]
+            .message
+            .contains("shopware/administration and shopware/storefront")
+    );
+    check_problems(
+        &analyzer(Some(false)).with_paths(paths.clone()),
+        &uri,
+        &source,
+    );
+    let declared = source.replace(r#""require": {"#, r#""suggest": {"shopware/storefront":"Optional"}, "require": {"shopware/administration":"~6.7","#);
+    check_problems(&rule, &uri, &declared);
+    std::fs::remove_dir_all(app).unwrap();
+    paths.index_all(&cancel).unwrap();
+    assert_eq!(before, rule.input_revision(&document));
+    check_problems(&rule, &uri, &source);
+    paths.close().unwrap();
+}

@@ -57,9 +57,10 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         diagnostics::ShopwareDecorationAnalyzer::new(php()),
     ));
     let compliance: Arc<dyn StoreComplianceResolver> = s.extension_config.clone();
-    add(analyzer(diagnostics::ShopwareStoreComposerAnalyzer::new(
-        Some(compliance.clone()),
-    )));
+    add(analyzer(
+        diagnostics::ShopwareStoreComposerAnalyzer::new(Some(compliance.clone()))
+            .with_paths(s.paths.clone()),
+    ));
     add(analyzer(diagnostics::AppManifestAnalyzer::new(Some(
         compliance.clone(),
     ))));

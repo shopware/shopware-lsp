@@ -908,6 +908,12 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "",
     ),
     help(
+        "shopware.store.asset-dependency",
+        "Declare shopware/administration or shopware/storefront in Composer require when the plugin ships that entry point.",
+        "Requires Store validation and an indexed main.js or main.ts. Packages declared in suggest and plugins requiring shopware/platform are skipped.",
+        "List a genuinely optional integration in suggest.",
+    ),
+    help(
         "shopware.store.require-core",
         "Require shopware/core in composer.json with the version range the extension supports.",
         "Checked only for an extension that sets validation.store_compliance: true in \
