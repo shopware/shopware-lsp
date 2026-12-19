@@ -251,7 +251,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 ## `shopware.admin.code_quality`
 
-Administration code an extension should not contain: imports of core sources, manual snippet registration, inline lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
+Administration code an extension should not contain: imports of core sources, manual snippet registration, inline or outdated lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
 
 Languages: javascript, twig, vue. Domain: `administration`.
 
@@ -259,6 +259,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 |---|---|---|
 | `admin.component.extension-manager-override` | warning | yes |
 | `admin.component.inline-lifecycle` | hint | yes |
+| `admin.component.legacy-unmount` | warning | yes |
 | `admin.component.undeclared-emit` | warning | yes |
 | `admin.import.core-source` | warning | yes |
 | `admin.locale.manual-registration` | warning | yes |
@@ -274,6 +275,12 @@ Languages: javascript, twig, vue. Domain: `administration`.
 - Fix: Move initialization into a component method such as createdComponent or mountedComponent and delegate to it so extensions can override it.
 - Exceptions: Empty hooks and hooks that delegate directly to a component method are left alone.
 - Opt out: Suppress the hook if its logic must stay inline.
+
+**`admin.component.legacy-unmount`**
+
+- Fix: Rename beforeDestroy to beforeUnmount and destroyed to unmounted in a registered Vue 3 component.
+- Exceptions: Requires a minimum Shopware target of 6.7. Compatibility pairs that already declare the new hook are skipped.
+- Opt out: Keep the older hook for supported Vue 2 versions or suppress it for a compatibility adapter.
 
 **`admin.component.undeclared-emit`**
 

@@ -3,7 +3,7 @@
 //! Manager, the deprecated Vuex `State`, and events missing from `emits`.
 
 mod store;
-pub use store::HOOK as ADMIN_INLINE_LIFECYCLE_CODE;
+pub use store::{HOOK as ADMIN_INLINE_LIFECYCLE_CODE, LEGACY as ADMIN_LEGACY_HOOK_CODE};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -39,6 +39,7 @@ pub const ADMIN_CODE_QUALITY_CODES: &[&str] = &[
     ADMIN_MODULE_SNIPPETS_CODE,
     store::LOCALE,
     store::HOOK,
+    store::LEGACY,
     ADMIN_EXTENSION_MANAGER_OVERRIDE_CODE,
     ADMIN_STATE_DEPRECATED_CODE,
     ADMIN_UNDECLARED_EMIT_CODE,
@@ -153,7 +154,7 @@ impl ProblemAnalyzer for AdminCodeQualityAnalyzer {
                                     _ => 1,
                                 };
                                 if let Some(options) = jsquery::object_argument(&call, index) {
-                                    store::hooks(&options, &mut result);
+                                    store::hooks(&options, minimum.at_least(6, 7, 0), &mut result);
                                     if let Some(locales) = &locales {
                                         locales.check_component(&call, &options, &mut result);
                                     }
