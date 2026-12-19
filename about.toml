@@ -1,4 +1,4 @@
-# cargo-about configuration for THIRD_PARTY_NOTICES.md (`make notices`).
+# cargo-about configuration for THIRD_PARTY_NOTICES.md (`mise run notices`).
 #
 # Only crates linked into the shipped `shopware-lsp` binary are listed:
 # build scripts, proc macros' build dependencies and dev-dependencies are not

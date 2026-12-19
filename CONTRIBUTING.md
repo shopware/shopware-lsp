@@ -31,11 +31,30 @@ Please keep PRs focused. Smaller PRs are easier to review and merge.
 
 Branch from `main` and target `main` with your pull request.
 
-Before submitting, make sure your changes work locally as they should, and run the checks below:
+### Local tooling
+
+Install [mise](https://mise.jdx.dev/) 2026.8.16 or newer, rustup and a C
+compiler for bundled SQLite. Run these commands from the repository root.
 
 ```sh
-make rust-check   # cargo fmt --check, clippy -D warnings, cargo test, integration-suite compile
+mise install           # Install the pinned Node.js, Python and mbx versions
+mise tasks             # List tasks from mise.toml
+mise run rust-check    # Check the Rust workspace before submitting
+mise run check         # Also validate the VS Code and Zed clients
 ```
+
+Rustup reads the server and Zed toolchains from their respective
+`rust-toolchain.toml` files. The VS Code tasks run `npm ci` when dependencies
+are missing or the package files change. For a clean install, use
+`mise run --force vscode-install`. Mise installs cargo-about, vsce and
+GoReleaser Pro when you run the tasks that need them.
+
+Mise wraps Cargo with [Mr. Boxington](https://mr-boxington.jdx.dev/setup)
+to reuse compiled artifacts across worktrees. Its first build can move an
+existing `target/` into the cache and leave a symlink. Set
+`MBX_TARGET_VIEWS=0` before building to keep the directory in place.
+Tasks load the project environment automatically. For individual commands
+outside an activated shell, use `mise exec -- cargo test -p swlsp-twig`.
 
 Add or update tests for bug fixes and new behavior.
 
@@ -46,10 +65,9 @@ before submitting backend changes:
 
 ```sh
 cargo test -p swlsp-cli mcp
-make rust-test
-make rust-test-integration-compile
-npm --prefix editors/vscode ci
-npm --prefix editors/vscode test
+mise run rust-test
+mise run rust-test-integration-compile
+mise run vscode-test
 ```
 
 The VS Code `test` command type-checks and compiles once, then runs every
@@ -67,32 +85,25 @@ developer's cache. The CLI test helpers in `crates/cli/src/tests/common.rs` do
 this once per test binary; tests that change other environment variables must
 not run concurrently with readers of the same variable.
 
-CI runs `cargo test` on Linux, macOS and Windows, checks formatting and clippy,
-compiles the opt-in real-world integration suite without running it, builds
-the server, and verifies `THIRD_PARTY_NOTICES.md`. The `Test` check aggregates
+CI runs workspace tests and compiles the opt-in integration suite through
+mbx on Linux, macOS and Windows. The separate binary workflow builds the
+release artifacts. CI also checks formatting, Clippy and
+`THIRD_PARTY_NOTICES.md`. The `Test` check aggregates
 its prerequisites and fails if any of them fails, is cancelled, or is skipped.
 CodSpeed runs only the benchmarks in `crates/bench`.
 
-### Using make
+### Formatting and dependency changes
 
-The `Makefile` collects the common tasks. The Rust toolchain comes from
-`rust-toolchain.toml` (rustup installs it automatically); Node.js 24 and
-Python 3 are only needed for the editor clients.
-
-```sh
-make check            # Rust, VS Code and Zed validation
-make build            # Build target/release/shopware-lsp
-make rust-check       # cargo fmt --check, clippy -D warnings, cargo test
-make rust-fmt         # Format Rust sources
-make notices          # Regenerate THIRD_PARTY_NOTICES.md after dependency changes
-```
+Run `mise run rust-fmt` to format Rust sources. After changing dependencies,
+run `mise run notices` to regenerate `THIRD_PARTY_NOTICES.md`. Use
+`mise run notices-check` to check it without writing to the working tree.
 
 ### Running your build in an editor
 
 Build the binary and point your LSP client at it instead of the released one:
 
 ```sh
-make build   # then use target/release/shopware-lsp
+mise run build   # then use target/release/shopware-lsp
 ```
 
 Server logs go to the client's LSP output channel — the VS Code "Shopware Language Server" channel, or `:LspLog` in Neovim.
