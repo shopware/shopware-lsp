@@ -40,6 +40,7 @@ pub const ADMIN_CODE_QUALITY_CODES: &[&str] = &[
     store::LOCALE,
     store::HOOK,
     store::LEGACY,
+    store::LOG_ONLY,
     ADMIN_EXTENSION_MANAGER_OVERRIDE_CODE,
     ADMIN_STATE_DEPRECATED_CODE,
     ADMIN_UNDECLARED_EMIT_CODE,
@@ -134,6 +135,7 @@ impl ProblemAnalyzer for AdminCodeQualityAnalyzer {
                             continue;
                         };
                         match name.as_str() {
+                            "console.warn" | "console.error" => store::log_only(&call, &mut result),
                             "Module.register" | "Shopware.Module.register" => {
                                 module_snippets(&call, &mut result)
                             }

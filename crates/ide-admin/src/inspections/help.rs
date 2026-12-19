@@ -372,6 +372,12 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "Suppress the call if the explicit registration is required by a custom loader.",
     ),
     help(
+        "admin.component.console-only-catch",
+        "Show the user a failure notification, recover from the error or propagate it to the caller.",
+        "Checks a single console.warn or console.error in a catch block or a Promise catch callback. Handlers with other statements are skipped.",
+        "Suppress an intentional logging-only handler.",
+    ),
+    help(
         "admin.component.legacy-unmount",
         "Rename beforeDestroy to beforeUnmount and destroyed to unmounted in a registered Vue 3 component.",
         "Requires a minimum Shopware target of 6.7. Compatibility pairs that already declare the new hook are skipped.",

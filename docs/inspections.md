@@ -251,12 +251,13 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 ## `shopware.admin.code_quality`
 
-Administration code an extension should not contain: imports of core sources, manual snippet registration, inline or outdated lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
+Administration code an extension should not contain: imports of core sources, manual snippet registration, inline or outdated lifecycle hooks, console-only error handling, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.
 
 Languages: javascript, twig, vue. Domain: `administration`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `admin.component.console-only-catch` | warning | yes |
 | `admin.component.extension-manager-override` | warning | yes |
 | `admin.component.inline-lifecycle` | hint | yes |
 | `admin.component.legacy-unmount` | warning | yes |
@@ -265,6 +266,12 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.locale.manual-registration` | warning | yes |
 | `admin.module.snippets-import` | warning | yes |
 | `admin.state.deprecated` | warning | yes |
+
+**`admin.component.console-only-catch`**
+
+- Fix: Show the user a failure notification, recover from the error or propagate it to the caller.
+- Exceptions: Checks a single console.warn or console.error in a catch block or a Promise catch callback. Handlers with other statements are skipped.
+- Opt out: Suppress an intentional logging-only handler.
 
 **`admin.component.extension-manager-override`**
 
