@@ -195,6 +195,45 @@ fn tokenize(sql: &str) -> Vec<Token<'_>> {
     tokens
 }
 
+/// The right hand side of a LIKE predicate in a simple DELETE.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LikePattern<'a> {
+    Literal(&'a str),
+    Parameter(&'a str),
+}
+
+/// Match only a single DELETE with one LIKE predicate on the requested
+/// table and column. More predicates can narrow the deletion arbitrarily.
+pub fn delete_like<'a>(sql: &'a str, table: &str, column: &str) -> Option<LikePattern<'a>> {
+    let mut tokens = tokenize(sql);
+    if tokens.last().is_some_and(|t| t.is_symbol(";")) {
+        tokens.pop();
+    }
+    let [delete, from, target, condition, key, like, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    if !delete.is("delete")
+        || !from.is("from")
+        || !target.is_name()
+        || !target.text.eq_ignore_ascii_case(table)
+        || !condition.is("where")
+        || !key.is_name()
+        || !key.text.eq_ignore_ascii_case(column)
+        || !like.is("like")
+    {
+        return None;
+    }
+    match rest {
+        [value] if value.kind == TokenKind::String && value.range.len() == value.text.len() + 2 => {
+            Some(LikePattern::Literal(value.text))
+        }
+        [colon, name] if colon.is_symbol(":") && name.kind == TokenKind::Word => {
+            Some(LikePattern::Parameter(name.text))
+        }
+        _ => None,
+    }
+}
+
 /// The statements of `sql`, split at top-level semicolons.
 pub fn statements(sql: &str) -> Vec<Statement> {
     let tokens = tokenize(sql);
@@ -514,6 +553,30 @@ fn add_key_name(tokens: &[Token<'_>], index: &mut usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_like_requires_one_complete_predicate() {
+        fn pattern(sql: &str) -> Option<LikePattern<'_>> {
+            delete_like(sql, "items", "name")
+        }
+        assert_eq!(
+            pattern("delete from ITEMS where name like 'a.%';"),
+            Some(LikePattern::Literal("a.%"))
+        );
+        assert_eq!(
+            pattern("DELETE FROM items WHERE name LIKE :prefix"),
+            Some(LikePattern::Parameter("prefix"))
+        );
+        for sql in [
+            "DELETE FROM items WHERE name LIKE 'a.%",
+            "DELETE FROM items WHERE name LIKE :prefix AND active = 0",
+            "DELETE FROM items WHERE name LIKE 'a.%'; SELECT 1",
+            "DELETE FROM others WHERE name LIKE :prefix",
+            "DELETE FROM items WHERE id LIKE :prefix",
+        ] {
+            assert_eq!(pattern(sql), None);
+        }
+    }
 
     fn kinds(sql: &str) -> Vec<Kind> {
         statements(sql)

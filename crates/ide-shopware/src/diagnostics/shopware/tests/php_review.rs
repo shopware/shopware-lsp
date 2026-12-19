@@ -443,3 +443,61 @@ class MyPlugin extends Plugin {
 class Child extends MyPlugin { public function deactivate(): void {} }",
     );
 }
+
+#[test]
+fn automatic_cleanup_only_for_the_plugin_itself_during_uninstall() {
+    let (_dir, index) = php_index_with(&[(
+        "/project/vendor/Plugin.php",
+        r"<?php
+namespace Shopware\Core\Framework;
+class Plugin {}
+namespace Shopware\Core\System\SystemConfig;
+class SystemConfigService {
+    public function deletePluginConfiguration($bundle): void {}
+    public function delete($key): void {}
+}",
+    )]);
+    let source = r#"<?php
+use Shopware\Core\System\SystemConfig\SystemConfigService;
+class Test extends \Shopware\Core\Framework\Plugin {
+    private const PREFIX = 'Test.config.';
+    public function uninstall(SystemConfigService $service, $other) {
+        $service->{|shopware.php.plugin.redundant_config_delete:deletePluginConfiguration|}($this);
+        $service->deletePluginConfiguration($other);
+        $service->delete('Example.config.value');
+        $other->deletePluginConfiguration($this);
+        $db->{|shopware.php.plugin.redundant_config_delete:executeStatement|}("DELETE FROM system_config WHERE configuration_key LIKE 'Test.config.%'");
+        $db->{|shopware.php.plugin.redundant_config_delete:executeStatement|}('DELETE FROM `system_config` WHERE `configuration_key` LIKE :key', ['key' => 'Test.%']);
+        $db->{|shopware.php.plugin.redundant_config_delete:executeStatement|}('DELETE FROM system_config WHERE configuration_key LIKE :p', ['p' => self::PREFIX . '%']);
+        $db->executeStatement('DELETE FROM system_config WHERE configuration_key LIKE :key', ['key' => 'Other.config.%']);
+        $db->executeStatement('DELETE FROM system_config WHERE configuration_key LIKE :key', ['key' => 'Test.config.old%']);
+        $db->executeStatement('DELETE FROM system_config WHERE configuration_key LIKE :key', ['other' => 'Test.%']);
+        $db->executeStatement('DELETE FROM system_config WHERE configuration_key LIKE :key', ['key' => $dynamic]);
+        $db->executeStatement("DELETE FROM system_config WHERE configuration_key LIKE 'Test.%' AND sales_channel_id IS NULL");
+    }
+    public function update(SystemConfigService $service) {
+        $service->deletePluginConfiguration($this);
+        $db->executeStatement("DELETE FROM system_config WHERE configuration_key LIKE 'Test.%'");
+    }
+}"#;
+    let uri = "file:///project/src/Test.php";
+    let unmarked = source
+        .replace("{|shopware.php.plugin.redundant_config_delete:", "")
+        .replace("|}", "");
+    let rule = ShopwarePhpSemanticAnalyzer::new(Some(index));
+    check_problems(&rule, uri, &unmarked);
+    for patch in [4, 5] {
+        let mut version = swlsp_shopware::ResolvedVersion {
+            known: true,
+            ..Default::default()
+        };
+        version.version.major = 6;
+        version.version.minor = 3;
+        version.version.patch = patch;
+        check_problems(
+            &rule.clone().with_versions(version),
+            uri,
+            if patch == 4 { &unmarked } else { source },
+        );
+    }
+}

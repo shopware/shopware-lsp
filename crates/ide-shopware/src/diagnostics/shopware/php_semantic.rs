@@ -52,6 +52,7 @@ pub const SHOPWARE_PHP_ROUTE_ACL_CODE: &str = "shopware.php.route.acl_missing";
 pub const SHOPWARE_PHP_GETCWD_CODE: &str = "shopware.php.filesystem.getcwd";
 pub const SHOPWARE_PHP_DEBUG_OUTPUT_CODE: &str = "shopware.php.function.debug_output";
 pub const SHOPWARE_PHP_SILENT_CATCH_CODE: &str = "shopware.php.catch.silent_fallback";
+pub const CONFIG_CLEANUP: &str = "shopware.php.plugin.redundant_config_delete";
 pub const SHOPWARE_PHP_EMPTY_HOOK_CODE: &str = "shopware.php.plugin.empty_hook";
 pub const SHOPWARE_PHP_EMPTY_CATCH_CODE: &str = "shopware.php.catch.empty";
 
@@ -70,6 +71,7 @@ const ROUTE_ATTRIBUTE_CLASS: &str = "Symfony\\Component\\Routing\\Attribute\\Rou
 #[derive(Clone)]
 pub struct ShopwarePhpSemanticAnalyzer {
     php_index: Option<PhpIndex>,
+    versions: swlsp_shopware::SupportedVersions,
     /// The entities a search may load in full.
     small_entities: Arc<BTreeSet<String>>,
 }
@@ -78,8 +80,14 @@ impl ShopwarePhpSemanticAnalyzer {
     pub fn new(php_index: Option<PhpIndex>) -> Self {
         Self {
             php_index,
+            versions: Default::default(),
             small_entities: Arc::new(swlsp_shopware::small_entities(&[], &[])),
         }
+    }
+
+    pub fn with_versions(mut self, versions: impl Into<swlsp_shopware::SupportedVersions>) -> Self {
+        self.versions = versions.into();
+        self
     }
 
     /// Replaces the built-in small entities with the project's list.
@@ -92,7 +100,7 @@ impl ShopwarePhpSemanticAnalyzer {
 impl DeclaredAnalyzer for ShopwarePhpSemanticAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec {
         id: "shopware.php.semantic",
-        description: "Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches and empty plugin hooks.",
+        description: "Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output, silent catches, redundant configuration cleanup and empty plugin hooks.",
         domain: "shopware",
         scope: InspectionScope::Framework,
         languages: &[LanguageId::Php],
@@ -125,6 +133,7 @@ impl DeclaredAnalyzer for ShopwarePhpSemanticAnalyzer {
             SHOPWARE_PHP_EMPTY_CATCH_CODE,
             SHOPWARE_PHP_SILENT_CATCH_CODE,
             SHOPWARE_PHP_EMPTY_HOOK_CODE,
+            CONFIG_CLEANUP,
         ],
     };
 }
@@ -151,6 +160,8 @@ impl ProblemAnalyzer for ShopwarePhpSemanticAnalyzer {
         let Some(state) = swlsp_lsp_phpanalysis::for_document(php_index, document)? else {
             return Ok(Vec::new());
         };
+        let minimum = self.versions.minimum_for_uri(&document.uri);
+        let automatic_cleanup = minimum.at_least(6, 3, 5);
         let mut run = Run::new(&state.document, &state.snapshot, &self.small_entities);
         phpquery::visit(
             &root,
@@ -178,6 +189,9 @@ impl ProblemAnalyzer for ShopwarePhpSemanticAnalyzer {
                         run.check_cookie_secure_call(node);
                         run.check_filesystem_method(node);
                         run.check_unbounded_search(node);
+                        if automatic_cleanup {
+                            run.check_plugin_cleanup(node);
+                        }
                         run.check_system_config_in_constructor(node);
                         run.check_state_name_comparison(node);
                     }
