@@ -35,6 +35,17 @@ They are warnings and on by default. Switch one off with
 `diagnostics.rules.<code>`, or suppress one place with
 `@phpstan-ignore <code>` or `@noinspection <code>`.
 
+## More review checks
+
+These rules are enabled by default. Use `shopware-lsp check --severity hint`
+to include the hints in CLI output. Set a rule to `off` in `diagnostics.rules`
+to disable it. The Administration domain owns the JavaScript checks and
+the comparison between routes and role grants.
+
+| Code | Severity | What to review |
+| --- | --- | --- |
+| `shopware.php.catch.silent_fallback` | warning | Explain or handle broad catches that return only `[]`, `false` or `null`. A comment in the block records an intentional fallback. |
+
 ## Opting out of the privilege check
 
 A missing `_acl` does not prove a missing check: when the route writes

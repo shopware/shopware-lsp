@@ -1243,13 +1243,14 @@ Languages: php. Domain: `shopware`.
 
 ## `shopware.php.semantic`
 
-Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output and empty catch blocks.
+Store review rules needing type information: internal API use, repositories queried in loops, session access in Store API routes and payment handlers, scheduled task intervals, default contexts, system config reads ignoring the sales channel, kernel listeners checking the route, insecure Symfony cookies, empty responses, writes to the local disk, unrestricted searches, config reads in constructors, translated state names, entities in queue messages, GET routes that change data, Admin API write routes without privileges, getcwd(), debug output and silent catches.
 
 Languages: php. Domain: `shopware`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
 | `shopware.php.catch.empty` | warning | yes |
+| `shopware.php.catch.silent_fallback` | warning | yes |
 | `shopware.php.context.default` | warning | yes |
 | `shopware.php.cookie.symfony_insecure` | warning | yes |
 | `shopware.php.decorator.concrete_extension` | warning | yes |
@@ -1280,6 +1281,12 @@ Languages: php. Domain: `shopware`.
 - Fix: Handle the failure, log it, or rethrow. When ignoring it is right, catch the specific exception.
 - Exceptions: A catch of a specific exception class is not reported.
 - Opt out: Put a comment in the block that says why the failure can be ignored.
+
+**`shopware.php.catch.silent_fallback`**
+
+- Fix: Handle or log the failure before returning a fallback, or catch only the expected exception.
+- Exceptions: Only a broad catch returning just [], null or false is checked.
+- Opt out: Document an intentional fallback with a comment in the block.
 
 **`shopware.php.context.default`**
 

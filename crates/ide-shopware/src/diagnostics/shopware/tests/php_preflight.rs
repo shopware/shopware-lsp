@@ -479,3 +479,24 @@ class MethodScoped
         "This Admin API route accepts writes from any authenticated user; name the privileges it needs in the _acl route default, or set it to [] when it needs none"
     );
 }
+
+#[test]
+fn broad_catches_with_only_a_literal_fallback() {
+    check(
+        "file:///project/src/Handler.php",
+        r"<?php
+namespace Acme;
+use Throwable as Failure;
+function run() {
+    try {} catch (\Throwable) { {|shopware.php.catch.silent_fallback:return [];|} }
+    try {} catch (\Exception) { {|shopware.php.catch.silent_fallback:return false;|} }
+    try {} catch (Failure $e) { {|shopware.php.catch.silent_fallback:return null;|} }
+    try {} catch (Exception) { return []; }
+    try {} catch (\RuntimeException) { return []; }
+    try {} catch (\Throwable) { /* optional */ return []; }
+    try {} catch (\Throwable $e) { logFailure($e); return false; }
+    try {} catch (\Exception) { return [1]; }
+    try {} catch (\Exception) { return true; }
+}",
+    );
+}
