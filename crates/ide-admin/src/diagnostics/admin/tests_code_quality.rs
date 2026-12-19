@@ -251,6 +251,29 @@ fn emits_follow_parents_mixins_and_templates_through_the_index() {
 }
 
 #[test]
+fn component_snippets_only_report_matching_autoloaded_imports() {
+    let fixture = r"import en from './snippet/en-GB.json';
+import de from '../../snippet/de-DE.json';
+import custom from './locales/en-GB.json';
+import unknown from './snippet/fr-FR';
+const { Component } = Shopware;
+Component.override('sw-example', { {|admin.module.snippets-import:snippets|}: { 'en-GB': en, 'de-DE': de } });
+Shopware.Component.register('acme-view', { {|admin.module.snippets-import:snippets|}: { 'de-DE': de } });
+Component.extend('child', 'parent', { {|admin.module.snippets-import:snippets|}: { 'en-GB': en } });
+Component.register('custom', { snippets: { 'en-GB': custom, 'de-DE': en, 'fr-FR': unknown } });
+Component.register('merged', { snippets: { 'en-GB': { ...en, title: 'Hello' } } });
+function f(en) { Component.register('shadowed', { snippets: { 'en-GB': en } }); }
+";
+    problems(1, fixture);
+    problems(
+        0,
+        &fixture
+            .replace("{|admin.module.snippets-import:", "")
+            .replace("|}", ""),
+    );
+}
+
+#[test]
 fn locale_registration_requires_matching_automatic_import_and_binding() {
     let fixture = r#"import de from './snippet/de-DE.json';
 import en from './other/en-GB.json';

@@ -293,3 +293,50 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     );
     client.shutdown().unwrap();
 }
+
+#[test]
+fn extensionless_component_import_follows_indexed_snippets() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"name":"acme/plugin","type":"shopware-platform-plugin","require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let component = "src/Resources/app/administration/src/example.js";
+    write_file(
+        root,
+        component,
+        r"import en from './snippet/en-GB';
+Shopware.Component.register('acme-example', { snippets: { 'en-GB': en } });",
+    );
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, component);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let uris = [uri.clone()];
+    let key = (uri, "shopware.admin.code_quality".to_owned());
+    let mut previous = audit(&server, &uris);
+    assert!(previous[&key].input_revision.is_some());
+    assert!(previous[&key].diagnostics.is_empty());
+
+    let snippet = "src/Resources/app/administration/src/snippet/en-GB.json";
+    for present in [true, false] {
+        if present {
+            write_file(root, snippet, r#"{"acme":{"title":"Product"}}"#);
+        } else {
+            std::fs::remove_file(root.join(snippet)).unwrap();
+        }
+        previous.retain(|k, _| k == &key);
+        let current = wait_for_index_change(&server, &uris, &previous)
+            .expect("snippet index revision should advance");
+        assert_eq!(current[&key].diagnostics.len(), usize::from(present));
+        previous = current;
+    }
+    client.shutdown().unwrap();
+}
