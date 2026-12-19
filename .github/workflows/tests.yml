@@ -108,9 +108,6 @@ jobs:
   rust:
     name: Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    env:
-      # Pilot mbx on Ubuntu. Release tags keep the existing Cargo setup.
-      CARGO_CMD: ${{ matrix.os == 'ubuntu-latest' && github.ref_type != 'tag' && 'mbx' || 'cargo' }}
     strategy:
       fail-fast: false
       matrix:
@@ -123,13 +120,9 @@ jobs:
 
     - name: Set up Rust
       uses: $/.github/actions/setup-rust
-      with:
-        cache-key: test
-        use-rust-cache: ${{ env.CARGO_CMD == 'cargo' }}
 
-    # The GitHub backend saves after successful pushes to main. PRs only restore.
+    # Each platform saves its own cache on main. PRs and tags only restore.
     - name: Set up the mbx cache
-      if: env.CARGO_CMD == 'mbx'
       uses: jdx/mr-boxington-action@v1.10.1
       with:
         version: '2.3.0' # Keep in sync with mise.toml.
@@ -138,13 +131,10 @@ jobs:
 
     - name: Run tests
       # Match the rust-test task in mise.toml and report all failures per platform.
-      run: ${{ env.CARGO_CMD }} test --workspace --locked --lib --bins --tests --examples --no-fail-fast
+      run: mbx test --workspace --locked --lib --bins --tests --examples --no-fail-fast
 
     - name: Compile real-world integration suite
-      run: ${{ env.CARGO_CMD }} clippy --locked -p swlsp-app --features integration --all-targets -- -D warnings
-
-    - name: Build the shipped server
-      run: ${{ env.CARGO_CMD }} build --locked --release -p swlsp-cli --bin shopware-lsp
+      run: mbx clippy --locked -p swlsp-app --features integration --all-targets -- -D warnings
 
   vscode:
     name: VS Code extension

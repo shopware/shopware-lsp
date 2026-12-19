@@ -85,9 +85,10 @@ developer's cache. The CLI test helpers in `crates/cli/src/tests/common.rs` do
 this once per test binary; tests that change other environment variables must
 not run concurrently with readers of the same variable.
 
-CI runs `cargo test` on Linux, macOS and Windows, checks formatting and clippy,
-compiles the opt-in real-world integration suite without running it, builds
-the server, and verifies `THIRD_PARTY_NOTICES.md`. The `Test` check aggregates
+CI runs workspace tests and compiles the opt-in integration suite through
+mbx on Linux, macOS and Windows. The separate binary workflow builds the
+release artifacts. CI also checks formatting, Clippy and
+`THIRD_PARTY_NOTICES.md`. The `Test` check aggregates
 its prerequisites and fails if any of them fails, is cancelled, or is skipped.
 CodSpeed runs only the benchmarks in `crates/bench`.
 
