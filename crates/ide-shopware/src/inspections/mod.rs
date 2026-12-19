@@ -70,6 +70,7 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         s.extensions.clone(),
         Some(compliance),
     )));
+    add(hint_inspection(diagnostics::DebugOutput));
     add(new_snippet_files());
     add(analyzer(diagnostics::EntitySnapshotAnalyzer::new(Some(
         Arc::new(s.entity_catalog()),
@@ -86,4 +87,19 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
             s.supported_versions.clone(),
         ),
     ));
+}
+
+fn hint_inspection<A: diagnostics::DeclaredAnalyzer + 'static>(
+    analyzer: A,
+) -> Arc<dyn swlsp_lsp::Inspection> {
+    let mut definition = A::INSPECTION.definition();
+    for problem in &mut definition.problems {
+        problem.default_severity = swlsp_lsp_protocol::DiagnosticSeverity::HINT;
+    }
+    Arc::new(inspection::BoundInspection {
+        definition,
+        analyzers: vec![Arc::new(analyzer)],
+        fixes: Vec::new(),
+        bind: None,
+    })
 }
