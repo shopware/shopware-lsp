@@ -203,6 +203,34 @@ class Reader
 }
 
 #[test]
+fn system_config_reads_in_sales_channel_events_check_the_omitted_scope() {
+    check(
+        "file:///project/src/Subscriber.php",
+        r"<?php
+namespace Shopware\Core\Framework\Event;
+interface ShopwareSalesChannelEvent {}
+
+namespace Acme;
+use Shopware\Core\Framework\Event\ShopwareSalesChannelEvent as ChannelEvent;
+use Shopware\Core\System\SystemConfig\SystemConfigService;
+class PageEvent implements ChannelEvent {}
+class ProductLoaded extends PageEvent {}
+class Other { public function getSalesChannelContext() {} }
+function page(ProductLoaded $event, SystemConfigService $config) {
+    $config->{|shopware.php.system_config.sales_channel:get|}('Acme.config.title');
+    $config->get('Acme.config.global', null);
+    $config->get('Acme.config.title', $event->getSalesChannelContext()->getSalesChannelId());
+}
+function channel(ChannelEvent $event, SystemConfigService $config) {
+    $config->{|shopware.php.system_config.sales_channel:getString|}('Acme.config.title');
+}
+function other(Other $event, SystemConfigService $config) {
+    $config->get('Acme.config.title');
+}",
+    );
+}
+
+#[test]
 fn kernel_listeners_checking_the_route_should_use_the_route_event() {
     let messages = check(
         "file:///project/src/Listeners.php",

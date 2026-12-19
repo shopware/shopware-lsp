@@ -304,9 +304,10 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "shopware.php.system_config.sales_channel",
         "Pass $context->getSalesChannelId() as the second argument, so a value overridden \
          for the sales channel is used.",
-        "Reported only inside a function that has a SalesChannelContext parameter. A string \
-         variable as the second argument is accepted.",
-        "",
+        "Checks a direct SalesChannelContext parameter and omitted channel IDs when a \
+         ShopwareSalesChannelEvent parameter provides the context. The event check respects \
+         an explicit scope. String variables are accepted as IDs.",
+        "For an event, pass null explicitly for an intentionally global setting.",
     ),
     help(
         "shopware.php.system_config.constructor",
