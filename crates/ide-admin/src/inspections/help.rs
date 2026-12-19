@@ -372,6 +372,12 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "Suppress the call if the explicit registration is required by a custom loader.",
     ),
     help(
+        "admin.component.inline-lifecycle",
+        "Move initialization into a component method such as createdComponent or mountedComponent and delegate to it so extensions can override it.",
+        "Empty hooks and hooks that delegate directly to a component method are left alone.",
+        "Suppress the hook if its logic must stay inline.",
+    ),
+    help(
         "admin.module.snippets-import",
         "Keep translations in a directory named snippet. Remove duplicate entries and unused imports.",
         "Checks the module snippets option. From Shopware 6.1 it also checks top-level \

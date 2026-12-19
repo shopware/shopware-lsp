@@ -302,3 +302,19 @@ function f(Locale) { Locale.extend('de-DE', de); }
         &unmarked,
     );
 }
+
+#[test]
+fn lifecycle_only_in_registered_components_and_direct_hooks() {
+    problems(
+        7,
+        r#"Shopware.Component.register('example', {
+        {|admin.component.inline-lifecycle:created|}() { this.count = 1; },
+        async mounted() { await this.start(); },
+        methods: { created() { doSomething(); } }
+    });
+    Component.extend('child','example',{ {|admin.component.inline-lifecycle:mounted|}() { init(this.block); } });
+    Component.override('example', { created() { return this.load(); }, mounted() {} });
+    const other = { created() { doSomething(); } };
+    "#,
+    );
+}

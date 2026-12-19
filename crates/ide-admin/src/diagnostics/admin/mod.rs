@@ -39,8 +39,8 @@ pub use block_override::{
     ADMIN_BLOCK_PARENT_REPEATED_CODE, AdminBlockOverrideAnalyzer,
 };
 pub use code_quality::{
-    ADMIN_CODE_QUALITY_CODES, ADMIN_STATE_DEPRECATED_CODE, ADMIN_UNDECLARED_EMIT_CODE,
-    AdminCodeQualityAnalyzer,
+    ADMIN_CODE_QUALITY_CODES, ADMIN_INLINE_LIFECYCLE_CODE, ADMIN_STATE_DEPRECATED_CODE,
+    ADMIN_UNDECLARED_EMIT_CODE, AdminCodeQualityAnalyzer,
 };
 pub(crate) use code_quality::{component_object, line_indent};
 pub use i18n_deprecation::AdminI18nDeprecationAnalyzer;

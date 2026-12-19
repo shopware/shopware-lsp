@@ -13,11 +13,11 @@ use std::sync::Arc;
 use crate::diagnostics::{
     ADMIN_BLOCK_OVERRIDE_CONDITIONAL_CODE, ADMIN_BLOCK_OVERRIDE_NESTED_CODE,
     ADMIN_BLOCK_OVERRIDE_REPEATED_CODE, ADMIN_BLOCK_PARENT_CONDITIONAL_CODE,
-    ADMIN_BLOCK_PARENT_REPEATED_CODE, ADMIN_CODE_QUALITY_CODES, ADMIN_STATE_DEPRECATED_CODE,
-    ADMIN_UNDECLARED_EMIT_CODE, AdminAnalyzer, AdminBlockOverrideAnalyzer,
-    AdminCodeQualityAnalyzer, AdminI18nDeprecationAnalyzer, AdminSlotMigrationAnalyzer,
-    AdminTwigMigrationAnalyzer, AdminTwigMigrationPayload, CodeGroup, ProblemAnalyzer,
-    SharedAnalysis,
+    ADMIN_BLOCK_PARENT_REPEATED_CODE, ADMIN_CODE_QUALITY_CODES, ADMIN_INLINE_LIFECYCLE_CODE,
+    ADMIN_STATE_DEPRECATED_CODE, ADMIN_UNDECLARED_EMIT_CODE, AdminAnalyzer,
+    AdminBlockOverrideAnalyzer, AdminCodeQualityAnalyzer, AdminI18nDeprecationAnalyzer,
+    AdminSlotMigrationAnalyzer, AdminTwigMigrationAnalyzer, AdminTwigMigrationPayload, CodeGroup,
+    ProblemAnalyzer, SharedAnalysis,
 };
 use serde_json::{Map, Value};
 use swlsp_admin::AdminComponentIndexer;
@@ -134,7 +134,8 @@ const BLOCK_OVERRIDE_CODES: &[&str] = &[
 fn severity(code: &str) -> DiagnosticSeverity {
     if BLOCK_OVERRIDE_CODES.contains(&code) {
         DiagnosticSeverity::ERROR
-    } else if code.starts_with("admin.component.deprecated") {
+    } else if code == ADMIN_INLINE_LIFECYCLE_CODE || code.starts_with("admin.component.deprecated")
+    {
         DiagnosticSeverity::HINT
     } else {
         DiagnosticSeverity::WARNING
@@ -278,7 +279,7 @@ pub(super) fn admin_inspections_with_snippets(
     );
     let code_quality = inspection(
         "shopware.admin.code_quality",
-        "Administration code an extension should not contain: imports of core sources, manual snippet registration, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
+        "Administration code an extension should not contain: imports of core sources, manual snippet registration, inline lifecycle hooks, overrides of the Extension Manager, and from Shopware 6.7 the deprecated Vuex State and events missing from the emits option.",
         ADMIN_CODE_QUALITY_CODES
             .iter()
             .map(|code| (*code).to_owned())
