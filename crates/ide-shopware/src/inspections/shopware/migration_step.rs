@@ -40,3 +40,9 @@ pub fn new_shopware_migration_step(php_index: Option<PhpIndex>) -> Arc<dyn Inspe
         bind: Some(Arc::new(|_, payload| rewrite_node_bound_fixes(payload))),
     })
 }
+
+pub(crate) fn new_migration_timestamps(index: Option<PhpIndex>) -> Arc<dyn Inspection> {
+    crate::inspections::hint_inspection(crate::diagnostics::Project::new(
+        crate::diagnostics::MigrationTimestamps(index),
+    ))
+}

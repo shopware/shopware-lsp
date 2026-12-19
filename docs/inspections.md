@@ -1192,6 +1192,22 @@ Languages: php. Domain: `shopware`.
 - Exceptions: Only distinct permanent tables count. Repeated creation of one table, temporary tables and destructive updates are excluded.
 - Opt out: Suppress the hint for a group of tables that must be created together.
 
+## `shopware.migration_step.timestamps`
+
+Suggests using the migration generator when several nearby migrations have evenly spaced, round timestamps.
+
+Languages: php. Domain: `shopware`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.migration_step.timestamp_sequence` | hint | yes |
+
+**`shopware.migration_step.timestamp_sequence`**
+
+- Fix: Generate new steps with bin/console database:create-migration. Keep the timestamps of released migrations unchanged.
+- Exceptions: Requires a regular sequence of at least three literal timestamps in the same directory. An isolated round number is accepted.
+- Opt out: Suppress the hint for deliberately sequenced or already shipped migrations.
+
 ## `shopware.php.local`
 
 Store review rules checkable in one file: disallowed functions, superglobals, session functions, insecure cookies, disabled TLS verification, weak crypto and disabled foreign key checks.

@@ -227,13 +227,17 @@ another file") implements `ProjectAnalysis` (`swlsp_ide::diagnostics`,
 
 - `summarize` derives a summary from index data. `Project` memoizes it per
   `revision()`, the combined revision of the indexes it reads
-  (`DataIndexer::revision`, `PhpIndex::revision`), and derives it only when
-  a document asks through its `SummaryHandle`, so documents the rule cannot
-  apply to never pay for it. Concurrent documents wait for one derivation; a
-  cancelled one is not memoized.
+  (`DataIndexer::revision`, `PhpIndex::revision`). The first call to
+  `SummaryHandle::get` builds it. Concurrent requests share that work.
+  Cancelled summaries are discarded.
 - `analyze` checks one document against the summary and anchors problems in
   the document's live tree. The document's own unsaved definitions win over
   what the index stored for it; ranges never come from index data.
+
+Project rules that can report problems in closed files implement
+`affected_paths` and request the summary there. The default implementation
+returns no paths, so a workspace pull skips summary construction for rules
+such as `shopware.migration_step.timestamps`.
 
 `Project<P>` is a `DeclaredAnalyzer`, so registration is
 `analyzer(Project::new(RouteRedefinedAnalysis::new(routes)))` and the rule
