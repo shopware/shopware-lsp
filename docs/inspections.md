@@ -704,6 +704,22 @@ Languages: javascript, twig, vue. Domain: `administration`.
 - Fix: Use a privilege key a privilege mapping registers (for example product.viewer); a quick fix offers close names.
 - Exceptions: Only acl.can() in templates is checked. Nothing is reported until the project registers privileges of its own.
 
+## `shopware.admin.route_privilege`
+
+A route names an unknown ACL permission close to a permission granted by this extension’s Administration roles.
+
+Languages: php. Domain: `administration`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `admin.privilege.route-mismatch` | warning | yes |
+
+**`admin.privilege.route-mismatch`**
+
+- Fix: Compare the route’s _acl entry with the extension’s Administration grants. Correct the spelling or register the intended permission.
+- Exceptions: Only a unique nearby local grant with the same prefix and operation is suggested. A known permission from another extension is accepted.
+- Opt out: Suppress the finding if another service supplies the permission at runtime.
+
 ## `shopware.admin_module`
 
 Administration modules described in src/Resources/shopware-lsp/admin-modules.yaml of a plugin: a description that does not fit its entity, and module files that differ from what it describes, with a fix that generates them.
