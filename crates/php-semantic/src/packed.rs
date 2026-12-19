@@ -527,7 +527,7 @@ pub(crate) struct PackedSymbol {
     /// has-write-visibility(1) | lazy-detail(1) | range-extra(1) |
     /// type selectors(8).
     bits: u32,
-    /// `DERIVED_ID` | `MEMBER_NAME` | `INFERRED_RETURN` | `SOFT_ABSTRACT`;
+    /// `DERIVED_ID` | `MEMBER_NAME` | `INFERRED_RETURN` | `SOFT_ABSTRACT` | `EMPTY_BODY`;
     /// lives in what was
     /// padding.
     derived: u8,
@@ -539,6 +539,8 @@ const MEMBER_NAME: u8 = 2;
 const INFERRED_RETURN: u8 = 4;
 /// [`Flags::SOFT_ABSTRACT`], likewise.
 const SOFT_ABSTRACT: u8 = 8;
+/// [`Flags::EMPTY_BODY`], likewise.
+const EMPTY_BODY: u8 = 16;
 
 const FLAG_BITS: u32 = 13;
 const FLAG_MASK: u32 = (1 << FLAG_BITS) - 1;
@@ -820,6 +822,9 @@ impl PackedSymbol {
         }
         if self.derived & SOFT_ABSTRACT != 0 {
             flags.insert(Flags::SOFT_ABSTRACT);
+        }
+        if self.derived & EMPTY_BODY != 0 {
+            flags.insert(Flags::EMPTY_BODY);
         }
         flags
     }
@@ -1332,7 +1337,11 @@ impl PackedBuilder {
             bits |= LAZY_DETAIL;
         }
         debug_assert_eq!(
-            core.flags.0 & !(FLAG_MASK | Flags::INFERRED_RETURN.0 | Flags::SOFT_ABSTRACT.0),
+            core.flags.0
+                & !(FLAG_MASK
+                    | Flags::INFERRED_RETURN.0
+                    | Flags::SOFT_ABSTRACT.0
+                    | Flags::EMPTY_BODY.0),
             0,
             "flags exceed packed range"
         );
@@ -1389,6 +1398,9 @@ impl PackedBuilder {
         }
         if core.flags.has(Flags::SOFT_ABSTRACT) {
             derived |= SOFT_ABSTRACT;
+        }
+        if core.flags.has(Flags::EMPTY_BODY) {
+            derived |= EMPTY_BODY;
         }
         self.symbols.push(PackedSymbol {
             id: AtomicU32::new(id),

@@ -1,11 +1,23 @@
 # Store review rules
 
-Besides the [phpstan-shopware rules](phpstan-shopware-parity.md), the
-`shopware.php.semantic` inspection has rules of its own for findings that
-recur in Shopware Store reviews. Each one matches a pattern that a single
-file proves; what needs context (ownership, permissions, cleanup, payments)
-is left to tests and reviewers. The identifiers in the last column are those
-of the Store preflight rules in `FriendsOfShopware/agent-skills`.
+The LSP checks patterns that recur in Shopware Store reviews alongside the
+[phpstan-shopware rules](phpstan-shopware-parity.md). Some checks use the
+current file alone. Others need indexed framework or extension code.
+Reviewers still need to verify runtime behavior such as effective permissions
+and cleanup on uninstall.
+
+## Preparing the workspace
+
+Install the plugin's Composer dependencies before running the checks, or open
+the plugin inside a Shopware project. The LSP uses the indexed Shopware
+sources to resolve framework methods and inspect their implementations.
+For example, it only suggests removing an empty lifecycle override when it
+can verify that the inherited method is also empty.
+
+## PHP preflight checks
+
+These checks belong to `shopware.php.semantic`. The last column lists the
+corresponding Store preflight rules in `FriendsOfShopware/agent-skills`.
 
 | Code | Reports | Left alone | Preflight |
 | --- | --- | --- | --- |
@@ -19,7 +31,7 @@ of the Store preflight rules in `FriendsOfShopware/agent-skills`.
 | `shopware.php.function.debug_output` | `print_r()` and `var_export()` that print, `debug_print_backtrace()`, `debug_zval_dump()`, `phpinfo()`, `xdebug_break()`, `xdebug_var_dump()` | `print_r($value, true)` and `var_export($value, true)` | REL-07 |
 | `shopware.php.catch.empty` | an empty `catch` of `\Throwable` or `\Exception` without a comment | a catch of a specific exception, a block with a comment | UI-03, INT-01 |
 
-They are warnings and on by default; switch one off with
+They are warnings and on by default. Switch one off with
 `diagnostics.rules.<code>`, or suppress one place with
 `@phpstan-ignore <code>` or `@noinspection <code>`.
 
@@ -38,7 +50,7 @@ The declaration can also sit on the class, for all its routes.
 
 ## Considered and not added
 
-- **Raw SQL, broad catches, inline styles, build artifacts by file name.**
+- **Blanket rules for raw SQL, broad catches, inline styles and build artifacts by file name.**
   The review history has valid counterexamples for each.
 - **Twig `raw` on configuration values, consent, cache variation, cleanup,
   payment callbacks.** They need the rendered page, a running shop or the

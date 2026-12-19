@@ -254,6 +254,8 @@ impl Flags {
     /// A concrete method its PHPDoc marks `@abstract`: it is going to
     /// become abstract, so subclasses should implement it.
     pub const SOFT_ABSTRACT: Flags = Flags(1 << 14);
+    /// A concrete method with a complete body containing only whitespace.
+    pub const EMPTY_BODY: Flags = Flags(1 << 15);
 
     pub const fn empty() -> Flags {
         Flags(0)
