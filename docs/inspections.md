@@ -1626,12 +1626,13 @@ Languages: xml. Domain: `shopware.store`.
 
 ## `shopware.store_composer`
 
-Store requirements for an extension's composer.json: name, description, license, version, authors, plugin class, autoloading, localized label and description, manufacturer and support links, a shopware/core requirement and the extension icon. Opt-in per extension.
+Store requirements for an extension's composer.json: name, description, license, version, authors, plugin class, autoloading, localized label and description, manufacturer and support links, core and asset package requirements and the extension icon. Opt-in per extension.
 
 Languages: json. Domain: `shopware.store`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `shopware.store.asset-dependency` | warning | yes |
 | `shopware.store.authors` | warning | yes |
 | `shopware.store.autoload` | warning | yes |
 | `shopware.store.composer-description` | warning | yes |
@@ -1646,6 +1647,12 @@ Languages: json. Domain: `shopware.store`.
 | `shopware.store.require-core` | warning | yes |
 | `shopware.store.support-link` | warning | yes |
 | `shopware.store.version` | warning | yes |
+
+**`shopware.store.asset-dependency`**
+
+- Fix: Declare shopware/administration or shopware/storefront in Composer require when the plugin ships that entry point.
+- Exceptions: Requires Store validation and an indexed main.js or main.ts. Packages declared in suggest and plugins requiring shopware/platform are skipped.
+- Opt out: List a genuinely optional integration in suggest.
 
 **`shopware.store.authors`**
 
