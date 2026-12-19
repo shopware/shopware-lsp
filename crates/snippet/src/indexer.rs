@@ -43,6 +43,12 @@ impl SnippetIndexer {
         Ok(Self { frontend, admin })
     }
 
+    /// Visits indexed source paths without loading any translated messages.
+    pub fn visit_files(&self, mut visit: impl FnMut(&str)) -> Result<()> {
+        self.frontend.visit_all_file_paths_unordered(&mut visit)?;
+        self.admin.visit_all_file_paths_unordered(visit)
+    }
+
     pub fn frontend_snippet_keys(&self) -> Result<Arc<[String]>> {
         self.frontend.get_all_keys_view()
     }

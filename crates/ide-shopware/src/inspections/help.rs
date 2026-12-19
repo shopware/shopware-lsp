@@ -1047,6 +1047,12 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "Set managed: false on listing or detail: the page is written once more outside generated/ and never again.",
     ),
     help(
+        "shopware.snippet.core-collision",
+        "Prefix translation keys with the plugin name to keep the core text unchanged. Follow the related location to compare the original.",
+        "Requires an indexed core definition of the same key in the same application and locale. Other plugins and different locales are excluded.",
+        "Disable the hint for the files that deliberately override core text.",
+    ),
+    help(
         "shopware.snippet.file.missing-key",
         "Add the named keys with their translation; the main language file (the sibling with the same stem in en, else en-GB: storefront.en-GB.json for storefront.de-DE.json) defines them. The quick fix adds every missing key of the file at once, with the text of the main file to translate.",
         "A file without a main language file beside it, or without a locale in its name, is not compared.",
