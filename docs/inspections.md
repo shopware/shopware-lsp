@@ -1515,6 +1515,22 @@ Languages: javascript, twig. Domain: `shopware.snippets`.
 - Fix: Add the key to a storefront snippet file of the extension (Resources/snippet/**/*.json); the quick fix "Create snippet" does it. Or correct the key.
 - Exceptions: Keys built at runtime are not checked.
 
+## `shopware.snippet_collisions`
+
+Plugin snippet keys overriding a core translation in the same locale and application.
+
+Languages: json. Domain: `shopware.snippets`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.snippet.core-collision` | hint | yes |
+
+**`shopware.snippet.core-collision`**
+
+- Fix: Prefix translation keys with the plugin name to keep the core text unchanged. Follow the related location to compare the original.
+- Exceptions: Requires an indexed core definition of the same key in the same application and locale. Other plugins and different locales are excluded.
+- Opt out: Disable the hint for the files that deliberately override core text.
+
 ## `shopware.snippet_files`
 
 Snippet files that differ from the main language file (en.json, else en-GB.json) in the same directory: missing keys, keys the main file does not define, and values of another type. A fix adds the missing keys with the text of the main file.

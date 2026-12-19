@@ -72,6 +72,9 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     )));
     add(hint_inspection(diagnostics::DebugOutput));
     add(new_snippet_files());
+    add(hint_inspection(diagnostics::Project::new(
+        diagnostics::CoreSnippets(s.snippets.clone()),
+    )));
     add(analyzer(diagnostics::EntitySnapshotAnalyzer::new(Some(
         Arc::new(s.entity_catalog()),
     ))));

@@ -55,6 +55,7 @@ the comparison between routes and role grants.
 | `shopware.javascript.debug_output` | hint | Review unguarded `console.log`, `console.debug` and `console.trace` statements under Administration or Storefront sources. Test files and conditional calls are skipped. |
 | `shopware.php.plugin.redundant_config_delete` | warning | From 6.3.5, check explicit `deletePluginConfiguration($this)` in a plugin's `uninstall` method. Shopware handles declared settings when user data may be deleted. Review SQL deletes matching the whole plugin namespace for custom keys that still need cleanup. Individual keys and additional filters are skipped. |
 | `shopware.php.repository.ids_only` | warning | Consider `searchIds()` when a DAL or sales channel search is followed by `getIds()` or `getEntities()->getIds()`. Stored results may have other consumers and are left alone. |
+| `shopware.snippet.core-collision` | hint | Compare a string with the related core definition for the same full key, application and locale. Disable the hint on intentional overrides. |
 
 ### Kernel listeners for a single route
 
