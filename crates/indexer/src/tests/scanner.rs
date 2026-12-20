@@ -1271,3 +1271,82 @@ fn touched_files_with_unchanged_content_are_not_reindexed() {
     assert!(indexer.has(&file));
     assert_eq!(stored_mtime(&scanner, &path), 3_000_000_000_000);
 }
+
+#[test]
+fn tracked_paths_under_uses_exact_prefix_boundaries_and_literal_wildcards() {
+    let root = tempfile::tempdir().unwrap();
+    let exact = write(&root.path().join("dir_100%/Inside.php"), "<?php");
+    let nested = write(&root.path().join("dir_100%/sub/Nested.php"), "<?php");
+    let sibling_like = write(&root.path().join("dirX1000/Other.php"), "<?php");
+    let sibling_prefix = write(&root.path().join("dir_100%-extra/Other.php"), "<?php");
+    let sibling_zero = write(&root.path().join("dir_100%0/Other.php"), "<?php");
+    let scanner = scanner(root.path(), &root.path().join("scanner.db"), None);
+    scanner.index_all(&none()).unwrap();
+
+    let mut under_dir = scanner
+        .inner
+        .tracked_paths_under(&text(&root.path().join("dir_100%")))
+        .unwrap();
+    under_dir.sort();
+    let mut expected = vec![text(&exact), text(&nested)];
+    expected.sort();
+    assert_eq!(under_dir, expected);
+
+    let under_exact = scanner.inner.tracked_paths_under(&text(&exact)).unwrap();
+    assert_eq!(under_exact, vec![text(&exact)]);
+
+    assert!(
+        scanner
+            .inner
+            .tracked_paths_under(&text(&root.path().join("dir_100")))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(scanner.is_indexed(&text(&sibling_like)).unwrap());
+    assert!(scanner.is_indexed(&text(&sibling_prefix)).unwrap());
+    assert!(scanner.is_indexed(&text(&sibling_zero)).unwrap());
+    scanner.close().unwrap();
+}
+
+#[test]
+fn path_relevance_agrees_with_individual_predicates() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut scanner = scanner(root.path(), &cache.path().join("scanner.db"), None);
+    scanner
+        .set_excluded_paths(&["src/generated/**", "src/ExactSkip.php"])
+        .unwrap();
+    let supplemental = Arc::new(SupplementalMockIndexer::new(
+        &root.path().join("public/build"),
+    ));
+    scanner.add_indexer(supplemental);
+
+    for candidate in [
+        root.path().join("src/App.php"),
+        root.path().join("src/logo.png"),
+        root.path().join("src/generated"),
+        root.path().join("src/generated/Gen.php"),
+        root.path().join("src/ExactSkip.php"),
+        root.path().join("node_modules/pkg/index.js"),
+        root.path().join("var/cache/dev/Foo.php"),
+        root.path().join("public/build"),
+        root.path().join("public/build/icon.svg"),
+        root.path().join("public/uploads/photo.svg"),
+        cache.path().join("phar-sources/bundle/File.php"),
+        cache.path().join("phar-sources/bundle/readme.txt"),
+    ] {
+        let path = text(&candidate);
+        assert_eq!(
+            scanner.inner.path_relevance(&path),
+            (
+                scanner.inner.should_enter_directory(&path),
+                scanner.inner.should_index_path(&path),
+            ),
+            "{path}"
+        );
+    }
+    scanner.close().unwrap();
+}
+
+#[cfg(unix)]
+mod symlinks;

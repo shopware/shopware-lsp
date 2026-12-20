@@ -6,8 +6,9 @@
 //! next to the workspace store; index contents are written through the
 //! shared [`Store`] mutation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, UNIX_EPOCH};
@@ -16,6 +17,9 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::dataindex::in_clause_sql;
+use crate::directory_roots::{
+    DirectoryRoot, DirectoryRoots, map_link_round_directories, map_single_root_directories,
+};
 use crate::error::{CancelToken, Error, Result, ResultExt};
 use crate::filetypes::is_scanned_path;
 use crate::indexer::Indexer;
@@ -24,7 +28,7 @@ use crate::paths::{self, SEPARATOR, path_within, relative_path_within};
 use crate::phar_sources::is_phar_archive_path;
 use crate::store::{apply_pragmas, lock, read_lock, write_lock};
 use crate::vendor_packages::VendorPackages;
-use crate::watcher::WatcherHandle;
+use crate::watcher::{MAX_LINKED_WATCHES, RECURSIVE, WatchState};
 use crate::workspace_symbols::WorkspaceSymbolCatalog;
 use crate::{Mutation, Store};
 
@@ -186,7 +190,7 @@ pub(crate) struct Inner {
     max_file_size: AtomicI64,
     skipped: RwLock<HashMap<String, SkippedFileStats>>,
     pub(crate) operation: Mutex<()>,
-    pub(crate) watcher: Mutex<Option<WatcherHandle>>,
+    pub(crate) watcher: Mutex<WatchState>,
     closed: AtomicBool,
 }
 
@@ -239,6 +243,7 @@ impl FileScanner {
             .unwrap_or_default();
         Ok(Self {
             inner: Arc::new(Inner {
+                watcher: Mutex::new(WatchState::new(&project_root)),
                 vendors: VendorPackages::new(&project_root),
                 phar_cache: paths::join(&[&cache_dir, "phar-sources"]),
                 project_root,
@@ -253,7 +258,6 @@ impl FileScanner {
                 max_file_size: AtomicI64::new(DEFAULT_MAX_FILE_SIZE_BYTES),
                 skipped: RwLock::new(HashMap::new()),
                 operation: Mutex::new(()),
-                watcher: Mutex::new(None),
                 closed: AtomicBool::new(false),
             }),
         })
@@ -659,8 +663,65 @@ impl Inner {
             usize::try_from(capacity).unwrap_or_default(),
         ));
         let archives = Mutex::new(Vec::new());
+        let mut roots = DirectoryRoots::new(&self.project_root);
+        let mut walker = ignore::WalkBuilder::new(&self.project_root);
+        let mut watched_dirs: Option<HashSet<PathBuf>> = (!RECURSIVE).then(HashSet::new);
+        let mut link_dirs: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+        let mut round_roots: Vec<DirectoryRoot> = Vec::new();
+        loop {
+            let (links, dirs) = self.walk_roots(cancel, &mut walker, &files, &archives)?;
+            if let Some(watched) = &mut watched_dirs {
+                if round_roots.is_empty() {
+                    map_single_root_directories(&roots.project, dirs, watched);
+                } else {
+                    map_link_round_directories(&round_roots, dirs, &mut link_dirs);
+                }
+            }
+            let added = roots.extend(links);
+            let Some((first, rest)) = added.split_first() else {
+                break;
+            };
+            // The parallel walker follows explicit roots but leaves links
+            // encountered below them to the next round of owner selection.
+            walker = ignore::WalkBuilder::new(&first.workspace);
+            for root in rest {
+                walker.add(&root.workspace);
+            }
+            round_roots = added;
+        }
+        if let Some(watched) = &mut watched_dirs {
+            for target in roots.links.keys().take(MAX_LINKED_WATCHES) {
+                if let Some(dirs) = link_dirs.remove(target) {
+                    watched.extend(dirs);
+                }
+            }
+        }
+        let mut files = files
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let archives = archives
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        files.extend(self.discover_phar_sources(cancel, archives)?);
+        // A complete scan rebuilds skipped-file telemetry from the same
+        // metadata reads workers already need.
+        self.replace_skipped_files(HashMap::new());
+        lock(&self.watcher).set_roots(self, roots, watched_dirs);
+        files.sort_unstable();
+        Ok(files)
+    }
+
+    fn walk_roots(
+        &self,
+        cancel: &CancelToken,
+        builder: &mut ignore::WalkBuilder,
+        files: &Mutex<Vec<String>>,
+        archives: &Mutex<Vec<String>>,
+    ) -> Result<(Vec<DirectoryRoot>, Vec<String>)> {
+        let links = Mutex::new(Vec::new());
+        let dirs = Mutex::new(Vec::new());
         let failure: Mutex<Option<Error>> = Mutex::new(None);
-        let walker = ignore::WalkBuilder::new(&self.project_root)
+        let walker = builder
             .standard_filters(false)
             .follow_links(false)
             .threads(default_index_worker_count(available_cpus()))
@@ -668,8 +729,12 @@ impl Inner {
         struct ThreadBatch<'a> {
             files: Vec<String>,
             archives: Vec<String>,
+            links: Vec<DirectoryRoot>,
+            dirs: Vec<String>,
             shared_files: &'a Mutex<Vec<String>>,
             shared_archives: &'a Mutex<Vec<String>>,
+            shared_links: &'a Mutex<Vec<DirectoryRoot>>,
+            shared_dirs: &'a Mutex<Vec<String>>,
         }
         impl Drop for ThreadBatch<'_> {
             fn drop(&mut self) {
@@ -679,14 +744,24 @@ impl Inner {
                 if !self.archives.is_empty() {
                     lock(self.shared_archives).append(&mut self.archives);
                 }
+                if !self.links.is_empty() {
+                    lock(self.shared_links).append(&mut self.links);
+                }
+                if !self.dirs.is_empty() {
+                    lock(self.shared_dirs).append(&mut self.dirs);
+                }
             }
         }
         walker.run(|| {
             let mut batch = ThreadBatch {
                 files: Vec::new(),
                 archives: Vec::new(),
-                shared_files: &files,
-                shared_archives: &archives,
+                links: Vec::new(),
+                dirs: Vec::new(),
+                shared_files: files,
+                shared_archives: archives,
+                shared_links: &links,
+                shared_dirs: &dirs,
             };
             let failure = &failure;
             Box::new(move |entry| {
@@ -706,15 +781,48 @@ impl Inner {
                     log::warn!("Skipping non-UTF-8 path {}", entry.path().display());
                     return ignore::WalkState::Skip;
                 };
-                if entry
-                    .file_type()
-                    .is_some_and(|file_type| file_type.is_dir())
-                {
-                    return if self.should_enter_directory(path) {
-                        ignore::WalkState::Continue
+                let file_type = entry.file_type();
+                if file_type.is_some_and(|kind| kind.is_dir()) {
+                    if self.should_enter_directory(path) {
+                        if !RECURSIVE {
+                            batch.dirs.push(path.to_owned());
+                        }
+                        return ignore::WalkState::Continue;
+                    }
+                    return ignore::WalkState::Skip;
+                }
+                if file_type.is_some_and(|kind| kind.is_symlink()) {
+                    let enter_dir = self.should_enter_directory(path);
+                    if enter_dir {
+                        let Ok(target) = fs::metadata(path) else {
+                            return ignore::WalkState::Skip;
+                        };
+                        if target.is_dir() {
+                            if let Some(root) = DirectoryRoot::resolve(path) {
+                                batch.links.push(root);
+                            }
+                            return ignore::WalkState::Skip;
+                        }
                     } else {
-                        ignore::WalkState::Skip
-                    };
+                        let archive =
+                            is_phar_archive_path(path) && !self.is_explicitly_excluded(path, false);
+                        let index_file = !archive && self.should_index_path(path);
+                        if !archive && !index_file {
+                            return ignore::WalkState::Skip;
+                        }
+                        let Ok(target) = fs::metadata(path) else {
+                            return ignore::WalkState::Skip;
+                        };
+                        if target.is_dir() {
+                            return ignore::WalkState::Skip;
+                        }
+                        if archive {
+                            batch.archives.push(path.to_owned());
+                        } else {
+                            batch.files.push(path.to_owned());
+                        }
+                        return ignore::WalkState::Continue;
+                    }
                 }
                 if is_phar_archive_path(path) && !self.is_explicitly_excluded(path, false) {
                     batch.archives.push(path.to_owned());
@@ -730,18 +838,12 @@ impl Inner {
         {
             return Err(error.context("failed to walk project directory"));
         }
-        let mut files = files
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let archives = archives
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        files.extend(self.discover_phar_sources(cancel, archives)?);
-        // A complete scan rebuilds skipped-file telemetry from the same
-        // metadata reads workers already need.
-        self.replace_skipped_files(HashMap::new());
-        files.sort();
-        Ok(files)
+        Ok((
+            links
+                .into_inner()
+                .unwrap_or_else(|error| error.into_inner()),
+            dirs.into_inner().unwrap_or_else(|error| error.into_inner()),
+        ))
     }
 
     pub(crate) fn load_file_states(&self, files: &[String]) -> Result<Vec<StoredFileState>> {
@@ -927,6 +1029,52 @@ impl Inner {
         })
     }
 
+    /// Classifies `path` as `(should_enter_directory, should_index_path)` in
+    /// one pass over root containment, exclusions, vendor deduplication and
+    /// skip rules.
+    pub(crate) fn path_relevance(&self, path: &str) -> (bool, bool) {
+        if path_within(&self.phar_cache, path) {
+            if is_scanned_path(path) {
+                return (false, true);
+            }
+            return (false, self.should_index_path(path));
+        }
+        let relative = relative_path_within(&self.project_root, path);
+        let Some(relative) = relative.as_deref() else {
+            let index_path = self
+                .indexers
+                .iter()
+                .filter_map(|indexer| indexer.as_supplemental_path())
+                .any(|selector| selector.should_index_path(path));
+            return (true, index_path);
+        };
+        if self.vendors.duplicates_root_package(relative) {
+            return (false, false);
+        }
+        let skipped = should_skip_relative_path(relative);
+        let enter_dir = if self.exclusions.excludes_directory(relative) {
+            false
+        } else if !skipped {
+            true
+        } else {
+            self.indexers
+                .iter()
+                .filter_map(|indexer| indexer.as_supplemental_path())
+                .any(|selector| selector.should_enter_directory(path))
+        };
+        let index_path = if self.exclusions.excludes(relative) {
+            false
+        } else if !skipped && is_scanned_path(path) {
+            true
+        } else {
+            self.indexers
+                .iter()
+                .filter_map(|indexer| indexer.as_supplemental_path())
+                .any(|selector| selector.should_index_path(path))
+        };
+        (enter_dir, index_path)
+    }
+
     pub(crate) fn should_enter_directory(&self, path: &str) -> bool {
         if path_within(&self.phar_cache, path) {
             return false;
@@ -1094,13 +1242,8 @@ impl Inner {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let prefix = format!("{}{SEPARATOR}", paths::clean(directory));
-        // The separator's successor bounds the primary-key range scan.
-        let upper = format!(
-            "{}{}",
-            &prefix[..prefix.len() - SEPARATOR.len_utf8()],
-            char::from(SEPARATOR as u8 + 1)
-        );
+        let cleaned = paths::clean(directory);
+        let (prefix, upper) = directory_prefix_bounds(&cleaned);
         self.with_db(|connection| {
             let mut statement = connection.prepare_cached(
                 "SELECT path FROM file_hashes WHERE path >= ? AND path < ? ORDER BY path LIMIT ?",
@@ -1117,14 +1260,30 @@ impl Inner {
     /// Tracked paths equal to or below `path`.
     pub(crate) fn tracked_paths_under(&self, path: &str) -> Result<Vec<String>> {
         let cleaned = paths::clean(path);
-        let pattern = format!("{cleaned}{SEPARATOR}%");
+        let (prefix, upper) = directory_prefix_bounds(&cleaned);
         self.with_db(|connection| {
-            let mut statement = connection
-                .prepare_cached("SELECT path FROM file_hashes WHERE path = ? OR path LIKE ?")?;
-            let rows = statement.query_map([&cleaned, &pattern], |row| row.get(0))?;
+            let mut statement = connection.prepare_cached(
+                "SELECT path FROM file_hashes WHERE path = ?1 OR (path >= ?2 AND path < ?3)",
+            )?;
+            let rows = statement.query_map([&cleaned, &prefix, &upper], |row| row.get(0))?;
             rows.collect::<rusqlite::Result<Vec<String>>>()
                 .map_err(Error::from)
         })
+    }
+}
+
+/// Bounds a primary-key range scan for paths strictly below `cleaned` (or at
+/// or below `cleaned` when it already ends with a path separator, such as `/`).
+fn directory_prefix_bounds(cleaned: &str) -> (String, String) {
+    let successor = char::from(SEPARATOR as u8 + 1);
+    if cleaned.ends_with(SEPARATOR) {
+        let base = &cleaned[..cleaned.len() - SEPARATOR.len_utf8()];
+        (cleaned.to_owned(), format!("{base}{successor}"))
+    } else {
+        (
+            format!("{cleaned}{SEPARATOR}"),
+            format!("{cleaned}{successor}"),
+        )
     }
 }
 
