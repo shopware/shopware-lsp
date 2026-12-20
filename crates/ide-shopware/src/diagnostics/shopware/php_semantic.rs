@@ -182,7 +182,7 @@ impl ProblemAnalyzer for ShopwarePhpSemanticAnalyzer {
                 match node.kind() {
                     PHP_CLASS_DECLARATION => {
                         run.check_class(node);
-                        run.check_route_listeners(node);
+                        run.check_route_listeners(node, minimum);
                         run.check_preflight_class(node);
                     }
                     PHP_MEMBER_CALL => {

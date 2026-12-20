@@ -51,7 +51,7 @@ const SYSTEM_CONFIG_READERS: [&str; 7] = [
     "getdomain",
     "all",
 ];
-const REPOSITORY_WRITERS: [&str; 3] = ["update", "upsert", "delete"];
+pub(super) const REPOSITORY_WRITERS: [&str; 3] = ["update", "upsert", "delete"];
 /// Functions whose only purpose is output for the developer.
 const DEBUG_FUNCTIONS: [&str; 5] = [
     "debug_print_backtrace",
