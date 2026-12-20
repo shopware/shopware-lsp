@@ -51,6 +51,7 @@ the comparison between routes and role grants.
 | `admin.component.inline-lifecycle` | hint | Move inline `created` or `mounted` logic into an overridable method. Empty hooks and a single call to a component method are fine. |
 | `shopware.php.context.cli_in_route` | warning | Use the request context in route actions. Commands, scheduled tasks and other methods without route attributes are skipped. |
 | `shopware.php.catch.silent_fallback` | warning | Explain or handle broad catches that return only `[]`, `false` or `null`. A comment in the block records an intentional fallback. |
+| `admin.component.legacy-unmount` | warning | From Shopware 6.7, rename `beforeDestroy` to `beforeUnmount` or `destroyed` to `unmounted`. The quick fix preserves the body. Components declaring both names are skipped. |
 | `shopware.php.plugin.redundant_config_delete` | warning | From 6.3.5, check explicit `deletePluginConfiguration($this)` in a plugin's `uninstall` method. Shopware handles declared settings when user data may be deleted. Review SQL deletes matching the whole plugin namespace for custom keys that still need cleanup. Individual keys and additional filters are skipped. |
 | `shopware.php.repository.ids_only` | warning | Consider `searchIds()` when a DAL or sales channel search is followed by `getIds()` or `getEntities()->getIds()`. Stored results may have other consumers and are left alone. |
 
