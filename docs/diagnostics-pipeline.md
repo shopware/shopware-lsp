@@ -183,7 +183,7 @@ tested against a source string without a server.
 ### Declared analyzers
 
 An analyzer that forms an inspection on its own, with warnings from one
-source and the suggestion quick fix, declares that inspection beside its
+source and shared quick fixes, declares that inspection beside its
 implementation:
 
 ```rust
@@ -534,6 +534,27 @@ pub trait CommandQuickFix: Send + Sync {
 
 They are kept separate so a command-backed fix can participate in the same
 exact diagnostic binding without manufacturing an empty edit plan.
+
+### Removing a statement or declaration
+
+Analyzers registered with `analyzer_inspection` or `BoundInspection` can
+attach the shared `remove-reported-element` action directly to a problem.
+
+```rust
+problem.with_removal(method, "Remove redundant override")
+```
+
+Pass the complete syntax node to remove. The diagnostic range can still point
+to just the name. Offer this preferred action only when deleting the node
+preserves behavior, since `check --fix` may apply it automatically. Check
+for meaningful comments, attributes and other language-specific constraints
+in the analyzer.
+
+The shared action resolves lazily. It validates the document handle and
+checks that the analyzer still offers the same removal for that diagnostic
+and node. This also catches changes in indexed dependencies. The rewrite
+removes adjacent whitespace while preserving neighboring declarations
+and comments.
 
 ### Resolution
 

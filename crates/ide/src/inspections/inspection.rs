@@ -12,6 +12,7 @@ use swlsp_lsp::{
 use swlsp_rewrite::HandleError;
 use swlsp_syntax::{SyntaxElement, SyntaxNodeExt};
 
+use crate::inspections::removal::RemoveElement;
 use crate::inspections::suggestion::{SuggestionFix, suggestion_bound_fixes};
 
 /// An analyzer reported a problem its inspection does not declare.
@@ -27,13 +28,12 @@ pub struct UndeclaredProblemError {
 pub type BindProblems =
     Arc<dyn Fn(&DiagnosticId, &Map<String, Value>) -> Vec<BoundFix> + Send + Sync>;
 
-/// The inspection an analyzer declares, offering the suggestion quick fix.
+/// The inspection an analyzer declares, offering suggestion and removal fixes.
 pub fn analyzer_inspection<A: DeclaredAnalyzer + 'static>(analyzer: A) -> Arc<dyn Inspection> {
     new_analyzer_inspection(A::INSPECTION, vec![Arc::new(analyzer)])
 }
 
-/// An inspection running `analyzers` under `spec`, offering the suggestion
-/// quick fix.
+/// An inspection running `analyzers` under `spec`, offering suggestion and removal fixes.
 pub fn new_analyzer_inspection(
     spec: InspectionSpec,
     analyzers: Vec<Arc<dyn ProblemAnalyzer>>,
@@ -41,14 +41,12 @@ pub fn new_analyzer_inspection(
     Arc::new(AnalyzerInspection {
         definition: spec.definition(),
         analyzers,
-        fixes: vec![Arc::new(SuggestionFix)],
     })
 }
 
 pub struct AnalyzerInspection {
     definition: InspectionDefinition,
     analyzers: Vec<Arc<dyn ProblemAnalyzer>>,
-    fixes: Vec<Arc<dyn QuickFix>>,
 }
 
 /// The files any analyzer may report on although they are not open.
@@ -88,7 +86,10 @@ impl Inspection for AnalyzerInspection {
     }
 
     fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
-        self.fixes.clone()
+        vec![
+            Arc::new(SuggestionFix),
+            Arc::new(RemoveElement(self.analyzers.clone())),
+        ]
     }
 
     fn inspect(
@@ -147,7 +148,9 @@ impl Inspection for BoundInspection {
     }
 
     fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
-        self.fixes.clone()
+        let mut fixes = self.fixes.clone();
+        fixes.push(Arc::new(RemoveElement(self.analyzers.clone())));
+        fixes
     }
 
     fn inspect(

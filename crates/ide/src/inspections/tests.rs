@@ -91,3 +91,56 @@ fn analyzer_inspection_rejects_undeclared_codes_and_normalizes_payloads() {
         .unwrap_err();
     assert!(error.to_string().contains("undeclared problem"));
 }
+
+#[test]
+fn analyzer_adapters_remove_the_anchored_node_without_a_custom_fix() {
+    use crate::inspections::BoundInspection;
+    use swlsp_lsp::{FixResolution, Inspection, REMOVE_ELEMENT_FIX_ID};
+
+    struct RemoveObject;
+    impl ProblemAnalyzer for RemoveObject {
+        fn analyze(
+            &self,
+            _: &Context,
+            document: &Arc<TextDocument>,
+        ) -> Result<Vec<Problem>, BoxError> {
+            let object = document
+                .root()
+                .unwrap()
+                .descendants()
+                .find(|node| node.text() == r#"{"key":1}"#)
+                .unwrap();
+            Ok(vec![
+                Problem {
+                    id: "x.code".into(),
+                    range: range(3, 6),
+                    ..Problem::default()
+                }
+                .with_removal(object, "Remove object"),
+            ])
+        }
+    }
+
+    let analyzers: Vec<Arc<dyn ProblemAnalyzer>> = vec![Arc::new(RemoveObject)];
+    let inspections: [Arc<dyn Inspection>; 2] = [
+        new_analyzer_inspection(SPEC, analyzers.clone()),
+        Arc::new(BoundInspection {
+            definition: SPEC.definition(),
+            analyzers,
+            fixes: vec![],
+            bind: None,
+        }),
+    ];
+    for inspection in inspections {
+        let presentation = check_fix(
+            inspection.as_ref(),
+            URI,
+            r#"[{"{|x.code:key|}":1}]"#,
+            REMOVE_ELEMENT_FIX_ID,
+            "[]",
+        );
+        assert_eq!(presentation.title, "Remove object");
+        assert_eq!(presentation.resolution, FixResolution::Lazy);
+        assert!(presentation.preferred);
+    }
+}

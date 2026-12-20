@@ -7,6 +7,7 @@
 //! emits `swlsp-lsp-protocol` types directly.
 
 mod handle;
+mod removal;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -16,6 +17,7 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::{LineIndex, SyntaxElement, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
 pub use handle::{ElementHandle, HandleError};
+pub use removal::removal_range;
 
 /// Errors produced while building or compiling rewrites.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

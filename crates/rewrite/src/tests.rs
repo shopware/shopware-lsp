@@ -309,3 +309,13 @@ fn workspace_plan_serializes_byte_identical_protocol_json() {
         REPRESENTATIVE_PLAN_JSON
     );
 }
+
+#[test]
+fn removal_preserves_inline_neighbors_and_validates_boundaries() {
+    assert_eq!(removal_range("a b c", range(2, 3)).unwrap(), range(1, 3));
+    assert_eq!(removal_range("a\n  b", range(4, 5)).unwrap(), range(2, 5));
+    assert_eq!(removal_range("a\n\n", range(1, 1)).unwrap(), range(1, 1));
+    for invalid in [range(0, 1), range(1, 2), range(0, 3)] {
+        assert!(removal_range("é", invalid).unwrap_err().is_invalid_range());
+    }
+}
