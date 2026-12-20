@@ -106,6 +106,20 @@ fn batch_write_replaces_paths_and_batch_delete_removes_them() {
     );
     assert_eq!(index.get_all_keys_by_path("/a.php").unwrap(), ["k3"]);
     assert_eq!(index.get_all_keys_view().unwrap().as_ref(), ["k1", "k3"]);
+    let mut pairs = Vec::new();
+    index
+        .visit_all_key_values(|key, value| {
+            pairs.push((key, value));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        pairs,
+        [
+            ("k1".to_owned(), sample("b1", 3)),
+            ("k3".to_owned(), sample("a3", 4))
+        ]
+    );
     assert_eq!(index.get_values("k1").unwrap(), [sample("b1", 3)]);
     let mut paths = index.get_all_file_paths().unwrap();
     paths.sort();

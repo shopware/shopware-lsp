@@ -18,6 +18,8 @@ pub struct Services {
     /// The PHP language features, shared by every request kind and by the
     /// providers of other domains that build on them.
     pub php_features: Arc<PhpFeatures>,
+    /// Per-package PHP syntax minimums derived from indexed `composer.json` manifests.
+    pub php_language_levels: Arc<swlsp_php::LanguageLevels>,
     pub services: Arc<swlsp_symfony::ServiceIndex>,
     pub routes: Arc<swlsp_symfony::RouteIndexer>,
     pub route_usage: Arc<swlsp_symfony::RouteUsageIndexer>,

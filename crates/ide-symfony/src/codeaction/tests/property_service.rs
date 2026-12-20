@@ -263,6 +263,48 @@ fn respects_php_language_level() {
 }
 
 #[test]
+fn package_language_level_overrides_workspace_version() {
+    let fixture = fixture();
+    let project_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        project_root.path().join("composer.json"),
+        r#"{"require":{"php":"^8.4"}}"#,
+    )
+    .unwrap();
+    fixture
+        .php_index
+        .configure_project(project_root.path())
+        .unwrap();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = swlsp_indexer::Store::open(store_dir.path().join("indexes.db")).unwrap();
+    let levels = Arc::new(
+        swlsp_php::LanguageLevels::new(&store, |bytes| {
+            swlsp_php_project::constraint_lower_bound(std::str::from_utf8(bytes).ok()?)
+        })
+        .unwrap(),
+    );
+    levels
+        .index(&ParsedFile::from_source("/project/composer.json", "^7.4"))
+        .unwrap();
+    let provider = fixture.provider.with_language_levels(levels.clone());
+    let actions = provider.get_code_actions(
+        &Context::background(),
+        &request(SIMPLE, "productRepository"),
+    );
+    assert_eq!(actions.len(), 1);
+    let updated = apply(SIMPLE, &actions[0]);
+    assert!(
+        updated.contains(
+            "private ProductRepository $productRepository;\n\n    public function __construct("
+        ),
+        "{updated}"
+    );
+    assert!(!updated.contains("private readonly ProductRepository"));
+    levels.close().unwrap();
+    store.close().unwrap();
+}
+
+#[test]
 fn uses_alias_and_called_method() {
     let fixture = fixture();
     let source = r"<?php

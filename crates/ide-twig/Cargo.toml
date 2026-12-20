@@ -50,6 +50,7 @@ url = "2"
 [dev-dependencies]
 swlsp-ide = { path = "../ide", features = ["testing"] }
 swlsp-indexer = { path = "../indexer" }
+swlsp-php-project = { path = "../php-project" }
 tempfile = "3"
 swlsp-ide-php = { path = "../ide-php" }
 swlsp-lsp-phpsemantic = { path = "../lsp-phpsemantic" }

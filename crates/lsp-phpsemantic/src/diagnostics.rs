@@ -3,7 +3,6 @@
 mod redundant_override;
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use serde_json::json;
 use swlsp_language::LanguageId;
@@ -73,10 +72,7 @@ impl Provider {
     /// The same effective target drives diagnostics and their cache key.
     pub fn language_level(&self, uri: &str) -> Option<swlsp_php_project::Version> {
         match &self.levels {
-            Some(levels) => levels
-                .minimum_for(Path::new(&swlsp_uriutil::path(uri).ok()?))
-                .ok()
-                .flatten(),
+            Some(levels) => levels.minimum_for_uri(uri),
             None => self.index()?.project().map(|model| model.php_version),
         }
     }
@@ -218,9 +214,9 @@ impl DiagnosticRun<'_> {
         let Some(target) = self.provider.language_level(&self.document.uri) else {
             return;
         };
-        let mut occurrences = languagelevel::detect(self.root);
+        let mut occurrences = languagelevel::detect_unsupported(self.root, target);
         // Only the binder knows whether an alias names PHP's built-in Override.
-        if target.at_least(8, 3) && !target.at_least(8, 6) {
+        if target.at_least(8, 0) && !target.at_least(8, 6) {
             for symbol in &self.semantic.symbols {
                 let feature = match symbol.kind {
                     SymbolKind::Property => languagelevel::Feature::OverrideProperty,
@@ -229,6 +225,9 @@ impl DiagnosticRun<'_> {
                     }
                     _ => continue,
                 };
+                if languagelevel::supports(target, feature) {
+                    continue;
+                }
                 for attribute in symbol.attributes() {
                     if attribute.name.eq_ignore_ascii_case("Override") {
                         occurrences.push(languagelevel::Occurrence {
@@ -238,14 +237,14 @@ impl DiagnosticRun<'_> {
                     }
                 }
             }
-            occurrences.sort_by_key(|item| item.range.start());
-            occurrences.dedup();
+            if occurrences.len() > 1 {
+                occurrences.sort_by_key(|item| item.range.start());
+                occurrences.dedup();
+            }
         }
         for occurrence in occurrences {
             let definition = languagelevel::lookup(occurrence.feature);
-            if languagelevel::supports(target, occurrence.feature)
-                || self.suppressed(occurrence.range, "php.version")
-            {
+            if self.suppressed(occurrence.range, "php.version") {
                 continue;
             }
             let problem = problem(

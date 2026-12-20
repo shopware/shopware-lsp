@@ -6,12 +6,14 @@
 //! oldest of them: a rewrite to what only a newer version offers would break
 //! the others.
 
+use std::borrow::Cow;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::constraint_lower_bound;
 use serde::Deserialize;
-use swlsp_php_project::Version;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use swlsp_php_project::{Version, constraint_lower_bound};
 
 use crate::version::{ResolvedVersion, VersionSource};
 
@@ -134,16 +136,213 @@ fn minimum_in_composer(content: &[u8]) -> Option<Version> {
         .and_then(constraint_lower_bound)
 }
 
+#[derive(Default)]
+struct PhpManifest {
+    require: PhpRequire,
+    platform_php: Option<Field>,
+}
+
+#[derive(Default)]
+struct PhpRequire {
+    php: Option<Field>,
+    shopware: [Option<Field>; SHOPWARE_PACKAGES.len()],
+}
+
+enum Field {
+    String(String),
+    Invalid,
+}
+
+impl Field {
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(value) => Some(value),
+            Self::Invalid => None,
+        }
+    }
+}
+
+/// Generates `Visitor` fallbacks that drain any unexpected JSON value into
+/// `IgnoredAny` without building a DOM.
+macro_rules! ignore_other_json {
+    ($value:ty, $fallback:expr) => {
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<$value, E> {
+            Ok($fallback)
+        }
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<$value, E> {
+            Ok($fallback)
+        }
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<$value, E> {
+            Ok($fallback)
+        }
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<$value, E> {
+            Ok($fallback)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<$value, E> {
+            Ok($fallback)
+        }
+        fn visit_none<E: de::Error>(self) -> Result<$value, E> {
+            Ok($fallback)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<$value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok($fallback)
+        }
+    };
+}
+
+impl<'de> Deserialize<'de> for Field {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldVisitor;
+        impl<'de> Visitor<'de> for FieldVisitor {
+            type Value = Field;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Field, E> {
+                Ok(Field::String(value.to_owned()))
+            }
+            fn visit_string<E: de::Error>(self, value: String) -> Result<Field, E> {
+                Ok(Field::String(value))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Field, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(Field::Invalid)
+            }
+            ignore_other_json!(Field, Field::Invalid);
+        }
+        deserializer.deserialize_any(FieldVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for PhpRequire {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RequireVisitor;
+        impl<'de> Visitor<'de> for RequireVisitor {
+            type Value = PhpRequire;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a require map")
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<PhpRequire, E> {
+                Ok(PhpRequire::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PhpRequire, A::Error> {
+                let mut require = PhpRequire::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key == "php" {
+                        require.php = Some(map.next_value()?);
+                    } else if let Some(slot) = SHOPWARE_PACKAGES.iter().position(|&p| p == key) {
+                        require.shopware[slot] = Some(map.next_value()?);
+                    } else {
+                        let _: IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(require)
+            }
+            ignore_other_json!(PhpRequire, PhpRequire::default());
+        }
+        deserializer.deserialize_any(RequireVisitor)
+    }
+}
+
+struct PlatformPhp(Option<Field>);
+
+impl<'de> Deserialize<'de> for PlatformPhp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PlatformVisitor;
+        impl<'de> Visitor<'de> for PlatformVisitor {
+            type Value = PlatformPhp;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a platform map")
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<PlatformPhp, E> {
+                Ok(PlatformPhp(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PlatformPhp, A::Error> {
+                let mut php = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key == "php" {
+                        php = Some(map.next_value()?);
+                    } else {
+                        let _: IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(PlatformPhp(php))
+            }
+            ignore_other_json!(PlatformPhp, PlatformPhp(None));
+        }
+        deserializer.deserialize_any(PlatformVisitor)
+    }
+}
+
+struct ConfigPlatform(Option<Field>);
+
+impl<'de> Deserialize<'de> for ConfigPlatform {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ConfigVisitor;
+        impl<'de> Visitor<'de> for ConfigVisitor {
+            type Value = ConfigPlatform;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a config map")
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<ConfigPlatform, E> {
+                Ok(ConfigPlatform(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ConfigPlatform, A::Error> {
+                let mut php = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key == "platform" {
+                        php = map.next_value::<PlatformPhp>()?.0;
+                    } else {
+                        let _: IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(ConfigPlatform(php))
+            }
+            ignore_other_json!(ConfigPlatform, ConfigPlatform(None));
+        }
+        deserializer.deserialize_any(ConfigVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for PhpManifest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ManifestVisitor;
+        impl<'de> Visitor<'de> for ManifestVisitor {
+            type Value = PhpManifest;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a composer.json object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PhpManifest, A::Error> {
+                let mut manifest = PhpManifest::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "require" => manifest.require = map.next_value()?,
+                        "config" => manifest.platform_php = map.next_value::<ConfigPlatform>()?.0,
+                        _ => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(manifest)
+            }
+        }
+        deserializer.deserialize_map(ManifestVisitor)
+    }
+}
+
 /// PHP syntax compatibility follows the declared requirement, independently
 /// of the PHP installation Composer emulates for dependency resolution.
 pub fn minimum_php(content: &[u8]) -> Option<Version> {
-    let manifest: serde_json::Value = serde_json::from_slice(content).ok()?;
-    let require = manifest.get("require");
-    if let Some(php) = require.and_then(|r| r.get("php")) {
-        return constraint_lower_bound(php.as_str()?);
+    let manifest: PhpManifest = serde_json::from_slice(content).ok()?;
+    if let Some(php) = &manifest.require.php {
+        let constraint = php.as_str()?;
+        if constraint.trim() != "*" {
+            return constraint_lower_bound(constraint);
+        }
     }
-    if let Some(core) = require.and_then(|r| r.get("shopware/core")) {
-        let version = constraint_lower_bound(core.as_str()?)?;
+    if let Some(shopware) = manifest.require.shopware.iter().flatten().next() {
+        let version = constraint_lower_bound(shopware.as_str()?)?;
         // Release boundaries from FriendsOfShopware/shopware-static-data,
         // data/php-version.json. Do not extrapolate to unknown release lines.
         let (major, minor) = match (version.major, version.minor, version.patch) {
@@ -156,7 +355,7 @@ pub fn minimum_php(content: &[u8]) -> Option<Version> {
         };
         return Some(Version::new(major, minor, 0));
     }
-    constraint_lower_bound(manifest.pointer("/config/platform/php")?.as_str()?)
+    constraint_lower_bound(manifest.platform_php.as_ref()?.as_str()?)
 }
 
 #[cfg(test)]
@@ -231,6 +430,32 @@ mod tests {
             minimum_php(br#"{"config":{"platform":{"php":"8.3"}}}"#),
             Some(Version::new(8, 3, 0))
         );
+        // Other Shopware packages and wildcard php requirements fall through cleanly.
+        assert_eq!(
+            minimum_php(br#"{"require":{"shopware/platform":"~6.4.0"}}"#),
+            Some(Version::new(7, 4, 0))
+        );
+        assert_eq!(
+            minimum_php(br#"{"require":{"shopware/storefront":"~6.6.0"}}"#),
+            Some(Version::new(8, 2, 0))
+        );
+        assert_eq!(
+            minimum_php(br#"{"require":{"shopware/administration":"~6.5.0"}}"#),
+            Some(Version::new(8, 1, 0))
+        );
+        assert_eq!(
+            minimum_php(br#"{"require":{"php":"*","shopware/core":"~6.6.0"}}"#),
+            Some(Version::new(8, 2, 0))
+        );
+        assert_eq!(
+            minimum_php(br#"{"require":{"php":"^8.2"},"config":[]}"#),
+            Some(Version::new(8, 2, 0))
+        );
+        assert_eq!(
+            minimum_php(br#"{"require":[],"config":{"platform":{"php":"8.3"}}}"#),
+            Some(Version::new(8, 3, 0))
+        );
+        assert_eq!(minimum_php(br#"{"require":{"php":123}}"#), None);
     }
 
     #[test]

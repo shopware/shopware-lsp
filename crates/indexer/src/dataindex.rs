@@ -834,6 +834,32 @@ where
         })
     }
 
+    /// Decodes every `(key, value)` pair in bytewise key order without
+    /// populating the repository cache.
+    pub fn visit_all_key_values(
+        &self,
+        mut visitor: impl FnMut(String, T) -> Result<()>,
+    ) -> Result<()> {
+        self.store.read(|connection| {
+            let mut statement = connection.prepare_cached(
+                "SELECT key, value FROM data INDEXED BY idx_data_namespace_key
+                 WHERE namespace = ? ORDER BY key, rowid",
+            )?;
+            let mut rows = statement
+                .query([self.namespace_id])
+                .context("failed to query key values")?;
+            while let Some(row) = rows.next()? {
+                let data = blob(row.get_ref(1)?);
+                if data.is_empty() {
+                    continue;
+                }
+                let key: String = row.get(0)?;
+                visitor(key, decode_value(data)?)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Visits each encoded value without decoding or copying it. The slice is
     /// borrowed from the SQLite row and valid only during the call.
     pub fn visit_all_encoded_values(

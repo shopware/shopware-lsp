@@ -19,7 +19,8 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         codeaction::XmlServiceSuggestionCodeActionProvider::new(Some(s.services.clone()), php()),
     ));
     server.action(Arc::new(
-        codeaction::PropertyServiceCodeActionProvider::new(php(), Some(s.services.clone())),
+        codeaction::PropertyServiceCodeActionProvider::new(php(), Some(s.services.clone()))
+            .with_language_levels(s.php_language_levels.clone()),
     ));
     // Offers its generators as code actions and runs them as commands.
     let generators = Arc::new(codeaction::SymfonyGeneratorProvider::new(

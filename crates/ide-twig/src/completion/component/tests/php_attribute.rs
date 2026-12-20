@@ -322,3 +322,38 @@ class ProductController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
         .is_empty()
     );
 }
+
+#[test]
+fn php_attribute_completion_respects_package_language_level() {
+    let f = fixture();
+    std::fs::write(
+        f.root.path().join("composer.json"),
+        r#"{"require":{"php":"^8.4"}}"#,
+    )
+    .unwrap();
+    f.php.configure_project(f.root.path()).unwrap();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = swlsp_indexer::Store::open(store_dir.path().join("indexes.db")).unwrap();
+    let levels = Arc::new(
+        swlsp_php::LanguageLevels::new(&store, |bytes| {
+            swlsp_php_project::constraint_lower_bound(std::str::from_utf8(bytes).ok()?)
+        })
+        .unwrap(),
+    );
+    levels
+        .index(&ParsedFile::from_source(
+            p(&f.root.path().join("composer.json")),
+            "^7.4",
+        ))
+        .unwrap();
+    let provider = f.provider.with_language_levels(levels.clone());
+    let source = r#"<?php
+namespace App\Controller;
+class ProductController extends \Symfony\Bundle\FrameworkBundle\Controller\AbstractController {
+    #[Rou]
+    public function detail(): void {}
+}"#;
+    assert!(completions(&provider, &f.root, source, source.find("Rou").unwrap() + 3).is_empty());
+    levels.close().unwrap();
+    store.close().unwrap();
+}

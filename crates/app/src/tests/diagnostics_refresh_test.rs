@@ -73,3 +73,60 @@ fn indexing_a_service_definition_refreshes_open_php_documents() {
     );
     client.shutdown().unwrap();
 }
+
+#[test]
+fn unsaved_composer_edit_refreshes_open_php_documents_and_restores_on_close() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let manifest_disk =
+        r#"{"name":"acme/plugin","type":"shopware-platform-plugin","require":{"php":"^8.2"}}"#;
+    let manifest = write_file(root, "composer.json", manifest_disk);
+    let php_source = "<?php\nreadonly class Subject {}\n";
+    let subject = write_file(root, "src/Subject.php", php_source);
+
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+
+    let php_uri = file_uri(&subject);
+    let manifest_uri = file_uri(&manifest);
+    client.open(&php_uri, 1, php_source);
+    let initial = client
+        .wait_diagnostics(&[&php_uri])
+        .remove(&php_uri)
+        .unwrap();
+    assert!(!has_code(&initial, "php.version"), "{initial}");
+
+    // Lowering the PHP requirement in an unsaved buffer refreshes open PHP files immediately.
+    client.open(&manifest_uri, 1, manifest_disk);
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": { "uri": manifest_uri, "version": 2 },
+            "contentChanges": [{
+                "text": r#"{"name":"acme/plugin","type":"shopware-platform-plugin","require":{"php":"^8.1"}}"#
+            }],
+        }),
+    );
+    let lowered = client
+        .wait_diagnostics(&[&php_uri])
+        .remove(&php_uri)
+        .unwrap();
+    assert!(has_code(&lowered, "php.version"), "{lowered}");
+
+    // Closing the unsaved composer.json restores the persisted disk target.
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": manifest_uri } }),
+    );
+    let restored = client
+        .wait_diagnostics(&[&php_uri])
+        .remove(&php_uri)
+        .unwrap();
+    assert!(!has_code(&restored, "php.version"), "{restored}");
+    client.shutdown().unwrap();
+}

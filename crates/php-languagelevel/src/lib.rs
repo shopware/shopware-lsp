@@ -3,7 +3,7 @@
 
 mod detect;
 
-pub use detect::{Occurrence, detect};
+pub use detect::{Occurrence, detect, detect_unsupported};
 
 use swlsp_php_project::Version;
 
@@ -34,7 +34,7 @@ macro_rules! features {
             }
         }
 
-        pub fn lookup(feature: Feature) -> Definition {
+        pub const fn lookup(feature: Feature) -> Definition {
             match feature {
                 $(Feature::$variant => Definition { feature, name: $name, major: $major, minor: $minor },)*
             }
@@ -98,6 +98,22 @@ features! {
     OverrideConstant, "override-constant", "Override attributes on class constants and enum cases", 8, 6;
     PartialApplication, "partial-application", "Partial function application", 8, 6;
     ReadonlyDefaults, "readonly-defaults", "Readonly property defaults", 8, 6;
+}
+
+/// Highest PHP release gated by any registered [`Feature`].
+pub const fn max_feature_version() -> Version {
+    let mut major = 0;
+    let mut minor = 0;
+    let mut index = 0;
+    while index < Feature::ALL.len() {
+        let definition = lookup(Feature::ALL[index]);
+        if definition.major > major || (definition.major == major && definition.minor > minor) {
+            major = definition.major;
+            minor = definition.minor;
+        }
+        index += 1;
+    }
+    Version::new(major, minor, 0)
 }
 
 /// Whether `version` supports `feature`.

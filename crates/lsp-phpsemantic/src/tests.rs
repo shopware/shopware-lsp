@@ -1300,7 +1300,7 @@ class Child extends Base {
     #[Override] public int $unrelated;
 }";
     let doc = document(&root.path().join("Child.php"), source, 1);
-    for (target, count) in [("8.4", 2), ("8.5", 1), ("8.6", 0)] {
+    for (target, count) in [("8.2", 2), ("8.4", 2), ("8.5", 1), ("8.6", 0)] {
         write(
             &root.path().join("composer.json"),
             &serde_json::json!({"require":{"php":target}}).to_string(),

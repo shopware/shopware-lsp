@@ -87,7 +87,10 @@ fn completion(server: &Registrar<'_>, s: &Services) {
     server.completion(Arc::new(TwigEnumCompletionProvider::new(php())));
     // Attribute arguments naming Twig components, and container constants
     // in templates.
-    server.completion(Arc::new(PhpAttributeCompletionProvider::new(php())));
+    server.completion(Arc::new(
+        PhpAttributeCompletionProvider::new(php())
+            .with_language_levels(s.php_language_levels.clone()),
+    ));
     server.completion(Arc::new(ContainerConstantCompletionProvider::new(php())));
     server.completion(Arc::new(TwigConstantCompletionProvider::new(
         php(),
