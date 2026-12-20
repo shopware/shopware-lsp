@@ -701,6 +701,17 @@ Consequences that are easy to get wrong:
   has its own cancellation (`ToolCall`), cancelled by the client's
   `notifications/cancelled` or the CLI; a cancelled session request sends
   `$/cancelRequest`, so the analysis stops on the server too.
+- **MCP review skills** use the [Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)
+  on active servers. `server/discover` advertises `io.modelcontextprotocol/skills`
+  and resources. `skills/list` returns the catalog in one page. `skills/get`
+  takes the full URI, for example `skill://shopware-store-review/SKILL.md`.
+  Both return metadata and file manifests. Clients can also use
+  `resources/list` and `resources/read` to browse and read the Markdown.
+  Discovery and reads do not start the workspace session.
+  To add a [review skill](store-review-rules.md#review-skills), put a
+  self-contained `SKILL.md` in `crates/cli/skills/<name>/` and include it
+  in `crates/cli/src/mcp/skills.rs`. The native YAML parser reads the frontmatter
+  and `rmcp` computes the manifest from the same embedded bytes served to clients.
 - **`lsp workspace-symbol` keeps its fast direct FTS path** unless `--fresh` is
   requested; do not make it restore semantic graphs by default.
 - **CLI mode changes behavior in a few places** (`initializationOptions.cliMode`):

@@ -132,6 +132,7 @@ pub struct McpClient {
     out: Buffer,
     thread: Option<JoinHandle<Result<(), CliError>>>,
     next_id: i64,
+    request_meta: Option<Value>,
     pub initialize: Value,
 }
 
@@ -154,6 +155,31 @@ impl McpClient {
     }
 
     fn start(root: &Path, allow_unsupported_project: bool) -> McpClient {
+        let mut client = Self::spawn(root, allow_unsupported_project);
+        let response = client.request_unlocked(
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "shopware-lsp-test", "version": "test"}}),
+        );
+        client.initialize = response["result"].clone();
+        client.notify("notifications/initialized", json!({}));
+        client
+    }
+
+    /// The stateless MCP lifecycle carries client metadata on every request.
+    pub fn discover(root: &Path) -> McpClient {
+        let _guard = ENV_LOCK.read().unwrap_or_else(|p| p.into_inner());
+        let mut client = Self::spawn(root, true);
+        client.request_meta = Some(json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "shopware-lsp-test", "version": "test"},
+            "io.modelcontextprotocol/clientCapabilities": {}
+        }));
+        let response = client.request_unlocked("server/discover", json!({}));
+        client.initialize = response["result"].clone();
+        client
+    }
+
+    fn spawn(root: &Path, allow_unsupported_project: bool) -> McpClient {
         init();
         let (reader, writer) = std::io::pipe().expect("pipe");
         let out = Buffer::new();
@@ -178,20 +204,14 @@ impl McpClient {
                 Buffer::new().output(),
             )
         });
-        let mut client = McpClient {
+        McpClient {
             writer: Some(writer),
             out,
             thread: Some(thread),
             next_id: 1,
+            request_meta: None,
             initialize: Value::Null,
-        };
-        let response = client.request_unlocked(
-            "initialize",
-            json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "shopware-lsp-test", "version": "test"}}),
-        );
-        client.initialize = response["result"].clone();
-        client.notify("notifications/initialized", json!({}));
-        client
+        }
     }
 
     fn send(&mut self, message: &Value) {
@@ -209,7 +229,10 @@ impl McpClient {
         self.request_unlocked(method, params)
     }
 
-    fn request_unlocked(&mut self, method: &str, params: Value) -> Value {
+    fn request_unlocked(&mut self, method: &str, mut params: Value) -> Value {
+        if let Some(meta) = &self.request_meta {
+            params["_meta"] = meta.clone();
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));

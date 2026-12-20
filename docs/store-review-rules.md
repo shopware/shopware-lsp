@@ -6,6 +6,75 @@ current file alone. Others need indexed framework or extension code.
 Reviewers still need to verify runtime behavior such as effective permissions
 and cleanup on uninstall.
 
+## Review skills
+
+Start the [MCP server](../README.md#mcp-and-ai-clients) in a supported project
+and ask the agent to use the skill that fits the review. For example, ask it
+to use `shopware-lifecycle-review` to trace which custom fields an extension
+creates and what happens to each field when the merchant keeps user data.
+
+| Skill | Review outcome |
+| --- | --- |
+| [`shopware-store-review`](../crates/cli/skills/shopware-store-review/SKILL.md) | Review a submission from its files alone or verify specific feedback against a revised build. |
+| [`shopware-release-review`](../crates/cli/skills/shopware-release-review/SKILL.md) | Match the submitted package to the review, trace fixes into shipped assets and check declared version bounds. |
+| [`shopware-lifecycle-review`](../crates/cli/skills/shopware-lifecycle-review/SKILL.md) | Map resource ownership across upgrades, deactivation, both uninstall choices and reinstall. |
+| [`shopware-data-access-review`](../crates/cli/skills/shopware-data-access-review/SKILL.md) | Evaluate DAL and SQL alternatives and check whether changing a batch's input skips records. |
+| [`shopware-failure-review`](../crates/cli/skills/shopware-failure-review/SKILL.md) | Follow partial writes, retry decisions and the outcome shown to a merchant. |
+| [`shopware-cart-review`](../crates/cli/skills/shopware-cart-review/SKILL.md) | Compare repeated calculations, mixed items, quantity changes and cart merges. |
+| [`shopware-storefront-review`](../crates/cli/skills/shopware-storefront-review/SKILL.md) | Isolate channel, language, cache and visitor-choice effects on the rendered page. |
+| [`shopware-administration-review`](../crates/cli/skills/shopware-administration-review/SKILL.md) | Follow asynchronous form state across navigation, failed saves and retries. |
+
+The skills are read-only Markdown shipped in the binary. The client decides
+which to load. Reading a skill does not run diagnostics, install the plugin
+or modify a shop. The review distinguishes source evidence, observations on
+a disposable fixture and scenarios that still need to be tested.
+
+### Reviewing a first submission
+
+Give the agent the submitted ZIP or a checkout. The agent can review the
+package without a ticket, prior decision or second build. For example,
+
+> Use `shopware-store-review` for an initial review of this ZIP. Check the
+> shipped files and registered features. Show the strongest Store
+> recommendation alongside the functional findings. Give a location,
+> impact and smallest correction for each. Separate tests that need a shop.
+
+The guide checks the package and its Shopware integration before tracing
+merchant workflows. A working feature can still ship a development cache
+or depend on a package declared only for development. Conversely, a
+settings form may correctly persist a sales-channel override while an
+order subscriber reads only the global setting. Trace both sides and
+check whether the setting is meant to be shared before reporting it.
+
+Inspect a submitted archive as data and leave its scripts unexecuted. An
+agent with only a ZIP can compare files directly. An indexed development
+project also gives it LSP diagnostics and navigation. The report should
+identify which evidence was available.
+
+For example, with an indexed project ask the agent to run
+`shopware_diagnostics` on the extension with `severity` set to `hint`.
+If it reports `admin.locale.manual-registration`, check that the same
+locale files load automatically on the supported versions. If it reports
+`admin.component.inline-lifecycle`, identify the step another extension
+needs to override. Include the code with the recommendation so the author
+can reproduce the check.
+
+### Checking a resubmission
+
+Give the agent the review thread and read-only access to the earlier and
+revised packages. For example, ask it to use `shopware-store-review` to
+trace each request in both builds and report what still needs a shop test.
+An example involving a field set might produce the following comparison.
+
+| Request | Earlier build | Revised build | Remaining check |
+| --- | --- | --- | --- |
+| Create the new field set for existing shops | Only the install hook invokes the helper | The update hook invokes the same helper | Upgrade a shop with an existing merchant edit and verify that the helper preserves it |
+
+Compare the same behavior on both sides. A changed file can still contain
+the original problem. An unchanged helper may now receive different input
+from its caller. Keep disputed requests separate from verified fixes, even
+when the revised submission was approved.
+
 ## Preparing the workspace
 
 Install the plugin's Composer dependencies before running the checks, or open

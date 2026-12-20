@@ -3295,6 +3295,7 @@ dependencies = [
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-protocol",
+ "swlsp-parser-yaml",
  "swlsp-projectconfig",
  "swlsp-projectdetect",
  "swlsp-shopware-entityschema",
