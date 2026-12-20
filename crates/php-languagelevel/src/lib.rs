@@ -78,13 +78,15 @@ features! {
     TraitConstants, "trait-constants", "Trait constants", 8, 2;
     TypedClassConstants, "typed-class-constants", "Typed class constants", 8, 3;
     ReadonlyAnonymous, "readonly-anonymous", "Readonly anonymous classes", 8, 3;
-    DynamicStaticInitializers, "dynamic-static-initializers", "Calls in static variable initializers", 8, 3;
+    DynamicStaticInitializers, "dynamic-static-initializers", "Non-constant static variable initializers", 8, 3;
     DynamicConstants, "dynamic-constants", "Dynamic class constant fetches", 8, 3;
     AsymmetricVisibility, "asymmetric-visibility", "Asymmetric property visibility", 8, 4;
     PropertyHooks, "property-hooks", "Property hooks", 8, 4;
     NewDereference, "new-dereference", "Dereferencing new without parentheses", 8, 4;
     FinalProperties, "final-properties", "Final properties", 8, 4;
     ExitCallable, "exit-callable", "First-class exit and die callables", 8, 4;
+    ConstantCallable, "constant-callable", "First-class callables in constant expressions", 8, 5;
+    StaticAsymmetricVisibility, "static-asymmetric-visibility", "Asymmetric visibility on static properties", 8, 5;
     CloneCallable, "clone-callable", "First-class clone callables", 8, 5;
     OverrideProperty, "override-property", "Override attributes on properties", 8, 5;
     VoidCast, "void-cast", "Casts to void", 8, 5;

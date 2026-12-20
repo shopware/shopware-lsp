@@ -1,0 +1,172 @@
+//! Numeric Composer constraints for PHP and Shopware support floors.
+
+use swlsp_php_project::Version;
+
+// Keep the fourth component until after intersection. Shopware releases
+// such as 6.4.1.0 and 6.4.1.1 can be on opposite sides of a bound.
+type Release = [u32; 4];
+
+/// Return the lowest supported release across viable alternatives. An
+/// unbounded or unrecognised branch leaves the package minimum unknown.
+pub fn constraint_lower_bound(constraint: &str) -> Option<Version> {
+    let mut lowest = None;
+    for branch in constraint.replace("||", "|").split('|') {
+        let range = Range::parse(branch.trim())?;
+        if let Some(first) = range.first()? {
+            lowest = Some(lowest.map_or(first, |old: Release| old.min(first)));
+        }
+    }
+    let [major, minor, patch, _] = lowest?;
+    Some(Version::new(major.into(), minor.into(), patch.into()))
+}
+
+#[derive(Default)]
+struct Range {
+    lower: Option<Release>,
+    // Exclusive upper bound.
+    upper: Option<Release>,
+    excluded: Vec<Release>,
+}
+
+impl Range {
+    fn parse(branch: &str) -> Option<Self> {
+        let mut range = Self::default();
+        if let Some((left, right)) = branch.split_once(" - ") {
+            range.lower = Some(number(left.trim())?.0);
+            let (end, precision, _) = number(right.trim())?;
+            range.upper = Some(next(end, if precision < 3 { precision } else { 4 })?);
+            return Some(range);
+        }
+        let mut terms = branch
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|s| !s.is_empty());
+        while let Some(term) = terms.next() {
+            let value = term.trim_start_matches(['<', '>', '=', '!', '^', '~']);
+            let operator = term.strip_suffix(value)?;
+            let value = if value.is_empty() {
+                terms.next()?
+            } else {
+                value
+            };
+            if value == "*" {
+                continue;
+            }
+            let (release, precision, wildcard) = number(value)?;
+            let mut start = release;
+            let upper = match operator {
+                "!=" => {
+                    range.excluded.push(release);
+                    continue;
+                }
+                "<" => Some(release),
+                "<=" => Some(next(release, 4)?),
+                ">" => {
+                    start = next(release, 4)?;
+                    None
+                }
+                ">=" => None,
+                "^" => {
+                    let significant = release.iter().take(precision).position(|&n| n != 0);
+                    Some(next(release, significant.map_or(precision, |i| i + 1))?)
+                }
+                "~" => Some(next(release, precision.saturating_sub(1).max(1))?),
+                "" | "=" | "==" => Some(next(release, if wildcard { precision } else { 4 })?),
+                _ => return None,
+            };
+            if !matches!(operator, "<" | "<=") {
+                range.lower = Some(range.lower.map_or(start, |lower| lower.max(start)));
+            }
+            if let Some(end) = upper {
+                range.upper = Some(range.upper.map_or(end, |upper| upper.min(end)));
+            }
+        }
+        Some(range)
+    }
+
+    // Distinguish an impossible intersection from a missing lower bound.
+    fn first(mut self) -> Option<Option<Release>> {
+        let mut candidate = self.lower?;
+        self.excluded.sort_unstable();
+        for excluded in self.excluded {
+            if candidate == excluded {
+                candidate = next(candidate, 4)?;
+            }
+        }
+        Some(
+            self.upper
+                .is_none_or(|end| candidate < end)
+                .then_some(candidate),
+        )
+    }
+}
+
+fn number(value: &str) -> Option<(Release, usize, bool)> {
+    let numeric = value
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+', '@'])
+        .next()?;
+    let mut release = [0; 4];
+    let mut precision = 0;
+    let mut wildcard = false;
+    for part in numeric.split('.') {
+        if matches!(part, "*" | "x" | "X") {
+            wildcard = true;
+            continue;
+        }
+        if wildcard {
+            return None;
+        }
+        *release.get_mut(precision)? = part.parse().ok()?;
+        precision += 1;
+    }
+    (precision > 0).then_some((release, precision, wildcard))
+}
+
+fn next(mut release: Release, precision: usize) -> Option<Release> {
+    let (prefix, suffix) = release.split_at_mut_checked(precision)?;
+    let component = prefix.last_mut()?;
+    *component = component.checked_add(1)?;
+    suffix.fill(0);
+    Some(release)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impossible_branches_do_not_lower_the_minimum() {
+        for impossible in [
+            "^8.1 <8.1",
+            ">=8.1 < 8.0",
+            "8.1 !=8.1",
+            "8.1.* >=8.2",
+            "~8.1.0 >=8.2",
+            ">8.1 <=8.1",
+            "8.2 - 8.1",
+        ] {
+            assert_eq!(constraint_lower_bound(impossible), None, "{impossible}");
+            assert_eq!(
+                constraint_lower_bound(&format!("{impossible} || ^8.3")),
+                Some(Version::new(8, 3, 0)),
+                "{impossible}"
+            );
+        }
+        for viable in [
+            "^8.1 <=8.1",
+            "8.1.* !=8.1.0",
+            ">=8.1 !=8.1 <8.2",
+            "8.1 - 8.2",
+        ] {
+            assert_eq!(
+                constraint_lower_bound(viable),
+                Some(Version::new(8, 1, 0)),
+                "{viable}"
+            );
+        }
+        assert_eq!(
+            constraint_lower_bound(">6.4.1.0 <=6.4.1.1 || ^6.5"),
+            Some(Version::new(6, 4, 1))
+        );
+    }
+}

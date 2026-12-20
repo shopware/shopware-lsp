@@ -59,10 +59,6 @@ impl Provider {
         self
     }
 
-    pub fn language_level_revision(&self) -> u64 {
-        self.levels.as_ref().map_or(0, |levels| levels.revision())
-    }
-
     /// The PHP index the provider analyzes against.
     pub fn index(&self) -> Option<&PhpIndex> {
         self.index.as_ref()

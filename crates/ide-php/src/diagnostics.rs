@@ -1,5 +1,6 @@
 //! PHP inspections.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use swlsp_ide::inspections::analyzer_inspection;
@@ -18,8 +19,16 @@ impl swlsp_ide::diagnostics::ProblemAnalyzer for PhpSemanticAnalyzer {
         self.0.analyze(ctx, document)
     }
 
-    fn input_revision(&self, _document: &swlsp_lsp::TextDocument) -> Option<u64> {
-        Some(swlsp_ide::diagnostics::inputs(&self.0.index()) + self.0.language_level_revision())
+    fn input_revision(&self, document: &swlsp_lsp::TextDocument) -> Option<u64> {
+        // Package targets can move in either direction, so adding them to
+        // a growing PHP index revision could hide simultaneous changes.
+        let mut revision = DefaultHasher::new();
+        swlsp_ide::diagnostics::inputs(&self.0.index()).hash(&mut revision);
+        self.0
+            .language_level(&document.uri)
+            .map(|v| (v.major, v.minor))
+            .hash(&mut revision);
+        Some(revision.finish())
     }
 }
 

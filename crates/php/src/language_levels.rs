@@ -23,16 +23,19 @@ impl LanguageLevels {
         })
     }
 
-    pub fn revision(&self) -> u64 {
-        self.levels.revision()
-    }
-
     pub fn minimum_for(&self, file: &Path) -> Result<Option<Version>> {
+        // The sorted directory list is shared by all documents. Only query
+        // values for a real package, never cache a miss per source directory.
+        let packages = self.levels.get_all_keys_view()?;
         for directory in file.ancestors().skip(1) {
             let Some(key) = directory.to_str() else {
                 continue;
             };
-            if let Some(level) = self.levels.get_values_view(key)?.first() {
+            if packages
+                .binary_search_by(|root| root.as_str().cmp(key))
+                .is_ok()
+                && let Some(level) = self.levels.get_values_view(key)?.first()
+            {
                 return Ok(level.map(|(major, minor)| Version::new(major, minor, 0)));
             }
         }

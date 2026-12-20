@@ -974,6 +974,7 @@ where
         self.get_all_keys_view().map(|keys| keys.to_vec())
     }
 
+    /// Distinct keys in bytewise order, cached until the next mutation.
     pub fn get_all_keys_view(&self) -> Result<Arc<[String]>> {
         let mut cache = lock(&self.cache.state);
         if let Some(keys) = &cache.keys {
@@ -981,7 +982,7 @@ where
         }
         let keys: Arc<[String]> = self
             .query_strings(
-                "SELECT DISTINCT key FROM data WHERE namespace = ?",
+                "SELECT DISTINCT key FROM data WHERE namespace = ? ORDER BY key",
                 &[&self.namespace_id],
             )?
             .into();

@@ -43,7 +43,18 @@ pub fn detect(root: &SyntaxNode) -> Vec<Occurrence> {
                 Feature::ArrowFunctions,
                 keyword_range(&node, "fn"),
             ),
-            PHP_ARGUMENT_LIST | PHP_PARAMETER_LIST => list_features(&node, &mut result),
+            PHP_CLONE_EXPRESSION => {
+                if let Some(second) = node
+                    .child_node_of_kind(PHP_ARGUMENT_LIST)
+                    .and_then(|list| list.children().nth(1))
+                {
+                    push(
+                        &mut result,
+                        Feature::CloneWith,
+                        second.range_trimmed_trivia(),
+                    );
+                }
+            }
             PHP_TYPE => type_features(&node, &mut result),
             PHP_CATCH_CLAUSE
                 if !node.children().any(|c| c.kind() == PHP_VARIABLE)
@@ -282,8 +293,34 @@ fn token_features(token: &SyntaxToken, result: &mut Vec<Occurrence>) {
         TK_NULLSAFE_OBJECT_OPERATOR => Feature::NullsafeOperator,
         TK_OPERATOR if token.text() == "??=" => Feature::CoalesceAssignment,
         TK_OPERATOR if token.text() == "|>" => Feature::PipeOperator,
-        TK_ELLIPSIS if token.parent().is_some_and(|p| p.kind() == PHP_ARRAY_ITEM) => {
-            Feature::ArrayUnpacking
+        TK_COMMA => {
+            let next =
+                std::iter::successors(token.next_sibling_or_token(), |e| e.next_sibling_or_token())
+                    .find(|e| !e.kind().is_trivia());
+            if next.is_none_or(|e| e.kind() != TK_CLOSE_PAREN) {
+                return;
+            }
+            match token.parent().map(|p| p.kind()) {
+                Some(PHP_ARGUMENT_LIST) => Feature::TrailingCallComma,
+                Some(PHP_PARAMETER_LIST) => Feature::TrailingParameterComma,
+                _ => return,
+            }
+        }
+        TK_ELLIPSIS | TK_QUESTION => {
+            let Some(parent) = token.parent() else { return };
+            match parent.kind() {
+                PHP_ARRAY_ITEM if token.kind() == TK_ELLIPSIS => Feature::ArrayUnpacking,
+                PHP_ARGUMENT if query::is_variadic_placeholder(&parent) => {
+                    return callable_features(&parent, result);
+                }
+                PHP_ARGUMENT_PLACEHOLDER => {
+                    if let Some(arg) = parent.parent() {
+                        callable_features(&arg, result);
+                    }
+                    return;
+                }
+                _ => return,
+            }
         }
         TK_STRING
             if token.text().starts_with("<<<")
@@ -308,53 +345,42 @@ fn token_features(token: &SyntaxToken, result: &mut Vec<Occurrence>) {
     push(result, feature, token.text_range());
 }
 
-fn list_features(node: &SyntaxNode, result: &mut Vec<Occurrence>) {
-    let mut elements =
-        std::iter::successors(node.last_child_or_token(), |e| e.prev_sibling_or_token())
-            .filter(|e| !e.kind().is_trivia());
-    if elements.next().is_none_or(|e| e.kind() != TK_CLOSE_PAREN) {
-        return;
-    }
-    let parameters = node.kind() == PHP_PARAMETER_LIST;
-    if let Some(comma) = elements.next().filter(|e| e.kind() == TK_COMMA) {
-        push(
-            result,
-            if parameters {
-                Feature::TrailingParameterComma
-            } else {
-                Feature::TrailingCallComma
-            },
-            comma.text_range(),
-        );
-    }
-    if parameters {
-        return;
-    }
-    if node
-        .parent()
-        .is_some_and(|parent| parent.kind() == PHP_CLONE_EXPRESSION)
-        && let Some(second) = node.children().nth(1)
+// Inspect only actual placeholders. Ordinary calls need no extra argument walk.
+fn callable_features(arg: &SyntaxNode, result: &mut Vec<Occurrence>) {
+    let Some(list) = arg.parent() else { return };
+    if list
+        .last_child_or_token()
+        .is_none_or(|e| e.kind() != TK_CLOSE_PAREN)
+        || std::iter::successors(arg.prev_sibling(), SyntaxNode::prev_sibling)
+            .any(|prev| query::is_placeholder_argument(&prev))
     {
-        push(result, Feature::CloneWith, second.range_trimmed_trivia());
+        return;
     }
-    if let Some(arg) = node.children().find(query::is_placeholder_argument) {
-        let feature = if query::is_variadic_placeholder(&arg) && node.children().nth(1).is_none() {
-            match node.parent() {
-                Some(call) if call.kind() == PHP_CLONE_EXPRESSION => Feature::CloneCallable,
-                Some(call)
-                    if call.kind() == PHP_FUNCTION_CALL
-                        && (direct_name_equals(&call, "exit")
-                            || direct_name_equals(&call, "die")) =>
-                {
-                    Feature::ExitCallable
-                }
-                _ => Feature::FirstClassCallables,
-            }
-        } else {
-            Feature::PartialApplication
-        };
-        push(result, feature, arg.range_trimmed_trivia());
-    }
+    let Some(call) = list.parent() else { return };
+    let feature = if !query::is_variadic_placeholder(arg) || list.children().nth(1).is_some() {
+        Feature::PartialApplication
+    } else if matches!(
+        initializer(&call),
+        Some(
+            PHP_CONST_DECLARATION
+                | PHP_CLASS_CONST_DECLARATION
+                | PHP_PROPERTY_DECLARATION
+                | PHP_PARAMETER
+                | PHP_ATTRIBUTE
+                | PHP_ENUM_CASE_DECLARATION
+        )
+    ) {
+        Feature::ConstantCallable
+    } else if call.kind() == PHP_CLONE_EXPRESSION {
+        Feature::CloneCallable
+    } else if call.kind() == PHP_FUNCTION_CALL
+        && (direct_name_equals(&call, "exit") || direct_name_equals(&call, "die"))
+    {
+        Feature::ExitCallable
+    } else {
+        Feature::FirstClassCallables
+    };
+    push(result, feature, arg.range_trimmed_trivia());
 }
 
 fn type_features(node: &SyntaxNode, result: &mut Vec<Occurrence>) {
@@ -386,15 +412,46 @@ fn type_features(node: &SyntaxNode, result: &mut Vec<Occurrence>) {
     push(result, feature, token.text_range());
 }
 
+/// Arrays, operators and constructor arguments can nest inside an initializer.
+/// Executable bodies start a fresh context even when the closure is a default.
+fn initializer(node: &SyntaxNode) -> Option<Kind> {
+    for ancestor in node.ancestors().skip(1) {
+        match ancestor.kind() {
+            kind @ (PHP_PARAMETER
+            | PHP_CONST_DECLARATION
+            | PHP_STATIC_STATEMENT
+            | PHP_ATTRIBUTE
+            | PHP_CLASS_CONST_DECLARATION
+            | PHP_PROPERTY_DECLARATION
+            | PHP_ENUM_CASE_DECLARATION) => return Some(kind),
+            PHP_CLOSURE
+            | PHP_ARROW_FUNCTION
+            | PHP_BLOCK
+            | PHP_ANONYMOUS_CLASS
+            | PHP_PROPERTY_HOOK
+            | PHP_EXPRESSION_STATEMENT
+            | PHP_RETURN_STATEMENT => break,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn creation_features(node: &SyntaxNode, result: &mut Vec<Occurrence>) {
     let Some(parent) = node.parent() else { return };
     let feature = match parent.kind() {
-        PHP_PARAMETER | PHP_CONST_DECLARATION => Feature::NewInInitializers,
         PHP_MEMBER_ACCESS | PHP_MEMBER_CALL | PHP_SCOPED_ACCESS | PHP_SCOPED_CALL
         | PHP_ARRAY_ACCESS | PHP_FUNCTION_CALL
             if parent.first_child().as_ref() == Some(node) =>
         {
             Feature::NewDereference
+        }
+        _ if matches!(
+            initializer(node),
+            Some(PHP_PARAMETER | PHP_CONST_DECLARATION | PHP_STATIC_STATEMENT | PHP_ATTRIBUTE)
+        ) =>
+        {
+            Feature::NewInInitializers
         }
         _ => return,
     };
@@ -455,7 +512,12 @@ fn property_features(node: &SyntaxNode, result: &mut Vec<Occurrence>) {
         push(result, Feature::ReadonlyProperties, range);
     }
     if let Some(range) = asymmetric_visibility_range(node) {
-        push(result, Feature::AsymmetricVisibility, range);
+        let feature = if direct_keyword_range(node, "static").is_some() {
+            Feature::StaticAsymmetricVisibility
+        } else {
+            Feature::AsymmetricVisibility
+        };
+        push(result, feature, range);
     }
     if let Some(range) = direct_keyword_range(node, "final") {
         push(
@@ -506,18 +568,28 @@ fn static_features(node: &SyntaxNode, result: &mut Vec<Occurrence>) {
         let Some(value) = assignment.children().nth(1) else {
             continue;
         };
-        match value.kind() {
-            PHP_FUNCTION_CALL | PHP_MEMBER_CALL | PHP_SCOPED_CALL => push(
+        if value.descendants().any(|expr| {
+            matches!(
+                expr.kind(),
+                PHP_FUNCTION_CALL
+                    | PHP_MEMBER_CALL
+                    | PHP_SCOPED_CALL
+                    | PHP_VARIABLE
+                    | PHP_CLOSURE
+                    | PHP_ARROW_FUNCTION
+                    | PHP_ASSIGNMENT_EXPRESSION
+                    | PHP_MATCH_EXPRESSION
+                    | PHP_CLONE_EXPRESSION
+                    | PHP_CAST_EXPRESSION
+                    | PHP_THROW_EXPRESSION
+                    | PHP_YIELD_EXPRESSION
+            )
+        }) {
+            push(
                 result,
                 Feature::DynamicStaticInitializers,
                 value.range_trimmed_trivia(),
-            ),
-            PHP_OBJECT_CREATION => push(
-                result,
-                Feature::NewInInitializers,
-                keyword_range(&value, "new"),
-            ),
-            _ => {}
+            );
         }
     }
 }

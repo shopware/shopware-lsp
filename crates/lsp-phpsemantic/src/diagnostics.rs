@@ -70,6 +70,17 @@ pub const DIAGNOSTIC_IDS: &[&str] = &[
 ];
 
 impl Provider {
+    /// The same effective target drives diagnostics and their cache key.
+    pub fn language_level(&self, uri: &str) -> Option<swlsp_php_project::Version> {
+        match &self.levels {
+            Some(levels) => levels
+                .minimum_for(Path::new(&swlsp_uriutil::path(uri).ok()?))
+                .ok()
+                .flatten(),
+            None => self.index()?.project().map(|model| model.php_version),
+        }
+    }
+
     /// Semantic PHP diagnostics of an open document.
     pub fn analyze(
         &self,
@@ -204,17 +215,9 @@ impl DiagnosticRun<'_> {
     }
 
     fn add_language_level_problems(&mut self) {
-        let target = match &self.provider.levels {
-            Some(levels) => swlsp_uriutil::path(&self.document.uri)
-                .ok()
-                .and_then(|path| levels.minimum_for(Path::new(&path)).ok().flatten()),
-            None => self
-                .provider
-                .index()
-                .and_then(|index| index.project())
-                .map(|model| model.php_version),
+        let Some(target) = self.provider.language_level(&self.document.uri) else {
+            return;
         };
-        let Some(target) = target else { return };
         let mut occurrences = languagelevel::detect(self.root);
         // Only the binder knows whether an alias names PHP's built-in Override.
         if target.at_least(8, 3) && !target.at_least(8, 6) {

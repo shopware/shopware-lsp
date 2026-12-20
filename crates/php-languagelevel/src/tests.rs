@@ -64,6 +64,8 @@ class Modern {
 }
 enum State { case Ready; }
 trait Extras { const EXTRA = 1; }
+const CALLBACK = strlen(...);
+class Shared { public private(set) static $key; }
 #[Deprecated] const LEGACY = 1;
 $anonymous = new readonly class {};
 [$a, &$b] = $values;
@@ -160,4 +162,63 @@ fn distinguishes_similar_syntax_and_ignores_comments_and_strings() {
             .collect();
         assert_eq!(found, expected.into_iter().collect::<Vec<_>>(), "{source}");
     }
+}
+
+#[test]
+fn initializer_and_property_context_set_the_minimum() {
+    for (code, minor) in [
+        ("function f($x = [new A()]) {}", 1),
+        ("#[Map(new A())] class C {}", 1),
+        ("function f() { static $x = [new A()]; }", 1),
+        ("function f() { static $x = 1 + strlen('abc'); }", 3),
+        ("function f() { static $x = [foo()]; }", 3),
+        ("function f($input) { static $x = $input; }", 3),
+        ("const F = strlen(...);", 5),
+        ("class C { const F = [A::run(...)]; }", 5),
+        ("function f($name = strlen(...)) {}", 5),
+        ("class C { public private(set) static string $x; }", 5),
+        ("class C { public private(set) string $x; }", 4),
+        ("$f = strlen(...);", 1),
+        ("$f = bar(?, ?, ...);", 6),
+    ] {
+        let source = format!("<?php {code}");
+        let parsed = swlsp_parser_php::parse(&source);
+        assert!(parsed.errors.is_empty(), "{code}: {:?}", parsed.errors);
+        let features = detect(&parsed.root());
+        let unsupported = |version| {
+            features
+                .iter()
+                .filter(|item| !supports(Version::new(8, version, 0), item.feature))
+                .count()
+        };
+        assert_eq!(unsupported(minor - 1), 1, "{code}: {features:?}");
+        assert_eq!(unsupported(minor), 0, "{code}: {features:?}");
+    }
+}
+
+#[test]
+fn nested_function_bodies_and_constant_static_values_are_not_dynamic_initializers() {
+    let tree = swlsp_parser_php::parse(
+        r#"<?php
+        function f() {
+            static $values = [1 + 2, Foo::BAR];
+            static $factory = fn() => new A();
+            static $callback = function () { return strlen(...); };
+        }
+    "#,
+    );
+    assert!(tree.errors.is_empty());
+    let features = detect(&tree.root())
+        .into_iter()
+        .map(|o| o.feature)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        features,
+        [
+            Feature::DynamicStaticInitializers,
+            Feature::ArrowFunctions,
+            Feature::DynamicStaticInitializers,
+            Feature::FirstClassCallables
+        ]
+    );
 }

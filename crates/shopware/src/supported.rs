@@ -9,8 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::constraint_lower_bound;
 use serde::Deserialize;
-use swlsp_php_project::{Version, parse_version_constraint};
+use swlsp_php_project::Version;
 
 use crate::version::{ResolvedVersion, VersionSource};
 
@@ -156,41 +157,6 @@ pub fn minimum_php(content: &[u8]) -> Option<Version> {
         return Some(Version::new(major, minor, 0));
     }
     constraint_lower_bound(manifest.pointer("/config/platform/php")?.as_str()?)
-}
-
-/// Take the strongest lower bound in each conjunction, then the weakest
-/// across alternatives. A branch with no known floor makes the result unknown.
-pub fn constraint_lower_bound(constraint: &str) -> Option<Version> {
-    let mut lowest: Option<Version> = None;
-    for alternative in constraint.replace("||", "|").split('|') {
-        let range = alternative.split(" - ").next()?;
-        let mut terms = range
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|part| !part.is_empty());
-        let mut bound = None;
-        while let Some(term) = terms.next() {
-            let number = term.trim_start_matches(['<', '>', '=', '!', '^', '~']);
-            let operator = term.strip_suffix(number)?;
-
-            let number = if number.is_empty() {
-                terms.next()?
-            } else {
-                number
-            };
-            if operator.starts_with('<') || operator == "!=" {
-                continue;
-            }
-            let number = number.trim_start_matches(['v', 'V']);
-            if !number.as_bytes().first()?.is_ascii_digit() {
-                return None;
-            }
-            let version = parse_version_constraint(number)?;
-            bound = Some(bound.map_or(version, |current: Version| current.max(version)));
-        }
-        let bound = bound?;
-        lowest = Some(lowest.map_or(bound, |current| current.min(bound)));
-    }
-    lowest
 }
 
 #[cfg(test)]
