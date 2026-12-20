@@ -31,6 +31,7 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     add(analyzer(diagnostics::ShopwarePhpLocalAnalyzer::new()));
     add(analyzer(
         diagnostics::ShopwarePhpSemanticAnalyzer::new(php())
+            .with_versions(s.supported_versions.clone())
             .with_small_entities(s.small_entities.clone()),
     ));
     for inspection in new_shopware_migration_inspections(php(), s.supported_versions.clone()) {
