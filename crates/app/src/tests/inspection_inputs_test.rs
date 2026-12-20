@@ -63,7 +63,12 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 15] = [
+const CHANGES: [(&str, Option<&str>, &str); 16] = [
+    (
+        "src/composer.json",
+        None,
+        r#"{"require":{"shopware/core":"~6.4.0"}}"#,
+    ),
     (
         "src/Storefront/Resources/snippet/storefront.en-GB.json",
         None,
@@ -335,6 +340,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     }
     // The changes must exercise the inputs, or the audit proves nothing.
     for id in [
+        "php.semantic",
         "shopware.admin.route_privilege",
         "shopware.snippet_collisions",
         "shopware.store_composer",

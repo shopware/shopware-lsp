@@ -864,9 +864,19 @@ Two consequences worth internalizing:
 - Parse-error diagnostics obey the same suppression comments and severity
   configuration as everything else (`php.parse`, `php.version`, …).
 
-Language-level checks work the same way: `languagelevel::detect(root)` walks the
-tree for version-gated syntax and reports `php.version` when the configured
-PHP version does not support it.
+The `php.version` warning compares syntax in the live PHP tree with the
+minimum PHP version of the nearest indexed `composer.json`. The scanner
+records a package boundary for each manifest. Saving or removing one
+invalidates the inspection's cached results. The runtime stubs still use
+the workspace platform.
+
+The check uses the lowest supported version across `require.php` alternatives.
+If PHP is absent, it uses the minimum `require.shopware/core` version and the
+[Shopware PHP requirements](https://github.com/FriendsOfShopware/shopware-static-data/blob/main/data/php-version.json).
+Shopware 6.0 through 6.3 target PHP 7.2, 6.4 starts at 7.4 and moves to 8.0
+in 6.4.2, 6.5 targets 8.1, and 6.6 and 6.7 target 8.2. If both requirements
+are absent, `config.platform.php` is the fallback. An unknown minimum
+disables the warning for that package.
 
 ### Embedded languages
 

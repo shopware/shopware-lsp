@@ -189,3 +189,62 @@ fn check_and_mcp_use_the_shared_removal_for_redundant_overrides() {
         "<?php\nclass Child extends Base {\n    function keep(): int { return 2; }\n}\n"
     );
 }
+
+#[test]
+fn check_php_version_uses_the_minimum_of_each_package() {
+    let root = temp_dir();
+    let directory = root.path();
+    write(
+        &path(directory, "composer.json"),
+        r#"{"require":{"php":"^8.4","shopware/core":"^6.7"}}"#,
+    );
+    write(
+        &path(directory, "custom/plugins/Old/composer.json"),
+        r#"{"require":{"shopware/core":"~6.7.0 || ~6.5.0"}}"#,
+    );
+    write(
+        &path(directory, "custom/plugins/New/composer.json"),
+        r#"{"require":{"php":"^8.4 || ^8.2","shopware/core":"~6.5.0"}}"#,
+    );
+    for relative in [
+        "Root.php",
+        "custom/plugins/Old/src/Old.php",
+        "custom/plugins/New/src/New.php",
+    ] {
+        write(
+            &path(directory, relative),
+            "<?php readonly class Example { public const string KEY = 'k'; }",
+        );
+    }
+    let root_path = directory.to_str().unwrap();
+    let output = run(&[
+        "--root",
+        root_path,
+        "--json",
+        "check",
+        "--only",
+        "php.version",
+        root_path,
+    ]);
+    assert!(
+        output.result.is_ok(),
+        "{:?} {} {}",
+        output.result,
+        output.err,
+        output.out
+    );
+    let findings: Vec<serde_json::Value> = serde_json::from_str(&output.out).unwrap();
+    assert_eq!(findings.len(), 3, "{}", output.out);
+    for (package, version, count) in [("Old.php", "8.1", 2), ("New.php", "8.2", 1)] {
+        let package_findings: Vec<_> = findings
+            .iter()
+            .filter(|f| f["uri"].as_str().unwrap().ends_with(package))
+            .collect();
+        assert_eq!(package_findings.len(), count);
+        for finding in package_findings {
+            let diagnostic = &finding["diagnostic"];
+            assert_eq!(diagnostic["severity"], 2, "{finding}");
+            assert!(diagnostic["message"].as_str().unwrap().contains(version));
+        }
+    }
+}

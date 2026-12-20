@@ -133,10 +133,11 @@ pub(crate) const PHP: &[RuleHelp] = &[
     ),
     help(
         "php.version",
-        "Use syntax the configured PHP version supports, or raise the version: it comes \
-         from config.platform.php or the php requirement in composer.json.",
-        "",
-        "",
+        "Use syntax supported by the minimum PHP version in the nearest composer.json. \
+         The check uses require.php first, then the PHP minimum for require.shopware/core, \
+         then config.platform.php.",
+        "Packages without a known minimum are skipped. Only syntax is checked.",
+        "Use @noinspection PhpVersionInspection for an intentional exception.",
     ),
     help(
         "php.visibility",

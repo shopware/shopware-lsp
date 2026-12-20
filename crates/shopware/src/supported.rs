@@ -133,20 +133,61 @@ fn minimum_in_composer(content: &[u8]) -> Option<Version> {
         .and_then(constraint_lower_bound)
 }
 
-/// The lowest version a Composer constraint allows: the smallest lower
-/// bound of its `||` alternatives. `None` when an alternative has none
-/// (`*`, `<6.7`, a branch), since then any version may be meant.
+/// PHP syntax compatibility follows the declared requirement, independently
+/// of the PHP installation Composer emulates for dependency resolution.
+pub fn minimum_php(content: &[u8]) -> Option<Version> {
+    let manifest: serde_json::Value = serde_json::from_slice(content).ok()?;
+    let require = manifest.get("require");
+    if let Some(php) = require.and_then(|r| r.get("php")) {
+        return constraint_lower_bound(php.as_str()?);
+    }
+    if let Some(core) = require.and_then(|r| r.get("shopware/core")) {
+        let version = constraint_lower_bound(core.as_str()?)?;
+        // Release boundaries from FriendsOfShopware/shopware-static-data,
+        // data/php-version.json. Do not extrapolate to unknown release lines.
+        let (major, minor) = match (version.major, version.minor, version.patch) {
+            (6, 0..=3, _) => (7, 2),
+            (6, 4, 0..=1) => (7, 4),
+            (6, 4, _) => (8, 0),
+            (6, 5, _) => (8, 1),
+            (6, 6..=7, _) => (8, 2),
+            _ => return None,
+        };
+        return Some(Version::new(major, minor, 0));
+    }
+    constraint_lower_bound(manifest.pointer("/config/platform/php")?.as_str()?)
+}
+
+/// Take the strongest lower bound in each conjunction, then the weakest
+/// across alternatives. A branch with no known floor makes the result unknown.
 pub fn constraint_lower_bound(constraint: &str) -> Option<Version> {
     let mut lowest: Option<Version> = None;
-    for alternative in constraint.split('|').filter(|part| !part.trim().is_empty()) {
-        // A hyphen range starts with its lower bound.
-        let alternative = alternative.split(" - ").next().unwrap_or(alternative);
-        let bound = alternative
-            .split([' ', ','])
-            .map(str::trim)
-            .filter(|part| !part.is_empty() && !part.starts_with('<') && !part.starts_with("!="))
-            .filter_map(parse_version_constraint)
-            .min()?;
+    for alternative in constraint.replace("||", "|").split('|') {
+        let range = alternative.split(" - ").next()?;
+        let mut terms = range
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|part| !part.is_empty());
+        let mut bound = None;
+        while let Some(term) = terms.next() {
+            let number = term.trim_start_matches(['<', '>', '=', '!', '^', '~']);
+            let operator = term.strip_suffix(number)?;
+
+            let number = if number.is_empty() {
+                terms.next()?
+            } else {
+                number
+            };
+            if operator.starts_with('<') || operator == "!=" {
+                continue;
+            }
+            let number = number.trim_start_matches(['v', 'V']);
+            if !number.as_bytes().first()?.is_ascii_digit() {
+                return None;
+            }
+            let version = parse_version_constraint(number)?;
+            bound = Some(bound.map_or(version, |current: Version| current.max(version)));
+        }
+        let bound = bound?;
         lowest = Some(lowest.map_or(bound, |current| current.min(bound)));
     }
     lowest
@@ -187,6 +228,43 @@ mod tests {
         ] {
             assert_eq!(constraint_lower_bound(constraint), bound, "{constraint}");
         }
+    }
+
+    #[test]
+    fn php_minimum_tracks_release_boundaries_and_explicit_requirements() {
+        for (core, expected) in [
+            ("^6.0", (7, 2)),
+            ("6.3.5.4", (7, 2)),
+            ("6.4.0.0", (7, 4)),
+            ("6.4.1.1", (7, 4)),
+            ("6.4.2.0", (8, 0)),
+            ("~6.4.20", (8, 0)),
+            ("^6.5", (8, 1)),
+            ("^6.6", (8, 2)),
+            ("~6.7.0", (8, 2)),
+            ("~6.7 || ^6.5", (8, 1)),
+        ] {
+            let manifest = serde_json::json!({"require":{"shopware/core":core}});
+            assert_eq!(
+                minimum_php(manifest.to_string().as_bytes()),
+                Some(Version::new(expected.0, expected.1, 0)),
+                "{core}"
+            );
+        }
+        let explicit = br#"{
+            "require":{"php":"^8.4 || < 8.4 >= 8.0 >=8.1","shopware/core":"^6.6"},
+            "config":{"platform":{"php":"8.3"}}
+        }"#;
+        assert_eq!(minimum_php(explicit), Some(Version::new(8, 1, 0)));
+        assert_eq!(
+            minimum_php(br#"{"require":{"shopware/core":"^6.8"}}"#),
+            None
+        );
+        assert_eq!(minimum_php(br#"{"require":{"php":"< 8.2 || ^8.4"}}"#), None);
+        assert_eq!(
+            minimum_php(br#"{"config":{"platform":{"php":"8.3"}}}"#),
+            Some(Version::new(8, 3, 0))
+        );
     }
 
     #[test]

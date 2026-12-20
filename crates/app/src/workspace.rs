@@ -284,6 +284,10 @@ fn build(
     .resolve()
     .map_err(context("configure Shopware target version"))?;
 
+    let levels = partial.push(
+        swlsp_php::LanguageLevels::new(&store, swlsp_shopware::minimum_php)
+            .map_err(context("create PHP language level index"))?,
+    );
     let services = partial.push(
         swlsp_symfony::ServiceIndex::new(root, cache_dir, store_ref)
             .map_err(context("create service index"))?,
@@ -454,7 +458,9 @@ fn build(
         root: root.to_owned(),
         paths: scanner.clone(),
         symbols,
-        php_features: Arc::new(swlsp_lsp_phpsemantic::Provider::new(Some(php.clone()))),
+        php_features: Arc::new(
+            swlsp_lsp_phpsemantic::Provider::new(Some(php.clone())).with_language_levels(levels),
+        ),
         php,
         services,
         routes,
@@ -520,7 +526,7 @@ fn build(
 pub fn domain_for_indexer(id: &str) -> &'static str {
     match id {
         "extension.config" => "shopware",
-        "php.index" => "php",
+        "php.index" | "php.language_levels" => "php",
         "symfony.service" | "symfony.compiled_container" => "symfony.services",
         "symfony.route" | "symfony.route_usage" | "symfony.compiled_routes" => "symfony.routes",
         "symfony.console" => "symfony.console",

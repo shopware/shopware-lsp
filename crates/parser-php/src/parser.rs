@@ -393,6 +393,7 @@ fn parse_parameters(p: &mut P<'_>) {
         let position = p.get_pos();
         let parameter = p.start();
         parse_attribute_groups(p);
+        let promoted = at_keyword(p, &["public", "protected", "private", "final", "readonly"]);
         consume_modifiers(p);
         if !p.at(TK_VARIABLE) && !p.at(TK_ELLIPSIS) && !starts_by_reference_parameter(p) {
             parse_type_expression(p, Stop::of(&[TK_VARIABLE]));
@@ -404,6 +405,9 @@ fn parse_parameters(p: &mut P<'_>) {
         }
         if bump_if(p, TK_EQUALS) {
             parse_expression(p, STOP_COMMA_CLOSE_PAREN);
+        }
+        if promoted && p.at(TK_OPEN_BRACE) {
+            parse_property_hooks(p);
         }
         p.complete(parameter, PHP_PARAMETER);
         bump_if(p, TK_COMMA);
@@ -1077,7 +1081,7 @@ fn is_cast(p: &P<'_>) -> bool {
     close.kind == TK_CLOSE_PAREN
         && [
             "array", "bool", "boolean", "double", "float", "int", "integer", "object", "real",
-            "string", "unset", "binary",
+            "string", "unset", "binary", "void",
         ]
         .iter()
         .any(|word| type_token.text.eq_ignore_ascii_case(word))
@@ -1279,8 +1283,12 @@ fn parse_old_array(p: &mut P<'_>) -> CompletedMarker {
 fn parse_object_creation(p: &mut P<'_>) -> CompletedMarker {
     let object = p.start();
     p.bump();
-    if at_kw(p, "class") {
+    let readonly = at_kw(p, "readonly") && next_text_is(p, "class");
+    if readonly || at_kw(p, "class") {
         let anonymous = p.start();
+        if readonly {
+            p.bump();
+        }
         p.bump();
         if p.at(TK_OPEN_PAREN) {
             parse_arguments(p);

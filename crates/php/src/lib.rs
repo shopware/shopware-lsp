@@ -17,6 +17,8 @@
 mod assistant;
 mod context;
 mod embedded;
+mod language_levels;
+pub use language_levels::LanguageLevels;
 mod loader;
 mod persistence;
 mod return_inference;

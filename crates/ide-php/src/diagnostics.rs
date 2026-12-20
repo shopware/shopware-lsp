@@ -19,7 +19,7 @@ impl swlsp_ide::diagnostics::ProblemAnalyzer for PhpSemanticAnalyzer {
     }
 
     fn input_revision(&self, _document: &swlsp_lsp::TextDocument) -> Option<u64> {
-        Some(swlsp_ide::diagnostics::inputs(&self.0.index()))
+        Some(swlsp_ide::diagnostics::inputs(&self.0.index()) + self.0.language_level_revision())
     }
 }
 
