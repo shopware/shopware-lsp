@@ -44,7 +44,7 @@ pub const MIGRATION_STEP_CODES: &[(&str, bool)] = &[
     (MIGRATION_INSERT_CODE, false),
 ];
 
-const MIGRATION_STEP_CLASS: &str = "Shopware\\Core\\Framework\\Migration\\MigrationStep";
+pub(super) const MIGRATION_STEP_CLASS: &str = "Shopware\\Core\\Framework\\Migration\\MigrationStep";
 const DESTRUCTIVE_METHOD: &str = "updatedestructive";
 /// Schema manager calls that read what exists.
 const INTROSPECTION_CALLS: &[&str] = &[

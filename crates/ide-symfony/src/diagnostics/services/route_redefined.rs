@@ -100,8 +100,9 @@ impl ProjectAnalysis for RouteRedefinedAnalysis {
         Ok(summary)
     }
 
-    fn affected_paths(&self, summary: &RouteDefinitions) -> Vec<String> {
+    fn affected_paths(&self, summary: &SummaryHandle<'_, Self>) -> Result<Vec<String>, BoxError> {
         let mut paths: Vec<String> = summary
+            .get()?
             .by_name
             .values()
             .filter(|locations| {
@@ -113,7 +114,7 @@ impl ProjectAnalysis for RouteRedefinedAnalysis {
             .collect();
         paths.sort();
         paths.dedup();
-        paths
+        Ok(paths)
     }
 
     fn analyze(

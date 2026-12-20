@@ -7,8 +7,8 @@
 //!
 //! 1. [`ProjectAnalysis::summarize`] derives a summary from index data. It
 //!    runs at most once per [`ProjectAnalysis::revision`], the combined
-//!    revision of every index it reads, and only when a document asks for it,
-//!    so documents the rule cannot apply to never pay for it.
+//!    revision of every index it reads. Both document and workspace checks
+//!    request it lazily through a [`SummaryHandle`].
 //! 2. [`ProjectAnalysis::analyze`] checks one document against the summary.
 //!    It anchors problems in the document's live syntax tree, so unsaved
 //!    edits are reflected for the document itself and ranges never come from
@@ -39,10 +39,10 @@ pub trait ProjectAnalysis: Sized + Send + Sync + 'static {
     /// Derives the summary from index data.
     fn summarize(&self, ctx: &Context) -> Result<Self::Summary, BoxError>;
 
-    /// The files the summary says may have problems, reported in workspace
-    /// diagnostics even when they are not open. Empty by default.
-    fn affected_paths(&self, _summary: &Self::Summary) -> Vec<String> {
-        Vec::new()
+    /// Files to check even when closed. Only rules that report closed files
+    /// need to request the summary during a workspace diagnostic pull.
+    fn affected_paths(&self, _summary: &SummaryHandle<'_, Self>) -> Result<Vec<String>, BoxError> {
+        Ok(Vec::new())
     }
 
     /// Checks `document`, asking `summary` for the project summary only when
@@ -120,9 +120,8 @@ impl<P: ProjectAnalysis> ProblemAnalyzer for Project<P> {
     }
 
     fn workspace_paths(&self, ctx: &Context) -> Vec<String> {
-        self.summary(ctx)
-            .map(|summary| self.analysis.affected_paths(&summary))
-            .unwrap_or_default()
+        let summary = SummaryHandle { project: self, ctx };
+        self.analysis.affected_paths(&summary).unwrap_or_default()
     }
 
     fn analyze(

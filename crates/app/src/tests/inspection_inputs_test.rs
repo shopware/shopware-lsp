@@ -63,7 +63,7 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 14] = [
+const CHANGES: [(&str, Option<&str>, &str); 15] = [
     (
         "src/Storefront/Resources/snippet/storefront.en-GB.json",
         None,
@@ -80,6 +80,11 @@ const CHANGES: [(&str, Option<&str>, &str); 14] = [
             "Shopware.Service('privileges').addPrivilegeMappingEntry({key:'acme',roles:{viewer:{privileges:['acme_data_profile:read']}}});",
         ),
         "Shopware.Service('privileges').addPrivilegeMappingEntry({key:'acme',roles:{viewer:{privileges:['acme_data:read']}}});",
+    ),
+    (
+        "src/Migration/Migration1700000002.php",
+        None,
+        r"<?php class Migration1700000002 extends \Shopware\Core\Framework\Migration\MigrationStep { public function getCreationTimestamp(): int { return 1700000002; } }",
     ),
     (
         "src/Resources/config/services.xml",
@@ -222,6 +227,15 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "src/Resources/snippet/acme.en-GB.json",
         r#"{"checkout":{"label":"Pay"}}"#,
     );
+    for timestamp in [1700000000, 1700000001] {
+        write_file(
+            root,
+            &format!("src/Migration/Migration{timestamp}.php"),
+            &format!(
+                r"<?php class Migration{timestamp} extends \Shopware\Core\Framework\Migration\MigrationStep {{ public function getCreationTimestamp(): int {{ return {timestamp}; }} }}"
+            ),
+        );
+    }
     // Missing services are only judged against a compiled container.
     write_file(
         root,
@@ -255,6 +269,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         open(&client, root, "src/Consumer.php"),
         open(&client, root, "composer.json"),
         open(&client, root, "src/Resources/snippet/acme.en-GB.json"),
+        open(&client, root, "src/Migration/Migration1700000000.php"),
         open(
             &client,
             root,
@@ -323,6 +338,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "shopware.admin.route_privilege",
         "shopware.snippet_collisions",
         "shopware.store_composer",
+        "shopware.migration_step.timestamps",
     ] {
         assert!(
             changed_inspections.contains(id),
