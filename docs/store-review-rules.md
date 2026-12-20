@@ -78,6 +78,14 @@ the handler can get the channel ID through the event. The configuration check
 flags a missing second argument on scalar getters. An explicit scope, including
 an intentional global read, is left alone in these event handlers.
 
+### Component snippet imports
+
+From Shopware 6.1, the module snippet check also covers top-level component
+registrations, extensions and overrides. It looks for a direct match between a
+locale and a default import from a snippet directory. An extensionless import
+requires matching translations in the JSON index. Merged dictionaries and
+different locale names are skipped.
+
 ## Opting out of the privilege check
 
 A missing `_acl` does not prove a missing check: when the route writes
