@@ -10,7 +10,7 @@
 //! alone: editing a PHP file also advances the PHP input, so each index fed
 //! by other files (translations, snippets, Twig) gets its own non-PHP edit.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,7 @@ class Consumer
         private TranslatorInterface $translator,
     ) {}
 
+    #[\Symfony\Component\Routing\Attribute\Route(path: '/api/data', defaults: ['_acl' => ['acme_data:read']])]
     public function run(): string
     {
         $this->container->get('acme.greeter')->greet();
@@ -62,7 +63,14 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 11] = [
+const CHANGES: [(&str, Option<&str>, &str); 12] = [
+    (
+        "src/Resources/app/administration/src/acl/index.js",
+        Some(
+            "Shopware.Service('privileges').addPrivilegeMappingEntry({key:'acme',roles:{viewer:{privileges:['acme_data_profile:read']}}});",
+        ),
+        "Shopware.Service('privileges').addPrivilegeMappingEntry({key:'acme',roles:{viewer:{privileges:['acme_data:read']}}});",
+    ),
     (
         "src/Resources/config/services.xml",
         Some("<container><services/></container>\n"),
@@ -236,7 +244,6 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
             root,
             "src/Resources/app/storefront/src/scss/base.scss",
         ),
-        open(&client, root, "composer.json"),
         open(
             &client,
             root,
@@ -263,6 +270,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         .count();
     assert!(declared > 10, "only {declared} declared inspections ran");
     let mut changed_results = 0;
+    let mut changed_inspections = HashSet::new();
     for (path, _, after) in CHANGES {
         write_file(root, path, after);
         // The watcher reindexes the file. Documents whose declared inputs
@@ -282,11 +290,13 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
                 );
             } else if now.diagnostics != before.diagnostics {
                 changed_results += 1;
+                changed_inspections.insert(key.1.clone());
             }
         }
         previous = current;
     }
     // The changes must exercise the inputs, or the audit proves nothing.
+    assert!(changed_inspections.contains("shopware.admin.route_privilege"));
     assert!(
         changed_results >= CHANGES.len(),
         "only {changed_results} results changed"

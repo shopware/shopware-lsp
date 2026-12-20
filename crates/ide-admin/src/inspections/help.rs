@@ -390,6 +390,12 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "Suppress the hook if its logic must stay inline.",
     ),
     help(
+        "admin.privilege.route-mismatch",
+        "Compare the route’s _acl entry with the extension’s Administration grants. Correct the spelling or register the intended permission.",
+        "Only a unique nearby local grant with the same prefix and operation is suggested. A known permission from another extension is accepted.",
+        "Suppress the finding if another service supplies the permission at runtime.",
+    ),
+    help(
         "admin.module.snippets-import",
         "Keep translations in a directory named snippet. Remove duplicate entries and unused imports.",
         "Checks the module snippets option. From Shopware 6.1 it also checks top-level \
