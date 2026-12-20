@@ -238,6 +238,12 @@ diagnostics:
       enabled: false
 ```
 
+The indexer follows directory symlinks by default, including a linked
+`vendor`, `src` or plugin under `custom/plugins`. Use the path inside the
+workspace in `indexing.exclude`. See [index discovery](docs/indexing.md#discovery)
+for how duplicate paths and [live updates](docs/indexing.md#the-filesystem-watcher)
+work.
+
 Diagnostics can be tuned or switched off per file, directory, extension or
 workspace. In VS Code, **Shopware: Configure Language Server...** opens a
 searchable settings UI. See the

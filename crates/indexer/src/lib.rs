@@ -9,6 +9,7 @@
 //! - [`WorkspaceSymbolCatalog`] is the FTS-backed workspace symbol search.
 
 mod dataindex;
+mod directory_roots;
 mod error;
 mod filetypes;
 mod indexer;

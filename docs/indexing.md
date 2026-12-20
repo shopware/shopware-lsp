@@ -256,9 +256,18 @@ committed.
 
 ## Discovery
 
-`discover_files` walks the root with the `ignore` crate's parallel walker (no
-gitignore filtering, no symlink following) using the same worker count as
-indexing. Two filters apply.
+`discover_files` walks the root with the `ignore` crate's parallel walker
+with gitignore filtering disabled. It follows directory symlinks in rounds.
+For example, a plugin linked at `custom/plugins/SwagX` can itself have a linked
+`vendor`. Each round resolves only the links, sorts by physical target and
+then workspace path, and walks the newly selected roots in parallel.
+
+Each physical tree has one owner. The project takes precedence, followed by
+links reached in fewer rounds. Within a round, a parent target takes precedence
+over its descendants and the first workspace path wins ties. Links overlapping
+an existing tree in either direction are skipped, including loops back to the
+project or its ancestors. Dangling links are skipped. Files keep their workspace
+paths for indexing, symbol locations, and the following filters.
 
 **Directories** — `should_enter_directory` consults `DEFAULT_SKIP_DIRS`:
 
@@ -720,16 +729,22 @@ uses the `notify` crate:
 - **Linux and other inotify/kqueue platforms** watch each entered directory
   non-recursively, so skipped trees such as `node_modules` never consume watch
   descriptors.
-- **macOS (FSEvents) and Windows** watch the root recursively and filter events
-  by path. The watcher resolves the physical root once and maps canonical event
-  paths back to the configured workspace path, so symlinked roots and `/var`
-  aliases update the same indexed records, including on deletion.
+- **macOS (FSEvents) and Windows** watch the project and linked roots
+  recursively and filter events by path. FSEvents registers them in one batch.
+
+The watcher maps physical events back to the workspace paths chosen during
+discovery. This also works after a file has been deleted. The watcher registers
+up to 128 additional physical roots, in path order. A full scan still indexes
+every selected tree. If the log reports that the limit was reached, use
+`shopware/forceReindex` to refresh changes beyond the limit.
 
 Events are accumulated into pending add/remove sets and processed after a
 200 ms debounce (`WATCHER_DEBOUNCE`), which coalesces the burst an editor save
-or a `git checkout` produces. A changed PHAR archive or a dropped-event
-notification triggers a full `index_all` reconciliation; otherwise the pending
-sets become one `index_files` and one `remove_files` call.
+or a `git checkout` produces. Adding, removing or retargeting a directory
+link triggers a full `index_all` reconciliation and refreshes subscriptions.
+Changed PHAR archives and dropped-event notifications also trigger a full scan.
+Ordinary edits inside a linked tree use the same incremental `index_files` and
+`remove_files` calls as the rest of the project.
 
 After a successful run the scanner's `on_update` callback fires, which the server
 uses to republish diagnostics for all open documents — cross-file diagnostics can
