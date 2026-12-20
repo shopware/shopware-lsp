@@ -196,3 +196,63 @@ class Child extends Base {
 }",
     );
 }
+
+#[test]
+fn redundant_override_removal_keeps_neighbors_and_rejects_stale_matches() {
+    use swlsp_ide::inspections::{
+        analyzer_inspection,
+        test_support::{check_diagnostics, check_fix, fix_context, quick_fix_with_id},
+    };
+    use swlsp_lsp::{Context, FixResolution, REMOVE_ELEMENT_FIX_ID, TextDocument};
+    use swlsp_rewrite::HandleError;
+
+    let cache = tempfile::tempdir().unwrap();
+    let index = PhpIndex::open(cache.path(), None).unwrap();
+    let parent = |value| {
+        let source =
+            format!("<?php class Base {{ public function value(): int {{ return {value}; }} }}");
+        index
+            .index(&ParsedFile::new("/project/Base.php", source.into_bytes()))
+            .unwrap();
+    };
+    parent(42);
+    let inspection = analyzer_inspection(PhpSemanticAnalyzer(Arc::new(PhpFeatures::new(Some(
+        index.clone(),
+    )))));
+    let fixture = "<?php\r\nclass Child extends Base {\r\n    #[\\Override]\r\n    public function {|php.redundantOverride:value|}(): int { return 42; }\r\n\r\n    /** Keep */\r\n    public function other(): int { return 1; }\r\n}";
+    let expected = "<?php\r\nclass Child extends Base {\r\n    /** Keep */\r\n    public function other(): int { return 1; }\r\n}";
+    let action = check_fix(
+        inspection.as_ref(),
+        URI,
+        fixture,
+        REMOVE_ELEMENT_FIX_ID,
+        expected,
+    );
+    assert_eq!(action.title, "Remove redundant override");
+    assert_eq!(action.resolution, FixResolution::Lazy);
+    assert!(action.preferred);
+    check_diagnostics(inspection.as_ref(), URI, expected);
+
+    let (document, problems) = check_diagnostics(inspection.as_ref(), URI, fixture);
+    let problem = &problems[0];
+    let mut fix = fix_context(&document, problem, &problem.fixes[0], None);
+    let registered = quick_fix_with_id(inspection.as_ref(), REMOVE_ELEMENT_FIX_ID);
+    let stale = |fix: &swlsp_lsp::FixContext| {
+        let error = registered
+            .as_rewrite()
+            .unwrap()
+            .build(&Context::background(), fix)
+            .unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<HandleError>()
+                .is_some_and(HandleError::is_stale)
+        );
+    };
+    parent(43);
+    stale(&fix);
+    parent(42);
+    fix.document = Arc::new(TextDocument::new(URI, document.source(), 2));
+    stale(&fix);
+    index.close().unwrap();
+}

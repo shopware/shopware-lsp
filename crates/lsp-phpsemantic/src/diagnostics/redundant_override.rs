@@ -48,18 +48,21 @@ impl DiagnosticRun<'_> {
             if !eligible(&parent) || !same_signature(method, &parent) {
                 continue;
             }
-            let Some(reason) = self.redundancy(method, &parent, resolver) else {
+            let Some((node, reason)) = self.redundancy(method, &parent, resolver) else {
                 continue;
             };
-            self.diagnostics.push(problem(
-                CODE,
-                method.selection_range,
-                DiagnosticSeverity::WARNING,
-                format!(
-                    "Redundant override. This method {reason} {}.",
-                    parent.fully_qualified
-                ),
-            ));
+            self.diagnostics.push(
+                problem(
+                    CODE,
+                    method.selection_range,
+                    DiagnosticSeverity::WARNING,
+                    format!(
+                        "Redundant override. This method {reason} {}.",
+                        parent.fully_qualified
+                    ),
+                )
+                .with_removal(node, "Remove redundant override"),
+            );
         }
     }
 
@@ -68,7 +71,7 @@ impl DiagnosticRun<'_> {
         method: &Symbol,
         parent: &Symbol,
         resolver: MemberResolver<'_>,
-    ) -> Option<&'static str> {
+    ) -> Option<(SyntaxNode, &'static str)> {
         let name = self
             .root
             .token_at(method.selection_range.start())?
@@ -90,7 +93,7 @@ impl DiagnosticRun<'_> {
         let commented = node
             .descendants_with_tokens()
             .any(|item| matches!(item.kind(), TK_BLOCK_COMMENT | TK_LINE_COMMENT));
-        (!commented).then_some(reason)
+        (!commented).then_some((node, reason))
     }
 }
 

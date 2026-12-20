@@ -104,8 +104,9 @@ pub(crate) const PHP: &[RuleHelp] = &[
     ),
     help(
         "php.redundantOverride",
-        "Remove the override to inherit the same implementation. This includes empty methods \
-         over empty parents, copied bodies and exact calls to the parent that preserve the result.",
+        "Use the Remove redundant override quick fix to inherit the parent implementation. \
+         This includes empty methods over empty parents, copied bodies and exact calls to \
+         the parent that preserve the result.",
         "Requires a unique concrete parent method and matching native signatures. Skips \
          possible trait substitutions, default arguments, comments, attributes other than \
          #[Override] and copied code with scope-dependent names or unresolved members.",
