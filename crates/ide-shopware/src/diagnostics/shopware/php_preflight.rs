@@ -19,6 +19,7 @@ use super::util::equal_php_name;
 use crate::diagnostics::common::{
     call_target_name, local_call_argument, short_php_name, unwrap_php_parentheses,
 };
+
 const SALES_CHANNEL_REPOSITORY_CLASS: &str =
     "Shopware\\Core\\System\\SalesChannel\\Entity\\SalesChannelRepository";
 const CRITERIA_CLASS: &str = "Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Criteria";
@@ -69,14 +70,13 @@ impl Run<'_> {
         if !eq_ignore_case(&phpquery::call_method_name(call), "search") {
             return;
         }
-        let Some(criteria) =
-            local_call_argument(call, "criteria", 0).map(|value| unwrap_php_parentheses(&value))
+        let Some(criteria) = local_call_argument(call, "criteria", 0).and_then(criteria_source)
         else {
             return;
         };
         let unrestricted = match criteria.kind() {
             PHP_OBJECT_CREATION => self.is_fresh_criteria(&criteria),
-            PHP_VARIABLE => self.is_untouched_criteria(&criteria),
+            PHP_VARIABLE => self.is_unrestricted_variable(&criteria),
             _ => false,
         };
         if !unrestricted {
@@ -185,32 +185,49 @@ impl Run<'_> {
             )
     }
 
-    /// A variable assigned `new Criteria()` whose only other use in the
-    /// function is this one: nothing restricted it in between.
-    fn is_untouched_criteria(&self, variable: &SyntaxNode) -> bool {
+    /// Only follow a single assignment. Other uses must be standalone
+    /// sorting or association calls, which cannot restrict the root rows.
+    fn is_unrestricted_variable(&self, variable: &SyntaxNode) -> bool {
         let Some(function) = phpquery::function_like_at(variable) else {
             return false;
         };
         let name = phpquery::variable_name(variable);
-        let uses: Vec<SyntaxNode> = phpquery::nodes(&function, &[PHP_VARIABLE])
+        let nodes = phpquery::nodes(&function, &[PHP_VARIABLE]);
+        let mut uses = nodes
             .into_iter()
-            .filter(|other| phpquery::variable_name(other) == name)
-            .collect();
-        let [assigned, used] = uses.as_slice() else {
+            .filter(|other| phpquery::variable_name(other) == name);
+        let Some(assignment) = uses.next().and_then(|first| {
+            first.parent().filter(|parent| {
+                parent.kind() == PHP_ASSIGNMENT_EXPRESSION
+                    && parent.children().next().as_ref() == Some(&first)
+            })
+        }) else {
             return false;
         };
-        used == variable
-            && assigned.parent().is_some_and(|assignment| {
-                assignment.kind() == PHP_ASSIGNMENT_EXPRESSION
-                    && assignment.children().next().as_ref() == Some(assigned)
-                    && assignment
-                        .children()
-                        .last()
-                        .map(|value| unwrap_php_parentheses(&value))
-                        .is_some_and(|value| {
-                            value.kind() == PHP_OBJECT_CREATION && self.is_fresh_criteria(&value)
-                        })
-            })
+        let Some(creation) = assignment.children().last().and_then(criteria_source) else {
+            return false;
+        };
+        if creation.kind() != PHP_OBJECT_CREATION || !self.is_fresh_criteria(&creation) {
+            return false;
+        }
+        for other in uses.by_ref() {
+            if other == *variable {
+                return uses.next().is_none();
+            }
+            let Some(statement) = other.ancestor_of_kind(PHP_EXPRESSION_STATEMENT) else {
+                return false;
+            };
+            if statement
+                .children()
+                .next()
+                .and_then(criteria_source)
+                .as_ref()
+                != Some(&other)
+            {
+                return false;
+            }
+        }
+        false
     }
 
     /// A system config read while the service is constructed.
@@ -515,6 +532,25 @@ impl Run<'_> {
                 format!("{name}() prints debug output into the response; remove it or log instead"),
             );
         }
+    }
+}
+
+/// Walk through the fluent operations that leave the result set unbounded.
+/// Stop at unknown methods, filters, limits, offsets and nested criteria.
+fn criteria_source(mut node: SyntaxNode) -> Option<SyntaxNode> {
+    loop {
+        node = unwrap_php_parentheses(&node);
+        if node.kind() != PHP_MEMBER_CALL {
+            return Some(node);
+        }
+        let method = phpquery::call_method_name(&node);
+        if !["addAssociation", "addAssociations", "addSorting"]
+            .iter()
+            .any(|allowed| eq_ignore_case(&method, allowed))
+        {
+            return None;
+        }
+        node = phpquery::call_receiver(&node)?;
     }
 }
 

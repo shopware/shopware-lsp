@@ -147,6 +147,38 @@ function searches(EntityRepository $repository, Criteria $given, array $ids, mix
     );
 }
 
+#[test]
+fn sorting_and_loading_associations_do_not_restrict_a_search() {
+    check(
+        "file:///project/src/Catalog.php",
+        r"<?php
+use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
+use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
+
+function load(EntityRepository $products, $context, $sorting, $filter) {
+    $all = new Criteria();
+    $all->addAssociation('media')->addAssociation('translations');
+    $all->addSorting($sorting);
+    $products->{|shopware.php.repository.unbounded_search:search|}($all, $context);
+    $products->{|shopware.php.repository.unbounded_search:search|}((new Criteria())->addAssociations(['media']), $context);
+    $ordered = (new Criteria())->addSorting($sorting);
+    $products->{|shopware.php.repository.unbounded_search:search|}($ordered->addAssociation('cover'), $context);
+
+    $filtered = new Criteria();
+    $filtered->addAssociation('cover')->addFilter($filter);
+    $products->search($filtered, $context);
+    $products->search((new Criteria(['id']))->addAssociation('media'), $context);
+    $products->search((new Criteria())->setLimit(1)->addSorting($sorting), $context);
+    $escaped = new Criteria();
+    restrict($escaped->addAssociation('media'));
+    $products->search($escaped, $context);
+    $custom = new Criteria();
+    $custom->customize();
+    $products->search($custom, $context);
+}",
+    );
+}
+
 const SMALL_TABLES: &str = r"<?php
 namespace Acme;
 

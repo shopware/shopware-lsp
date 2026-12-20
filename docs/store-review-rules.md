@@ -24,7 +24,7 @@ corresponding Store preflight rules in `FriendsOfShopware/agent-skills`.
 
 | Code | Reports | Left alone | Preflight |
 | --- | --- | --- | --- |
-| `shopware.php.repository.unbounded_search` | `search()` with a `new Criteria()` that has no IDs and that nothing restricted: inline, or a variable used nowhere else | `searchIds()`, a criteria that was passed on or had any method called on it, a criteria received as a parameter | RUN-04 |
+| `shopware.php.repository.unbounded_search` | `search()` with a `new Criteria()` that has no IDs and that no filter or limit restricts, including chains that only load associations or sort | `searchIds()`, a Criteria passed on to another function, supplied as a parameter or changed by other methods | RUN-04 |
 | `shopware.php.system_config.constructor` | a `SystemConfigService` read in `__construct()` | reads in any other method | RUN-01, INT-01 |
 | `shopware.php.state.translated_name` | `getName()` of a state machine state compared with a string literal | comparing `getTechnicalName()`, printing the name, comparing two names | COM-04 |
 | `shopware.php.message.entity_payload` | a property or constructor parameter of an asynchronous message typed as an entity, an entity collection or a `SalesChannelContext` | classes that are not `AsyncMessageInterface` messages, other methods of the message | RUN-05 |
