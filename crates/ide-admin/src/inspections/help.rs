@@ -366,6 +366,12 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "",
     ),
     help(
+        "admin.locale.manual-registration",
+        "Remove the duplicate Locale.extend call and any unused import. Shopware loads the matching JSON file from the snippet directory.",
+        "Only top-level calls with a matching literal locale and relative default import are checked, from Shopware 6.1. Runtime dictionaries and unknown versions are skipped.",
+        "Suppress the call if the explicit registration is required by a custom loader.",
+    ),
+    help(
         "admin.module.snippets-import",
         "Remove the snippets option and its imports, and keep the snippet files in a \
          directory named snippet: they are loaded automatically.",

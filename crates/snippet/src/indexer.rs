@@ -55,6 +55,11 @@ impl SnippetIndexer {
         self.frontend.get_all_values_view()
     }
 
+    /// Whether this source contributes any Administration translations.
+    pub fn has_admin_snippets(&self, path: &str) -> Result<bool> {
+        self.admin.has_file_path_in(None, path)
+    }
+
     pub fn admin_snippet_keys(&self) -> Result<Arc<[String]>> {
         self.admin.get_all_keys_view()
     }

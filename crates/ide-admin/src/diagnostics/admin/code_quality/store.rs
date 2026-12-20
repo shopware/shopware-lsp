@@ -1,0 +1,125 @@
+//! Store checks for JavaScript shipped in an extension's Administration.
+use std::collections::HashMap;
+
+use swlsp_lsp::{BoxError, Problem};
+use swlsp_parser_js::{query as js, syntax::*};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
+use swlsp_uriutil::filepath;
+
+use super::{literal_argument, problem, trimmed};
+
+pub const LOCALE: &str = "admin.locale.manual-registration";
+
+/// Only module-scope imports and calls participate. A local parameter named
+/// Locale or a dynamically assembled dictionary is not an autoloaded file.
+#[derive(Default)]
+pub(super) struct Locales {
+    snippets: HashMap<String, String>,
+    aliases: Vec<String>,
+}
+
+impl Locales {
+    pub(super) fn collect(
+        root: &SyntaxNode,
+        uri: &str,
+        index: Option<&swlsp_snippet::SnippetIndexer>,
+    ) -> Result<Self, BoxError> {
+        let mut bindings = Self::default();
+        for node in root.children() {
+            match node.kind() {
+                JS_IMPORT_STATEMENT => {
+                    let Some(source) = node.child_node_of_kind(JS_STRING) else {
+                        continue;
+                    };
+                    let path = js::string_value(&source);
+                    let Some((_, file)) = path.rsplit_once("/snippet/") else {
+                        continue;
+                    };
+                    if !(path.starts_with("./") || path.starts_with("../"))
+                        || file.is_empty()
+                        || file.contains('/')
+                        || node.child_token_of_kind(TK_OPEN_BRACE).is_some()
+                        || node.child_token_of_kind(TK_OPERATOR).is_some()
+                    {
+                        continue;
+                    }
+                    let locale = if let Some(locale) = file.strip_suffix(".json") {
+                        locale
+                    } else if !file.contains('.')
+                        && let Some(index) = index
+                        && let Ok(source) = swlsp_uriutil::path(uri)
+                        && index.has_admin_snippets(&filepath::join(&[
+                            filepath::dir(&source),
+                            format!("{path}.json"),
+                        ]))?
+                    {
+                        file
+                    } else {
+                        continue;
+                    };
+                    if let Some(binding) = node.child_token_of_kind(TK_IDENTIFIER) {
+                        bindings
+                            .snippets
+                            .insert(binding.text().to_owned(), locale.to_owned());
+                    }
+                }
+                JS_VARIABLE_DECLARATION => {
+                    let mut children = node.children();
+                    let (Some(pattern), Some(value)) = (children.next(), children.next()) else {
+                        continue;
+                    };
+                    if pattern.kind() != JS_OBJECT
+                        || value.kind() != JS_IDENTIFIER
+                        || trimmed(&value) != "Shopware"
+                    {
+                        continue;
+                    }
+                    if let Some(locale) = js::property(&pattern, "Locale")
+                        && let Some(alias) = locale
+                            .children()
+                            .last()
+                            .filter(|n| n.kind() == JS_IDENTIFIER)
+                    {
+                        bindings.aliases.push(trimmed(&alias));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(bindings)
+    }
+
+    pub(super) fn check(&self, call: &SyntaxNode, owner: &str, result: &mut Vec<Problem>) {
+        if self.snippets.is_empty()
+            || !(owner == "Shopware.Locale" || self.aliases.iter().any(|a| a == owner))
+        {
+            return;
+        }
+        if !top_level_call(call) || js::iter_arguments(call).count() != 2 {
+            return;
+        }
+        let Some(locale) = literal_argument(call, 0) else {
+            return;
+        };
+        let Some(binding) =
+            js::argument_expression(call, 1).filter(|arg| arg.kind() == JS_IDENTIFIER)
+        else {
+            return;
+        };
+        if self.snippets.get(&trimmed(&binding)) == Some(&js::string_value(&locale))
+            && let Some(callee) = js::call_callee(call)
+        {
+            result.push(problem(
+                LOCALE,
+                &callee,
+                "Shopware already loads this JSON file from the snippet directory. Remove the duplicate registration".into(),
+            ));
+        }
+    }
+}
+
+fn top_level_call(call: &SyntaxNode) -> bool {
+    call.parent().is_some_and(|s| {
+        s.kind() == JS_EXPRESSION_STATEMENT && s.parent().is_some_and(|p| p.kind() == JS_PROGRAM)
+    })
+}
