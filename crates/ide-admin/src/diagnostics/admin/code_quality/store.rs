@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use swlsp_lsp::{BoxError, Problem};
+use swlsp_lsp_protocol::DiagnosticSeverity;
 use swlsp_parser_js::{query as js, syntax::*};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_uriutil::filepath;
@@ -9,6 +10,7 @@ use swlsp_uriutil::filepath;
 use super::{literal_argument, problem, trimmed};
 
 pub const LOCALE: &str = "admin.locale.manual-registration";
+pub const HOOK: &str = "admin.component.inline-lifecycle";
 
 /// Only module-scope imports and calls participate. A local parameter named
 /// Locale or a dynamically assembled dictionary is not an autoloaded file.
@@ -153,4 +155,64 @@ fn top_level_call(call: &SyntaxNode) -> bool {
     call.parent().is_some_and(|s| {
         s.kind() == JS_EXPRESSION_STATEMENT && s.parent().is_some_and(|p| p.kind() == JS_PROGRAM)
     })
+}
+
+pub(super) fn hooks(options: &SyntaxNode, result: &mut Vec<Problem>) {
+    for method in options.children().filter(|child| child.kind() == JS_METHOD) {
+        let Some(hook) = js::method_name(&method) else {
+            continue;
+        };
+        if !matches!(hook.as_str(), "created" | "mounted") {
+            continue;
+        }
+        let Some(body) = method.child_node_of_kind(JS_BLOCK) else {
+            continue;
+        };
+        let mut statements = body.children();
+        let Some(first) = statements.next() else {
+            continue;
+        };
+        if body.child_token_of_kind(TK_CLOSE_BRACE).is_none()
+            || (statements.next().is_none() && delegates(&first))
+        {
+            continue;
+        }
+        if let Some(name) = js::property_name_node(&method) {
+            let mut finding = problem(
+                HOOK,
+                &name,
+                format!(
+                    "Move {hook}() logic into an overridable method such as {hook}Component() and call it from the hook"
+                ),
+            );
+            finding.severity = Some(DiagnosticSeverity::HINT);
+            result.push(finding);
+        }
+    }
+}
+
+fn delegates(statement: &SyntaxNode) -> bool {
+    if !matches!(
+        statement.kind(),
+        JS_EXPRESSION_STATEMENT | JS_RETURN_STATEMENT
+    ) {
+        return false;
+    }
+    let mut expressions = statement.children();
+    let Some(mut expr) = expressions.next() else {
+        return false;
+    };
+    if expressions.next().is_some() {
+        return false;
+    }
+    if expr.kind() == JS_UNARY_EXPRESSION
+        && let Some(call) = expr.child_node_of_kind(JS_CALL_EXPRESSION)
+    {
+        expr = call;
+    }
+    expr.kind() == JS_CALL_EXPRESSION
+        && js::call_name(&expr).is_some_and(|name| {
+            name.strip_prefix("this.")
+                .is_some_and(|method| !method.contains('.'))
+        })
 }

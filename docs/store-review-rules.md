@@ -48,6 +48,7 @@ the comparison between routes and role grants.
 | Code | Severity | What to review |
 | --- | --- | --- |
 | `admin.locale.manual-registration` | warning | From Shopware 6.1, remove a top-level `Shopware.Locale.extend` call that repeats a matching JSON import from a `snippet` directory. Destructured aliases are recognized. Dynamic dictionaries and unknown versions are skipped. |
+| `admin.component.inline-lifecycle` | hint | Move inline `created` or `mounted` logic into an overridable method. Empty hooks and a single call to a component method are fine. |
 | `shopware.php.context.cli_in_route` | warning | Use the request context in route actions. Commands, scheduled tasks and other methods without route attributes are skipped. |
 | `shopware.php.catch.silent_fallback` | warning | Explain or handle broad catches that return only `[]`, `false` or `null`. A comment in the block records an intentional fallback. |
 | `shopware.php.plugin.redundant_config_delete` | warning | From 6.3.5, check explicit `deletePluginConfiguration($this)` in a plugin's `uninstall` method. Shopware handles declared settings when user data may be deleted. Review SQL deletes matching the whole plugin namespace for custom keys that still need cleanup. Individual keys and additional filters are skipped. |
