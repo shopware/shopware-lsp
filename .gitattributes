@@ -1,4 +1,5 @@
 # These fixtures and generated references are compared byte for byte.
 docs/inspections.md text eol=lf
+crates/cli/skills/*/SKILL.md text eol=lf
 crates/parser-twig/testdata/formatter/*.txt text eol=lf
 crates/symfony/testdata/**/*.yaml text eol=lf

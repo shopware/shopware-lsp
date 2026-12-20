@@ -7,6 +7,7 @@ mod common;
 mod extraction;
 mod format;
 mod mcp;
+mod mcp_skills;
 mod php;
 mod serve;
 mod session;

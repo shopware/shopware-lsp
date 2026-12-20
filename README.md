@@ -206,6 +206,19 @@ it:
 Read and preview tools never modify files. Applying a code action requires its
 exact title, and every edit is validated against the workspace root.
 
+### Store review skills
+
+The server ships [Store review skills](docs/store-review-rules.md#review-skills)
+for questions that need evidence across files, releases or runtime states.
+For a first submission, give a connected agent just the ZIP or checkout.
+Try asking it to **use `shopware-store-review` for an initial review of
+`custom/plugins/Example`. Rank confirmed findings, separate recommendations
+and list what still needs a running shop.**
+
+Clients supporting the [MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)
+can discover the skills directly. In a client with MCP resources, open
+`skill://shopware-store-review/SKILL.md` to read the same guide.
+
 ## Configuration
 
 Projects work without a configuration file. To share settings with your team,

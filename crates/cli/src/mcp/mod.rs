@@ -2,22 +2,25 @@
 //!
 //! `rmcp` owns the protocol: framing, version negotiation, the
 //! initialization gate, cancellation and pagination. This module supplies
-//! the tools: their definitions come from `tools.json`, filtered by the
-//! configuration's MCP tool switches, so the handler lists and dispatches
+//! embedded review skills and tools. The handler filters the definitions in
+//! `tools.json` by the configured MCP tool switches, so it lists and dispatches
 //! them by hand instead of through `rmcp`'s macros. Arguments are validated
 //! against the advertised input schemas before a tool runs; tools run on a
 //! blocking thread against the shared, lazily indexed `CliSession`.
 
 pub(crate) mod scaffold;
 mod schema;
+mod skills;
 mod tools;
 
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetSkillRequestParams,
+    GetSkillResult, Implementation, ListResourcesResult, ListSkillsResult, ListToolsResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    ResourceContents, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
@@ -42,7 +45,8 @@ Extension indexes may combine target fields returned by search with new fields, 
 An ordinary scalar field needs id, kind, propertyName, storageName, and editable=true; set translated=true for translation storage. Normal entities inherit createdAt and updatedAt and must not add them. \
 Use one kind=\"hierarchy\" field for native parent/children trees. For variant-style inheritance set spec.inheritanceAware=true and use typed inherited/associationInherited/translationInherited/reverseInheritedProperty values. \
 Use spec.definitionBehavior for aggregate parents and awareness/default/base-field behavior, and spec.definitionMetadata for since/defaults/child defaults/hydrators. Preserve loaded *MethodRaw values exactly. \
-An explicit create/edit request permits non-destructive apply after a clean preview; destructive changes require explicit confirmation. The plugin parent directory is usually \"custom/plugins\". Paths may be workspace-relative or absolute, and positions use one-based lines and columns. List a code action before applying it.";
+An explicit create/edit request permits non-destructive apply after a clean preview; destructive changes require explicit confirmation. The plugin parent directory is usually \"custom/plugins\". Paths may be workspace-relative or absolute, and positions use one-based lines and columns. List a code action before applying it. \
+For Shopware Store submission reviews, start with skill://shopware-store-review/SKILL.md when skills or resources are available.";
 
 const EDITOR_CONFIGURATION_ENV: &str = "SHOPWARE_LSP_EDITOR_CONFIGURATION";
 
@@ -404,13 +408,17 @@ impl McpServer {
 
 impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
-        let capabilities = if self.enabled_tools().next().is_some() {
-            ServerCapabilities::builder()
-                .enable_tools()
-                .enable_tool_list_changed()
-                .build()
-        } else {
+        let capabilities = if self.runtime.inactive.is_some() {
             ServerCapabilities::default()
+        } else {
+            let builder = ServerCapabilities::builder()
+                .enable_resources()
+                .enable_skills();
+            if self.enabled_tools().next().is_some() {
+                builder.enable_tools().enable_tool_list_changed().build()
+            } else {
+                builder.build()
+            }
         };
         let instructions = match &self.runtime.inactive {
             Some(reason) => format!(
@@ -424,6 +432,56 @@ impl ServerHandler for McpServer {
                 self.runtime.version.clone(),
             ))
             .with_instructions(instructions)
+    }
+
+    async fn list_skills(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, ErrorData> {
+        Ok(ListSkillsResult::with_all_items(
+            self.skills(request)?
+                .iter()
+                .map(|s| s.manifest.clone())
+                .collect(),
+        ))
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, ErrorData> {
+        let skill = self
+            .skill(&request.uri)?
+            .ok_or_else(|| ErrorData::invalid_params("unknown skill", None))?;
+        Ok(GetSkillResult::new(skill.manifest.clone()))
+    }
+
+    async fn list_resources(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult::with_all_items(
+            self.skills(request)?
+                .iter()
+                .map(skills::EmbeddedSkill::resource)
+                .collect(),
+        ))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let skill = self
+            .skill(&request.uri)?
+            .ok_or_else(|| ErrorData::resource_not_found("unknown skill resource", None))?;
+        let content =
+            ResourceContents::text(skill.text, request.uri).with_mime_type("text/markdown");
+        Ok(ReadResourceResult::new(vec![content]).into())
     }
 
     async fn list_tools(

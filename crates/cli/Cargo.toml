@@ -30,6 +30,7 @@ swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-indexer = { path = "../indexer" }
 swlsp-integration = { path = "../integration" }
 swlsp-language = { path = "../language" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
 swlsp-projectconfig = { path = "../projectconfig" }
 swlsp-projectdetect = { path = "../projectdetect" }
 swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
