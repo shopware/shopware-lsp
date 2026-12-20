@@ -40,11 +40,23 @@ pub use diagnostics::{DIAGNOSTIC_IDS, INSPECTION, SOURCE};
 #[derive(Clone, Default)]
 pub struct Provider {
     index: Option<PhpIndex>,
+    levels: Option<std::sync::Arc<swlsp_php::LanguageLevels>>,
 }
 
 impl Provider {
     pub fn new(index: Option<PhpIndex>) -> Self {
-        Self { index }
+        Self {
+            index,
+            levels: None,
+        }
+    }
+
+    pub fn with_language_levels(
+        mut self,
+        levels: std::sync::Arc<swlsp_php::LanguageLevels>,
+    ) -> Self {
+        self.levels = Some(levels);
+        self
     }
 
     /// The PHP index the provider analyzes against.

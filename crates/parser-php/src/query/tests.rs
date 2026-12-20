@@ -197,3 +197,34 @@ fn the_pipe_operator_binds_between_comparison_and_concatenation() {
         ]
     );
 }
+
+#[test]
+fn modern_expressions_and_promoted_hooks_are_lossless_while_typing() {
+    use crate::syntax::{PHP_ANONYMOUS_CLASS, PHP_CAST_EXPRESSION, PHP_PROPERTY_HOOK_LIST};
+    for (kind, complete, incomplete) in [
+        (
+            PHP_ANONYMOUS_CLASS,
+            "new readonly class {};",
+            "new readonly class {",
+        ),
+        (PHP_CAST_EXPRESSION, "(void) foo();", "(void) "),
+        (
+            PHP_PROPERTY_HOOK_LIST,
+            "class C { function __construct(public string $x { set => $value; }) {} }",
+            "class C { function __construct(public string $x { set => ",
+        ),
+    ] {
+        for fragment in [complete, incomplete] {
+            let source = format!("<?php {fragment}");
+            let parse = crate::parse(&source);
+            assert_eq!(parse.root().text().to_string(), source);
+            assert!(
+                parse.root().descendants().any(|node| node.kind() == kind),
+                "{source}"
+            );
+            if fragment == complete {
+                assert!(parse.errors.is_empty(), "{source}: {:?}", parse.errors);
+            }
+        }
+    }
+}

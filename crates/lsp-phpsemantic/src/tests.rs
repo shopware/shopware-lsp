@@ -1289,6 +1289,31 @@ readonly class Subject {
 }
 
 #[test]
+fn provider_php_version_checks_resolved_override_targets() {
+    let root = tempdir();
+    let (_cache, index) = open_index();
+    let source = r"<?php namespace Demo;
+use Override as Inherited;
+class Child extends Base {
+    #[Inherited] public int $value;
+    #[\Override] const KIND = 1;
+    #[Override] public int $unrelated;
+}";
+    let doc = document(&root.path().join("Child.php"), source, 1);
+    for (target, count) in [("8.4", 2), ("8.5", 1), ("8.6", 0)] {
+        write(
+            &root.path().join("composer.json"),
+            &serde_json::json!({"require":{"php":target}}).to_string(),
+        );
+        index.configure_project(root.path()).unwrap();
+        let problems = analyze(&Provider::new(Some(index.clone())), &doc);
+        let warnings = messages(&problems, Some("php.version"));
+        assert_eq!(warnings.len(), count, "{target}: {warnings:?}");
+    }
+    index.close().unwrap();
+}
+
+#[test]
 fn provider_php_version_diagnostics_honor_specific_suppressions() {
     let root = tempdir();
     write(

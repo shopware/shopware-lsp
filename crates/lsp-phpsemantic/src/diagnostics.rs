@@ -3,6 +3,7 @@
 mod redundant_override;
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde_json::json;
 use swlsp_language::LanguageId;
@@ -69,6 +70,17 @@ pub const DIAGNOSTIC_IDS: &[&str] = &[
 ];
 
 impl Provider {
+    /// The same effective target drives diagnostics and their cache key.
+    pub fn language_level(&self, uri: &str) -> Option<swlsp_php_project::Version> {
+        match &self.levels {
+            Some(levels) => levels
+                .minimum_for(Path::new(&swlsp_uriutil::path(uri).ok()?))
+                .ok()
+                .flatten(),
+            None => self.index()?.project().map(|model| model.php_version),
+        }
+    }
+
     /// Semantic PHP diagnostics of an open document.
     pub fn analyze(
         &self,
@@ -203,17 +215,35 @@ impl DiagnosticRun<'_> {
     }
 
     fn add_language_level_problems(&mut self) {
-        let Some(model) = self
-            .provider
-            .index
-            .as_ref()
-            .and_then(|index| index.project())
-        else {
+        let Some(target) = self.provider.language_level(&self.document.uri) else {
             return;
         };
-        for occurrence in languagelevel::detect(self.root) {
+        let mut occurrences = languagelevel::detect(self.root);
+        // Only the binder knows whether an alias names PHP's built-in Override.
+        if target.at_least(8, 3) && !target.at_least(8, 6) {
+            for symbol in &self.semantic.symbols {
+                let feature = match symbol.kind {
+                    SymbolKind::Property => languagelevel::Feature::OverrideProperty,
+                    SymbolKind::ClassConstant | SymbolKind::EnumCase => {
+                        languagelevel::Feature::OverrideConstant
+                    }
+                    _ => continue,
+                };
+                for attribute in symbol.attributes() {
+                    if attribute.name.eq_ignore_ascii_case("Override") {
+                        occurrences.push(languagelevel::Occurrence {
+                            feature,
+                            range: attribute.range,
+                        });
+                    }
+                }
+            }
+            occurrences.sort_by_key(|item| item.range.start());
+            occurrences.dedup();
+        }
+        for occurrence in occurrences {
             let definition = languagelevel::lookup(occurrence.feature);
-            if languagelevel::supports(model.php_version, occurrence.feature)
+            if languagelevel::supports(target, occurrence.feature)
                 || self.suppressed(occurrence.range, "php.version")
             {
                 continue;
@@ -221,14 +251,14 @@ impl DiagnosticRun<'_> {
             let problem = problem(
                 "php.version",
                 occurrence.range,
-                DiagnosticSeverity::ERROR,
-                languagelevel::unsupported_message(&definition, model.php_version),
+                DiagnosticSeverity::WARNING,
+                languagelevel::unsupported_message(&definition, target),
             );
             self.diagnostics.push(Problem {
                 payload: Some(json!({
                     "feature": occurrence.feature.id(),
                     "minimumPHP": format!("{}.{}", definition.major, definition.minor),
-                    "configuredPHP": format!("{}.{}", model.php_version.major, model.php_version.minor),
+                    "configuredPHP": format!("{}.{}", target.major, target.minor),
                 })),
                 ..problem
             });

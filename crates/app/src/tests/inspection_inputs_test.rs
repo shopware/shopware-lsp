@@ -63,7 +63,12 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 15] = [
+const CHANGES: [(&str, Option<&str>, &str); 16] = [
+    (
+        "src/composer.json",
+        None,
+        r#"{"require":{"shopware/core":"~6.4.0"}}"#,
+    ),
     (
         "src/Storefront/Resources/snippet/storefront.en-GB.json",
         None,
@@ -217,6 +222,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "<?php\nnamespace Acme;\nclass AcmePlugin {}\n",
     );
     write_file(root, "src/Consumer.php", CONSUMER);
+    write_file(root, "Other.php", "<?php readonly class Other {}");
     write_file(
         root,
         ".shopware-extension.yml",
@@ -267,6 +273,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     client.wait_notification("shopware/indexingCompleted");
     let uris = [
         open(&client, root, "src/Consumer.php"),
+        open(&client, root, "Other.php"),
         open(&client, root, "composer.json"),
         open(&client, root, "src/Resources/snippet/acme.en-GB.json"),
         open(&client, root, "src/Migration/Migration1700000000.php"),
@@ -316,6 +323,15 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         // itself: some declared revision advances once it is committed.
         let current = wait_for_index_change(&server, &uris, &previous)
             .unwrap_or_else(|| panic!("no declared input changed after editing {path}"));
+        if path == "src/composer.json" {
+            let key = (file_uri(&root.join("Other.php")), "php.semantic".to_owned());
+            assert_eq!(previous[&key].input_revision, current[&key].input_revision);
+            let key = (
+                file_uri(&root.join("src/Consumer.php")),
+                "php.semantic".to_owned(),
+            );
+            assert_ne!(previous[&key].diagnostics, current[&key].diagnostics);
+        }
         for (key, now) in &current {
             let Some(before) = previous.get(key) else {
                 continue;
@@ -335,6 +351,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     }
     // The changes must exercise the inputs, or the audit proves nothing.
     for id in [
+        "php.semantic",
         "shopware.admin.route_privilege",
         "shopware.snippet_collisions",
         "shopware.store_composer",

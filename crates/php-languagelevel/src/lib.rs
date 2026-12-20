@@ -7,71 +7,6 @@ pub use detect::{Occurrence, detect};
 
 use swlsp_php_project::Version;
 
-/// A stable identifier for a version-gated PHP language feature.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Feature {
-    Attributes,
-    NamedArguments,
-    MatchExpressions,
-    NullsafeOperator,
-    PropertyPromotion,
-    ThrowExpressions,
-    UnionTypes,
-    Enums,
-    IntersectionTypes,
-    ReadonlyProperties,
-    DnfTypes,
-    ReadonlyClasses,
-    TypedClassConstants,
-    AsymmetricVisibility,
-    PropertyHooks,
-}
-
-impl Feature {
-    pub const ALL: [Feature; 15] = [
-        Feature::Attributes,
-        Feature::NamedArguments,
-        Feature::MatchExpressions,
-        Feature::NullsafeOperator,
-        Feature::PropertyPromotion,
-        Feature::ThrowExpressions,
-        Feature::UnionTypes,
-        Feature::Enums,
-        Feature::IntersectionTypes,
-        Feature::ReadonlyProperties,
-        Feature::DnfTypes,
-        Feature::ReadonlyClasses,
-        Feature::TypedClassConstants,
-        Feature::AsymmetricVisibility,
-        Feature::PropertyHooks,
-    ];
-
-    /// The stable string ID used in configuration and diagnostics.
-    pub fn id(self) -> &'static str {
-        match self {
-            Feature::Attributes => "attributes",
-            Feature::NamedArguments => "named-arguments",
-            Feature::MatchExpressions => "match-expressions",
-            Feature::NullsafeOperator => "nullsafe-operator",
-            Feature::PropertyPromotion => "property-promotion",
-            Feature::ThrowExpressions => "throw-expressions",
-            Feature::UnionTypes => "union-types",
-            Feature::Enums => "enums",
-            Feature::IntersectionTypes => "intersection-types",
-            Feature::ReadonlyProperties => "readonly-properties",
-            Feature::DnfTypes => "dnf-types",
-            Feature::ReadonlyClasses => "readonly-classes",
-            Feature::TypedClassConstants => "typed-class-constants",
-            Feature::AsymmetricVisibility => "asymmetric-visibility",
-            Feature::PropertyHooks => "property-hooks",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Feature> {
-        Feature::ALL.into_iter().find(|feature| feature.id() == id)
-    }
-}
-
 /// The first PHP release supporting a feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Definition {
@@ -81,32 +16,88 @@ pub struct Definition {
     pub minor: i64,
 }
 
-/// Returns the registry definition of `feature`. Every [`Feature`] variant is
-/// registered; string IDs are resolved through [`Feature::from_id`].
-pub fn lookup(feature: Feature) -> Definition {
-    let (name, major, minor) = match feature {
-        Feature::Attributes => ("Attributes", 8, 0),
-        Feature::NamedArguments => ("Named arguments", 8, 0),
-        Feature::MatchExpressions => ("Match expressions", 8, 0),
-        Feature::NullsafeOperator => ("The nullsafe operator", 8, 0),
-        Feature::PropertyPromotion => ("Constructor property promotion", 8, 0),
-        Feature::ThrowExpressions => ("Throw expressions", 8, 0),
-        Feature::UnionTypes => ("Union types", 8, 0),
-        Feature::Enums => ("Enums", 8, 1),
-        Feature::IntersectionTypes => ("Intersection types", 8, 1),
-        Feature::ReadonlyProperties => ("Readonly properties", 8, 1),
-        Feature::DnfTypes => ("Disjunctive normal form types", 8, 2),
-        Feature::ReadonlyClasses => ("Readonly classes", 8, 2),
-        Feature::TypedClassConstants => ("Typed class constants", 8, 3),
-        Feature::AsymmetricVisibility => ("Asymmetric property visibility", 8, 4),
-        Feature::PropertyHooks => ("Property hooks", 8, 4),
+// Keep each feature's stable ID, diagnostic name and first release together.
+macro_rules! features {
+    ($($variant:ident, $id:literal, $name:literal, $major:literal, $minor:literal;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Feature { $($variant,)* }
+
+        impl Feature {
+            pub const ALL: [Self; [$(stringify!($variant)),*].len()] = [$(Self::$variant,)*];
+
+            pub fn id(self) -> &'static str {
+                match self { $(Self::$variant => $id,)* }
+            }
+
+            pub fn from_id(id: &str) -> Option<Self> {
+                match id { $($id => Some(Self::$variant),)* _ => None }
+            }
+        }
+
+        pub fn lookup(feature: Feature) -> Definition {
+            match feature {
+                $(Feature::$variant => Definition { feature, name: $name, major: $major, minor: $minor },)*
+            }
+        }
     };
-    Definition {
-        feature,
-        name,
-        major,
-        minor,
-    }
+}
+
+features! {
+    IndentedHeredoc, "indented-heredoc", "Indented heredoc terminators", 7, 3;
+    ListReferences, "list-references", "References in list assignments", 7, 3;
+    TrailingCallComma, "trailing-call-comma", "Trailing commas in calls", 7, 3;
+    TypedProperties, "typed-properties", "Typed properties", 7, 4;
+    ArrowFunctions, "arrow-functions", "Arrow functions", 7, 4;
+    CoalesceAssignment, "coalesce-assignment", "Null coalescing assignments", 7, 4;
+    ArrayUnpacking, "array-unpacking", "Unpacking in array literals", 7, 4;
+    NumericSeparators, "numeric-separators", "Numeric literal separators", 7, 4;
+    Attributes, "attributes", "Attributes", 8, 0;
+    NamedArguments, "named-arguments", "Named arguments", 8, 0;
+    MatchExpressions, "match-expressions", "Match expressions", 8, 0;
+    NullsafeOperator, "nullsafe-operator", "The nullsafe operator", 8, 0;
+    PropertyPromotion, "property-promotion", "Constructor property promotion", 8, 0;
+    ThrowExpressions, "throw-expressions", "Throw expressions", 8, 0;
+    UnionTypes, "union-types", "Union types", 8, 0;
+    MixedType, "mixed-type", "The mixed type", 8, 0;
+    StaticReturn, "static-return", "The static return type", 8, 0;
+    NonCapturingCatch, "non-capturing-catch", "Catch clauses without a variable", 8, 0;
+    TrailingParameterComma, "trailing-parameter-comma", "Trailing commas in parameter lists", 8, 0;
+    Enums, "enums", "Enums", 8, 1;
+    IntersectionTypes, "intersection-types", "Intersection types", 8, 1;
+    ReadonlyProperties, "readonly-properties", "Readonly properties", 8, 1;
+    NeverType, "never-type", "The never type", 8, 1;
+    FirstClassCallables, "first-class-callables", "First-class callables", 8, 1;
+    NewInInitializers, "new-in-initializers", "New expressions in initializers", 8, 1;
+    FinalConstants, "final-constants", "Final class constants", 8, 1;
+    ExplicitOctal, "explicit-octal", "Explicit octal literals", 8, 1;
+    DnfTypes, "dnf-types", "Disjunctive normal form types", 8, 2;
+    ReadonlyClasses, "readonly-classes", "Readonly classes", 8, 2;
+    TrueType, "true-type", "The true type", 8, 2;
+    StandaloneFalse, "standalone-false", "Standalone false types", 8, 2;
+    StandaloneNull, "standalone-null", "Standalone null types", 8, 2;
+    TraitConstants, "trait-constants", "Trait constants", 8, 2;
+    TypedClassConstants, "typed-class-constants", "Typed class constants", 8, 3;
+    ReadonlyAnonymous, "readonly-anonymous", "Readonly anonymous classes", 8, 3;
+    DynamicStaticInitializers, "dynamic-static-initializers", "Non-constant static variable initializers", 8, 3;
+    DynamicConstants, "dynamic-constants", "Dynamic class constant fetches", 8, 3;
+    AsymmetricVisibility, "asymmetric-visibility", "Asymmetric property visibility", 8, 4;
+    PropertyHooks, "property-hooks", "Property hooks", 8, 4;
+    NewDereference, "new-dereference", "Dereferencing new without parentheses", 8, 4;
+    FinalProperties, "final-properties", "Final properties", 8, 4;
+    ExitCallable, "exit-callable", "First-class exit and die callables", 8, 4;
+    ConstantCallable, "constant-callable", "First-class callables in constant expressions", 8, 5;
+    StaticAsymmetricVisibility, "static-asymmetric-visibility", "Asymmetric visibility on static properties", 8, 5;
+    CloneCallable, "clone-callable", "First-class clone callables", 8, 5;
+    OverrideProperty, "override-property", "Override attributes on properties", 8, 5;
+    VoidCast, "void-cast", "Casts to void", 8, 5;
+    ConstantAttributes, "constant-attributes", "Attributes on global constants", 8, 5;
+    PipeOperator, "pipe-operator", "The pipe operator", 8, 5;
+    CloneWith, "clone-with", "Cloning with modified properties", 8, 5;
+    FinalPromotion, "final-promotion", "Final promoted properties", 8, 5;
+    ConstantObjectWrite, "constant-object-write", "Property writes on constant objects", 8, 6;
+    OverrideConstant, "override-constant", "Override attributes on class constants and enum cases", 8, 6;
+    PartialApplication, "partial-application", "Partial function application", 8, 6;
+    ReadonlyDefaults, "readonly-defaults", "Readonly property defaults", 8, 6;
 }
 
 /// Whether `version` supports `feature`.
@@ -138,7 +129,7 @@ pub fn all() -> Vec<Definition> {
 /// The user-facing version diagnostic.
 pub fn unsupported_message(definition: &Definition, configured: Version) -> String {
     format!(
-        "{} require PHP {}.{}; the project is configured for PHP {}.{}",
+        "{} (PHP {}.{} or newer) cannot be used with the package minimum of PHP {}.{}",
         definition.name, definition.major, definition.minor, configured.major, configured.minor
     )
 }

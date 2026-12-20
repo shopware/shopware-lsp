@@ -92,6 +92,7 @@ fn batch_write_replaces_paths_and_batch_delete_removes_them() {
         ]))
         .unwrap();
     assert_eq!(index.count_all_values().unwrap(), 3);
+    assert_eq!(index.get_all_keys_view().unwrap().as_ref(), ["k1", "k2"]);
     let mut keys = index.get_all_keys_by_path("/a.php").unwrap();
     keys.sort();
     assert_eq!(keys, ["k1", "k2"]);
@@ -104,6 +105,7 @@ fn batch_write_replaces_paths_and_batch_delete_removes_them() {
         [sample("a3", 4)]
     );
     assert_eq!(index.get_all_keys_by_path("/a.php").unwrap(), ["k3"]);
+    assert_eq!(index.get_all_keys_view().unwrap().as_ref(), ["k1", "k3"]);
     assert_eq!(index.get_values("k1").unwrap(), [sample("b1", 3)]);
     let mut paths = index.get_all_file_paths().unwrap();
     paths.sort();
