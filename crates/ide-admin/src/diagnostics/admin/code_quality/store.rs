@@ -11,6 +11,7 @@ use super::{literal_argument, problem, trimmed};
 
 pub const LOCALE: &str = "admin.locale.manual-registration";
 pub const LEGACY: &str = "admin.component.legacy-unmount";
+pub const LOG_ONLY: &str = "admin.component.console-only-catch";
 pub const HOOK: &str = "admin.component.inline-lifecycle";
 
 /// Only module-scope imports and calls participate. A local parameter named
@@ -243,4 +244,58 @@ fn delegates(statement: &SyntaxNode) -> bool {
             name.strip_prefix("this.")
                 .is_some_and(|method| !method.contains('.'))
         })
+}
+
+/// Only a failure handler whose entire body is one logging statement.
+/// Rethrows, recovery, notifications and other side effects are left alone.
+pub(super) fn log_only(call: &SyntaxNode, result: &mut Vec<Problem>) {
+    let Some(parent) = call.parent() else { return };
+    let handler = if parent.kind() == JS_EXPRESSION_STATEMENT
+        && parent.children().count() == 1
+        && parent.range_trimmed_trivia().start() == call.range_trimmed_trivia().start()
+    {
+        let Some(block) = parent.parent().filter(|b| {
+            b.kind() == JS_BLOCK
+                && b.children().count() == 1
+                && b.child_token_of_kind(TK_CLOSE_BRACE).is_some()
+        }) else {
+            return;
+        };
+        let Some(owner) = block.parent() else { return };
+        if owner.kind() == JS_EXPRESSION_STATEMENT {
+            // The CST represents a try statement as a sequence of keywords
+            // and blocks. Distinguish the catch body from try and finally.
+            let keyword = owner
+                .children_with_tokens()
+                .take_while(|item| item.as_node() != Some(&block))
+                .filter_map(|item| item.into_token())
+                .filter(|token| token.kind() == TK_KEYWORD)
+                .last();
+            keyword.is_some_and(|k| k.text() == "catch")
+        } else {
+            promise_handler(&owner)
+        }
+    } else {
+        parent.kind() == JS_ARROW_FUNCTION && promise_handler(&parent)
+    };
+    if handler && let Some(callee) = js::call_callee(call) {
+        result.push(problem(LOG_ONLY, &callee,
+            "This error handler only logs to the console. Notify the user, recover or propagate the error".into()));
+    }
+}
+
+fn promise_handler(function: &SyntaxNode) -> bool {
+    if !matches!(function.kind(), JS_FUNCTION | JS_ARROW_FUNCTION) {
+        return false;
+    }
+    let Some(call) = function
+        .parent()
+        .filter(|p| p.kind() == JS_ARGUMENT)
+        .and_then(|arg| arg.parent())
+        .and_then(|list| list.parent())
+    else {
+        return false;
+    };
+    js::call_method_name(&call).as_deref() == Some("catch")
+        && js::argument_expression(&call, 0).as_ref() == Some(function)
 }
