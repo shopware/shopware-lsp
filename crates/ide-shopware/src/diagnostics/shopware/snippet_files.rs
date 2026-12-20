@@ -160,7 +160,7 @@ pub(crate) fn translated_snippet_files(path: &str) -> Vec<String> {
 
 /// `("storefront", "de-DE")` for `storefront.de-DE.json`, `("", "de")`
 /// for `de.json`; `None` without a locale-shaped last segment.
-fn split_snippet_locale(name: &str) -> Option<(&str, &str)> {
+pub(super) fn split_snippet_locale(name: &str) -> Option<(&str, &str)> {
     let stem = name.strip_suffix(".json")?;
     let (prefix, locale) = match stem.rsplit_once('.') {
         Some((prefix, locale)) => (prefix, locale),
