@@ -412,6 +412,27 @@ function files(Filesystem $filesystem, \ZipArchive $zip, string $path, string $t
 }
 
 #[test]
+fn cli_context_only_in_http_actions() {
+    let (_dir, index) = review_index();
+    check_problems(
+        &ShopwarePhpSemanticAnalyzer::new(Some(index)),
+        "file:///project/src/Webhook.php",
+        r"<?php
+namespace App;
+use Shopware\Core\Framework\Context as C;
+use Symfony\Component\Routing\Attribute\Route;
+class Webhook {
+    #[Route(path: '/hook')]
+    public function receive() {
+        C::{|shopware.php.context.cli_in_route:createCLIContext|}();
+        Other::createCLIContext();
+    }
+    public function execute() { C::createCLIContext(); }
+}",
+    );
+}
+
+#[test]
 fn automatic_cleanup_only_for_the_plugin_itself_during_uninstall() {
     let (_dir, index) = php_index_with(&[(
         "/project/vendor/Plugin.php",

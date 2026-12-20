@@ -10,8 +10,8 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
 use super::php_semantic::{
-    Run, SHOPWARE_PHP_DEFAULT_CONTEXT_CODE, SHOPWARE_PHP_ROUTE_LISTENER_CODE,
-    SHOPWARE_PHP_SYSTEM_CONFIG_SALES_CHANNEL_CODE,
+    Run, SHOPWARE_PHP_CLI_ROUTE_CODE, SHOPWARE_PHP_DEFAULT_CONTEXT_CODE,
+    SHOPWARE_PHP_ROUTE_LISTENER_CODE, SHOPWARE_PHP_SYSTEM_CONFIG_SALES_CHANNEL_CODE,
 };
 use super::util::{equal_php_name, trim_php_name};
 use crate::diagnostics::common::{
@@ -48,8 +48,10 @@ const ROUTE_EVENTS: [(&str, &str); 3] = [
 impl Run<'_> {
     /// `Context::createDefaultContext()`, once Shopware offers
     /// `createCLIContext()` for the command line.
-    pub(super) fn check_default_context(&mut self, call: &SyntaxNode) {
-        if !eq_ignore_case(&phpquery::call_method_name(call), "createDefaultContext") {
+    pub(super) fn check_context_creation(&mut self, call: &SyntaxNode) {
+        let method = phpquery::call_method_name(call);
+        let cli = eq_ignore_case(&method, "createCLIContext");
+        if !cli && !eq_ignore_case(&method, "createDefaultContext") {
             return;
         }
         let class = phpquery::direct_child(call, PHP_NAME);
@@ -70,6 +72,21 @@ impl Run<'_> {
             || call.range_trimmed_trivia(),
             |name| name.range_trimmed_trivia(),
         );
+        if cli {
+            if let Some(action) = phpquery::function_like_at(call)
+                && action.kind() == PHP_METHOD_DECLARATION
+                && phpquery::attributes(&action)
+                    .iter()
+                    .any(|a| self.is_route(a))
+            {
+                self.add(
+                    SHOPWARE_PHP_CLI_ROUTE_CODE,
+                    range,
+                    "Use the request context in this route to preserve the caller’s permissions and language".to_owned(),
+                );
+            }
+            return;
+        }
         self.add(
             SHOPWARE_PHP_DEFAULT_CONTEXT_CODE,
             range,
