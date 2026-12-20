@@ -249,7 +249,8 @@ Indexing is lazy on the first analysis or scaffold call and the resulting
 workspace session is reused. Tool paths may be absolute or workspace-relative;
 positions and returned ranges are one-based. Every returned workspace edit is
 validated against the workspace root. Read and preview tools never modify the
-workspace. Applying a code action requires an exact title returned by
+workspace. The MCP tools scope diagnostic fixes to the requested cursor or
+selection. Applying a code action requires an exact title returned by
 `shopware_code_actions`, writes the affected files, and returns a unified diff.
 
 The bundled VS Code extension runs one language-server and registers one MCP
