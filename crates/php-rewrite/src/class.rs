@@ -194,56 +194,17 @@ impl Editor<'_> {
     /// Removes a direct class member with its docblock and the blank lines
     /// that separate it from the next member.
     pub fn remove_class_member(&mut self, member: &SyntaxNode) -> Result<()> {
-        let body = member
-            .parent()
-            .filter(|parent| is_class_member(member.kind()) && parent.kind() == PHP_CLASS_BODY);
-        let Some(body) = body else {
+        if !is_class_member(member.kind())
+            || !member.parent().is_some_and(|p| p.kind() == PHP_CLASS_BODY)
+        {
             return invalid("remove PHP class member: direct class member is unavailable");
-        };
+        }
         let source = self.source;
         let trimmed = member.range_trimmed_trivia();
         let owned_start =
             leading_phpdoc(member).map_or(start(trimmed), |doc| start(doc.text_range()));
-        let mut removed_start = line_start(source, owned_start);
-        if whitespace_prefix(source, removed_start, owned_start).is_none() {
-            removed_start = start(member.text_range());
-        }
-        let mut removed_end = end(trimmed);
-        let mut found = false;
-        for child in body
-            .children()
-            .filter(|child| is_class_member(child.kind()))
-        {
-            if found {
-                let next_start = start(child.range_trimmed_trivia());
-                let candidate = line_start(source, next_start);
-                if whitespace_prefix(source, candidate, next_start).is_some()
-                    && candidate >= removed_end
-                {
-                    removed_end = candidate;
-                }
-                break;
-            }
-            if &child == member {
-                found = true;
-            }
-        }
-        if found
-            && removed_end == end(trimmed)
-            && let Some(close) = body.child_token_of_kind(TK_CLOSE_BRACE)
-        {
-            let close_start = start(close.text_range());
-            let candidate = line_start(source, close_start);
-            if whitespace_prefix(source, candidate, close_start).is_some()
-                && candidate >= removed_end
-            {
-                removed_end = candidate;
-            }
-        }
-        if removed_start > removed_end {
-            return invalid("remove PHP class member: invalid member range");
-        }
-        self.replace_range(range(removed_start, removed_end), "")
+        let owned = range(owned_start, end(trimmed));
+        self.replace_range(swlsp_rewrite::removal_range(source, owned)?, "")
     }
 }
 

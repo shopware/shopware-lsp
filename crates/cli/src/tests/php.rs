@@ -129,3 +129,63 @@ fn mcp_php_import_cleanup_uses_production_analysis_and_edits() {
         );
     }
 }
+
+#[test]
+fn check_and_mcp_use_the_shared_removal_for_redundant_overrides() {
+    let root = temp_dir();
+    let file = path(root.path(), "Child.php");
+    write(
+        &path(root.path(), "Base.php"),
+        "<?php class Base { function hook(): void {} function count(): int { return 1; } }",
+    );
+    let source = "<?php\nclass Child extends Base {\n    function hook(): void {}\n    function count(): int { return parent::count(); }\n    function keep(): int { return 2; }\n}\n";
+    write(&file, source);
+    let check = || {
+        run(&[
+            "--root",
+            root.path().to_str().unwrap(),
+            "check",
+            "--only",
+            "php.redundantOverride",
+            "--fix",
+            &file,
+        ])
+    };
+    let config = path(root.path(), ".config/shopware-lsp.yaml");
+    write(
+        &config,
+        r#"{"version":1,"diagnostics":{"rules":{"php.redundantOverride":"off"}}}"#,
+    );
+    let off = check();
+    assert!(off.result.is_ok(), "{}", off.err);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+    write(&config, r#"{"version":1}"#);
+
+    {
+        let mut client = McpClient::connect(root.path());
+        let mut args = json!({"path":"Child.php", "line":4, "column":14, "kind":"quickfix"});
+        let listed = client.call_ok("shopware_code_actions", args.clone());
+        let title = "Remove redundant override";
+        assert!(
+            action_titles(&listed).contains(&title.to_owned()),
+            "{listed}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+        args["title"] = json!(title);
+        client.call_ok("shopware_apply_code_action", args);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            source.replace(
+                "    function count(): int { return parent::count(); }\n",
+                ""
+            )
+        );
+    }
+
+    let fixed = check();
+    assert!(fixed.result.is_ok(), "{}", fixed.err);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "<?php\nclass Child extends Base {\n    function keep(): int { return 2; }\n}\n"
+    );
+}

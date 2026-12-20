@@ -7,6 +7,7 @@
 pub mod class_constant;
 pub mod inspection;
 pub mod range;
+mod removal;
 pub mod rewrite_node;
 pub mod suggestion;
 

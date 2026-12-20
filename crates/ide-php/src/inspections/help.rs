@@ -103,6 +103,16 @@ pub(crate) const PHP: &[RuleHelp] = &[
         "",
     ),
     help(
+        "php.redundantOverride",
+        "Use the Remove redundant override quick fix to inherit the parent implementation. \
+         This includes empty methods over empty parents, copied bodies and exact calls to \
+         the parent that preserve the result.",
+        "Requires a unique concrete parent method and matching native signatures. Skips \
+         possible trait substitutions, default arguments, comments, attributes other than \
+         #[Override] and copied code with scope-dependent names or unresolved members.",
+        "Document why the override is intentional or disable diagnostics.rules.php.redundantOverride.",
+    ),
+    help(
         "php.returnType",
         "Return a value of the declared type, or change the declared return type.",
         "Generators are not checked, nor are values of unknown or mixed type or declared \

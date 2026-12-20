@@ -495,3 +495,36 @@ fn remove_last_class_member_up_to_closing_brace() {
     );
     assert!(editor.remove_class_member(&classes(&root)[0]).is_err());
 }
+
+#[test]
+fn remove_class_member_preserves_neighbors_and_their_comments() {
+    for (before, after) in [
+        (
+            "    function old() {}\r\n\r\n    /** Keep */\r\n    function keep() {}\r\n",
+            "    /** Keep */\r\n    function keep() {}\r\n",
+        ),
+        (
+            "    function old() {} function keep() {}\n",
+            "    function keep() {}\n",
+        ),
+        (
+            "    function old() {} // Keep\n    function keep() {}\n",
+            "    // Keep\n    function keep() {}\n",
+        ),
+        (
+            "    public $value; function old() {}\n    function keep() {}\n",
+            "    public $value;\n    function keep() {}\n",
+        ),
+    ] {
+        let source = format!("<?php class C {{\n{before}}}");
+        let root = parse(&source);
+        let mut editor = Editor::new(&source, Some(&root));
+        editor
+            .remove_class_member(&methods(&classes(&root)[0])[0])
+            .unwrap();
+        assert_eq!(
+            apply(&source, &editor),
+            format!("<?php class C {{\n{after}}}")
+        );
+    }
+}

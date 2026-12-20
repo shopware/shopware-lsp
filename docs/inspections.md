@@ -28,7 +28,7 @@ Languages: php. Domain: `php`.
 
 ## `php.semantic`
 
-Core PHP checks: undefined symbols, wrong argument counts and types, return types, visibility, inheritance and abstract-member rules, duplicate declarations, deprecations, and features or extensions the configured PHP version lacks.
+Core PHP checks: undefined symbols, wrong argument counts and types, return types, visibility, redundant overrides, inheritance and abstract-member rules, duplicate declarations, deprecations, and features or extensions the configured PHP version lacks.
 
 Languages: php. Domain: `php`.
 
@@ -42,6 +42,7 @@ Languages: php. Domain: `php`.
 | `php.inheritance` | warning | yes |
 | `php.override` | warning | yes |
 | `php.parse` | warning | yes |
+| `php.redundantOverride` | warning | yes |
 | `php.returnType` | warning | yes |
 | `php.undefined` | warning | yes |
 | `php.version` | warning | yes |
@@ -83,6 +84,12 @@ Languages: php. Domain: `php`.
 **`php.parse`**
 
 - Fix: Correct the syntax at the reported position; the message names what the parser expected.
+
+**`php.redundantOverride`**
+
+- Fix: Use the Remove redundant override quick fix to inherit the parent implementation. This includes empty methods over empty parents, copied bodies and exact calls to the parent that preserve the result.
+- Exceptions: Requires a unique concrete parent method and matching native signatures. Skips possible trait substitutions, default arguments, comments, attributes other than #[Override] and copied code with scope-dependent names or unresolved members.
+- Opt out: Document why the override is intentional or disable diagnostics.rules.php.redundantOverride.
 
 **`php.returnType`**
 

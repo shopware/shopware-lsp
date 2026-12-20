@@ -65,8 +65,8 @@ pub use document::{
 pub use inspection::{
     BoundFix, CommandQuickFix, DiagnosticId, DocumentResolver, DocumentSnapshot, FixContext, FixId,
     FixPresentation, FixResolution, Inspection, InspectionDefinition, InspectionScope,
-    InspectionSpec, Problem, ProblemDefinition, ProblemReporter, QuickFix, RewriteQuickFix,
-    RuleHelp, SuppressionReader, Suppressions, bind_fix,
+    InspectionSpec, Problem, ProblemDefinition, ProblemReporter, QuickFix, REMOVE_ELEMENT_FIX_ID,
+    RewriteQuickFix, RuleHelp, SuppressionReader, Suppressions, bind_fix,
 };
 pub use providers::*;
 pub use server::{CloseError, Server, WeakServer};

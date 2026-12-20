@@ -16,6 +16,7 @@ fn rich_symbol() -> Symbol {
         range: range(10, 80),
         selection_range: range(20, 24),
         body_range: range(30, 79),
+        method_body_hash: 0x845a_feca_45a1_12d7,
         visibility: Visibility::Protected,
         write_visibility: Visibility::Private,
         has_write_visibility: true,

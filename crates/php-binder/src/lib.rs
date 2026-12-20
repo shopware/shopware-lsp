@@ -24,6 +24,7 @@ mod declaration_references;
 mod enums;
 mod fast;
 mod linker;
+mod method_body;
 mod modifiers;
 mod phpdoc;
 mod planned_parameters;

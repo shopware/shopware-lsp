@@ -698,7 +698,18 @@ fn with_code_actions<T>(
         )?;
         let mut params = position_params(&document.uri, selection.start);
         params["range"] = json!(selection);
-        let mut context = json!({"diagnostics": diagnostics.unwrap_or_default().items});
+        // CodeActionContext contains the diagnostics at the requested range.
+        // Sending every finding makes equal titles on different lines ambiguous.
+        let mut items = diagnostics.unwrap_or_default().items;
+        items.retain(|item| {
+            let range = item.range;
+            if selection.start == selection.end || range.start == range.end {
+                range.start <= selection.end && selection.start <= range.end
+            } else {
+                range.start < selection.end && selection.start < range.end
+            }
+        });
+        let mut context = json!({"diagnostics": items});
         if !kind.is_empty() {
             context["only"] = json!([kind]);
         }

@@ -189,7 +189,18 @@ pub struct Problem {
     pub fixes: Vec<BoundFix>,
 }
 
+/// Shared lazy removal action provided by analyzer-backed inspections.
+pub const REMOVE_ELEMENT_FIX_ID: &str = "remove-reported-element";
+
 impl Problem {
+    /// Offer removal of a complete statement or declaration. The diagnostic
+    /// can still highlight a smaller range, such as the declaration's name.
+    pub fn with_removal(mut self, node: swlsp_syntax::SyntaxNode, title: &str) -> Self {
+        self.element = Some(node.into());
+        self.fixes.push(bind_fix(REMOVE_ELEMENT_FIX_ID, title));
+        self
+    }
+
     /// Serializes `payload` into the problem.
     pub fn with_payload<T: Serialize>(mut self, payload: &T) -> Result<Self, BoxError> {
         self.payload = Some(serde_json::to_value(payload)?);

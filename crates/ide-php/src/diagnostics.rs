@@ -35,3 +35,6 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     server.inspection(crate::inspections::new_php_imports(s.php()));
     server.inspection(Arc::new(crate::inspections::UselessVariable));
 }
+
+#[cfg(test)]
+mod tests;
