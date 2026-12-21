@@ -79,7 +79,8 @@ jobs:
     - name: Require an up-to-date THIRD_PARTY_NOTICES.md
       # Regenerate locally with `mise run notices` after changing dependencies.
       env:
-        CARGO: mbx
+        # mbx reads CARGO to find the real Cargo executable.
+        SWLSP_CARGO: mbx
       run: bash scripts/generate-notices.sh --check
 
   rust:
@@ -181,7 +182,7 @@ jobs:
 
     - name: Check local server contracts and editor parity
       env:
-        CARGO: mbx
+        SWLSP_CARGO: mbx
       run: bash scripts/check-local.sh
 
   build:

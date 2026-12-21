@@ -12,8 +12,8 @@ case "${1:-}" in
   *) echo "usage: $0 [--check]" >&2; exit 2 ;;
 esac
 
-"${CARGO:-cargo}" fetch --locked
-"${CARGO:-cargo}" about generate --frozen --fail -m crates/cli/Cargo.toml -o "$output" about.hbs
+"${SWLSP_CARGO:-cargo}" fetch --locked
+"${SWLSP_CARGO:-cargo}" about generate --frozen --fail -m crates/cli/Cargo.toml -o "$output" about.hbs
 if [[ "$output" != "$notices" ]]; then
   diff -u "$notices" "$output"
 fi
