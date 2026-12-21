@@ -2,12 +2,13 @@
 //! commands and Twig components.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use swlsp_lsp::{CompletionProvider, CompletionRequest, Context};
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::PHP_CLASS_DECLARATION;
-use swlsp_php::{NameResolver, PhpIndex};
+use swlsp_php::{LanguageLevels, NameResolver, PhpIndex};
 use swlsp_php_languagelevel::Feature;
 use swlsp_php_semantic::Snapshot;
 use swlsp_syntax::{SyntaxNode, TextRange};
@@ -66,11 +67,20 @@ struct EditContext {
 
 pub struct PhpAttributeCompletionProvider {
     php: Option<PhpIndex>,
+    language_levels: Option<Arc<LanguageLevels>>,
 }
 
 impl PhpAttributeCompletionProvider {
     pub fn new(php: Option<PhpIndex>) -> Self {
-        Self { php }
+        Self {
+            php,
+            language_levels: None,
+        }
+    }
+
+    pub fn with_language_levels(mut self, language_levels: Arc<LanguageLevels>) -> Self {
+        self.language_levels = Some(language_levels);
+        self
     }
 }
 
@@ -99,8 +109,13 @@ impl CompletionProvider for PhpAttributeCompletionProvider {
         ) {
             return Vec::new();
         }
-        if let Some(model) = php.project()
-            && !swlsp_php_languagelevel::supports(model.php_version, Feature::Attributes)
+        let php_version = self
+            .language_levels
+            .as_deref()
+            .and_then(|levels| levels.minimum_for_uri(&request.params.text_document.uri))
+            .or_else(|| php.project().map(|model| model.php_version));
+        if let Some(version) = php_version
+            && !swlsp_php_languagelevel::supports(version, Feature::Attributes)
         {
             return Vec::new();
         }

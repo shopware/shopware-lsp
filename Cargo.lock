@@ -3728,6 +3728,7 @@ dependencies = [
  "swlsp-parser-yaml",
  "swlsp-php",
  "swlsp-php-languagelevel",
+ "swlsp-php-project",
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
@@ -4020,6 +4021,7 @@ dependencies = [
  "swlsp-php-types",
  "swlsp-syntax",
  "swlsp-textutil",
+ "swlsp-uriutil",
  "tempfile",
  "thiserror",
 ]

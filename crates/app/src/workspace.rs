@@ -459,8 +459,10 @@ fn build(
         paths: scanner.clone(),
         symbols,
         php_features: Arc::new(
-            swlsp_lsp_phpsemantic::Provider::new(Some(php.clone())).with_language_levels(levels),
+            swlsp_lsp_phpsemantic::Provider::new(Some(php.clone()))
+                .with_language_levels(levels.clone()),
         ),
+        php_language_levels: levels,
         php,
         services,
         routes,

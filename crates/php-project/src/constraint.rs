@@ -1,6 +1,6 @@
-//! Numeric Composer constraints for PHP and Shopware support floors.
+//! Numeric Composer constraints for PHP and package support floors.
 
-use swlsp_php_project::Version;
+use crate::Version;
 
 // Keep the fourth component until after intersection. Shopware releases
 // such as 6.4.1.0 and 6.4.1.1 can be on opposite sides of a bound.
@@ -10,7 +10,7 @@ type Release = [u32; 4];
 /// unbounded or unrecognised branch leaves the package minimum unknown.
 pub fn constraint_lower_bound(constraint: &str) -> Option<Version> {
     let mut lowest = None;
-    for branch in constraint.replace("||", "|").split('|') {
+    for branch in branches(constraint) {
         let range = Range::parse(branch.trim())?;
         if let Some(first) = range.first()? {
             lowest = Some(lowest.map_or(first, |old: Release| old.min(first)));
@@ -20,12 +20,32 @@ pub fn constraint_lower_bound(constraint: &str) -> Option<Version> {
     Some(Version::new(major.into(), minor.into(), patch.into()))
 }
 
+fn branches(constraint: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(constraint);
+    std::iter::from_fn(move || {
+        let current = rest?;
+        match current.find('|') {
+            Some(index) => {
+                let branch = &current[..index];
+                let after = &current[index + 1..];
+                rest = Some(after.strip_prefix('|').unwrap_or(after));
+                Some(branch)
+            }
+            None => {
+                rest = None;
+                Some(current)
+            }
+        }
+    })
+}
+
 #[derive(Default)]
 struct Range {
     lower: Option<Release>,
     // Exclusive upper bound.
     upper: Option<Release>,
-    excluded: Vec<Release>,
+    // Excluded half-open `[start, end)` intervals.
+    excluded: Vec<(Release, Release)>,
 }
 
 impl Range {
@@ -52,16 +72,22 @@ impl Range {
                 continue;
             }
             let (release, precision, wildcard) = number(value)?;
+            let high_precision = if wildcard || precision < 3 {
+                precision
+            } else {
+                4
+            };
             let mut start = release;
             let upper = match operator {
                 "!=" => {
-                    range.excluded.push(release);
+                    let end = next(release, if wildcard { precision } else { 4 })?;
+                    range.excluded.push((release, end));
                     continue;
                 }
                 "<" => Some(release),
-                "<=" => Some(next(release, 4)?),
+                "<=" => Some(next(release, high_precision)?),
                 ">" => {
-                    start = next(release, 4)?;
+                    start = next(release, high_precision)?;
                     None
                 }
                 ">=" => None,
@@ -87,9 +113,9 @@ impl Range {
     fn first(mut self) -> Option<Option<Release>> {
         let mut candidate = self.lower?;
         self.excluded.sort_unstable();
-        for excluded in self.excluded {
-            if candidate == excluded {
-                candidate = next(candidate, 4)?;
+        for (start, end) in self.excluded {
+            if start <= candidate && candidate < end {
+                candidate = end;
             }
         }
         Some(
@@ -140,6 +166,7 @@ mod tests {
             "^8.1 <8.1",
             ">=8.1 < 8.0",
             "8.1 !=8.1",
+            "8.1.* !=8.1.*",
             "8.1.* >=8.2",
             "~8.1.0 >=8.2",
             ">8.1 <=8.1",
@@ -152,21 +179,22 @@ mod tests {
                 "{impossible}"
             );
         }
-        for viable in [
-            "^8.1 <=8.1",
-            "8.1.* !=8.1.0",
-            ">=8.1 !=8.1 <8.2",
-            "8.1 - 8.2",
+        for (viable, expected) in [
+            ("^8.1 <=8.1", Version::new(8, 1, 0)),
+            ("8.1.* !=8.1.0", Version::new(8, 1, 0)),
+            (">=8.1 !=8.1 <8.2", Version::new(8, 1, 0)),
+            ("8.1 - 8.2", Version::new(8, 1, 0)),
+            (">=8.1.1 <=8.1", Version::new(8, 1, 1)),
+            (">8.1", Version::new(8, 2, 0)),
+            (">=8.1 !=8.1.*", Version::new(8, 2, 0)),
+            (">=8.1 !=8.1.* !=8.2.*", Version::new(8, 3, 0)),
         ] {
-            assert_eq!(
-                constraint_lower_bound(viable),
-                Some(Version::new(8, 1, 0)),
-                "{viable}"
-            );
+            assert_eq!(constraint_lower_bound(viable), Some(expected), "{viable}");
         }
         assert_eq!(
             constraint_lower_bound(">6.4.1.0 <=6.4.1.1 || ^6.5"),
             Some(Version::new(6, 4, 1))
         );
+        assert_eq!(constraint_lower_bound("^8.1 ||| ^8.2"), None);
     }
 }

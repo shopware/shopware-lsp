@@ -14,7 +14,7 @@ use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{
     PHP_BLOCK, PHP_CLASS_DECLARATION, PHP_MEMBER_ACCESS, PHP_MEMBER_CALL, PHP_NAME, PHP_VARIABLE,
 };
-use swlsp_php::PhpIndex;
+use swlsp_php::{LanguageLevels, PhpIndex};
 use swlsp_php_languagelevel::{Feature, supports};
 use swlsp_php_resolver::MemberResolver;
 use swlsp_php_semantic::{Flags, Symbol, SymbolKind};
@@ -35,6 +35,7 @@ const MAXIMUM_PROPERTY_SERVICE_CANDIDATES: usize = 8;
 pub struct PropertyServiceCodeActionProvider {
     php_index: Option<PhpIndex>,
     service_index: Option<Arc<ServiceIndex>>,
+    language_levels: Option<Arc<LanguageLevels>>,
 }
 
 impl PropertyServiceCodeActionProvider {
@@ -42,7 +43,13 @@ impl PropertyServiceCodeActionProvider {
         Self {
             php_index,
             service_index,
+            language_levels: None,
         }
+    }
+
+    pub fn with_language_levels(mut self, language_levels: Arc<LanguageLevels>) -> Self {
+        self.language_levels = Some(language_levels);
+        self
     }
 
     fn is_service_class(&self, services: &ServiceIndex, class_name: &str) -> bool {
@@ -51,24 +58,31 @@ impl PropertyServiceCodeActionProvider {
             .is_ok_and(|locations| !locations.is_empty())
     }
 
-    fn supports(&self, feature: Feature) -> bool {
-        self.php_index
-            .as_ref()
-            .and_then(PhpIndex::project)
-            .is_none_or(|model| supports(model.php_version, feature))
+    fn supports(&self, uri: &str, feature: Feature) -> bool {
+        let version = self
+            .language_levels
+            .as_deref()
+            .and_then(|levels| levels.minimum_for_uri(uri))
+            .or_else(|| {
+                self.php_index
+                    .as_ref()
+                    .and_then(PhpIndex::project)
+                    .map(|model| model.php_version)
+            });
+        version.is_none_or(|version| supports(version, feature))
     }
 
-    fn supports_property_promotion(&self) -> bool {
-        self.supports(Feature::PropertyPromotion)
+    fn supports_property_promotion(&self, uri: &str) -> bool {
+        self.supports(uri, Feature::PropertyPromotion)
     }
 
-    fn supports_readonly_properties(&self) -> bool {
-        self.supports(Feature::ReadonlyProperties)
+    fn supports_readonly_properties(&self, uri: &str) -> bool {
+        self.supports(uri, Feature::ReadonlyProperties)
     }
 
-    fn promoted_modifiers(&self, class: &SyntaxNode) -> String {
+    fn promoted_modifiers(&self, uri: &str, class: &SyntaxNode) -> String {
         let mut modifiers = "private ".to_owned();
-        if self.supports_readonly_properties() && !php_class_is_readonly(Some(class)) {
+        if self.supports_readonly_properties(uri) && !php_class_is_readonly(Some(class)) {
             modifiers.push_str("readonly ");
         }
         modifiers
@@ -81,16 +95,17 @@ impl PropertyServiceCodeActionProvider {
         property_name: &str,
         qualifier: &str,
     ) -> Option<Vec<protocol::TextEdit>> {
+        let uri = &request.params.text_document.uri;
         let Some(constructor) = php_class_constructor(class) else {
             return self
                 .new_property_constructor_edit(request, class, property_name, qualifier)
                 .map(|edit| vec![edit]);
         };
-        let promotion = self.supports_property_promotion()
+        let promotion = self.supports_property_promotion(uri)
             && (phpquery::parameters(&constructor).next().is_none()
                 || php_constructor_uses_promotion(&constructor));
         if promotion {
-            let modifiers = self.promoted_modifiers(class);
+            let modifiers = self.promoted_modifiers(uri, class);
             let parameter_edit = php_required_parameter_edit(
                 request,
                 class,
@@ -116,6 +131,7 @@ impl PropertyServiceCodeActionProvider {
         property_name: &str,
         qualifier: &str,
     ) -> Option<protocol::TextEdit> {
+        let uri = &request.params.text_document.uri;
         let methods = phpquery::methods(class);
         let first_method = methods.first()?;
         let source = request_source(request);
@@ -124,8 +140,8 @@ impl PropertyServiceCodeActionProvider {
         let indent_unit = php_member_indent_unit(source, Some(class), method_indent);
         let parameter_indent = format!("{method_indent}{indent_unit}");
 
-        if self.supports_property_promotion() {
-            let modifiers = self.promoted_modifiers(class);
+        if self.supports_property_promotion(uri) {
+            let modifiers = self.promoted_modifiers(uri, class);
             let new_text = format!(
                 "public function __construct(\n{parameter_indent}{modifiers}{qualifier} ${property_name},\n{method_indent}) {{\n{method_indent}}}\n\n{method_indent}"
             );

@@ -222,3 +222,160 @@ fn nested_function_bodies_and_constant_static_values_are_not_dynamic_initializer
         ]
     );
 }
+
+#[test]
+fn dynamic_instantiation_nested_unions_multicatch_and_list_refs() {
+    for (source, expected) in [
+        // Dynamic class instantiation (PHP 5/7/8.0) is not PHP 8.4 new-dereference.
+        ("new $this->className();", vec![]),
+        ("new $this->className;", vec![]),
+        ("new self::$cls();", vec![]),
+        ("new $map[$k]();", vec![]),
+        ("new (Foo::class)();", vec![]),
+        // Real PHP 8.4 new-dereference forms still fire.
+        (
+            "new (Foo::class)()->bar();",
+            vec![(Feature::NewDereference, "new")],
+        ),
+        (
+            "new class() {}->foo();",
+            vec![(Feature::NewDereference, "new")],
+        ),
+        // 3+ member unions/intersections/DNF emit once and never misclassify false|null|T.
+        (
+            "function f(): false|null|int {}",
+            vec![(Feature::UnionTypes, "false|null|int")],
+        ),
+        (
+            "function f(): int|string|float {}",
+            vec![(Feature::UnionTypes, "int|string|float")],
+        ),
+        (
+            "function f(): (A&B)|C|D {}",
+            vec![(Feature::DnfTypes, "(A&B)|C|D")],
+        ),
+        (
+            "function f(): A&B&C {}",
+            vec![(Feature::IntersectionTypes, "A&B&C")],
+        ),
+        // 3+ exception multi-catch predates PHP 8 union types.
+        ("try {} catch (A|B|C $e) {}", vec![]),
+        // list() references and nested destructuring references.
+        ("list($a, &$b) = $x;", vec![(Feature::ListReferences, "&")]),
+        ("[$a, [&$b]] = $x;", vec![(Feature::ListReferences, "&")]),
+        (
+            "list($a, list(&$b)) = $x;",
+            vec![(Feature::ListReferences, "&")],
+        ),
+        ("foo(&$x);", vec![]),
+        // Keyword range points at the declaration keyword, not a named arg inside an attribute.
+        (
+            "#[Attr(enum: 1)] enum E {}",
+            vec![
+                (Feature::Attributes, "#["),
+                (Feature::NamedArguments, ":"),
+                (Feature::Enums, "enum"),
+            ],
+        ),
+    ] {
+        let source = format!("<?php {source}");
+        let parsed = swlsp_parser_php::parse(&source);
+        let found: Vec<_> = detect(&parsed.root())
+            .into_iter()
+            .map(|o| {
+                (
+                    o.feature,
+                    &source[usize::from(o.range.start())..usize::from(o.range.end())],
+                )
+            })
+            .collect();
+        assert_eq!(found, expected, "{source}");
+    }
+    // Verify the enum range is the declaration keyword, not the attribute label.
+    let attr_enum = "<?php #[Attr(enum: 1)] enum E {}";
+    let parsed = swlsp_parser_php::parse(attr_enum);
+    let occurrences = detect(&parsed.root());
+    let named = occurrences
+        .iter()
+        .find(|o| o.feature == Feature::NamedArguments)
+        .unwrap();
+    let decl = occurrences
+        .iter()
+        .find(|o| o.feature == Feature::Enums)
+        .unwrap();
+    assert!(decl.range.start() > named.range.end());
+}
+
+#[test]
+fn detect_unsupported_matches_filtered_detect_at_every_version() {
+    let source = r#"<?php
+#[Attr(enum: 1)]
+class Modern {
+    final public const string KIND = 'modern';
+    final public private(set) string $name {
+        get => $this->name;
+    }
+    public function __construct(final public readonly string $id) {}
+    public function run(A&B&C $both, (A&B)|C|D $dnf): false|null|int {
+        $value = $this?->factory(name: 'x');
+        return match ($value) { null => throw new Error(), default => $value };
+    }
+}
+enum State { case Ready; }
+trait Extras { const EXTRA = 1; }
+const CALLBACK = strlen(...);
+class Shared { public private(set) static $key; }
+#[Deprecated] const LEGACY = 1;
+$anonymous = new readonly class {};
+list($a, &$b) = $values;
+$text = <<<LABEL
+  value
+  LABEL;
+(void) do_work();
+function test(mixed $input, true $yes, false $no, null $none, $x = new Example(),): never {
+    static $length = strlen("text");
+    $values = [...$input];
+    $f = fn() => 0o77;
+    $v ??= 1_000;
+    try { call(1,); } catch (Exception) {}
+    $value = new Example()->run() |> trim(...);
+    $constant = Example::{$name};
+    $callback = run(?, 1);
+    $quit = exit(...);
+    $copy = clone(...);
+    $cloned = clone($this, ['x' => 1]);
+    OBJ->name = "x";
+}
+readonly class Defaults { public int $x = 1; }
+"#;
+    let parsed = swlsp_parser_php::parse(source);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let root = parsed.root();
+    let all = detect(&root);
+    for (major, minor) in [
+        (7, 2),
+        (7, 3),
+        (7, 4),
+        (8, 0),
+        (8, 1),
+        (8, 2),
+        (8, 3),
+        (8, 4),
+        (8, 5),
+        (8, 6),
+        (8, 7),
+    ] {
+        let target = Version::new(major, minor, 0);
+        let expected: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|occurrence| !supports(target, occurrence.feature))
+            .collect();
+        assert_eq!(
+            detect_unsupported(&root, target),
+            expected,
+            "PHP {major}.{minor}"
+        );
+    }
+    assert!(detect_unsupported(&root, Version::new(8, 6, 0)).is_empty());
+}

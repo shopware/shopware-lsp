@@ -2,6 +2,7 @@
 
 mod bootstrap;
 mod composer;
+mod constraint;
 mod paths;
 #[cfg(test)]
 mod tests;
@@ -11,6 +12,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use constraint::constraint_lower_bound;
 pub use paths::{absolute, clean, join};
 
 use composer::{ComposerAutoload, ComposerFile};
@@ -296,7 +298,9 @@ pub fn load(root: &Path) -> Result<Model, Error> {
     {
         constraint = platform;
     }
-    if let Some(version) = parse_version_constraint(&constraint) {
+    if let Some(version) =
+        constraint_lower_bound(&constraint).or_else(|| parse_version_constraint(&constraint))
+    {
         model.php_version = version;
     }
     model.add_autoload(&root, &composer.autoload);
