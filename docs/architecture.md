@@ -230,6 +230,23 @@ They are registered as `swlsp_indexer::Indexer` implementations in
 | `console`, `event`, `messenger`, `serializer`, `environment`, `symfonyconfig`, `httpclient`, `validation` | Symfony subsystems |
 | `shopware`, `shopware-dal`, `shopware-entityschema`, `appscript` | Shopware version resolution, DAL, entity schemas, app scripts |
 
+Twig stores path-derived template keys. Once a scan publishes PHP declarations,
+Twig resolves classes near loader roots and updates the template names in the
+workspace symbol catalog. Subsequent edits update the candidate classes by
+path. A missing or ambiguous owner falls back to directory conventions.
+
+Symfony's `Bundle` uses its class directory. `AbstractBundle` defaults to the
+parent of that directory. Symfony prefers `Resources/views` over `templates`
+and drops a trailing `Bundle` from the namespace. Shopware registers the full
+bundle name for views and storefront dist assets.
+
+`RouteIndexer` wires the PHP index so all route lookups (definitions, hover,
+references, completion, hints, diagnostics, path/controller matching, and
+catalogs) resolve constant route declarations. Constant declarations have
+`Class::CONSTANT` keys; the index caches the raw constant routes per route
+revision and resolves them once per PHP generation before falling back to
+Symfony's generated routes.
+
 ### Protocol and features
 
 | Crate | What it does |

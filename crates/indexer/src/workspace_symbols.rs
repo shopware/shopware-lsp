@@ -506,6 +506,85 @@ impl WorkspaceSymbolCatalog {
         mutation: &Mutation,
         files: &[WorkspaceSymbolDocument],
     ) -> Result<()> {
+        self.replace_documents_in(mutation, files, None)
+    }
+
+    /// Names currently published by one domain for the supplied owners.
+    /// Reconciliation can skip unchanged rows, including on a warm start.
+    pub fn domain_names(
+        &self,
+        domain: &str,
+        paths: &[&str],
+    ) -> Result<HashMap<String, Vec<String>>> {
+        if paths.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.read(|connection| {
+            let mut names = HashMap::<String, Vec<String>>::with_capacity(paths.len());
+            for &path in paths {
+                names.entry(path.to_owned()).or_default();
+            }
+            let Some(domain_id) = lookup_domain_id(connection, domain)? else {
+                return Ok(names);
+            };
+            for batch in paths.chunks(500) {
+                let placeholders = vec!["?"; batch.len()].join(",");
+                let mut statement = connection.prepare_cached(&format!(
+                    "SELECT p.path, s.name
+                     FROM paths p
+                     JOIN workspace_symbols s ON s.owner_id = p.id
+                     WHERE p.path IN ({placeholders}) AND s.domain_id = ?"
+                ))?;
+                let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(batch.len() + 1);
+                for path in batch {
+                    params.push(path);
+                }
+                params.push(&domain_id);
+                let mut rows = statement.query(params.as_slice())?;
+                while let Some(row) = rows.next()? {
+                    let path = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                    let name: String = row.get(1)?;
+                    if let Some(values) = names.get_mut(path) {
+                        values.push(name);
+                    }
+                }
+            }
+            for values in names.values_mut() {
+                values.sort();
+            }
+            Ok(names)
+        })
+    }
+
+    /// Update one contributor's rows without removing other symbols owned
+    /// by the same files (for example blocks inside a template).
+    pub fn replace_domain(
+        &self,
+        cancel: &CancelToken,
+        domain: &str,
+        files: &[WorkspaceSymbolDocument],
+    ) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        if files
+            .iter()
+            .flat_map(|file| &file.symbols)
+            .any(|symbol| symbol.domain != domain)
+        {
+            return Err(Error::msg("workspace symbol domain mismatch"));
+        }
+        self.in_mutation(cancel, |mutation| {
+            self.replace_documents_in(mutation, files, Some(domain))
+        })
+    }
+
+    fn replace_documents_in(
+        &self,
+        mutation: &Mutation,
+        files: &[WorkspaceSymbolDocument],
+        domain: Option<&str>,
+    ) -> Result<()> {
         let rows: Vec<Vec<WorkspaceSymbolRow>> = files
             .iter()
             .map(|file| WorkspaceSymbolRow::of_all(file.symbols.iter().cloned()))
@@ -518,7 +597,7 @@ impl WorkspaceSymbolCatalog {
                 rows: [rows.as_slice(), &[]],
             })
             .collect();
-        self.replace_rows_in(mutation, &files)
+        self.replace_domain_rows_in(mutation, &files, domain)
     }
 
     /// Replaces every document's symbols inside `mutation` with rows whose
@@ -527,6 +606,15 @@ impl WorkspaceSymbolCatalog {
         &self,
         mutation: &Mutation,
         files: &[WorkspaceSymbolRows<'_>],
+    ) -> Result<()> {
+        self.replace_domain_rows_in(mutation, files, None)
+    }
+
+    fn replace_domain_rows_in(
+        &self,
+        mutation: &Mutation,
+        files: &[WorkspaceSymbolRows<'_>],
+        domain: Option<&str>,
     ) -> Result<()> {
         let paths: Vec<&str> = files
             .iter()
@@ -537,7 +625,7 @@ impl WorkspaceSymbolCatalog {
         if bulk && !paths.is_empty() {
             self.bulk_dirty.store(true, Ordering::Release);
         }
-        self.delete_files_in(mutation, &paths)?;
+        self.delete_domain_in(mutation, &paths, domain)?;
 
         mutation.with_connection(|connection| {
             let mut containers: HashMap<&str, i64> = HashMap::new();
@@ -592,25 +680,51 @@ impl WorkspaceSymbolCatalog {
 
     /// Deletes the symbols owned by `paths` inside `mutation`.
     pub fn delete_files_in<S: AsRef<str>>(&self, mutation: &Mutation, paths: &[S]) -> Result<()> {
+        self.delete_domain_in(mutation, paths, None)
+    }
+
+    fn delete_domain_in<S: AsRef<str>>(
+        &self,
+        mutation: &Mutation,
+        paths: &[S],
+        domain: Option<&str>,
+    ) -> Result<()> {
         if paths.is_empty() {
             return Ok(());
         }
         let bulk = self.bulk.load(Ordering::Acquire);
         mutation.release_paths();
         mutation.with_connection(|connection| {
+            let domain_id = match domain {
+                Some(domain) => match lookup_domain_id(connection.connection(), domain)? {
+                    Some(id) => Some(id),
+                    None => return Ok(()),
+                },
+                None => None,
+            };
+            let filter = if domain_id.is_some() {
+                " AND domain_id = ?"
+            } else {
+                ""
+            };
             let mut text = SymbolText::default();
             for batch in paths.chunks(DELETE_BATCH_SIZE) {
                 let placeholders = vec!["?"; batch.len()].join(",");
-                let arguments = batch.iter().map(AsRef::as_ref);
+                let mut arguments: Vec<rusqlite::types::Value> =
+                    Vec::with_capacity(batch.len() + usize::from(domain_id.is_some()));
+                arguments.extend(batch.iter().map(|path| path.as_ref().to_owned().into()));
+                if let Some(id) = domain_id {
+                    arguments.push(id.into());
+                }
                 if !bulk {
                     let existing: Vec<(i64, String, i64, String)> = {
                         let mut select = connection.prepare_cached(&format!(
                             "SELECT id, name, container_id, aliases
                              FROM workspace_symbols
-                             WHERE owner_id IN (SELECT id FROM paths WHERE path IN ({placeholders}))"
+                             WHERE owner_id IN (SELECT id FROM paths WHERE path IN ({placeholders})){filter}"
                         ))?;
                         let rows = select.query_map(
-                            rusqlite::params_from_iter(arguments.clone()),
+                            rusqlite::params_from_iter(arguments.iter()),
                             |row| {
                                 Ok((
                                     row.get::<_, i64>(0)?,
@@ -643,8 +757,8 @@ impl WorkspaceSymbolCatalog {
                     }
                 }
                 connection
-                    .prepare_cached(&format!("DELETE FROM workspace_symbols WHERE owner_id IN (SELECT id FROM paths WHERE path IN ({placeholders}))"))?
-                    .execute(rusqlite::params_from_iter(arguments))
+                    .prepare_cached(&format!("DELETE FROM workspace_symbols WHERE owner_id IN (SELECT id FROM paths WHERE path IN ({placeholders})){filter}"))?
+                    .execute(rusqlite::params_from_iter(arguments.iter()))
                     .context("delete workspace symbols")?;
             }
             Ok(())
@@ -868,6 +982,19 @@ fn normalize_excluded_domains(domains: &[String]) -> Vec<String> {
     ordered.sort();
     ordered.dedup();
     ordered
+}
+
+fn lookup_domain_id(connection: &Connection, domain: &str) -> Result<Option<i64>> {
+    if domain.is_empty() {
+        return Ok(Some(0));
+    }
+    let mut statement =
+        connection.prepare_cached("SELECT id FROM workspace_symbol_domains WHERE name = ?1")?;
+    match statement.query_row([domain], |row| row.get::<_, i64>(0)) {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(Error::from(error)),
+    }
 }
 
 fn lookup_domain_ids(connection: &Connection, domains: &[String]) -> Result<Vec<i64>> {

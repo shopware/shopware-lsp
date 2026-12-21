@@ -300,6 +300,7 @@ fn build(
         swlsp_symfony::RouteIndexer::new_project(root, cache_dir, store_ref)
             .map_err(context("create route index"))?,
     );
+    routes.set_php_index(Some(php.clone()));
     let route_usage = partial.push(
         swlsp_symfony::RouteUsageIndexer::new(cache_dir, store_ref)
             .map_err(context("create route usage index"))?,

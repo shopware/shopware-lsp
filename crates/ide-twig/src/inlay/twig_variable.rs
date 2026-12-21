@@ -1,17 +1,26 @@
+use std::sync::Arc;
+
 use swlsp_language::LanguageId;
 use swlsp_lsp::{Context, InlayHintProvider, InlayHintRequest, ProviderResult};
 use swlsp_lsp_protocol::{self as protocol, InlayHintKind};
 use swlsp_php::PhpIndex;
+use swlsp_twig::TwigIndexer;
 
 pub const BROWSE_TWIG_VARIABLES_COMMAND: &str = "shopware.symfony.twigVariables";
 
 pub struct TwigVariableProvider {
     php: Option<PhpIndex>,
+    twig: Option<Arc<TwigIndexer>>,
 }
 
 impl TwigVariableProvider {
     pub fn new(php: Option<PhpIndex>) -> Self {
-        Self { php }
+        Self { php, twig: None }
+    }
+
+    pub fn with_twig(mut self, twig: Option<Arc<TwigIndexer>>) -> Self {
+        self.twig = twig;
+        self
     }
 }
 
@@ -39,7 +48,11 @@ impl InlayHintProvider for TwigVariableProvider {
         let Ok(path) = swlsp_uriutil::path(&document.uri) else {
             return Ok(Vec::new());
         };
-        let variables = php.twig_template_variables(&swlsp_twig::template_names(&path))?;
+        let names = self.twig.as_deref().map_or_else(
+            || swlsp_twig::template_names(&path),
+            |twig| twig.template_names(&path),
+        );
+        let variables = php.twig_template_variables(&names)?;
         if variables.is_empty() {
             return Ok(Vec::new());
         }

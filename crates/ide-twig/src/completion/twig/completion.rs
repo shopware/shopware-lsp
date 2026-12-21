@@ -373,8 +373,11 @@ impl TwigCompletionProvider {
         let Ok(path) = swlsp_uriutil::path(uri) else {
             return Vec::new();
         };
-        php.twig_template_variables(&swlsp_twig::template_names(&path))
-            .unwrap_or_default()
+        let names = self.twig_indexer.as_deref().map_or_else(
+            || swlsp_twig::template_names(&path),
+            |twig| twig.template_names(&path),
+        );
+        php.twig_template_variables(&names).unwrap_or_default()
     }
 
     fn php_completions(&self, request: &CompletionRequest) -> Vec<protocol::CompletionItem> {

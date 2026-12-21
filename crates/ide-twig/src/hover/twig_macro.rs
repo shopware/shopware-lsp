@@ -40,7 +40,7 @@ fn macros(
             result.extend(found);
         }
     }
-    let current_templates = swlsp_twig::template_names(path);
+    let current_templates = index.template_names(path);
     if reference
         .templates
         .iter()

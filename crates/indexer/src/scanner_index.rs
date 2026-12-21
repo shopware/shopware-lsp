@@ -106,6 +106,7 @@ struct RunResults {
     /// states but not counted as index updates.
     touched_states: Vec<FileState>,
     published_files: usize,
+    changed: Vec<String>,
     skipped: Vec<(SkippedFileStats, bool)>,
 }
 
@@ -121,6 +122,7 @@ struct Run<'a> {
     durable: Arc<Mutex<Vec<FileState>>>,
     /// Set for a full workspace scan somebody follows.
     progress: Option<Progress>,
+    track_changes: bool,
 }
 
 /// Reports the files a full scan has looked at, at most once per
@@ -200,6 +202,7 @@ impl Inner {
             publish: Mutex::new(()),
             durable: Arc::default(),
             // Only a full scan passes the stored states.
+            track_changes: stored_states.is_none() && self.symbols.is_some(),
             progress: stored_states
                 .as_ref()
                 .and_then(|_| {
@@ -215,6 +218,7 @@ impl Inner {
                     reported: Mutex::new(Instant::now()),
                 }),
         };
+        let full = stored_states.is_some();
         let result = run.execute(files, stored_states);
 
         // Batch indexers publish their generations while finishing; consumers
@@ -239,6 +243,13 @@ impl Inner {
                 {
                     finish_errors.push(error);
                 }
+            }
+        }
+        if result.is_ok() && finish_errors.is_empty() && !cancel.is_cancelled() {
+            let changed = std::mem::take(&mut lock(&run.results).changed);
+            if let Err(error) = self.refresh_workspace_symbols(cancel, (!full).then_some(&changed))
+            {
+                finish_errors.push(error);
             }
         }
         clear_message_pack_buffers();
@@ -570,6 +581,9 @@ impl Run<'_> {
         {
             self.record_error(error.context("remove oversized index entries"));
         }
+        if self.track_changes {
+            lock(&self.results).changed.extend(tracked);
+        }
         let stats: Vec<SkippedFileStats> = skipped.into_iter().map(|(stats, _)| stats).collect();
         self.scanner.record_skipped_files(&stats);
         for file in stats.iter().take(FILE_STATS_LIMIT) {
@@ -872,7 +886,15 @@ impl Run<'_> {
             return;
         }
         match self.scanner.update_file_states(&pending) {
-            Ok(()) => lock(&self.results).published_files += published,
+            Ok(()) => {
+                let mut result = lock(&self.results);
+                result.published_files += published;
+                if self.track_changes {
+                    result
+                        .changed
+                        .extend(pending.into_iter().take(published).map(|state| state.path));
+                }
+            }
             Err(error) => self.record_error(error.context("commit file state")),
         }
     }

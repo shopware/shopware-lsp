@@ -368,7 +368,7 @@ pub(crate) fn template_names_for_path_input(
         return Vec::new();
     }
     match twig.get_twig_file_by_path(&path) {
-        Ok(Some(file)) => swlsp_twig::template_names(&file.path),
+        Ok(Some(file)) => twig.template_names(&file.path),
         _ => Vec::new(),
     }
 }

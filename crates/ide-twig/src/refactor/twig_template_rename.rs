@@ -7,8 +7,7 @@ use swlsp_lsp::{Context, FileRenameProvider, FileRenameRequest, ProviderResult, 
 use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::LineIndex;
 use swlsp_twig::{
-    TemplateReference, TwigIndexer, php_template_references, template_names,
-    twig_template_references,
+    TemplateReference, TwigIndexer, php_template_references, twig_template_references,
 };
 use swlsp_uriutil::{file_uri, filepath};
 
@@ -63,7 +62,7 @@ impl FileRenameProvider for TwigTemplateRenameProvider {
             if old_names.is_empty() {
                 continue;
             }
-            let new_names = template_names(&new_path);
+            let new_names = index.template_names(&new_path);
             if new_names.is_empty() {
                 continue;
             }
@@ -151,7 +150,7 @@ fn unambiguous_template_names(
 ) -> Result<Vec<String>, swlsp_lsp::BoxError> {
     let clean_old = filepath::clean(old_path);
     let mut result = Vec::new();
-    for name in template_names(old_path) {
+    for name in index.template_names(old_path) {
         let files = index.get_twig_files_by_rel_path(&name)?;
         let mut paths: Vec<String> = files
             .iter()

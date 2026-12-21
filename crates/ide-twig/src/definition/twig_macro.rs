@@ -88,7 +88,7 @@ fn definitions(
             result.extend(macros);
         }
     }
-    let current_templates = swlsp_twig::template_names(path);
+    let current_templates = index.template_names(path);
     if reference
         .templates
         .iter()

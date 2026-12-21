@@ -624,3 +624,45 @@ fn importmap_references_connect_mapping_target_and_twig_usages() {
         &[file_uri(&p(&first)), file_uri(&p(&second))],
     );
 }
+
+#[test]
+fn route_references_and_hover_follow_constant_names() {
+    use swlsp_lsp::{HoverProvider, HoverRequest};
+    let cache = tempfile::tempdir().unwrap();
+    let (routes, usages) = route_indexes(cache.path());
+    let php = php_index(cache.path());
+    let controller = Path::new("/project/src/Controller.php");
+    let view = Path::new("/project/templates/product.html.twig");
+    let source = "{{ path('product.show') }}";
+    index(
+        &php,
+        Path::new("/project/src/Seo.php"),
+        "<?php class Seo { const ROUTE = 'product.show'; }",
+    );
+    index(
+        routes.as_ref(),
+        controller,
+        "<?php class Controller { #[Route(path: '/products', name: Seo::ROUTE)] public function show() {} }",
+    );
+    index(usages.as_ref(), view, source);
+    let doc = document(view, source, 1);
+    let req = request(&doc, source.find("product.show").unwrap() + 2, true);
+    let locations = references(
+        &RouteReferenceProvider::new(routes.clone(), usages, Some(php.clone())),
+        &req,
+    );
+    assert_uris_match(&locations, &[file_uri(&p(controller)), file_uri(&p(view))]);
+    let hover = crate::hover::RouteHoverProvider::new(Some(routes), Some(php.clone()));
+    let mut hover_req = HoverRequest {
+        params: Default::default(),
+        syntax: req.syntax,
+    };
+    hover_req.params.text_document.uri = doc.uri.clone();
+    hover_req.params.position = req.params.position;
+    let result = hover
+        .get_hover(&Context::background(), &hover_req)
+        .unwrap()
+        .unwrap();
+    assert!(result.contents.value.contains("/products"));
+    php.close().unwrap();
+}

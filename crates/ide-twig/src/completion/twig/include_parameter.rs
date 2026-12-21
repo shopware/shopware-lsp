@@ -44,7 +44,7 @@ impl TwigIncludeParameterCompletionProvider {
             .get_template_variables(&[template])
             .unwrap_or_default();
         let current_path = swlsp_uriutil::path(uri).unwrap_or_default();
-        if template_matches_path(template, &current_path) {
+        if template_matches_path(twig_index, template, &current_path) {
             let overlay = swlsp_twig::template_input_variables_in_document(&current_path, root);
             variables.retain(|variable| variable.file_path != current_path);
             variables.extend(overlay);
@@ -162,8 +162,8 @@ impl CompletionProvider for TwigIncludeParameterCompletionProvider {
     }
 }
 
-fn template_matches_path(template: &str, path: &str) -> bool {
-    swlsp_twig::template_names(path)
+fn template_matches_path(twig: &TwigIndexer, template: &str, path: &str) -> bool {
+    twig.template_names(path)
         .iter()
         .any(|name| name == template)
 }

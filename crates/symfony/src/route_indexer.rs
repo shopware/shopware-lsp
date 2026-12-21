@@ -2,8 +2,11 @@
 //! PHP (attributes and `RoutingConfigurator`) plus routing imports, merged
 //! with the compiled URL generator catalog.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+use swlsp_php::PhpIndex;
+use swlsp_php_semantic::Snapshot;
 
 use swlsp_indexer::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
@@ -15,7 +18,9 @@ use crate::compiled_catalog_index::CompiledCatalogIndex;
 use crate::compiled_route_catalog::{CompiledRouteCatalog, is_compiled_route_file_name};
 use crate::model::Route;
 use crate::php_routes::parse_php_routes_tree;
-use crate::route_constant_names::{ClassConstantLookup, resolve_constant_route_names};
+use crate::route_constant_names::{
+    ClassConstantLookup, resolve_constant_route_name_in_snapshot, resolve_constant_route_names,
+};
 use crate::route_context::normalize_route_search_path;
 use crate::route_resource::{RouteResourceImport, route_resource_references};
 use crate::util::{base_name, contains_fold_ascii};
@@ -33,15 +38,37 @@ pub struct RouteIndexer {
     routes: DataIndexer<Route>,
     resource_imports: DataIndexer<RouteResourceImport>,
     compiled_routes: Option<Arc<CompiledRouteCatalog>>,
-    /// [`Self::get_routes`] memoized per stored catalog view and compiled
-    /// catalog revision.
-    routes_view: std::sync::Mutex<Option<RoutesView>>,
+    php: RwLock<Option<PhpIndex>>,
+    /// [`Self::get_routes`] memoized per stored catalog view, compiled catalog
+    /// revision, and resolved constant-route generation.
+    routes_view: Mutex<Option<RoutesView>>,
+    constants: Mutex<ConstantRoutes>,
+}
+
+type ConstantNameMap = Arc<HashMap<String, String>>;
+
+#[derive(Default)]
+struct ConstantRoutes {
+    /// Stored route revision `raw` was loaded from.
+    revision: Option<u64>,
+    /// Unresolved constant-named source routes (`!route.name_constant.is_empty()`).
+    raw: Vec<Route>,
+    /// Snapshot `resolved_by_ref` and `by_name` were computed from.
+    snapshot: Option<Weak<Snapshot>>,
+    /// Maps `Class::CONST` reference to its resolved literal name (or `""`).
+    resolved_by_ref: ConstantNameMap,
+    /// Resolved constant routes grouped by resolved route name.
+    by_name: HashMap<String, Vec<Route>>,
+    /// Monotonic generation bumped only when `resolved_by_ref` changes.
+    resolved_generation: u64,
+    next_generation: u64,
 }
 
 /// A merged route list and the inputs it was built from. Holding the stored
 /// view keeps its allocation alive, so pointer identity cannot be reused.
 struct RoutesView {
     stored: Arc<[Route]>,
+    constants_generation: u64,
     compiled_revision: u64,
     routes: Arc<[Route]>,
 }
@@ -54,14 +81,38 @@ impl std::fmt::Debug for RouteIndexer {
 
 impl RouteIndexer {
     /// Advanced after every change to the source routes, route resource
-    /// imports or the compiled route catalog.
+    /// imports or the compiled route catalog (and PHP when constant-named
+    /// routes exist).
     pub fn revision(&self) -> u64 {
-        self.routes.revision()
+        let base = self.routes.revision()
             + self.resource_imports.revision()
             + self
                 .compiled_routes
                 .as_ref()
-                .map_or(0, |compiled| compiled.revision())
+                .map_or(0, |compiled| compiled.revision());
+        let php_revision = self
+            .php
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|_| self.has_constant_routes())
+            .map_or(0, PhpIndex::revision);
+        base + php_revision
+    }
+
+    /// Wires the PHP index used to resolve class-constant route names across
+    /// all route queries.
+    pub fn set_php_index(&self, php: Option<PhpIndex>) {
+        *self.php.write().unwrap_or_else(PoisonError::into_inner) = php;
+    }
+
+    fn effective_php(&self, explicit: Option<&PhpIndex>) -> Option<PhpIndex> {
+        explicit.cloned().or_else(|| {
+            self.php
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        })
     }
 
     /// Opens the route repositories without a compiled route catalog.
@@ -83,7 +134,9 @@ impl RouteIndexer {
             routes,
             resource_imports,
             compiled_routes: None,
-            routes_view: std::sync::Mutex::new(None),
+            php: RwLock::default(),
+            routes_view: Mutex::default(),
+            constants: Mutex::default(),
         })
     }
 
@@ -126,9 +179,17 @@ impl RouteIndexer {
     }
 
     /// The shared, immutable form of [`Self::get_routes`]: rebuilt only when
-    /// the stored routes or the compiled catalog change.
+    /// the stored routes, resolved constant names, or the compiled catalog
+    /// change.
     pub fn get_routes_view(&self) -> Result<Arc<[Route]>> {
+        self.get_routes_view_with_php(None)
+    }
+
+    pub fn get_routes_view_with_php(&self, php: Option<&PhpIndex>) -> Result<Arc<[Route]>> {
+        let effective = self.effective_php(php);
         let stored = self.routes.get_all_values_view()?;
+        let (constants_generation, resolved_constants) =
+            self.resolved_constants(effective.as_ref())?;
         let compiled_revision = self
             .compiled_routes
             .as_ref()
@@ -136,15 +197,31 @@ impl RouteIndexer {
         let mut cache = self
             .routes_view
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(view) = cache.as_ref()
             && Arc::ptr_eq(&view.stored, &stored)
             && view.compiled_revision == compiled_revision
+            && view.constants_generation == constants_generation
         {
             return Ok(view.routes.clone());
         }
-        let routes: Arc<[Route]> = self.merge_compiled(stored.to_vec(), None).into();
+        let resolved: Vec<Route> = stored
+            .iter()
+            .filter_map(|route| {
+                let mut route = route.clone();
+                if route.name.is_empty()
+                    && !route.name_constant.is_empty()
+                    && let Some(map) = resolved_constants.as_deref()
+                    && let Some(name) = map.get(&route.name_constant)
+                {
+                    route.name = name.clone();
+                }
+                (!route.name.is_empty()).then_some(route)
+            })
+            .collect();
+        let routes: Arc<[Route]> = self.merge_compiled_resolved(resolved).into();
         *cache = Some(RoutesView {
+            constants_generation,
             stored,
             compiled_revision,
             routes: routes.clone(),
@@ -188,7 +265,10 @@ impl RouteIndexer {
         stored: Vec<Route>,
         lookup: Option<&dyn ClassConstantLookup>,
     ) -> Vec<Route> {
-        let mut routes = resolve_constant_route_names(stored, lookup);
+        self.merge_compiled_resolved(resolve_constant_route_names(stored, lookup))
+    }
+
+    fn merge_compiled_resolved(&self, mut routes: Vec<Route>) -> Vec<Route> {
         let Some(compiled) = self.compiled_routes.as_ref() else {
             return routes;
         };
@@ -204,7 +284,22 @@ impl RouteIndexer {
 
     /// Source routes named `name`, falling back to the compiled catalog.
     pub fn get_route(&self, name: &str) -> Result<Vec<Route>> {
-        let routes = self.routes.get_values(name)?;
+        self.get_route_with_php(name, None)
+    }
+
+    /// Resolve source declarations before consulting generated routes, which
+    /// have no link back to the controller attribute.
+    pub fn get_route_with_php(&self, name: &str, php: Option<&PhpIndex>) -> Result<Vec<Route>> {
+        if name.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut routes = self.routes.get_values(name)?;
+        // Constant declarations are stored under `Class::MEMBER` keys with an
+        // empty literal name; never surface them raw on a `::` lookup.
+        routes.retain(|route| !route.name.is_empty());
+        if let Some(php) = self.effective_php(php) {
+            routes.extend(self.constant_routes(name, &php)?);
+        }
         if !routes.is_empty() {
             return Ok(routes);
         }
@@ -214,6 +309,119 @@ impl RouteIndexer {
             .and_then(|compiled| compiled.route(name))
             .into_iter()
             .collect())
+    }
+
+    fn ensure_raw_constants(&self, cache: &mut ConstantRoutes) -> Result<()> {
+        let revision = self.routes.revision();
+        if cache.revision == Some(revision) {
+            return Ok(());
+        }
+        let mut raw = Vec::new();
+        for key in self
+            .routes
+            .get_all_keys_view()?
+            .iter()
+            .filter(|key| key.contains("::"))
+        {
+            for route in self.routes.get_values(key)? {
+                if !route.name_constant.is_empty() {
+                    raw.push(route);
+                }
+            }
+        }
+        cache.revision = Some(revision);
+        cache.raw = raw;
+        cache.snapshot = None;
+        cache.by_name.clear();
+        cache.resolved_by_ref = Arc::default();
+        cache.resolved_generation = 0;
+        Ok(())
+    }
+
+    fn has_constant_routes(&self) -> bool {
+        let mut cache = self
+            .constants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.ensure_raw_constants(&mut cache)
+            .is_ok_and(|()| !cache.raw.is_empty())
+    }
+
+    fn sync_constant_routes(&self, cache: &mut ConstantRoutes, php: &PhpIndex) -> Result<()> {
+        self.ensure_raw_constants(cache)?;
+        if cache.raw.is_empty() {
+            return Ok(());
+        }
+        let snapshot = php.semantic_snapshot();
+        let generation = Arc::downgrade(&snapshot);
+        if cache
+            .snapshot
+            .as_ref()
+            .is_some_and(|previous| previous.ptr_eq(&generation))
+        {
+            return Ok(());
+        }
+        let mut resolved_by_ref = HashMap::<String, String>::with_capacity(cache.raw.len());
+        for route in &cache.raw {
+            resolved_by_ref
+                .entry(route.name_constant.clone())
+                .or_insert_with(|| {
+                    resolve_constant_route_name_in_snapshot(&route.name_constant, &snapshot)
+                });
+        }
+        if cache.resolved_generation == 0 || *cache.resolved_by_ref != resolved_by_ref {
+            let mut by_name = HashMap::<String, Vec<Route>>::new();
+            for route in &cache.raw {
+                let Some(name) = resolved_by_ref.get(&route.name_constant) else {
+                    continue;
+                };
+                if name.is_empty() {
+                    continue;
+                }
+                let mut resolved = route.clone();
+                resolved.name = name.clone();
+                by_name
+                    .entry(resolved.name.clone())
+                    .or_default()
+                    .push(resolved);
+            }
+            cache.by_name = by_name;
+            cache.resolved_by_ref = Arc::new(resolved_by_ref);
+            cache.next_generation = cache.next_generation.wrapping_add(1).max(1);
+            cache.resolved_generation = cache.next_generation;
+        }
+        cache.snapshot = Some(generation);
+        Ok(())
+    }
+
+    fn resolved_constants(&self, php: Option<&PhpIndex>) -> Result<(u64, Option<ConstantNameMap>)> {
+        let mut cache = self
+            .constants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.ensure_raw_constants(&mut cache)?;
+        if cache.raw.is_empty() {
+            return Ok((0, None));
+        }
+        let Some(php) = php else {
+            return Ok((0, None));
+        };
+        self.sync_constant_routes(&mut cache, php)?;
+        Ok((
+            cache.resolved_generation,
+            Some(cache.resolved_by_ref.clone()),
+        ))
+    }
+
+    // Constant declarations are stored under Class::MEMBER keys. Read only
+    // those records and share the resolved names across all named lookups.
+    fn constant_routes(&self, name: &str, php: &PhpIndex) -> Result<Vec<Route>> {
+        let mut cache = self
+            .constants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.sync_constant_routes(&mut cache, php)?;
+        Ok(cache.by_name.get(name).cloned().unwrap_or_default())
     }
 
     pub fn get_route_resource_imports(&self) -> Result<Vec<RouteResourceImport>> {

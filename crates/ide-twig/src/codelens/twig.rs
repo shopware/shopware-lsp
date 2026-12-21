@@ -45,7 +45,7 @@ impl CodeLensProvider for TwigCodeLensProvider {
         let path = swlsp_uriutil::path(uri)?;
         let lines = document.line_index();
         let current = swlsp_twig::parse_twig_tree(&path, Some(tree), lines);
-        let template_names = swlsp_twig::template_names(&path);
+        let template_names = twig.template_names(&path);
         let references = twig.get_template_references(&template_names)?;
         let overrides = template_overrides(twig, &path, &template_names)?;
         let descendants = descendant_templates(twig, ctx, &path, &template_names)?;
@@ -192,7 +192,7 @@ fn descendant_templates(
             let Some(file) = twig.get_twig_file_by_path(&reference.file_path)? else {
                 continue;
             };
-            next.extend(swlsp_twig::template_names(&file.path));
+            next.extend(twig.template_names(&file.path));
             result.push(file);
         }
         queue = unique_twig_template_names(next);

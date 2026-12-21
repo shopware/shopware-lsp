@@ -19,7 +19,6 @@ use crate::inference::{all_known, macro_parameter_names};
 use crate::macros::{
     MacroReferenceRole, direct_child, function_name_operand, macro_references_in_document,
 };
-use crate::path::template_names;
 use crate::php_access::{PhpAccessResolver, direct_twig_children, first_twig_child};
 use crate::reference::TemplateReferenceKind;
 use crate::template_variable::{
@@ -230,7 +229,7 @@ impl PhpAccessResolver<'_> {
             return assigned;
         }
         let references = twig
-            .get_template_references(&template_names(template_path))
+            .get_template_references(&twig.template_names(template_path))
             .unwrap_or_default();
         let sites: Vec<_> = references
             .into_iter()
@@ -405,7 +404,7 @@ impl PhpAccessResolver<'_> {
         let Some(parameter) = parameters.get(index) else {
             return Type::unknown();
         };
-        let own_names = template_names(template_path);
+        let own_names = self.template_names(template_path);
         let own_path = clean(template_path);
         // The calls in this document, as it is now.
         let mut calls: Vec<(String, SyntaxNode, SyntaxNode)> =

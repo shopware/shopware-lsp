@@ -204,8 +204,19 @@ impl PhpIndex {
         if class_name.is_empty() || constant_name.is_empty() {
             return Vec::new();
         }
-        let snapshot = self.semantic_snapshot();
-        MemberResolver::new(&snapshot)
+        Self::find_constants_in(&self.semantic_snapshot(), class_name, constant_name)
+    }
+
+    /// Class constants or enum cases named `constant_name` within an existing snapshot.
+    pub fn find_constants_in(
+        snapshot: &Snapshot,
+        class_name: &str,
+        constant_name: &str,
+    ) -> Vec<Symbol> {
+        if class_name.is_empty() || constant_name.is_empty() {
+            return Vec::new();
+        }
+        MemberResolver::new(snapshot)
             .constants(&named_class(class_name), constant_name)
             .into_iter()
             .map(|member| member.symbol)

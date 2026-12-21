@@ -37,7 +37,7 @@ impl TwigMacroCompletionProvider {
                 macros.extend(current);
             }
         }
-        let macros = overlay_current_macros(path, root, templates, macros);
+        let macros = overlay_current_macros(index, path, root, templates, macros);
         let mut seen = HashSet::new();
         let mut items = Vec::new();
         for current in &macros {
@@ -65,7 +65,8 @@ impl TwigMacroCompletionProvider {
                     definitions.extend(macros);
                 }
             }
-            let definitions = overlay_current_macros(path, root, &current.templates, definitions);
+            let definitions =
+                overlay_current_macros(index, path, root, &current.templates, definitions);
             let definition = definitions
                 .into_iter()
                 .find(|candidate| eq_ignore_case(&candidate.name, &current.name))
@@ -110,12 +111,13 @@ impl CompletionProvider for TwigMacroCompletionProvider {
 }
 
 fn overlay_current_macros(
+    index: &TwigIndexer,
     path: &str,
     root: &SyntaxNode,
     templates: &[String],
     persisted: Vec<Macro>,
 ) -> Vec<Macro> {
-    let current_templates = swlsp_twig::template_names(path);
+    let current_templates = index.template_names(path);
     if !templates
         .iter()
         .any(|target| current_templates.contains(target))

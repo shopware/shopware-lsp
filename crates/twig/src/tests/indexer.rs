@@ -657,3 +657,315 @@ class Subscriber
             .collect();
     assert_eq!(names, ["themeIconConfig"]);
 }
+
+#[test]
+fn bundle_classes_override_directory_aliases_after_indexing() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = php_index(&cache.path().join("php"));
+    let twig = TwigIndexer::new(cache.path(), None).unwrap();
+    twig.set_dependencies(Some(php.clone()), None);
+    for (package, class, parent, real, wrong) in [
+        (
+            "friendsofsymfony/user-bundle",
+            "FOSUserBundle",
+            "Bundle",
+            "FOSUser",
+            "User",
+        ),
+        (
+            "shopware/administration",
+            "Administration",
+            "Bundle",
+            "Administration",
+            "administration",
+        ),
+        (
+            "acme/odd-bundle/src",
+            "BrightToolsBundle",
+            "AbstractBundle",
+            "BrightTools",
+            "Odd",
+        ),
+        (
+            "symfony/web-profiler-bundle",
+            "WebProfilerBundle",
+            "Bundle",
+            "WebProfiler",
+            "web-profiler-bundle",
+        ),
+    ] {
+        let root = format!("/project/vendor/{package}");
+        let views = root.strip_suffix("/src").unwrap_or(&root);
+        let path = format!("{views}/Resources/views/test.html.twig");
+        twig.index(&file(&path, "{% macro hello() %}Hi{% endmacro %}"))
+            .unwrap();
+        let declaration = format!("{root}/{class}.php");
+        index_php(
+            &php,
+            &declaration,
+            &format!(
+                r"<?php namespace Vendor;
+            use Symfony\Component\HttpKernel\Bundle\{parent} as Base;
+            class {class} extends Base {{}}"
+            ),
+        );
+        let name = format!("@{real}/test.html.twig");
+        let invalid = format!("@{wrong}/test.html.twig");
+        let files = twig.get_twig_files_by_rel_path(&name).unwrap();
+        assert_eq!(files.len(), 1, "{name}");
+        assert_eq!(files[0].path, path);
+        assert_eq!(files[0].bundle_name, real);
+        assert!(
+            twig.get_twig_files_by_rel_path(&invalid)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(twig.get_macros(&name).unwrap().len(), 1);
+        let names = twig.get_all_template_files().unwrap();
+        assert!(names.contains(&name));
+        assert!(!names.contains(&invalid));
+    }
+    php.removed_files(&["/project/vendor/friendsofsymfony/user-bundle/FOSUserBundle.php".into()])
+        .unwrap();
+    assert!(
+        twig.get_twig_files_by_rel_path("@FOSUser/test.html.twig")
+            .unwrap()
+            .is_empty()
+    );
+    twig.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn bundle_aliases_are_scoped_to_their_own_templates_across_restarts() {
+    let cache = tempfile::tempdir().unwrap();
+    let open = || {
+        let php = php_index(&cache.path().join("php"));
+        let twig = TwigIndexer::new(cache.path(), None).unwrap();
+        twig.set_dependencies(Some(php.clone()), None);
+        (php, twig)
+    };
+    let (php, twig) = open();
+    let first = "/project/vendor/fos/user-bundle/Resources/views/login.html.twig";
+    let second = "/project/vendor/other/user-bundle/Resources/views/login.html.twig";
+    index_php(
+        &php,
+        "/project/vendor/fos/user-bundle/FOSUserBundle.php",
+        r"<?php class FOSUserBundle extends \Symfony\Component\HttpKernel\Bundle\Bundle {}",
+    );
+    twig.index(&file(first, "first")).unwrap();
+    assert!(
+        !twig
+            .get_all_template_files()
+            .unwrap()
+            .contains(&"@User/login.html.twig".into())
+    );
+    twig.index(&file(second, "second")).unwrap();
+    assert!(
+        twig.get_all_template_files()
+            .unwrap()
+            .contains(&"@User/login.html.twig".into())
+    );
+    twig.close().unwrap();
+    php.close().unwrap();
+
+    let (php, twig) = open();
+    for (name, path) in [
+        ("@FOSUser/login.html.twig", first),
+        ("@User/login.html.twig", second),
+        ("FOSUser::login.html.twig", first),
+    ] {
+        let files = twig.get_twig_files_by_rel_path(name).unwrap();
+        assert_eq!(files.len(), 1, "{name}");
+        assert_eq!(files[0].path, path);
+    }
+    twig.removed_files(&[first.into()]).unwrap();
+    assert!(
+        twig.get_twig_files_by_rel_path("@FOSUser/login.html.twig")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        twig.get_twig_files_by_rel_path("@User/login.html.twig")
+            .unwrap()
+            .len(),
+        1
+    );
+    twig.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn shopware_dist_and_symfony_views_use_their_registered_names() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = php_index(&cache.path().join("php"));
+    let twig = TwigIndexer::new(cache.path(), None).unwrap();
+    twig.set_dependencies(Some(php.clone()), None);
+    index_php(
+        &php,
+        "/project/custom/plugins/ExampleBundle/src/ExampleBundle.php",
+        r"<?php class ExampleBundle extends \Shopware\Core\Framework\Plugin {}",
+    );
+    index_php(
+        &php,
+        "/project/vendor/acme/latest-bundle/src/NewerBundle.php",
+        r"<?php class NewerBundle extends \Symfony\Component\HttpKernel\Bundle\AbstractBundle {}",
+    );
+    for path in [
+        "/project/custom/plugins/ExampleBundle/src/Resources/views/card.html.twig",
+        "/project/custom/plugins/ExampleBundle/src/Resources/app/storefront/dist/icon.svg",
+        "/project/vendor/acme/latest-bundle/templates/view.html.twig",
+        "/project/vendor/acme/latest-bundle/src/Resources/views/wrong.html.twig",
+    ] {
+        twig.index(&file(path, "content")).unwrap();
+    }
+    let check = |name: &str, expected: usize| {
+        assert_eq!(
+            twig.get_twig_files_by_rel_path(name).unwrap().len(),
+            expected,
+            "{name}"
+        );
+        assert_eq!(
+            twig.get_all_template_files()
+                .unwrap()
+                .iter()
+                .any(|item| item == name),
+            expected != 0,
+            "{name}"
+        );
+    };
+    check("@ExampleBundle/card.html.twig", 1);
+    check("@Example/card.html.twig", 1);
+    check("@ExampleBundle/icon.svg", 1);
+    check("@Example/icon.svg", 0);
+    check("@Newer/view.html.twig", 1);
+    check("@Newer/wrong.html.twig", 0);
+    check("@Latest/wrong.html.twig", 0);
+    let preferred = "/project/vendor/acme/latest-bundle/Resources/views/preferred.html.twig";
+    twig.index(&file(preferred, "first")).unwrap();
+    check("@Newer/view.html.twig", 0);
+    check("@Newer/preferred.html.twig", 1);
+    twig.removed_files(&[preferred.into()]).unwrap();
+    check("@Newer/view.html.twig", 1);
+    twig.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn bundle_changes_refresh_only_template_symbols() {
+    use swlsp_indexer::{Store, WorkspaceSymbolCatalog};
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let package = root.path().join("packages/user-bundle");
+    let view = package.join("Resources/views/login.html.twig");
+    let class = package.join("FOSUserBundle.php");
+    write(&view, "{% block login_form %}Login{% endblock %}");
+    let store = Store::open(cache.path().join("indexes.db")).unwrap();
+    let catalog = Arc::new(WorkspaceSymbolCatalog::new(&store).unwrap());
+    let php = Arc::new(PhpIndex::open(cache.path(), Some(&store)).unwrap());
+    let twig = Arc::new(TwigIndexer::new(cache.path(), Some(&store)).unwrap());
+    twig.set_dependencies(Some(php.as_ref().clone()), None);
+    let mut scanner = FileScanner::new(
+        s(root.path()),
+        cache.path().join("scanner.db"),
+        Some(store.clone()),
+    )
+    .unwrap();
+    scanner.set_workspace_symbol_catalog(catalog.clone());
+    scanner.add_indexer(php.clone());
+    scanner.add_indexer(twig.clone());
+    let cancel = CancelToken::new();
+    let check = |name: &str| {
+        let symbols = catalog.query("login", 100).unwrap();
+        let aliases: Vec<_> = symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.name.starts_with('@')
+                    && !symbol.name.starts_with("@Storefront/")
+                    && !symbol.name.contains("Bundle/")
+            })
+            .map(|symbol| &symbol.name)
+            .collect();
+        assert_eq!(aliases, [&format!("@{name}/login.html.twig")]);
+        assert!(symbols.iter().any(|symbol| symbol.name == "login_form"));
+        assert_eq!(
+            twig.get_twig_files_by_rel_path(&format!("@{name}/login.html.twig"))
+                .unwrap()
+                .len(),
+            1
+        );
+    };
+    scanner.index_files(&cancel, &[s(&view)]).unwrap();
+    check("User");
+    for name in ["FOSUser", "UpdatedUser"] {
+        write(
+            &class,
+            &format!(
+                r"<?php class {name}Bundle extends \Symfony\Component\HttpKernel\Bundle\Bundle {{}}"
+            ),
+        );
+        scanner.index_files(&cancel, &[s(&class)]).unwrap();
+        check(name);
+    }
+    // Editing the template body preserves bundle-derived template symbols
+    // while updating blocks inside the same file.
+    write(&view, "{% block login_form_v2 %}Login v2{% endblock %}");
+    scanner.index_files(&cancel, &[s(&view)]).unwrap();
+    let symbols = catalog.query("login", 100).unwrap();
+    assert!(
+        symbols
+            .iter()
+            .any(|symbol| symbol.name == "@UpdatedUser/login.html.twig")
+    );
+    assert!(
+        !symbols
+            .iter()
+            .any(|symbol| symbol.name == "@User/login.html.twig")
+    );
+    assert!(symbols.iter().any(|symbol| symbol.name == "login_form_v2"));
+
+    // Direct PHP mutations outside refresh_workspace_symbols must not be
+    // masked by a stale published cache.
+    index_php(
+        &php,
+        &s(&class),
+        r"<?php class LiveBundle extends \Symfony\Component\HttpKernel\Bundle\Bundle {}",
+    );
+    assert_eq!(
+        twig.get_twig_files_by_rel_path("@Live/login.html.twig")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        twig.get_twig_files_by_rel_path("@UpdatedUser/login.html.twig")
+            .unwrap()
+            .is_empty()
+    );
+
+    scanner.remove_files(&cancel, &[s(&class)]).unwrap();
+    let check_user = || {
+        let symbols = catalog.query("login", 100).unwrap();
+        let aliases: Vec<_> = symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.name.starts_with('@')
+                    && !symbol.name.starts_with("@Storefront/")
+                    && !symbol.name.contains("Bundle/")
+            })
+            .map(|symbol| &symbol.name)
+            .collect();
+        assert_eq!(aliases, ["@User/login.html.twig"]);
+        assert_eq!(
+            twig.get_twig_files_by_rel_path("@User/login.html.twig")
+                .unwrap()
+                .len(),
+            1
+        );
+    };
+    check_user();
+    scanner.close().unwrap();
+    twig.close().unwrap();
+    php.close().unwrap();
+    store.close().unwrap();
+}
