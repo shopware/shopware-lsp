@@ -94,3 +94,66 @@ fn summaries_are_lazy_and_memoized_per_revision() {
     run(&project, &ctx, "<?php needs").unwrap();
     assert_eq!(summaries(), 4);
 }
+
+#[derive(Default)]
+struct SplitRevision {
+    summary_rev: AtomicU64,
+    extra_rev: AtomicU64,
+    summaries: AtomicUsize,
+}
+
+impl ProjectAnalysis for SplitRevision {
+    type Summary = u64;
+
+    const INSPECTION: InspectionSpec = Counting::INSPECTION;
+
+    fn revision(&self) -> u64 {
+        self.summary_rev
+            .load(Ordering::SeqCst)
+            .wrapping_add(self.extra_rev.load(Ordering::SeqCst))
+    }
+
+    fn summary_revision(&self) -> u64 {
+        self.summary_rev.load(Ordering::SeqCst)
+    }
+
+    fn summarize(&self, _ctx: &Context) -> Result<u64, BoxError> {
+        self.summaries.fetch_add(1, Ordering::SeqCst);
+        Ok(self.summary_revision())
+    }
+
+    fn analyze(
+        &self,
+        _ctx: &Context,
+        _document: &Arc<TextDocument>,
+        summary: &SummaryHandle<'_, Self>,
+    ) -> Result<Vec<Problem>, BoxError> {
+        summary.get()?;
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn summary_revision_avoids_rebuilding_summary_on_extra_input_change() {
+    let project = Project::new(SplitRevision::default());
+    let ctx = Context::background();
+    let doc = document("file:///a.php", "<?php");
+    let summaries = || project.analysis().summaries.load(Ordering::SeqCst);
+
+    let first_input = project.input_revision(&doc);
+    project.analyze(&ctx, &doc).unwrap();
+    assert_eq!(summaries(), 1);
+
+    project.analysis().extra_rev.store(1, Ordering::SeqCst);
+    assert_ne!(project.input_revision(&doc), first_input);
+    project.analyze(&ctx, &doc).unwrap();
+    assert_eq!(
+        summaries(),
+        1,
+        "extra input changes invalidate input_revision without rebuilding the summary"
+    );
+
+    project.analysis().summary_rev.store(1, Ordering::SeqCst);
+    project.analyze(&ctx, &doc).unwrap();
+    assert_eq!(summaries(), 2);
+}

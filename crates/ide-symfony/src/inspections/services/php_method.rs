@@ -103,6 +103,10 @@ impl QuickFix for PhpMethodFix {
 }
 
 impl RewriteQuickFix for PhpMethodFix {
+    fn supports_fix_all(&self) -> bool {
+        false
+    }
+
     fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let payload: PhpMethodPayload = fix.fix_payload()?;
         resolve_anchor(fix)?;

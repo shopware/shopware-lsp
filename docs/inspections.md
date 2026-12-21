@@ -471,6 +471,29 @@ Languages: javascript, twig, vue. Domain: `administration`.
 - Fix: Use a prop the slot exposes; a quick fix offers close names.
 - Exceptions: Not reported when the slot's props are not fully known, or when the whole scope object is bound to one variable.
 
+## `shopware.admin.dataset`
+
+Admin SDK dataset selectors requiring missing app read permissions and subscriptions without selectors.
+
+Languages: javascript, vue. Domain: `shopware.extensions`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.admin.dataset.permission-missing` | warning | yes |
+| `shopware.admin.dataset.unfiltered` | hint | yes |
+
+**`shopware.admin.dataset.permission-missing`**
+
+- Fix: Narrow the Admin SDK selector or add the required read permission to manifest.xml with the quick fix.
+- Exceptions: Only literal selectors on known datasets in an app with indexed Shopware entity definitions are checked. Unresolved fields and unselected associations are skipped.
+- Opt out: If a relation is always empty or unavailable, suppress this warning for that call.
+
+**`shopware.admin.dataset.unfiltered`**
+
+- Fix: Pass { selectors: ['id', 'name'] } as the third argument to data.subscribe, choosing only the fields you need.
+- Exceptions: Dynamic options, data.get calls and unknown datasets are skipped.
+- Opt out: Suppress the hint when the app needs the full dataset.
+
 ## `shopware.admin.member`
 
 Administration code accessing members a component, the application container, the Shopware context or Shopware utils do not have, `$super` calls the overridden component does not answer, deprecated members, and event-bus events with missing or mistyped payloads and handlers.

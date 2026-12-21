@@ -630,3 +630,104 @@ fn optional_documents_become_create_targets() {
     );
     server.close_all().unwrap();
 }
+
+#[test]
+fn fix_all_skips_rewrites_that_opt_out() {
+    struct NoFixAll;
+    impl QuickFix for NoFixAll {
+        fn id(&self) -> FixId {
+            TEST_FIX_ID.into()
+        }
+        fn present(
+            &self,
+            _ctx: &Context,
+            _fix: &FixContext,
+        ) -> Result<Option<FixPresentation>, BoxError> {
+            Ok(Some(FixPresentation {
+                title: "Fix once".into(),
+                kind: Some(protocol::CodeActionKind::QUICKFIX),
+                preferred: true,
+                resolution: FixResolution::Lazy,
+            }))
+        }
+        fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
+            Some(self)
+        }
+    }
+    impl RewriteQuickFix for NoFixAll {
+        fn supports_fix_all(&self) -> bool {
+            false
+        }
+        fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
+            TestInspectionFix.build(ctx, fix)
+        }
+    }
+    struct TwoProblems;
+    impl Inspection for TwoProblems {
+        fn definition(&self) -> InspectionDefinition {
+            test_definition("test.invalid-value", false)
+        }
+        fn inspect(
+            &self,
+            _ctx: &Context,
+            document: &Arc<TextDocument>,
+            reporter: &mut dyn ProblemReporter,
+        ) -> Result<(), BoxError> {
+            for (start, end) in [(7, 10), (19, 22)] {
+                reporter.report(Problem {
+                    id: "test.invalid-value".into(),
+                    range: range(start, end),
+                    element: element_at(document, start, end),
+                    message: "Invalid value".into(),
+                    fixes: vec![bind_fix(TEST_FIX_ID, json!({"replacement": "good"}))],
+                    ..Problem::default()
+                })?;
+            }
+            Ok(())
+        }
+        fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
+            vec![Arc::new(NoFixAll)]
+        }
+    }
+
+    let dir = temp_dir();
+    let server = Server::new(None, &root_string(&dir), "test");
+    server.register_inspection(Arc::new(TwoProblems));
+    let uri = file_uri(&dir.path().join("test.yaml"));
+    server
+        .documents
+        .open_document(&uri, "first: bad\nsecond: bad\n", 1);
+    let document = server.documents.get_document(&uri).unwrap();
+    let diagnostics = server.diagnostics_for_document(&ctx(), &document);
+    assert_eq!(diagnostics.len(), 2);
+
+    let actions = server.code_action(
+        &ctx(),
+        &code_action_params(&uri, diagnostics, &["quickfix"]),
+    );
+    assert!(actions.iter().any(|action| action.title == "Fix once"));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| action.title.starts_with("Fix all"))
+    );
+
+    let registry = server.registry();
+    let registered = registry
+        .inspections
+        .inspection("test.invalid-value")
+        .unwrap();
+    assert!(
+        server
+            .fix_all_plan(
+                &ctx(),
+                registered,
+                &document,
+                &DiagnosticId::from("test.invalid-value"),
+                &FixId::from(TEST_FIX_ID),
+            )
+            .unwrap()
+            .is_none()
+    );
+    server.close_all().unwrap();
+}

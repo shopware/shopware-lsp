@@ -512,7 +512,9 @@ impl Server {
                     self.populate_inspection_edit(ctx, &mut action, fix.as_ref(), &fix_context);
                 }
                 result.push(action);
-                if fix.as_rewrite().is_some()
+                if fix
+                    .as_rewrite()
+                    .is_some_and(|rewrite| rewrite.supports_fix_all())
                     && !fix_all.iter().any(|(inspection, code, id)| {
                         Arc::ptr_eq(inspection, registered)
                             && *code == envelope.code

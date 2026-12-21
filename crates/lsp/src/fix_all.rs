@@ -82,7 +82,10 @@ impl Server {
         let Some(fix) = registered.fixes.get(fix_id) else {
             return Ok(None);
         };
-        let Some(rewrite) = fix.as_rewrite() else {
+        let Some(rewrite) = fix
+            .as_rewrite()
+            .filter(|rewrite| rewrite.supports_fix_all())
+        else {
             return Ok(None);
         };
         let Some(language) = document.language else {

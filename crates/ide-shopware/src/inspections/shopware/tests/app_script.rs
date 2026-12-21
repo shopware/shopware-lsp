@@ -6,12 +6,22 @@ use swlsp_syntax::{SyntaxNodeExt, TextRange, TextSize};
 use swlsp_uriutil::file_uri;
 
 use crate::inspections::shopware::ADD_APP_READ_PERMISSION_FIX_ID;
-use crate::inspections::shopware::app_script::{AppPermissionPayload, AppReadPermissionFix};
+use crate::inspections::shopware::app_permission::{AppPermissionPayload, AppReadPermissionFix};
 use crate::inspections::test_support::{StaticDocumentResolver, fix_context};
 
 #[test]
 fn app_read_permission_fix_updates_manifest_structurally() {
     let cases = [
+        (
+            "inline permissions",
+            "<manifest><permissions><read>order</read></permissions></manifest>",
+            "<manifest><permissions><read>order</read><read>product</read></permissions></manifest>",
+        ),
+        (
+            "self-closing permissions",
+            "<manifest><permissions /></manifest>",
+            "<manifest><permissions><read>product</read></permissions></manifest>",
+        ),
         (
             "creates permissions",
             "<?xml version=\"1.0\"?>\n<manifest>\n    <meta/>\n</manifest>\n",

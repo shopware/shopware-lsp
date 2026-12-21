@@ -114,6 +114,10 @@ impl QuickFix for ServicesXmlMigrationFix {
 }
 
 impl RewriteQuickFix for ServicesXmlMigrationFix {
+    fn supports_fix_all(&self) -> bool {
+        false
+    }
+
     fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let payload: ServicesXmlDeprecationPayload = fix.fix_payload()?;
         if !payload.convertible {
@@ -222,6 +226,10 @@ impl QuickFix for ServicesXmlImportFix {
 }
 
 impl RewriteQuickFix for ServicesXmlImportFix {
+    fn supports_fix_all(&self) -> bool {
+        false
+    }
+
     /// Converts the imported XML file (and what it imports) and points the
     /// `import()` call at the YAML file.
     fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {

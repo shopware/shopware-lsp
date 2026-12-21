@@ -31,10 +31,18 @@ pub trait ProjectAnalysis: Sized + Send + Sync + 'static {
 
     const INSPECTION: InspectionSpec;
 
-    /// The combined revision of every input of [`Self::summarize`]; a change
-    /// of any input must change it. Read before summarizing, so a change
-    /// committed meanwhile is not memoized under the old revision.
+    /// The combined revision of every input [`Self::analyze`] reads besides
+    /// the document itself; a change of any input must change it.
     fn revision(&self) -> u64;
+
+    /// The combined revision of every input [`Self::summarize`] reads;
+    /// defaults to [`Self::revision`]. Override when `analyze` reads another
+    /// index that `summarize` does not, so edits to that index do not rebuild
+    /// the memoized summary. Read before summarizing, so a change committed
+    /// meanwhile is not memoized under the old revision.
+    fn summary_revision(&self) -> u64 {
+        self.revision()
+    }
 
     /// Derives the summary from index data.
     fn summarize(&self, ctx: &Context) -> Result<Self::Summary, BoxError>;
@@ -94,7 +102,7 @@ impl<P: ProjectAnalysis> Project<P> {
     }
 
     fn summary(&self, ctx: &Context) -> Result<Arc<P::Summary>, BoxError> {
-        let revision = self.analysis.revision();
+        let revision = self.analysis.summary_revision();
         let mut memo = self.memo.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(memo) = memo.as_ref()
             && memo.revision == revision

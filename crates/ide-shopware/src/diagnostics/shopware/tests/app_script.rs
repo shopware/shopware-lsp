@@ -55,3 +55,28 @@ class ProductHook extends Hook {
 {% do services.{|app_script.service-unavailable:cart|}.add('x') %}",
     );
 }
+
+#[test]
+fn app_script_analyzer_accepts_wildcard_read_permission() {
+    let cache = tempfile::tempdir().unwrap();
+    let hooks = AppScriptIndex::new(cache.path(), None).unwrap();
+    let extensions = ExtensionIndexer::new(cache.path(), None).unwrap();
+    let app_root = cache.path().join("WildcardApp");
+    let manifest_path = app_root.join("manifest.xml");
+    extensions
+        .index(&ParsedFile::new(
+            manifest_path.to_string_lossy().as_ref(),
+            b"<manifest>
+    <meta><name>WildcardApp</name></meta>
+    <permissions><read>*</read></permissions>
+</manifest>"
+                .to_vec(),
+        ))
+        .unwrap();
+    let script_path = app_root.join("Resources/scripts/product-written/script.twig");
+    check_problems(
+        &AppScriptAnalyzer::new(Some(Arc::new(hooks)), Some(Arc::new(extensions))),
+        &file_uri(&script_path.to_string_lossy()),
+        "{% set orders = services.repository.search('order', hook.criteria) %}",
+    );
+}

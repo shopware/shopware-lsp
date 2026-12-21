@@ -232,6 +232,10 @@ impl QuickFix for GenerateFix {
 }
 
 impl RewriteQuickFix for GenerateFix {
+    fn supports_fix_all(&self) -> bool {
+        false
+    }
+
     fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let root = description_root(&fix.document).ok_or(HandleError::Stale)?;
         let generation = self.generator.generate(&root, fix.document.source())?;
