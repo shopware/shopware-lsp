@@ -16,7 +16,7 @@ the later jobs act on it.
 | Tag example | Minor | Channel | Workflow | GitHub release | Marketplaces |
 |---|---|---|---|---|---|
 | `0.2.1` | even | **stable** | `release.yml` (`channel` = `stable`) | regular release | `vsce publish` / `ovsx publish` |
-| `0.3.59` | odd | **pre-release** | `release.yml` (`channel` = `pre-release`) | flagged `--prerelease` | `vsce publish --pre-release` / `ovsx publish --pre-release` |
+| `0.3.59` | odd | **pre-release** | `release.yml` (`channel` = `pre-release`) | flagged `--prerelease` | `vsce publish --pre-release` / `ovsx publish` with pre-release VSIX files |
 
 Rules that follow from this:
 
@@ -123,16 +123,22 @@ Plus a `SHA256SUMS` file covering all eight `.vsix` files.
   `mise install`. The release tasks supply the pinned vsce and GoReleaser
   Pro binaries. A local snapshot needs no license key.
 
-CI secrets and identities (maintainers normally never touch these, but this is
-where publishing credentials live):
+## Publishing credentials
 
 | Secret / identity | Used by | Purpose |
 |---|---|---|
 | `GITHUB_TOKEN` (automatic) | release pipeline | create/upload GitHub releases, download artifacts |
 | `GORELEASER_KEY` | `goreleaser` job | GoReleaser Pro license (prebuilt builder) |
-| `VSCODE_PUBLISH_TOKEN` | publish jobs | publish to the VS Code Marketplace |
-| `OVSX_PUBLISH_TOKEN` | publish jobs | publish to Open VSX |
+| GitHub Actions OIDC | `publish` job | `vsce publish --oidc` for Visual Studio Marketplace and `ovsx publish --trusted-publishing` for Open VSX |
 | `octo-sts` identity `lsp` → `shopware/homebrew-tap` | `homebrew` job (stable only) | short-lived token for the Homebrew cask update |
+
+Register `shopware/shopware-lsp` and the workflow filename `release.yml` in
+both [Visual Studio Marketplace](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)
+and [Open VSX](https://blogs.eclipse.org/post/tamas-cservenak/trusted-publishing-open-vsx).
+If the registrations restrict GitHub environments, cover `preview` and
+`release` separately. The publish job needs `id-token: write` to obtain
+short-lived credentials after environment approval. Leave `VSCE_PAT` and
+`OVSX_PAT` unset so both CLIs use trusted publishing.
 
 ## How to cut a release
 
@@ -247,11 +253,9 @@ Notes:
 - **`--skip-duplicate` published nothing.** The version was already
   published (usually after a re-run). This is expected and the job still
   succeeds; bump the version for a new publication.
-- **Pre-release installed as stable (or vice versa).** The Marketplace
-  derives this from the `--pre-release` flag at publish time, which CI sets
-  from the tag's minor parity. A tag on the wrong minor puts the build in
-  the wrong channel — retag with the correct minor rather than publishing
-  by hand.
+- **Pre-release installed as stable (or vice versa).** Check the tag's minor
+  parity. CI passes `--pre-release` to `vsce` when packaging and publishing
+  previews. Open VSX reads the pre-release marker from the packaged VSIX.
 
 ## Reference
 
