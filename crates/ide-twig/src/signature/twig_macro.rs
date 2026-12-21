@@ -50,7 +50,7 @@ impl SignatureHelpProvider for TwigMacroSignatureProvider {
         for template in &reference.templates {
             macros.extend(self.index.find_macro(template, &reference.name)?);
         }
-        let current_templates = swlsp_twig::template_names(&path);
+        let current_templates = self.index.template_names(&path);
         if reference
             .templates
             .iter()

@@ -90,7 +90,7 @@ fn resolve(
     current_macros: &[Macro],
     reference: &MacroReference,
 ) -> Result<(bool, Vec<String>), BoxError> {
-    let current_templates = swlsp_twig::template_names(path);
+    let current_templates = index.template_names(path);
     let mut names: HashMap<String, String> = HashMap::new();
     for template in &reference.templates {
         let is_current = current_templates.contains(template);

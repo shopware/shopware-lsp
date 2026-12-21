@@ -10,7 +10,7 @@ use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::PHP_STRING;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_php::PhpIndex;
-use swlsp_symfony::{ClassConstantLookup, Route, RouteIndexer, ServiceIndex};
+use swlsp_symfony::{Route, RouteIndexer, ServiceIndex};
 use swlsp_syntax::{SyntaxNode, TextRange};
 
 use super::controller::DEPRECATED_CONTROLLER_CODE;
@@ -115,7 +115,6 @@ impl RouteAnalyzer {
     ) -> Result<Vec<Problem>, BoxError> {
         let mut result = Vec::new();
         let mut candidate_names: Vec<String> = Vec::new();
-        let mut resolved_names: HashSet<String> = HashSet::new();
         let mut candidates_loaded = false;
         for literal in literals {
             if ctx.is_cancelled() {
@@ -125,9 +124,11 @@ impl RouteAnalyzer {
             if !swlsp_symfony::is_static_route_name(&name) {
                 continue;
             }
-            let routes = route_index.get_route(&name).map_err(|error| {
-                LookupError::new(format!("query Symfony route {name:?}"), error)
-            })?;
+            let routes = route_index
+                .get_route_with_php(&name, self.php_index.as_ref())
+                .map_err(|error| {
+                    LookupError::new(format!("query Symfony route {name:?}"), error)
+                })?;
             if !routes.is_empty() {
                 if self.route_controller_deprecated(&routes)? {
                     let mut problem = problem(
@@ -142,29 +143,17 @@ impl RouteAnalyzer {
                 continue;
             }
             if !candidates_loaded {
-                // Routes named by a class constant reach the index without a
-                // literal name, because the constant lives in another file.
-                // Ask for them here, where the PHP index is available to
-                // resolve them, before deciding anything is missing.
-                let lookup = self
-                    .php_index
-                    .as_ref()
-                    .map(|php| php as &dyn ClassConstantLookup);
                 let all_routes = route_index
-                    .resolved_routes(lookup)
+                    .get_routes_view_with_php(self.php_index.as_ref())
                     .map_err(|error| LookupError::new("query Symfony routes", error))?;
                 let mut seen = HashSet::new();
-                for route in all_routes {
+                for route in all_routes.iter() {
                     if route.name.is_empty() || !seen.insert(route.name.clone()) {
                         continue;
                     }
                     candidate_names.push(route.name.clone());
-                    resolved_names.insert(route.name);
                 }
                 candidates_loaded = true;
-            }
-            if resolved_names.contains(&name) {
-                continue;
             }
             let mut problem = problem(
                 "symfony.route.missing",

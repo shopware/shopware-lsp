@@ -144,7 +144,7 @@ impl RelatedNavigationCodeLensProvider {
         routes: &RouteIndexer,
         path: &str,
     ) -> ProviderResult<Vec<protocol::CodeLens>> {
-        let references = twig.get_template_references(&swlsp_twig::template_names(path))?;
+        let references = twig.get_template_references(&twig.template_names(path))?;
         let mut php_references: Vec<TemplateReference> = Vec::new();
         let mut controller_targets = Vec::new();
         for reference in references {

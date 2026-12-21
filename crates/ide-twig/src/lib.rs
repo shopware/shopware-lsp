@@ -68,7 +68,9 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.file_rename(Arc::new(crate::refactor::TwigTemplateRenameProvider::new(
         Some(s.twig.clone()),
     )));
-    server.inlay_hint(Arc::new(crate::inlay::TwigVariableProvider::new(s.php())));
+    server.inlay_hint(Arc::new(
+        crate::inlay::TwigVariableProvider::new(s.php()).with_twig(Some(s.twig.clone())),
+    ));
     server.semantic_tokens(Arc::new(crate::semantic::TwigUxToolkitProvider::new()));
     server.document_link(Arc::new(crate::documentlink::RelatedProvider::new(
         Some(s.twig.clone()),

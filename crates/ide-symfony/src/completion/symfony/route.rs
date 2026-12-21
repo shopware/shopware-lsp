@@ -101,7 +101,7 @@ impl RouteCompletionProvider {
     }
 
     fn routes_view(&self) -> Option<Arc<[Route]>> {
-        self.routes.get_routes_view().ok()
+        self.routes.get_routes_view_with_php(self.php.as_ref()).ok()
     }
 
     fn route_path_completions(
@@ -285,7 +285,10 @@ impl RouteCompletionProvider {
         ctx: &Context,
         route_name: &str,
     ) -> Vec<protocol::CompletionItem> {
-        let Ok(routes) = self.routes.get_route(route_name) else {
+        let Ok(routes) = self
+            .routes
+            .get_route_with_php(route_name, self.php.as_ref())
+        else {
             return Vec::new();
         };
         let mut names = Vec::new();

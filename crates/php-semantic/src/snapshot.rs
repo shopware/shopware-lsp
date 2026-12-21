@@ -1379,6 +1379,39 @@ impl Snapshot {
         views
     }
 
+    /// Visits class-like global declaration views without collecting them.
+    pub fn visit_global_class_views(&self, mut visit: impl FnMut(SymbolView<'_>)) {
+        if self.is_direct() {
+            for &reference in &self.layer.packed.globals {
+                let view = self.packed_view(&self.layer.packed, reference);
+                if view.kind().is_class_like() {
+                    visit(view);
+                }
+            }
+            return;
+        }
+        let mut seen: FxHashSet<&str> = FxHashSet::default();
+        for current in self.chain() {
+            for &reference in &current.layer.packed.globals {
+                let id = current.layer.packed.symbol_id(reference);
+                if seen.insert(id)
+                    && let Some(view) = self.symbol_view(id)
+                    && view.kind().is_class_like()
+                {
+                    visit(view);
+                }
+            }
+            for id in &current.layer.expanded.globals {
+                if seen.insert(id_str(self, id))
+                    && let Some(view) = self.symbol_view(id)
+                    && view.kind().is_class_like()
+                {
+                    visit(view);
+                }
+            }
+        }
+    }
+
     /// Overlays values for declarations already present in this generation.
     /// Index keys and reverse references stay shared because IDs, names, and
     /// ranges do not change during fixed-point analysis.

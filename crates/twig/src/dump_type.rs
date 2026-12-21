@@ -6,7 +6,6 @@ use swlsp_syntax::{SyntaxNode, TextRange};
 
 use crate::context::node_at_offset;
 use crate::inference::set_index;
-use crate::path::template_names;
 use crate::php_access::{PhpAccessResolver, twig_type_declarations};
 use crate::token_parser::twig_tag_usages;
 
@@ -85,7 +84,7 @@ impl PhpAccessResolver<'_> {
         names.extend(set_index(root).into_keys());
         if let Some(php) = self.php {
             names.extend(
-                php.twig_template_variables(&template_names(template_path))
+                php.twig_template_variables(&self.template_names(template_path))
                     .unwrap_or_default()
                     .into_iter()
                     .map(|variable| variable.name),

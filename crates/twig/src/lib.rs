@@ -2,6 +2,7 @@
 //! macros, globals and extension callables.
 
 mod builtins;
+mod bundle;
 mod context;
 mod document_memo;
 mod documentation;

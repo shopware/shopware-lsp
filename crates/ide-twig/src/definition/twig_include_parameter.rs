@@ -53,7 +53,7 @@ impl GotoDefinitionProvider for TwigIncludeParameterDefinitionProvider {
             .find_template_variable(&parameter.name, &[parameter.template.as_str()])
             .unwrap_or_default();
         let current = uri_path(uri);
-        if template_matches_twig_path(&parameter.template, &current) {
+        if template_matches_twig_path(twig, &parameter.template, &current) {
             variables.retain(|variable| variable.file_path != current);
             variables.extend(
                 swlsp_twig::template_input_variables_in_document(&current, root)
@@ -89,8 +89,8 @@ impl GotoDefinitionProvider for TwigIncludeParameterDefinitionProvider {
     }
 }
 
-fn template_matches_twig_path(template: &str, path: &str) -> bool {
-    swlsp_twig::template_names(path)
+fn template_matches_twig_path(twig: &TwigIndexer, template: &str, path: &str) -> bool {
+    twig.template_names(path)
         .iter()
         .any(|name| name == template)
 }

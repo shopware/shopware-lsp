@@ -59,7 +59,9 @@ impl ReferencesProvider for RouteReferenceProvider {
                         node,
                     )
                 {
-                    let routes = self.routes.get_route(&phpquery::string_value(node))?;
+                    let routes = self
+                        .routes
+                        .get_route_with_php(&phpquery::string_value(node), self.php.as_ref())?;
                     return self.references_for_routes(&routes, include_declaration);
                 }
                 self.php_references(request, node)
@@ -69,7 +71,7 @@ impl ReferencesProvider for RouteReferenceProvider {
                     let name = twigquery::literal_string_at(node)
                         .and_then(|literal| twigquery::string_value(&literal))
                         .unwrap_or_default();
-                    let routes = self.routes.get_route(&name)?;
+                    let routes = self.routes.get_route_with_php(&name, self.php.as_ref())?;
                     return self.references_for_routes(&routes, include_declaration);
                 }
                 if let Some(reference) = twig_html_route_reference_at(node) {
@@ -101,7 +103,7 @@ impl RouteReferenceProvider {
             }
         }
         // Shared cached view: `get_routes` deep-copied every route per probe.
-        let routes = self.routes.get_routes_view()?;
+        let routes = self.routes.get_routes_view_with_php(self.php.as_ref())?;
         match route_by_controller(&routes, &format!("{class_name}::{method_name}")) {
             Some(route) => self.references_for_routes(
                 std::slice::from_ref(route),

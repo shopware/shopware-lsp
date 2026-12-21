@@ -54,7 +54,7 @@ impl HoverProvider for RouteHoverProvider {
                     .as_ref()
                     .map(phpquery::string_value)
                     .unwrap_or_default();
-                routes = route_index.get_route(&route_name)?;
+                routes = route_index.get_route_with_php(&route_name, self.php.as_ref())?;
             }
             ".twig" => {
                 if swlsp_symfony::is_twig_route_name(node) {
@@ -63,7 +63,7 @@ impl HoverProvider for RouteHoverProvider {
                         .as_ref()
                         .and_then(twigquery::string_value)
                         .unwrap_or_default();
-                    routes = route_index.get_route(&route_name)?;
+                    routes = route_index.get_route_with_php(&route_name, self.php.as_ref())?;
                 } else if let Some(reference) = swlsp_symfony::twig_html_route_reference_at(node) {
                     literal = Some(reference.node);
                     route_name = reference.value;

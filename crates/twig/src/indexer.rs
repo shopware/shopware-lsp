@@ -19,6 +19,7 @@ use swlsp_php::PhpIndex;
 use swlsp_symfony::ServiceIndex;
 use swlsp_syntax::SyntaxNode;
 
+use crate::bundle::{BundleCache, BundleNamespaces};
 use crate::compare_fold;
 use crate::extension_parser::{
     TwigFilter, TwigFunction, TwigOperator, TwigTest, is_twig_callable_definition_candidate,
@@ -70,6 +71,10 @@ struct Dependencies {
 /// one workspace.
 pub struct TwigIndexer {
     files: DataIndexer<TwigFile>,
+    bundles: BundleCache,
+    /// Last bundle generation synced to `WorkspaceSymbolCatalog`, used only
+    /// to diff incremental symbol updates.
+    published_symbols: RwLock<Option<Arc<BundleNamespaces>>>,
     blocks: DataIndexer<TwigBlock>,
     block_hashes: DataIndexer<TwigBlockHash>,
     functions: DataIndexer<TwigFunction>,
@@ -182,6 +187,8 @@ impl TwigIndexer {
     pub fn new(config_dir: impl AsRef<Path>, store: Option<&Store>) -> Result<Self> {
         let dir = config_dir.as_ref();
         let indexer = TwigIndexer {
+            bundles: BundleCache::default(),
+            published_symbols: RwLock::default(),
             files: repository(dir, "twig_file.index", "twig.files", store)?,
             blocks: repository(dir, "twig_block.index", "twig.blocks", store)?,
             block_hashes: repository(dir, "twig_block_hash.index", "twig.block_hashes", store)?,
@@ -249,6 +256,8 @@ impl TwigIndexer {
     /// Wires the PHP and service indexes used for globals, constant and
     /// PHP usage resolution.
     pub fn set_dependencies(&self, php: Option<PhpIndex>, services: Option<Arc<ServiceIndex>>) {
+        self.bundles.clear();
+        *write(&self.published_symbols) = None;
         let mut dependencies = write(&self.dependencies);
         dependencies.php = php;
         dependencies.services = services;
@@ -852,6 +861,8 @@ impl TwigIndexer {
     }
 
     fn clear_all(&self, mutation: Option<&Mutation>) -> Result<()> {
+        self.bundles.clear();
+        *write(&self.published_symbols) = None;
         join_errors([
             self.blocks.clear_in(mutation),
             self.block_hashes.clear_in(mutation),
@@ -1059,8 +1070,23 @@ impl TwigIndexer {
         Ok(unique_template_references(references))
     }
 
+    fn namespaces(&self) -> Result<Arc<BundleNamespaces>> {
+        match self.php_index() {
+            Some(php) => self
+                .bundles
+                .get(&php.semantic_snapshot(), &self.files, None),
+            None => Ok(Arc::default()),
+        }
+    }
+
+    /// Template names including bundle classes from the current PHP generation.
+    pub fn template_names(&self, path: &str) -> Vec<String> {
+        self.namespaces()
+            .map_or_else(|_| template_names(path), |ns| ns.names(path))
+    }
+
     pub fn get_all_template_files(&self) -> Result<Vec<String>> {
-        self.files.get_all_keys()
+        self.namespaces()?.catalog(&self.files)
     }
 
     /// The cheap availability question used while presenting an extends
@@ -1223,8 +1249,12 @@ impl TwigIndexer {
 
     pub fn get_macros(&self, template: &str) -> Result<Vec<Macro>> {
         let mut result: Vec<Macro> = self
-            .macros
-            .get_values(&normalize_macro_template(template))?
+            .namespaces()?
+            .lookup(
+                &self.macros,
+                &normalize_macro_template(template),
+                |catalog| &catalog.file_path,
+            )?
             .into_iter()
             .flat_map(|catalog| catalog.macros)
             .collect();
@@ -1311,7 +1341,11 @@ impl TwigIndexer {
                 omitted: &HashSet<String>,
                 depth: usize,
             ) -> Result<()> {
-                for catalog in self.index.template_variables.get_values(template)? {
+                for catalog in self.index.namespaces()?.lookup(
+                    &self.index.template_variables,
+                    template,
+                    |catalog| &catalog.file_path,
+                )? {
                     for variable in catalog.variables {
                         if omitted.contains(&variable.name) {
                             continue;
@@ -1372,7 +1406,14 @@ impl TwigIndexer {
     }
 
     pub fn get_twig_files_by_rel_path(&self, rel_path: &str) -> Result<Vec<TwigFile>> {
-        self.files.get_values(rel_path)
+        let namespaces = self.namespaces()?;
+        let mut files = namespaces.lookup(&self.files, rel_path, |file| &file.path)?;
+        for file in &mut files {
+            if let Some(namespace) = namespaces.namespace(&file.path) {
+                file.bundle_name = namespace.to_owned();
+            }
+        }
+        Ok(files)
     }
 
     /// Resolves a Twig template using the enclosing tag's lookup semantics,
@@ -1397,11 +1438,17 @@ impl TwigIndexer {
             return Ok(None);
         }
         let clean_path = clean(path);
-        Ok(self
+        let mut file = self
             .files
             .get_values_by_path(path)?
             .into_iter()
-            .find(|file| clean(&file.path) == clean_path))
+            .find(|file| clean(&file.path) == clean_path);
+        if let Some(file) = &mut file
+            && let Some(namespace) = self.namespaces()?.namespace(path)
+        {
+            file.bundle_name = namespace.to_owned();
+        }
+        Ok(file)
     }
 
     pub fn get_twig_block_hashes(&self, block_name: &str) -> Result<Vec<TwigBlockHash>> {
@@ -1544,23 +1591,29 @@ fn prepare_template_asset(file: &ParsedFile) -> Option<Records<TwigFile>> {
     )
 }
 
+pub(crate) fn template_symbol(path: &str, name: String) -> WorkspaceSymbol {
+    WorkspaceSymbol {
+        name,
+        container_name: "Twig template".to_owned(),
+        path: path.to_owned(),
+        domain: "twig.template".to_owned(),
+        kind: WorkspaceSymbolKind::FILE,
+        priority: WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
+        ..WorkspaceSymbol::default()
+    }
+}
+
 fn template_workspace_symbols(
     parsed: &ParsedFile,
     file: &TwigFile,
     macros: &[Macro],
 ) -> Vec<WorkspaceSymbol> {
     let mut result = Vec::new();
-    for name in template_names(&file.path) {
-        result.push(WorkspaceSymbol {
-            name,
-            container_name: "Twig template".to_owned(),
-            path: file.path.clone(),
-            domain: "twig.template".to_owned(),
-            kind: WorkspaceSymbolKind::FILE,
-            priority: WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
-            ..WorkspaceSymbol::default()
-        });
-    }
+    result.extend(
+        template_names(&file.path)
+            .into_iter()
+            .map(|name| template_symbol(&file.path, name)),
+    );
     for block in file.blocks.values() {
         result.push(WorkspaceSymbol {
             name: block.name.clone(),
@@ -1676,6 +1729,31 @@ impl Indexer for TwigIndexer {
 
     fn clear(&self) -> Result<()> {
         self.clear_all(None)
+    }
+
+    fn refresh_workspace_symbols(
+        &self,
+        cancel: &swlsp_indexer::CancelToken,
+        catalog: &swlsp_indexer::WorkspaceSymbolCatalog,
+        changed: Option<&[String]>,
+    ) -> Result<()> {
+        let Some(php) = self.php_index() else {
+            return Ok(());
+        };
+        let namespaces = self
+            .bundles
+            .get(&php.semantic_snapshot(), &self.files, changed)?;
+        let previous = read(&self.published_symbols).clone();
+        if changed.is_some_and(|paths| !paths.iter().any(|path| path.ends_with(".twig")))
+            && previous
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, &namespaces))
+        {
+            return Ok(());
+        }
+        namespaces.refresh_symbols(cancel, catalog, &self.files, previous.as_deref(), changed)?;
+        *write(&self.published_symbols) = Some(namespaces);
+        Ok(())
     }
 
     fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {

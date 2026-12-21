@@ -803,7 +803,12 @@ impl Index {
     /// Components implemented by the template at `path`.
     pub fn components_for_template(&self, path: &str) -> Result<Vec<Component>> {
         let components = self.components()?;
-        let names: HashSet<String> = template_names(path).into_iter().collect();
+        let twig = read(&self.dependencies).twig.clone();
+        let names: HashSet<String> = twig
+            .as_deref()
+            .map_or_else(|| template_names(path), |twig| twig.template_names(path))
+            .into_iter()
+            .collect();
         Ok(components
             .into_iter()
             .filter(|component| {

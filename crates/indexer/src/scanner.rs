@@ -612,8 +612,9 @@ impl Inner {
         let (stored_states, stale) = self
             .scan_file_states(&files, true)
             .context("load tracked file states")?;
-        if !stale.is_empty() {
-            self.remove_files(cancel, &stale)
+        let has_stale = !stale.is_empty();
+        if has_stale {
+            self.remove_stale_files(cancel, &stale)
                 .context("remove stale index entries")?;
         }
         log::info!("Found {} files to index", files.len());
@@ -624,7 +625,14 @@ impl Inner {
                 symbols.require_bulk_rebuild();
             }
         }
+        let empty = files.is_empty();
         let index_result = self.index_files(cancel, files, false, Some(stored_states));
+        let index_result = if empty && has_stale && index_result.is_ok() {
+            let _operation = lock(&self.operation);
+            self.refresh_workspace_symbols(cancel, None)
+        } else {
+            index_result
+        };
         let symbol_result = match &self.symbols {
             Some(symbols) => symbols.end_bulk_population(cancel),
             None => Ok(()),
@@ -920,7 +928,38 @@ impl Inner {
         .context("query file state")
     }
 
+    pub(crate) fn refresh_workspace_symbols(
+        &self,
+        cancel: &CancelToken,
+        changed: Option<&[String]>,
+    ) -> Result<()> {
+        if changed.is_some_and(<[String]>::is_empty) {
+            return Ok(());
+        }
+        if let Some(catalog) = &self.symbols {
+            for indexer in &self.indexers {
+                indexer
+                    .refresh_workspace_symbols(cancel, catalog, changed)
+                    .context(indexer.id())?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn remove_files(&self, cancel: &CancelToken, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let _operation = lock(&self.operation);
+        self.remove_files_locked(cancel, paths)?;
+        self.refresh_workspace_symbols(cancel, Some(paths))?;
+        self.refresh_skipped_files(paths);
+        Ok(())
+    }
+
+    /// Removes stale entries during `index_all` before bulk population; the
+    /// full workspace-symbol reconciliation runs once the scan settles.
+    fn remove_stale_files(&self, cancel: &CancelToken, paths: &[String]) -> Result<()> {
         let _operation = lock(&self.operation);
         self.remove_files_locked(cancel, paths)?;
         self.refresh_skipped_files(paths);

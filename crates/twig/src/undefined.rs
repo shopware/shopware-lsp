@@ -17,7 +17,7 @@ use crate::context::{load_template, node_at};
 use crate::inference::macro_parameter_names;
 use crate::macros::{direct_child, literal_name};
 use crate::narrowing::tolerates_null;
-use crate::path::{clean, template_names};
+use crate::path::clean;
 use crate::php_access::{PhpAccessResolver, direct_twig_children, twig_type_declarations};
 use crate::reference::TemplateReferenceKind;
 use crate::template_variable::{
@@ -146,7 +146,7 @@ impl PhpAccessResolver<'_> {
         // Templates that hand their context down to this one.
         let mut providers: VecDeque<String> = VecDeque::from([own_path.clone()]);
         while let Some(path) = providers.pop_front() {
-            let names = template_names(&path);
+            let names = twig.template_names(&path);
             // A template some include may name at runtime, or one a tag
             // renders with variables of its own, has unknown providers.
             if names.iter().any(|name| {

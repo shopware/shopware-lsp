@@ -7,7 +7,7 @@ use swlsp_lsp::{Context, ProviderResult, ReferenceRequest, ReferencesProvider};
 use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::SyntaxNode;
 use swlsp_twig::{
-    TemplateReference, TwigIndexer, php_template_references, template_names, template_reference_at,
+    TemplateReference, TwigIndexer, php_template_references, template_reference_at,
     twig_template_references,
 };
 use swlsp_uriutil::filepath;
@@ -55,7 +55,7 @@ impl ReferencesProvider for TwigTemplateReferenceProvider {
         if unique_targets.len() == 1
             && let Some(target) = unique_targets.iter().next()
         {
-            target_names = template_names(target);
+            target_names = index.template_names(target);
         }
         let mut lines = FileLines::default();
         let mut locations = Vec::new();

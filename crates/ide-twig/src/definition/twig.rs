@@ -239,9 +239,11 @@ impl TwigDefinitionProvider {
         let mut locations = Vec::new();
         let mut seen = HashSet::new();
         if let Some(php) = &self.php {
-            let variables = php
-                .twig_template_variable_sources(name, &swlsp_twig::template_names(&path))
-                .ok()?;
+            let names = self.twig.as_deref().map_or_else(
+                || swlsp_twig::template_names(&path),
+                |twig| twig.template_names(&path),
+            );
+            let variables = php.twig_template_variable_sources(name, &names).ok()?;
             for variable in &variables {
                 let range = TextRange::new(variable.range.start.into(), variable.range.end.into());
                 if let Some(location) = twig_variable_location(&variable.file, range) {

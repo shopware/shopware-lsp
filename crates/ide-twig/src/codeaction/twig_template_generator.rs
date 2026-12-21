@@ -272,7 +272,8 @@ impl TwigTemplateGeneratorProvider {
             return Err("twig template generator is unavailable".into());
         };
         let templates = twig_index.get_all_template_files()?;
-        let current_names: HashSet<String> = swlsp_twig::template_names(current_path)
+        let current_names: HashSet<String> = twig_index
+            .template_names(current_path)
             .iter()
             .map(|name| lowercase(name))
             .collect();

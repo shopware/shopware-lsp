@@ -115,6 +115,11 @@ pub struct PhpAccessResolver<'a> {
 }
 
 impl<'a> PhpAccessResolver<'a> {
+    pub(crate) fn template_names(&self, path: &str) -> Vec<String> {
+        self.twig
+            .map_or_else(|| template_names(path), |twig| twig.template_names(path))
+    }
+
     pub fn new(php: Option<&'a PhpIndex>, twig: Option<&'a TwigIndexer>) -> Self {
         let snapshot = match php {
             Some(php) => php.semantic_snapshot(),
@@ -479,7 +484,7 @@ impl<'a> PhpAccessResolver<'a> {
         let mut values = Vec::new();
         if let Some(php) = self.php {
             let variables = php
-                .twig_template_variables(&template_names(template_path))
+                .twig_template_variables(&self.template_names(template_path))
                 .unwrap_or_default();
             for variable in variables {
                 if variable.name != name {

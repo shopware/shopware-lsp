@@ -375,3 +375,40 @@ fn route_definition_ignores_final_and_non_path_attribute_strings() {
         );
     }
 }
+
+#[test]
+fn route_definition_follows_a_constant_across_php_updates() {
+    let cache = tempfile::tempdir().unwrap();
+    let controller = p(&cache.path().join("Controller.php"));
+    let routes = route_index(
+        &cache.path().join("routes"),
+        &controller,
+        r"<?php namespace App;
+        use App\Seo\ProductPage as Page;
+        class Controller {
+            #[Route(path: '/detail', name: Page::ROUTE_NAME)]
+            public function detail() {}
+        }",
+    );
+    let php = php_index(&cache.path().join("php"));
+    let provider = RouteDefinitionProvider::new(Some(routes), Some(php.clone()));
+    let source = "{{ seoUrl('frontend.detail.page') }}";
+    let doc = document("file:///project/detail.html.twig", source);
+    let request = request_at(&doc, index_of(source, "frontend.detail.page") + 3);
+    let path = p(&cache.path().join("ProductPage.php"));
+    assert!(definitions(&provider, &request).is_empty());
+    index(
+        &php,
+        &path,
+        r"<?php namespace App\Seo; class ProductPage { const ROUTE_NAME = 'frontend.detail.page'; }",
+    );
+    let locations = definitions(&provider, &request);
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].uri, file_uri(&controller));
+    index(
+        &php,
+        &path,
+        r"<?php namespace App\Seo; class ProductPage { const ROUTE_NAME = 'renamed'; }",
+    );
+    assert!(definitions(&provider, &request).is_empty());
+}

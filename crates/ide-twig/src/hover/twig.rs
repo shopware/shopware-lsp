@@ -143,7 +143,11 @@ impl TwigHoverProvider {
             return Ok(Some(markdown_hover(markdown, range)));
         }
         if let Some(php) = self.php.as_ref() {
-            let variables = php.twig_template_variables(&swlsp_twig::template_names(&path))?;
+            let names = self.twig.as_deref().map_or_else(
+                || swlsp_twig::template_names(&path),
+                |twig| twig.template_names(&path),
+            );
+            let variables = php.twig_template_variables(&names)?;
             if let Some(variable) = variables.iter().find(|variable| variable.name == name) {
                 let display = rel_or(&self.project_root, &variable.file);
                 return Ok(Some(markdown_hover(

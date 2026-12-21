@@ -58,6 +58,18 @@ pub trait Indexer: Send + Sync {
         None
     }
 
+    /// Refresh cross-file symbol names after committed changes are visible in
+    /// every index. A full reconciliation passes None, incremental updates
+    /// pass only the changed or removed paths.
+    fn refresh_workspace_symbols(
+        &self,
+        _cancel: &CancelToken,
+        _catalog: &crate::WorkspaceSymbolCatalog,
+        _changed: Option<&[String]>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     fn as_workspace_symbol_contributor(&self) -> Option<&dyn WorkspaceSymbolContributor> {
         None
     }

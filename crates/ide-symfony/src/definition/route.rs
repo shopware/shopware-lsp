@@ -32,7 +32,7 @@ impl RouteDefinitionProvider {
     fn get_route(&self, name: &str) -> Vec<Route> {
         self.routes
             .as_deref()
-            .and_then(|routes| routes.get_route(name).ok())
+            .and_then(|routes| routes.get_route_with_php(name, self.php.as_ref()).ok())
             .unwrap_or_default()
     }
 

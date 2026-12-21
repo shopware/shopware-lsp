@@ -63,7 +63,10 @@ impl InlayHintProvider for RoutePathProvider {
             if !seen.insert((candidate.position, candidate.name.clone())) {
                 continue;
             }
-            let routes = route_path_hint_targets(self.routes.get_route(&candidate.name)?);
+            let routes = route_path_hint_targets(
+                self.routes
+                    .get_route_with_php(&candidate.name, self.php.as_ref())?,
+            );
             let Some(primary) = routes.first() else {
                 continue;
             };

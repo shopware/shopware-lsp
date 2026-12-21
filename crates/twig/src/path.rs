@@ -108,6 +108,10 @@ pub fn is_excluded_twig_path(template_path: &str) -> bool {
 /// `@Storefront` convention, standard Symfony `templates/` paths and bundle
 /// namespaces.
 pub fn template_names(twig_path: &str) -> Vec<String> {
+    template_names_with_bundle(twig_path, None)
+}
+
+pub(crate) fn template_names_with_bundle(twig_path: &str, namespace: Option<&str>) -> Vec<String> {
     let normalized = to_slash(twig_path);
     let mut names: Vec<String> = Vec::new();
     fn push(names: &mut Vec<String>, name: &str) {
@@ -125,7 +129,9 @@ pub fn template_names(twig_path: &str) -> Vec<String> {
     // The dist root is registered only under its bundle namespace.
     if let Some(relative) = storefront_dist_relative(&normalized) {
         if !relative.is_empty() {
-            let bundle = bundle_name_by_path(&normalized);
+            let bundle = namespace
+                .map(str::to_owned)
+                .unwrap_or_else(|| bundle_name_by_path(&normalized));
             if !bundle.is_empty() && bundle != "unknown" {
                 add!(&format!("@{bundle}/{relative}"));
             }
@@ -138,7 +144,9 @@ pub fn template_names(twig_path: &str) -> Vec<String> {
         let relative = &normalized[index + marker.len()..];
         add!(relative);
         add!(&convert_to_relative_path(&normalized));
-        let bundle = bundle_name_by_path(&normalized);
+        let bundle = namespace
+            .map(str::to_owned)
+            .unwrap_or_else(|| bundle_name_by_path(&normalized));
         if !bundle.is_empty() && bundle != "unknown" {
             add!(&format!("@{bundle}/{relative}"));
             add!(&legacy_bundle_template_name(&bundle, relative));
@@ -154,7 +162,7 @@ pub fn template_names(twig_path: &str) -> Vec<String> {
     names
 }
 
-fn legacy_bundle_template_name(bundle: &str, relative: &str) -> String {
+pub(crate) fn legacy_bundle_template_name(bundle: &str, relative: &str) -> String {
     let relative = relative.strip_prefix('/').unwrap_or(relative);
     let directory = dir(relative);
     let file = base(relative);
@@ -168,18 +176,15 @@ pub(crate) fn bundle_name_by_path(twig_path: &str) -> String {
     let normalized = to_slash(twig_path);
     for marker in ["/Resources/views/", STOREFRONT_DIST_MARKER] {
         if let Some(index) = normalized.find(marker) {
-            return bundle_name_before(&normalized, index);
+            return bundle_name_for_root(&normalized[..index]);
         }
     }
     "unknown".to_owned()
 }
 
-/// The bundle, plugin, app, or theme name owning a Resources root: the
-/// directory directly above `Resources`, or the one above `src`. A Composer
-/// package directory such as `web-profiler-bundle` names its bundle's Twig
-/// namespace (`WebProfiler`), as Symfony derives it from the bundle class.
-fn bundle_name_before(normalized: &str, index: usize) -> String {
-    let possible = normalized[..index].trim_matches('/');
+/// Path-only storage key and fallback when no bundle class is available.
+pub(crate) fn bundle_name_for_root(root: &str) -> String {
+    let possible = root.trim_matches('/');
     let name = if base(possible) == "src" {
         base(&dir(possible)).to_owned()
     } else {

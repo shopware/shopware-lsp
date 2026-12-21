@@ -242,3 +242,72 @@ fn scanner_prepared_indexing_matches_direct_indexing() {
     scanned.close().unwrap();
     store.close().unwrap();
 }
+
+#[test]
+fn wired_php_index_resolves_constant_routes_across_all_queries() {
+    let dir = tempfile::tempdir().unwrap();
+    let php = swlsp_php::PhpIndex::open(dir.path().join("php"), None).unwrap();
+    let routes = RouteIndexer::new(dir.path().join("routes"), None).unwrap();
+    routes.set_php_index(Some(php.clone()));
+
+    routes
+        .index(&ParsedFile::new(
+            "/project/src/Controller/PlainController.php",
+            b"<?php namespace App\\Controller;\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nclass PlainController {\n    #[Route('/plain', name: 'app.plain')]\n    public function plain(): void {}\n}\n".to_vec(),
+        ))
+        .unwrap();
+    // Without constant routes, unrelated PHP edits must not bump RouteIndexer::revision().
+    let rev_before = routes.revision();
+    php.index(&ParsedFile::new(
+        "/project/src/Unrelated.php",
+        b"<?php namespace App; class Unrelated {}".to_vec(),
+    ))
+    .unwrap();
+    assert_eq!(routes.revision(), rev_before);
+
+    // Add both a constant-named route and a literal route sharing the resolved name.
+    routes
+        .index(&ParsedFile::new(
+            "/project/src/Controller/DetailController.php",
+            b"<?php namespace App\\Controller;\nuse App\\Seo\\ProductPage;\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nclass DetailController {\n    #[Route('/detail', name: ProductPage::ROUTE_NAME)]\n    public function detail(): void {}\n}\n".to_vec(),
+        ))
+        .unwrap();
+    routes
+        .index(&ParsedFile::new(
+            "/project/config/routes.yaml",
+            b"frontend.detail.page:\n    path: /detail-yaml\n    controller: App\\Controller\\YamlController::show\n".to_vec(),
+        ))
+        .unwrap();
+    // Raw `Class::CONST` key must never leak as a route name.
+    assert!(
+        routes
+            .get_route(r"App\Seo\ProductPage::ROUTE_NAME")
+            .unwrap()
+            .is_empty()
+    );
+
+    let rev_with_const = routes.revision();
+    php.index(&ParsedFile::new(
+        "/project/src/Seo/ProductPage.php",
+        b"<?php namespace App\\Seo; class ProductPage { const ROUTE_NAME = 'frontend.detail.page'; }".to_vec(),
+    ))
+    .unwrap();
+    assert_ne!(routes.revision(), rev_with_const);
+
+    // Both literal and constant-named declarations are returned together.
+    let found = routes.get_route("frontend.detail.page").unwrap();
+    assert_eq!(found.len(), 2, "{found:#?}");
+    // Path and controller lookups also see constant-named routes without passing php.
+    let by_path = routes.find_routes_by_path("/detail").unwrap();
+    assert!(!by_path.is_empty());
+    assert_eq!(by_path[0].path, "/detail");
+    assert_eq!(by_path[0].name, "frontend.detail.page");
+    let by_controller = routes
+        .route_by_controller(r"App\Controller\DetailController::detail")
+        .unwrap()
+        .expect("controller route");
+    assert_eq!(by_controller.name, "frontend.detail.page");
+
+    routes.close().unwrap();
+    php.close().unwrap();
+}
