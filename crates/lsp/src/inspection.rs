@@ -316,6 +316,12 @@ pub trait QuickFix: Send + Sync {
 
 /// Compiles a validated structural source rewrite.
 pub trait RewriteQuickFix: Send + Sync {
+    /// Fix All reapplies a rewrite to the diagnostic document. Rewrites that
+    /// edit a different document cannot participate.
+    fn supports_fix_all(&self) -> bool {
+        true
+    }
+
     fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError>;
 }
 

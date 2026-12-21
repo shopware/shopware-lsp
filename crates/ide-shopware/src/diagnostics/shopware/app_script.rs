@@ -47,7 +47,11 @@ impl AppScriptAnalyzer {
 
 impl ProblemAnalyzer for AppScriptAnalyzer {
     fn input_revision(&self, _document: &swlsp_lsp::TextDocument) -> Option<u64> {
-        Some(crate::diagnostics::inputs(&self.index) + crate::diagnostics::inputs(&self.extensions))
+        let extensions = self
+            .extensions
+            .as_ref()
+            .map_or(0, |extensions| extensions.repository().revision());
+        Some(crate::diagnostics::inputs(&self.index).wrapping_add(extensions))
     }
 
     fn analyze(
@@ -111,6 +115,7 @@ impl ProblemAnalyzer for AppScriptAnalyzer {
                 continue;
             };
             if match_in_comment(document, entity.start())
+                || read_permissions.contains("*")
                 || read_permissions.contains(entity.as_str())
             {
                 continue;

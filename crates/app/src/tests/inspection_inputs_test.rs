@@ -415,3 +415,95 @@ Shopware.Component.register('acme-example', { snippets: { 'en-GB': en } });",
     }
     client.shutdown().unwrap();
 }
+
+#[test]
+fn admin_dataset_follows_dal_and_manifest_changes() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let manifest = "custom/apps/Acme/manifest.xml";
+    write_file(
+        root,
+        manifest,
+        "<manifest><meta><name>Acme</name></meta></manifest>",
+    );
+    let component = "custom/apps/Acme/Resources/app/administration/src/main.ts";
+    write_file(
+        root,
+        component,
+        "import { data } from '@shopware-ag/meteor-admin-sdk';\ndata.get({ id: 'sw-product-detail__product', selectors: ['id'] });\ndata.subscribe('sw-product-detail__product', handler, { selectors: ['id'] });",
+    );
+    let definition = "src/ProductDefinition.php";
+    write_file(root, definition, "<?php");
+    let unrelated = "src/Helper.php";
+    write_file(root, unrelated, "<?php class Helper {}");
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, component);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let uris = [uri.clone()];
+    let key = (uri, "shopware.admin.dataset".to_owned());
+    let mut previous = audit(&server, &uris);
+    assert!(previous[&key].diagnostics.is_empty());
+    let product = "<?php class ProductDefinition extends EntityDefinition {
+        public function getEntityName(): string { return 'product'; }
+        protected function defineFields(): FieldCollection { return new FieldCollection([new IdField('id','id')]); }
+    }";
+    let granted = "<manifest><meta><name>Acme</name></meta><permissions><read>product</read></permissions></manifest>";
+    for (file, source, count) in [(definition, product, 2), (manifest, granted, 0)] {
+        write_file(root, file, source);
+        let current = wait_for_index_change(&server, &uris, &previous).expect("index change");
+        assert_ne!(current[&key].input_revision, previous[&key].input_revision);
+        let diagnostics = &current[&key].diagnostics;
+        assert_eq!(diagnostics.len(), count, "after changing {file}");
+        if let Some(first) = diagnostics.first() {
+            let actions = client.call(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument": {"uri": uris[0]},
+                    "range": first.range,
+                    "context": {"diagnostics": [first], "only": ["quickfix"]},
+                }),
+            );
+            let actions = actions.as_array().unwrap();
+            assert!(
+                actions
+                    .iter()
+                    .any(|a| a["title"] == "Add read permission for 'product'"),
+                "{actions:?}"
+            );
+            assert!(
+                !actions
+                    .iter()
+                    .any(|a| a["title"].as_str().unwrap().starts_with("Fix all"))
+            );
+        }
+        previous = current;
+    }
+    // Unrelated PHP edits must not invalidate `shopware.admin.dataset`.
+    let helper_uri = open(&client, root, unrelated);
+    client.wait_diagnostics(&[helper_uri.as_str()]);
+    let all_uris = [uris[0].clone(), helper_uri];
+    let before_php = audit(&server, &all_uris);
+    write_file(
+        root,
+        unrelated,
+        "<?php class Helper { public function ping(): void {} }",
+    );
+    let after_php =
+        wait_for_index_change(&server, &all_uris, &before_php).expect("php index change");
+    assert_eq!(
+        after_php[&key].input_revision, before_php[&key].input_revision,
+        "unrelated PHP edits must not advance shopware.admin.dataset input_revision"
+    );
+    client.shutdown().unwrap();
+}

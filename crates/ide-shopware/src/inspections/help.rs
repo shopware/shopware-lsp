@@ -806,6 +806,18 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "",
     ),
     help(
+        "shopware.admin.dataset.permission-missing",
+        "Narrow the Admin SDK selector or add the required read permission to manifest.xml with the quick fix.",
+        "Only literal selectors on known datasets in an app with indexed Shopware entity definitions are checked. Unresolved fields and unselected associations are skipped.",
+        "If a relation is always empty or unavailable, suppress this warning for that call.",
+    ),
+    help(
+        "shopware.admin.dataset.unfiltered",
+        "Pass { selectors: ['id', 'name'] } as the third argument to data.subscribe, choosing only the fields you need.",
+        "Dynamic options, data.get calls and unknown datasets are skipped.",
+        "Suppress the hint when the app needs the full dataset.",
+    ),
+    help(
         "app_script.permission-missing",
         "Add a <read> permission for the entity to the app's manifest.xml; a quick fix adds it.",
         "",

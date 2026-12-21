@@ -2,6 +2,8 @@
 //! services.xml migration and app scripts.
 
 mod admin_api_contract;
+mod admin_dataset;
+mod app_permission;
 mod app_script;
 mod migration_step;
 pub(crate) mod routes;
@@ -13,7 +15,9 @@ mod storefront_js;
 mod tests;
 
 pub use admin_api_contract::{ADD_API_TYPE_MEMBER_FIX_ID, new_admin_api_contract};
-pub use app_script::{ADD_APP_READ_PERMISSION_FIX_ID, new_app_script};
+pub(crate) use admin_dataset::new_admin_dataset;
+pub use app_permission::ADD_APP_READ_PERMISSION_FIX_ID;
+pub use app_script::new_app_script;
 pub(crate) use migration_step::new_migration_timestamps;
 pub use migration_step::new_shopware_migration_step;
 pub use routes::new_shopware_routes;

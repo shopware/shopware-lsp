@@ -1,5 +1,6 @@
 //! Tests of the Shopware inspection group.
 
+mod admin_dataset;
 mod app_script;
 mod dal_entity;
 mod migration_step;

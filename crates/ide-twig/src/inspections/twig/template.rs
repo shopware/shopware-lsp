@@ -105,6 +105,10 @@ impl QuickFix for CreateTemplateFix {
 }
 
 impl RewriteQuickFix for CreateTemplateFix {
+    fn supports_fix_all(&self) -> bool {
+        false
+    }
+
     fn build(&self, _ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let payload: CreateTemplatePayload = fix.fix_payload()?;
         resolve_anchor(fix)?;

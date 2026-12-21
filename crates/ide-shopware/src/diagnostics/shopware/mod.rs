@@ -8,6 +8,7 @@
 //! its rules by subject.
 
 mod admin_api_contract;
+mod admin_dataset;
 mod app_layout;
 mod app_manifest;
 mod app_script;
@@ -49,6 +50,9 @@ mod util;
 mod tests;
 
 pub use admin_api_contract::{ADMIN_API_CONTRACT_CODES, AdminApiContractAnalyzer};
+pub(crate) use admin_dataset::{
+    AdminDataset, MISSING as DATASET_MISSING, UNFILTERED as DATASET_UNFILTERED,
+};
 pub use app_layout::{AppLayoutAnalyzer, AppLocator};
 pub use app_manifest::AppManifestAnalyzer;
 pub use app_script::AppScriptAnalyzer;

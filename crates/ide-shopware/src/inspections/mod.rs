@@ -80,6 +80,10 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     add(analyzer(diagnostics::EntitySnapshotAnalyzer::new(Some(
         Arc::new(s.entity_catalog()),
     ))));
+    add(new_admin_dataset(diagnostics::AdminDataset {
+        dal: s.dal.clone(),
+        extensions: s.extensions.clone(),
+    }));
     add(new_app_script(
         Some(s.app_scripts.clone()),
         Some(s.extensions.clone()),
