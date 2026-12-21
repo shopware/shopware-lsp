@@ -41,7 +41,7 @@ jobs:
 
       - name: Install cargo-codspeed
         if: steps.cargo-codspeed.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-codspeed --version 6.0.0
+        run: cargo install --locked --force cargo-codspeed --version 6.0.0
 
       - name: Build the benchmarks
         # Only swlsp-bench defines benchmarks.
