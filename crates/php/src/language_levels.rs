@@ -397,6 +397,7 @@ mod tests {
         })));
 
         let manifest = "/app/package/composer.json";
+        let package_dir = filepath::dir(manifest);
         let file = "/app/package/src/Example.php";
         index
             .index(&ParsedFile::from_source(manifest, "8.2"))
@@ -412,7 +413,7 @@ mod tests {
             index.minimum_for_path(file).unwrap(),
             Some(Version::new(8, 1, 0))
         );
-        assert_eq!(*notified.lock().unwrap(), ["/app/package"]);
+        assert_eq!(*notified.lock().unwrap(), [package_dir.as_str()]);
 
         // Closing restores the persisted disk snapshot.
         index.remove_live_document(manifest);
@@ -420,7 +421,10 @@ mod tests {
             index.minimum_for_path(file).unwrap(),
             Some(Version::new(8, 2, 0))
         );
-        assert_eq!(*notified.lock().unwrap(), ["/app/package", "/app/package"]);
+        assert_eq!(
+            *notified.lock().unwrap(),
+            [package_dir.as_str(), package_dir.as_str()]
+        );
 
         index.close().unwrap();
         store.close().unwrap();
