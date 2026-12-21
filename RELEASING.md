@@ -140,11 +140,10 @@ where publishing credentials live):
    (`git tag --sort=-v:refname | head`) and pick the next patch on the
    current channel minor, or bump the minor when starting a new line. Remember:
    even minor = stable, odd minor = pre-release.
-2. **Make sure `main` is green.** The pipeline runs the full `tests.yml`
-   suite (Rust fmt/clippy/tests on Linux, macOS and Windows, the third-party
-   notices check, VS Code and Zed checks) before it builds anything, on both
-   channels. Run `mise run check` locally before tagging. See `AGENTS.md` for
-   the full validation policy.
+2. **Make sure `main` is green.** Both channels run the full `tests.yml`
+   suite alongside the binary builds. GoReleaser waits for validation to
+   pass before creating a draft. Run `mise run check` locally before tagging.
+   See `AGENTS.md` for the full validation policy.
 3. **Update `editors/vscode/package.json` if needed.** The release script
    applies the tag as a version override (`npm version <tag>
    --no-git-tag-version`) before packaging, so a manual bump
@@ -156,19 +155,19 @@ where publishing credentials live):
    git push origin 0.2.1
    ```
 5. **Watch the workflow.** Pushing the tag triggers `Release` under
-   *Actions*. The stage order is the same on both channels:
-   - `channel` (stable or pre-release) and `tests.yml`;
-   - `build-binaries.yml`: nine native builds in a matrix, restoring the
-     dependency caches saved on `main`;
-   - `goreleaser`: downloads and stages the binaries, then GoReleaser
-     publishes archives, packages and `checksums.txt` as a draft release;
-   - `build-vsix.yml` (`version: <tag>`, `pre-release` on the pre-release
-     channel);
-   - `github-release`: attaches the VSIX files and `SHA256SUMS` and publishes
-     the release, flagged as pre-release on that channel;
-   - `homebrew` (stable only) and `publish` to both marketplaces
-     (`environment: release` for stable, `preview` for pre-releases, with
-     `--pre-release` flags there).
+   *Actions*. Both channels use the same workflow.
+   - Channel selection, `tests.yml` and the nine `build-binaries.yml` matrix
+     jobs start in parallel. Each target restores its own mbx cache from `main`.
+   - Once the channel and binaries are ready, `build-vsix.yml` packages
+     the extensions. It can run while tests are still in progress.
+   - Once validation also passes, GoReleaser imports the same binaries
+     and creates a draft with archives, packages and `checksums.txt`.
+     VSIX packaging and GoReleaser can run concurrently.
+   - `github-release` waits for both packaging jobs, attaches the VSIX files
+     and `SHA256SUMS`, then publishes the release with the channel flag.
+   - `homebrew` (stable only) and `publish` run after publication. The
+     marketplaces use the `release` environment for stable releases and
+     `preview` with `--pre-release` for pre-releases.
 
    `SHA256SUMS` is verified (`sha256sum --check`) before every upload and
    publish step; a checksum failure fails the job before anything is
@@ -232,9 +231,10 @@ Notes:
   re-run the failed `build-binaries` job.
 - **GoReleaser fails with a license error.** The `GORELEASER_KEY` secret is
   missing or expired; the prebuilt builder needs GoReleaser Pro.
-- **The release build is slow.** It restores the caches `build-binaries.yml`
-  saves on `main`. If that workflow has not run for a week (GitHub evicts
-  unused caches), start it from *Actions* before tagging.
+- **The release build is slow.** Pushes that change build inputs and manual
+  runs of `build-binaries.yml` on `main` populate the mbx caches. Scheduled
+  runs reuse existing entries. To repopulate missing entries, start
+  *Build release binaries* on `main` from *Actions* before tagging.
 - **The `goreleaser` job is re-run after it created the draft.** That is
   safe: `replace_existing_artifacts` overwrites the draft's files.
 - **"Invalid VSCode extension version".** The version passed to
@@ -262,7 +262,7 @@ Notes:
 | `.goreleaser.yaml` | archives, `deb`/`rpm`/`apk` packages, `checksums.txt` and the draft release from the prebuilt binaries |
 | `.github/workflows/build-vsix.yml` | reusable VSIX build (`version` + `pre-release` inputs) from those artifacts |
 | `.github/workflows/tests.yml` | Rust (Linux/macOS/Windows), lint, notices, VS Code, Zed gates |
-| `.github/actions/setup-rust` | installs the `rust-toolchain.toml` toolchain, extra targets, Cargo cache |
+| `.github/actions/setup-rust` | installs the pinned toolchain, extra targets and mbx with a separate cache per build |
 | `scripts/release/stage-binaries.sh` | artifacts → `target/<triple>/release/` and `target/prebuilt/` |
 | `scripts/release/update-homebrew-cask.sh` | writes `Casks/shopware-lsp.rb` for the tap (stable only) |
 | `scripts/build-vsix-release.mjs` | stage binary → `vsce package` × 8 → `SHA256SUMS` |

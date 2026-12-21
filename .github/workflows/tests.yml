@@ -4,11 +4,14 @@ on:
   workflow_call:
   push:
     branches: [ main ]
-    paths:
+    paths: &test-paths
       - 'editors/vscode/**'
       - 'editors/zed/**'
       - '**.rs'
       - 'crates/**'
+      - 'docs/inspections.md'
+      - '.cargo/**'
+      - '.gitattributes'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -18,46 +21,31 @@ on:
       - 'THIRD_PARTY_NOTICES.md'
       - 'about.toml'
       - 'about.hbs'
+      - '.github/workflows/actions.lock'
       - '.github/workflows/tests.yml'
       - '.github/actions/setup-rust/**'
   pull_request:
     branches: [ main, feat/next-gen ]
-    paths:
-      - 'editors/vscode/**'
-      - 'editors/zed/**'
-      - '**.rs'
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'mise.toml'
-      - 'scripts/generate-notices.sh'
-      - 'LICENSE'
-      - 'THIRD_PARTY_NOTICES.md'
-      - 'about.toml'
-      - 'about.hbs'
-      - '.github/workflows/tests.yml'
-      - '.github/actions/setup-rust/**'
+    paths: *test-paths
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run in progress. Runs on main
-# and runs called by the release finish, so every commit there has a result.
+# Only PR revisions share a group. Give every main and release run its own
+# group so consecutive merges neither wait for nor displace one another.
 concurrency:
-  # Not the name of a calling workflow's own group: group names ignore case,
-  # and a called workflow waiting for its caller's group never starts.
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: Test
-    needs: [rust, notices]
+    needs: [rust, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-    - name: Require the Rust test runs and the notices check
+    - name: Require the Rust test runs and lint checks
       env:
         RESULTS: ${{ join(needs.*.result, ',') }}
       run: test "$RESULTS" = success,success
@@ -65,6 +53,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - name: Checkout code
       uses: actions/checkout@v7.0.1
@@ -77,24 +66,10 @@ jobs:
         cache-key: lint
 
     - name: Check formatting
-      run: cargo fmt --all --check
+      run: mbx fmt --all --check
 
     - name: Run clippy
-      run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-  notices:
-    name: Third-party notices
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v7.0.1
-      with:
-        persist-credentials: false
-
-    - name: Set up Rust
-      uses: $/.github/actions/setup-rust
-      with:
-        cache-key: notices
+      run: mbx clippy --locked --workspace --all-targets -- -D warnings
 
     - name: Install cargo-about
       uses: taiki-e/install-action@v2.87.31
@@ -103,11 +78,15 @@ jobs:
 
     - name: Require an up-to-date THIRD_PARTY_NOTICES.md
       # Regenerate locally with `mise run notices` after changing dependencies.
+      env:
+        # mbx reads CARGO to find the real Cargo executable.
+        SWLSP_CARGO: mbx
       run: bash scripts/generate-notices.sh --check
 
   rust:
     name: Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -120,14 +99,8 @@ jobs:
 
     - name: Set up Rust
       uses: $/.github/actions/setup-rust
-
-    # Each platform saves its own cache on main. PRs and tags only restore.
-    - name: Set up the mbx cache
-      uses: jdx/mr-boxington-action@v1.10.1
       with:
-        version: '2.3.0' # Keep in sync with mise.toml.
-        backend: github
-        cache-key-suffix: rust-test
+        cache-key: rust-test
 
     - name: Run tests
       # Match the rust-test task in mise.toml and report all failures per platform.
@@ -139,6 +112,7 @@ jobs:
   vscode:
     name: VS Code extension
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
     - name: Checkout code
       uses: actions/checkout@v7.0.1
@@ -161,6 +135,7 @@ jobs:
   zed:
     name: Zed extension
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: editors/zed
@@ -177,32 +152,37 @@ jobs:
         rustup show
         (cd ../.. && rustup toolchain install)
 
-    # Two workspaces: the extension, and the server the contract check builds
-    # in debug mode.
-    - uses: Swatinem/rust-cache@v2.9.3
+    # One object bundle covers both the extension and the root server.
+    # Key it by both dependency sets instead of saving a bundle per commit.
+    - name: Set up the mbx cache
+      uses: jdx/mr-boxington-action@v1.10.2
       with:
-        shared-key: zed
-        cache-on-failure: true
-        workspaces: |
-          editors/zed
-          .
+        version: '2.3.0' # Keep in sync with mise.toml.
+        backend: github
+        github-cache-mode: objects
+        isolate-objects-cache: true
+        incremental: false
+        cache-key: mbx-zed-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '.cargo/config*') }}
+        restore-keys: mbx-zed-v1-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Check formatting and lint
       run: |
-        cargo fmt --check
-        cargo clippy --locked --all-targets -- -D warnings
+        mbx fmt --check
+        mbx clippy --locked --all-targets -- -D warnings
 
     - name: Run tests
       run: |
-        cargo test --locked
+        mbx test --locked
         python3 scripts/test-sw-action.py
 
     - name: Build WASM extension
       run: |
-        cargo build --locked --release --target wasm32-wasip2
+        mbx build --locked --release --target wasm32-wasip2
         test -s target/wasm32-wasip2/release/zed_shopware_lsp.wasm
 
     - name: Check local server contracts and editor parity
+      env:
+        SWLSP_CARGO: mbx
       run: bash scripts/check-local.sh
 
   build:
@@ -210,6 +190,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test, lint, rust, vscode, zed]
     if: ${{ always() }}
+    timeout-minutes: 5
     steps:
     - name: Require all checks
       env:

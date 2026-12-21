@@ -1,24 +1,13 @@
 name: Set up the pinned Rust toolchain
-description: Install the pinned Rust toolchain, extra targets and an optional Cargo cache
+description: Install the pinned Rust toolchain, extra targets and the mbx cache
 inputs:
   targets:
     description: Space-separated extra Rust targets to install
     required: false
     default: ''
   cache-key:
-    description: >-
-      Shared key for Swatinem/rust-cache. Omit it when the job manages its
-      own cache. The key already includes the runner's OS and architecture,
-      the toolchain and Cargo.lock.
-    required: false
-    default: ''
-  save-cache:
-    description: >-
-      Whether to save the cache after the job. A cache saved by a tag run can
-      only be restored by that tag, so release builds restore the cache of
-      the default branch and save nothing.
-    required: false
-    default: 'true'
+    description: Cache scope for this job or release target
+    required: true
 runs:
   using: composite
   steps:
@@ -36,12 +25,14 @@ runs:
         rustc --version
         cargo --version
 
-    # Caches ~/.cargo (registry index, crate sources, git checkouts) and the
-    # dependency artifacts in target/; workspace crates are rebuilt.
-    - uses: Swatinem/rust-cache@v2.9.3
-      if: ${{ inputs.cache-key != '' }}
+    - name: Set up the mbx cache
+      uses: jdx/mr-boxington-action@v1.10.2
       with:
-        shared-key: ${{ inputs.cache-key }}
-        save-if: ${{ inputs.save-cache == 'true' }}
-        # A failed test run still compiled the dependencies.
-        cache-on-failure: true
+        version: '2.3.0' # Keep in sync with mise.toml.
+        backend: github
+        # Scope fallback restores too. A suffix only separates exact hits.
+        cache-generation: v1-${{ inputs.cache-key }}
+        # Keep the dependency-keyed target tree. Per-commit rustc state
+        # across the test matrix can fill the 10 GB quota in two pushes.
+        incremental: false
+        save-on-workflow-dispatch: ${{ github.ref == 'refs/heads/main' }}

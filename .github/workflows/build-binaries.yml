@@ -18,11 +18,9 @@ name: Build release binaries
 # - macOS x86_64 and arm64, built on an Apple Silicon runner.
 # - Windows x86_64 (MSVC, static CRT so no VC++ redistributable is needed).
 
-# Caching: a release runs on a tag, and a cache saved by a tag run can only be
-# restored by that same tag. So the release restores the dependency caches the
-# default branch saved, and this workflow also runs on main (when the
-# dependencies or the toolchain change, weekly, and on request) to keep those
-# caches warm and to notice a broken cross build before a tag is pushed.
+# Pushes and manual runs on main populate one mbx cache per target. Scheduled
+# builds exercise the cross builds and refresh existing cache entries. Tags
+# restore those caches and build the CLI with the release version.
 
 on:
   workflow_call:
@@ -36,6 +34,8 @@ on:
     paths:
       - 'Cargo.lock'
       - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - '.cargo/**'
       - 'rust-toolchain.toml'
       - '.github/workflows/build-binaries.yml'
       - '.github/actions/setup-rust/**'
@@ -150,7 +150,6 @@ jobs:
         with:
           targets: ${{ matrix.target }}
           cache-key: dist-${{ matrix.target }}
-          save-cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
       - name: Build
         shell: bash
@@ -158,7 +157,7 @@ jobs:
         env:
           CARGO_BUILD_COMMAND: ${{ matrix.zigbuild && 'zigbuild' || 'build' }}
           BUILD_TARGET: ${{ matrix.zig-target || matrix.target }}
-        run: cargo "$CARGO_BUILD_COMMAND" --locked --profile dist -p swlsp-cli --bin shopware-lsp --target "$BUILD_TARGET"
+        run: mbx "$CARGO_BUILD_COMMAND" --locked --profile dist -p swlsp-cli --bin shopware-lsp --target "$BUILD_TARGET"
 
       - name: Locate binary
         id: binary
