@@ -199,6 +199,9 @@ jobs:
     needs: [channel, github-release]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     # `release` gates stable publications, `preview` pre-releases.
     environment: ${{ needs.channel.outputs.name == 'stable' && 'release' || 'preview' }}
     env:
@@ -211,7 +214,7 @@ jobs:
           node-version: 24
 
       - name: Install publishing tools
-        run: npm install --global @vscode/vsce@3.9.1 ovsx@1.1.1
+        run: npm install --global @vscode/vsce@4.1.1 ovsx@1.5.0
 
       - name: Download release packages
         env:
@@ -227,24 +230,16 @@ jobs:
         run: sha256sum --check SHA256SUMS
 
       - name: Publish to Visual Studio Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCODE_PUBLISH_TOKEN }}
         run: |
           args=(--skip-duplicate)
           if [ "$CHANNEL" = pre-release ]; then
             args+=(--pre-release)
           fi
-          vsce publish "${args[@]}" --packagePath out/*.vsix
+          vsce publish --oidc "${args[@]}" --packagePath out/*.vsix
 
       - name: Publish to Open VSX
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PUBLISH_TOKEN }}
-        run: |
-          args=(--skip-duplicate)
-          if [ "$CHANNEL" = pre-release ]; then
-            args+=(--pre-release)
-          fi
-          ovsx publish "${args[@]}" --packagePath out/*.vsix
+        # ovsx reads the pre-release flag from each prebuilt VSIX.
+        run: ovsx publish --trusted-publishing --skip-duplicate --packagePath out/*.vsix
 
       - name: Add publishing summary
         env:
