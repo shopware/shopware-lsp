@@ -85,12 +85,23 @@ developer's cache. The CLI test helpers in `crates/cli/src/tests/common.rs` do
 this once per test binary; tests that change other environment variables must
 not run concurrently with readers of the same variable.
 
-CI runs workspace tests and compiles the opt-in integration suite through
-mbx on Linux, macOS and Windows. The separate binary workflow builds the
-release artifacts. CI also checks formatting, Clippy and
-`THIRD_PARTY_NOTICES.md`. The `Test` check aggregates
-its prerequisites and fails if any of them fails, is cancelled, or is skipped.
-CodSpeed runs only the benchmarks in `crates/bench`.
+CI uses mbx for all Rust builds. The workspace tests and integration suite
+compile on Linux, macOS and Windows. Tests, lint, CodSpeed and each release
+target have separate Cargo caches on `main`. The Zed job shares one mbx
+object cache across the extension and server workspaces. CI disables
+per-commit incremental state to leave room for all platforms. Local builds
+keep their usual mbx settings.
+
+The `Lint` job checks formatting, Clippy and `THIRD_PARTY_NOTICES.md`.
+The `Test` check requires both the Rust test matrix and `Lint` to pass.
+The separate binary workflow builds the release artifacts.
+
+New revisions of a pull request supersede running tests and benchmarks for
+that PR. Merges to `main` run independently. CodSpeed runs only in
+`shopware/shopware-lsp`, including pull requests from forks. It uses a fixed
+`m8g.large` RunsOn runner for comparable wall-time measurements. Changes to
+the Rust workspace, its build inputs or the benchmark workflow trigger the
+benchmarks in `crates/bench`. Changes confined to `editors/` or `docs/` skip CodSpeed.
 
 ### Formatting and dependency changes
 

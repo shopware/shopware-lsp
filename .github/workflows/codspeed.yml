@@ -3,18 +3,40 @@ name: CodSpeed Benchmarks
 on:
   push:
     branches: [ main ]
+    paths: &benchmark-paths
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.gitattributes'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
+      - '.github/actions/setup-rust/**'
+      - '.github/workflows/actions.lock'
+      - '.github/workflows/codspeed.yml'
+      - '.github/runs-on.yml'
   pull_request:
     branches: [ main, feat/next-gen ]
+    paths: *benchmark-paths
   # `workflow_dispatch` allows CodSpeed to trigger backtest
   # performance analysis in order to generate initial data.
   workflow_dispatch:
 
+# Keep every main baseline and manual backtest. Only supersede PR revisions.
+concurrency:
+  group: codspeed-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   benchmarks:
     name: Benchmarks
+    if: ${{ github.repository == 'shopware/shopware-lsp' }}
     # Keep the instance type fixed so walltime results use the same CPU generation.
     runs-on: runs-on=${{ github.run_id }}/cpu=2/family=m8g.large/image=ubuntu24-full-arm64/spot=price-capacity-optimized
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      CARGO_CODSPEED_VERSION: '6.0.0'
     permissions:
       contents: read # required for actions/checkout
       id-token: write # required for OIDC authentication with CodSpeed
@@ -30,25 +52,24 @@ jobs:
         with:
           cache-key: codspeed
 
-      # Compiling cargo-codspeed takes longer than the benchmarks; keep the
-      # binary until its version changes.
+      # Reuse the tool independently of Cargo.lock changes.
       - name: Restore cargo-codspeed
         id: cargo-codspeed
         uses: actions/cache@v5.0.4
         with:
           path: ~/.cargo/bin/cargo-codspeed
-          key: cargo-codspeed-6.0.0-${{ runner.os }}-${{ runner.arch }}
+          key: cargo-codspeed-${{ env.CARGO_CODSPEED_VERSION }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install cargo-codspeed
         if: steps.cargo-codspeed.outputs.cache-hit != 'true'
-        run: cargo install --locked --force cargo-codspeed --version 6.0.0
+        run: mbx install --locked --force cargo-codspeed --version "$CARGO_CODSPEED_VERSION"
 
       - name: Build the benchmarks
         # Only swlsp-bench defines benchmarks.
-        run: cargo codspeed build -m walltime -p swlsp-bench
+        run: mbx codspeed build -m walltime -p swlsp-bench
 
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@v5.6.0
         with:
           mode: walltime
-          run: cargo codspeed run -m walltime -p swlsp-bench
+          run: mbx codspeed run -m walltime -p swlsp-bench

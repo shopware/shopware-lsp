@@ -4,12 +4,11 @@ name: Release
 # even minor is a stable release, an odd minor a pre-release (the marketplaces
 # reject semver pre-release identifiers, so the channel cannot be in the tag).
 #
-#   channel ─ tests ─ binaries (matrix) ─ GoReleaser (draft release)
-#                                              └ VSIX ─ publish release ┬ Homebrew (stable)
-#                                                                       └ marketplaces
+# Channel selection, tests and the binary matrix start together. VSIX packaging
+# can start as soon as the binaries and channel are ready. GoReleaser also
+# waits for tests before creating a draft. Publication requires both outputs.
 #
-# GoReleaser compiles nothing: build-binaries.yml builds every target natively
-# and GoReleaser's prebuilt builder imports the results (.goreleaser.yaml).
+# GoReleaser's prebuilt builder imports the same binaries as the VSIX job.
 
 # The binaries and the VSIX tooling restore caches. A tag run can only read
 # caches saved on the default branch (pull requests cannot write there), and
@@ -54,14 +53,13 @@ jobs:
 
   binaries:
     name: Build release binaries
-    needs: validate
     uses: ./.github/workflows/build-binaries.yml
     with:
       version: ${{ github.ref_name }}
 
   goreleaser:
     name: Publish binaries with GoReleaser
-    needs: [channel, binaries]
+    needs: [channel, validate, binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -104,7 +102,7 @@ jobs:
 
   vsix:
     name: Build VSIX packages
-    needs: [channel, goreleaser]
+    needs: [channel, binaries]
     uses: ./.github/workflows/build-vsix.yml
     with:
       version: ${{ github.ref_name }}
@@ -112,7 +110,7 @@ jobs:
 
   github-release:
     name: Attach VSIX packages and publish release
-    needs: [channel, vsix]
+    needs: [channel, goreleaser, vsix]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

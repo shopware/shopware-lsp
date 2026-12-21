@@ -6,8 +6,8 @@ workflows:
     '.github/workflows/build-binaries.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
+        - 'jdx/mr-boxington-action@v1.10.2'
         - 'mlugg/setup-zig@v2.2.1'
-        - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.87.31'
     '.github/workflows/build-vsix.yml':
         - 'actions/checkout@v7.0.1'
@@ -18,7 +18,7 @@ workflows:
         - 'actions/cache@v5.0.4'
         - 'actions/checkout@v7.0.1'
         - 'codspeedhq/action@v5.6.0'
-        - 'swatinem/rust-cache@v2.9.3'
+        - 'jdx/mr-boxington-action@v1.10.2'
     '.github/workflows/release.yml':
         - 'actions/attest@v4.2.2'
         - 'actions/checkout@v7.0.1'
@@ -29,8 +29,7 @@ workflows:
     '.github/workflows/tests.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.1.0'
-        - 'jdx/mr-boxington-action@v1.10.1'
-        - 'swatinem/rust-cache@v2.9.3'
+        - 'jdx/mr-boxington-action@v1.10.2'
         - 'taiki-e/install-action@v2.87.31'
     '.github/workflows/zed-contracts.yml':
         - 'actions/checkout@v7.0.1'
@@ -88,9 +87,9 @@ dependencies:
         commit: 'sha1-a4f02ab5355a589de60d917a659ce617ed19b3de'
         owner_id: 24697112
         repo_id: 209873006
-    'jdx/mr-boxington-action@v1.10.1':
-        ref: 'v1.10.1'
-        commit: 'sha1-b150db08a5c8bee93ac1dd6a04088a542b425718'
+    'jdx/mr-boxington-action@v1.10.2':
+        ref: 'v1.10.2'
+        commit: 'sha1-fa2438baea736deb5fc7c78eb80d1d1625f34bed'
         owner_id: 216188
         repo_id: 1345301886
     'mlugg/setup-zig@v2.2.1':
@@ -103,11 +102,6 @@ dependencies:
         commit: 'sha1-f603d3be9d8dd9871a265776e625a27b00effe05'
         owner_id: 160145231
         repo_id: 749429568
-    'swatinem/rust-cache@v2.9.3':
-        ref: 'v2.9.3'
-        commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
-        owner_id: 580492
-        repo_id: 298565987
     'taiki-e/install-action@v2.87.31':
         ref: 'v2.87.31'
         commit: 'sha1-1e29709c0ec63babbe8f266397a465f29a825f91'
