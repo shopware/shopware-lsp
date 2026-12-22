@@ -1555,13 +1555,50 @@ pub const SEMANTIC_TOKEN_NUMBER: u32 = 5;
 pub const SEMANTIC_TOKEN_CLASS: u32 = 6;
 pub const SEMANTIC_TOKEN_FUNCTION: u32 = 7;
 pub const SEMANTIC_TOKEN_OPERATOR: u32 = 8;
+pub const SEMANTIC_TOKEN_NAMESPACE: u32 = 9;
+pub const SEMANTIC_TOKEN_INTERFACE: u32 = 10;
+pub const SEMANTIC_TOKEN_ENUM: u32 = 11;
+pub const SEMANTIC_TOKEN_ENUM_MEMBER: u32 = 12;
+pub const SEMANTIC_TOKEN_METHOD: u32 = 13;
+pub const SEMANTIC_TOKEN_PARAMETER: u32 = 14;
 
 /// Token type names indexed by the `SEMANTIC_TOKEN_*` constants.
 pub const SEMANTIC_TOKEN_TYPES: &[&str] = &[
-    "keyword", "property", "type", "variable", "string", "number", "class", "function", "operator",
+    "keyword",
+    "property",
+    "type",
+    "variable",
+    "string",
+    "number",
+    "class",
+    "function",
+    "operator",
+    "namespace",
+    "interface",
+    "enum",
+    "enumMember",
+    "method",
+    "parameter",
 ];
 
-pub const SEMANTIC_TOKEN_MODIFIERS: &[&str] = &[];
+pub const SEMANTIC_MODIFIER_DECLARATION: u32 = 1 << 0;
+pub const SEMANTIC_MODIFIER_READONLY: u32 = 1 << 1;
+pub const SEMANTIC_MODIFIER_STATIC: u32 = 1 << 2;
+pub const SEMANTIC_MODIFIER_ABSTRACT: u32 = 1 << 3;
+pub const SEMANTIC_MODIFIER_DEPRECATED: u32 = 1 << 4;
+pub const SEMANTIC_MODIFIER_MODIFICATION: u32 = 1 << 5;
+pub const SEMANTIC_MODIFIER_DEFAULT_LIBRARY: u32 = 1 << 6;
+
+/// Modifier names in bit order.
+pub const SEMANTIC_TOKEN_MODIFIERS: &[&str] = &[
+    "declaration",
+    "readonly",
+    "static",
+    "abstract",
+    "deprecated",
+    "modification",
+    "defaultLibrary",
+];
 
 impl SemanticTokensLegend {
     /// The server's legend.

@@ -82,6 +82,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
         s.php(),
     )));
     if server.domain_enabled("php") {
+        server.semantic_tokens(Arc::new(semantic::PhpSymbolProvider(s.php())));
         server.action(Arc::new(codeaction::PhpImportsProvider::new(s.php())));
         server.action(Arc::new(codeaction::PhpExtractVariableProvider::new(
             s.php(),

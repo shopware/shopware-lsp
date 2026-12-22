@@ -62,7 +62,7 @@ pub use context::{NameResolver, PhpContext, name_resolver_for};
 pub use embedded::{
     EmbeddedCssSelector, EmbeddedJsonLiteral, EmbeddedLanguage, EmbeddedLanguageString,
     EmbeddedPhpString, EmbeddedXPathExpression, embedded_css_selectors, embedded_json_literals,
-    embedded_language_strings, embedded_xpath_expressions,
+    embedded_language_strings, embedded_language_strings_with, embedded_xpath_expressions,
 };
 pub use loader::WORKSPACE_GRAPH_DETAIL_CACHE_SIZE;
 pub use persistence::{

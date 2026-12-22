@@ -80,7 +80,7 @@ fn php_navigation_uses_unsaved_utf16_positions_and_feature_settings() {
     std::fs::create_dir(&config).unwrap();
     std::fs::write(
         config.join("shopware-lsp.yaml"),
-        "version: 1\nfeatures:\n  declaration: false\n  callHierarchy: false\n",
+        "version: 1\nfeatures:\n  declaration: false\n  callHierarchy: false\n  semanticTokens: false\n",
     )
     .unwrap();
     let server = Server::new(None, "", "test");
@@ -90,6 +90,7 @@ fn php_navigation_uses_unsaved_utf16_positions_and_feature_settings() {
     assert_eq!(init["capabilities"]["typeDefinitionProvider"], true);
     assert!(init["capabilities"]["declarationProvider"].is_null());
     assert!(init["capabilities"]["callHierarchyProvider"].is_null());
+    assert!(init["capabilities"]["semanticTokensProvider"].is_null());
     client.wait_notification("shopware/indexingCompleted");
     let uri = file_uri(&root.path().join("Test.php"));
     client.open(&uri, 1, "<?php class Old {}");
@@ -113,7 +114,7 @@ fn php_navigation_uses_unsaved_utf16_positions_and_feature_settings() {
 }
 
 #[test]
-fn framework_client_profile_suppresses_php_call_hierarchy() {
+fn framework_client_profile_suppresses_php_call_hierarchy_and_tokens() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let server = Server::new(None, "", "test");
@@ -146,6 +147,66 @@ fn framework_client_profile_suppresses_php_call_hierarchy() {
         json!({"textDocument":{"uri":uri},"position":{"line":0,"character":16}}),
     );
     assert!(items.is_null(), "{items}");
+    assert_eq!(
+        client.call(
+            "textDocument/semanticTokens/full",
+            json!({"textDocument":{"uri":uri}})
+        )["data"],
+        json!([])
+    );
+    client.call("shutdown", json!({}));
+    client.notify("exit", json!({}));
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn php_semantic_tokens_follow_unsaved_edits_and_encode_utf16() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config = root.path().join(".config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(config.join("shopware-lsp.yaml"), "version: 1\n").unwrap();
+    let server = Server::new(None, "", "test");
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    let init = client.initialize(root.path(), json!({}));
+    let legend = &init["capabilities"]["semanticTokensProvider"]["legend"];
+    assert_eq!(legend["tokenTypes"][9], "namespace");
+    assert_eq!(legend["tokenModifiers"][0], "declaration");
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = file_uri(&root.path().join("Test.php"));
+    let params = json!({"textDocument":{"uri":uri}});
+    client.open(&uri, 1, "<?php class Old {}");
+    assert_eq!(
+        client.call("textDocument/semanticTokens/full", params.clone())["data"],
+        json!([0, 12, 3, 6, 1])
+    );
+    let prefix = "/* 🦀 */ interface ";
+    client.change(
+        &uri,
+        2,
+        &format!("<?php\n{prefix}Fresh {{}}\nclass C implements Fresh {{}}"),
+    );
+    assert_eq!(
+        client.call("textDocument/semanticTokens/full", params)["data"],
+        json!([
+            1,
+            prefix.encode_utf16().count(),
+            5,
+            10,
+            1,
+            1,
+            6,
+            1,
+            6,
+            1,
+            0,
+            13,
+            5,
+            10,
+            0
+        ])
+    );
     client.call("shutdown", json!({}));
     client.notify("exit", json!({}));
     client.shutdown().unwrap();

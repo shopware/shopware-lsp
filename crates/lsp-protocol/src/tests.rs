@@ -256,7 +256,7 @@ fn misc_shapes_serialize_compactly() {
     );
     assert_eq!(
         encode(&SemanticTokensLegend::shopware()),
-        json!({"tokenTypes": ["keyword", "property", "type", "variable", "string", "number", "class", "function", "operator"], "tokenModifiers": []})
+        json!({"tokenTypes": ["keyword", "property", "type", "variable", "string", "number", "class", "function", "operator", "namespace", "interface", "enum", "enumMember", "method", "parameter"], "tokenModifiers": ["declaration", "readonly", "static", "abstract", "deprecated", "modification", "defaultLibrary"]})
     );
     assert_eq!(
         SEMANTIC_TOKEN_TYPES[SEMANTIC_TOKEN_OPERATOR as usize],

@@ -1089,69 +1089,105 @@ pub(crate) fn encode_semantic_tokens(
     document: &TextDocument,
     tokens: &[SemanticToken],
 ) -> Vec<u32> {
-    struct Positioned {
-        line: u32,
-        start: u32,
-        length: u32,
-        token_type: u32,
-        modifiers: u32,
+    if tokens.is_empty() {
+        return Vec::new();
     }
-    let source_len = document.source().len() as u32;
+    let ordered: std::borrow::Cow<'_, [SemanticToken]> = if tokens.windows(2).all(|pair| {
+        (
+            pair[0].range.start(),
+            pair[0].range.end(),
+            pair[0].token_type,
+        ) <= (
+            pair[1].range.start(),
+            pair[1].range.end(),
+            pair[1].token_type,
+        )
+    }) {
+        std::borrow::Cow::Borrowed(tokens)
+    } else {
+        let mut sorted = tokens.to_vec();
+        sorted.sort_unstable_by_key(|token| {
+            (token.range.start(), token.range.end(), token.token_type)
+        });
+        std::borrow::Cow::Owned(sorted)
+    };
+    let source = document.source();
+    let source_len = source.len() as u32;
     let line_index = document.line_index();
-    let mut positioned: Vec<Positioned> = tokens
-        .iter()
-        .filter_map(|token| {
-            let start: u32 = token.range.start().into();
-            let end: u32 = token.range.end().into();
-            if start >= end
-                || end > source_len
-                || token.token_type as usize >= protocol::SEMANTIC_TOKEN_TYPES.len()
-            {
-                return None;
-            }
-            let (start_line, start_character) = line_index.position_utf16(start);
-            let (end_line, end_character) = line_index.position_utf16(end);
-            // Token lengths cannot cross lines unless the client advertises
-            // multiline support; providers emit lexical ranges.
-            if start_line != end_line || end_character <= start_character {
-                return None;
-            }
-            Some(Positioned {
-                line: start_line,
-                start: start_character,
-                length: end_character - start_character,
-                token_type: token.token_type,
-                modifiers: token.modifiers,
-            })
-        })
-        .collect();
-    positioned.sort_by_key(|token| (token.line, token.start, token.length, token.token_type));
-    let mut data = Vec::with_capacity(positioned.len() * 5);
+    let line_count = line_index.line_count() as u32;
+    let mut current_line = 0u32;
+    let mut line_start = 0u32;
+    let mut next_line_start = (line_count > 1).then(|| line_index.line_start(1));
+    let mut line_is_ascii = source[..next_line_start.unwrap_or(source_len) as usize].is_ascii();
+    let mut data = Vec::with_capacity(ordered.len() * 5);
     let mut previous: Option<(u32, u32)> = None;
-    let mut last_end = 0;
-    for token in positioned {
+    let mut last_end = 0u32;
+
+    for token in ordered.iter() {
+        let start: u32 = token.range.start().into();
+        let end: u32 = token.range.end().into();
+        if start >= end
+            || end > source_len
+            || token.token_type as usize >= protocol::SEMANTIC_TOKEN_TYPES.len()
+        {
+            continue;
+        }
+        // Advance the line cursor forward in O(1) for sequential tokens,
+        // falling back to a binary search only on multi-line jumps.
+        if next_line_start.is_some_and(|next| start >= next) {
+            let next_line = current_line + 1;
+            let after_next =
+                (next_line + 1 < line_count).then(|| line_index.line_start(next_line + 1));
+            if after_next.is_none_or(|limit| start < limit) {
+                current_line = next_line;
+                line_start = next_line_start.unwrap_or(source_len);
+                next_line_start = after_next;
+            } else {
+                current_line = line_index.position(start).0;
+                line_start = line_index.line_start(current_line);
+                next_line_start = (current_line + 1 < line_count)
+                    .then(|| line_index.line_start(current_line + 1));
+            }
+            let limit = next_line_start.unwrap_or(source_len) as usize;
+            line_is_ascii = source[line_start as usize..limit].is_ascii();
+        }
+        // Token lengths cannot cross lines unless the client advertises
+        // multiline support; providers emit lexical ranges.
+        if next_line_start.is_some_and(|next| end >= next) {
+            continue;
+        }
+        let (start_character, length) = if line_is_ascii {
+            (start - line_start, end - start)
+        } else {
+            let (start_line, start_col) = line_index.position_utf16(start);
+            let (end_line, end_col) = line_index.position_utf16(end);
+            if start_line != end_line || end_col <= start_col {
+                continue;
+            }
+            (start_col, end_col - start_col)
+        };
         if let Some((line, _)) = previous
-            && token.line == line
-            && token.start < last_end
+            && current_line == line
+            && start_character < last_end
         {
             // Overlapping tokens are invalid unless negotiated; the earlier
             // sorted token wins.
             continue;
         }
         let (delta_line, delta_start) = match previous {
-            Some((line, start)) if token.line == line => (0, token.start - start),
-            Some((line, _)) => (token.line - line, token.start),
-            None => (token.line, token.start),
+            Some((line, prev_start)) if current_line == line => (0, start_character - prev_start),
+            Some((line, _)) => (current_line - line, start_character),
+            None => (current_line, start_character),
         };
         data.extend([
             delta_line,
             delta_start,
-            token.length,
+            length,
             token.token_type,
             token.modifiers,
         ]);
-        previous = Some((token.line, token.start));
-        last_end = token.start + token.length;
+        previous = Some((current_line, start_character));
+        last_end = start_character + length;
     }
     data
 }
