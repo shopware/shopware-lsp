@@ -125,6 +125,8 @@ configuration is needed.
   for untyped callback parameters use `features.phpClosureParameterHints`.
 - **Refactoring** includes Extract Variable, Extract Method, Organize Imports,
   unused-import fixes and [PSR-4 class moves](docs/reference.md#moving-php-classes).
+- **[PHPUnit navigation](docs/reference.md#phpunit-navigation)** links classes
+  and their tests in both directions and offers to create missing tests.
 - **Typed Twig variables** from controllers, components, globals and
   annotations, with member completion and navigation back to PHP. Opt-in
   strict rules report access on null and undefined variables.

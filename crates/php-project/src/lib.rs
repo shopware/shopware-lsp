@@ -146,7 +146,6 @@ impl Model {
         }
         if let Some((package_root, composer)) =
             nearest_composer_package(&workspace_root, &directory)?
-            && clean(&package_root) != clean(&workspace_root)
         {
             return Ok(composer_psr4_mappings(&package_root, &composer));
         }
@@ -340,8 +339,12 @@ fn nearest_composer_package(
     workspace_root: &Path,
     directory: &Path,
 ) -> Result<Option<(PathBuf, ComposerFile)>, Error> {
+    let workspace_root = clean(workspace_root);
     let mut current = clean(directory);
     loop {
+        if current == workspace_root {
+            return Ok(None);
+        }
         let path = current.join("composer.json");
         match std::fs::read(&path) {
             Ok(content) => {
@@ -359,9 +362,6 @@ fn nearest_composer_package(
                     source,
                 });
             }
-        }
-        if current == workspace_root {
-            return Ok(None);
         }
         match current.parent() {
             Some(parent) if parent != current => current = parent.to_path_buf(),

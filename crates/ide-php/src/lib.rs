@@ -9,6 +9,8 @@ pub mod folding;
 pub mod formatting;
 pub mod inlay;
 pub mod inspections;
+mod phpunit;
+mod psr4;
 pub mod selection;
 pub mod semantic;
 
@@ -83,6 +85,12 @@ fn register(server: &Registrar<'_>, s: &Services) {
         s.php(),
     )));
     if server.domain_enabled("php") {
+        let tests = Arc::new(phpunit::PHPUnit::new(
+            s.php.clone(),
+            server.server.downgrade(),
+        ));
+        server.code_lens(tests.clone());
+        server.action(tests);
         server.file_rename(Arc::new(class_move::ClassMove(s.php.clone())));
         server.semantic_tokens(Arc::new(semantic::PhpSymbolProvider(s.php())));
         server.inlay_hint(Arc::new(inlay::ArgumentHints {

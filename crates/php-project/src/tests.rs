@@ -103,6 +103,18 @@ fn psr4_mappings_for_directory_use_nearest_composer_package() {
     let root_mappings = model
         .psr4_mappings_for_directory(&root.join("src"))
         .unwrap();
+    // Root lookups should answer from the loaded model without re-reading root composer.json.
+    write(&root.join("composer.json"), "{ invalid json");
+    assert_eq!(
+        model.psr4_mappings_for_directory(&root).unwrap(),
+        root_mappings
+    );
+    assert_eq!(
+        model
+            .psr4_mappings_for_directory(&root.join("src"))
+            .unwrap(),
+        root_mappings
+    );
     assert_eq!(
         root_mappings,
         vec![Psr4Mapping {

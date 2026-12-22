@@ -226,8 +226,13 @@ fn finish_document(
         std::fs::create_dir_all(&directory).map_err(|error| {
             CliError::fail(format!("create edit directory {directory}: {error}"))
         })?;
-        write_file(&document.path, document.after.as_bytes(), document.mode)
-            .map_err(|error| CliError::fail(format!("write {}: {error}", document.path)))?;
+        if document.created && !document.exists {
+            std::fs::File::create_new(&document.path)
+                .and_then(|mut file| file.write_all(document.after.as_bytes()))
+        } else {
+            write_file(&document.path, document.after.as_bytes(), document.mode)
+        }
+        .map_err(|error| CliError::fail(format!("write {}: {error}", document.path)))?;
     }
     Ok(())
 }

@@ -64,18 +64,7 @@ fn class_name(model: &Model, file: &Path) -> Option<String> {
         matches.insert(name);
     }
     let name = matches.pop_first()?;
-    if !matches.is_empty()
-        || !name.contains('\\')
-        || !name.split('\\').all(|part| {
-            !part.is_empty()
-                && part.bytes().enumerate().all(|(i, b)| {
-                    b == b'_'
-                        || b.is_ascii_alphabetic()
-                        || b >= 128
-                        || (i != 0 && b.is_ascii_digit())
-                })
-        })
-    {
+    if !matches.is_empty() || !crate::psr4::valid_name(&name) {
         return None;
     }
     Some(name)

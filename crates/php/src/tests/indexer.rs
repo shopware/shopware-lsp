@@ -631,3 +631,90 @@ fn empty_method_bodies_survive_restart_and_reindexing() {
     assert!(!empty(&reopened, "hook"));
     reopened.close().unwrap();
 }
+
+#[test]
+fn phpunit_navigation_indexes_only_mapped_nested_package_tests() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    for package in ["custom/plugins/Example", "vendor/vendor-name/Example"] {
+        let package = root.join(package);
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("composer.json"),
+            r#"{"autoload-dev":{"psr-4":{"Example\\Tests\\":"tests/unit/"}}}"#,
+        )
+        .unwrap();
+    }
+    let config = tempfile::tempdir().unwrap();
+    let idx = open(config.path());
+    idx.configure_project(root).unwrap();
+    let path = |relative: &str| {
+        root.join("custom/plugins/Example/tests")
+            .join(relative)
+            .to_string_lossy()
+            .into_owned()
+    };
+    assert!(idx.should_enter_directory(&path("")));
+    assert!(idx.should_enter_directory(&path("unit")));
+    assert!(idx.should_enter_directory(&path("unit/tests")));
+    assert!(idx.should_index_path(&path("unit/CartTest.php")));
+    assert!(idx.should_index_path(&path("unit/tests/NestedTest.php")));
+    assert!(!idx.should_index_path(&path("unit/CartTest.xml")));
+    assert!(!idx.should_index_path(&path("fixtures/Cart.php")));
+    assert!(!idx.should_enter_directory(&path("unit/node_modules")));
+    assert!(
+        !idx.should_enter_directory(&root.join("custom/apps/NoComposer/tests").to_string_lossy())
+    );
+    assert!(
+        !idx.should_index_path(
+            &root
+                .join("custom/apps/NoComposer/tests/FooTest.php")
+                .to_string_lossy()
+        )
+    );
+    assert!(
+        !idx.should_enter_directory(
+            &root
+                .join("vendor/vendor-name/Example/tests")
+                .to_string_lossy()
+        )
+    );
+    idx.close().unwrap();
+}
+
+#[test]
+fn covers_class_candidates_survive_restart_and_follow_updates() {
+    let cache = tempfile::tempdir().unwrap();
+    let idx = open(cache.path());
+    let path = "/project/tests/Specification.php";
+    let code = r#"<?php
+namespace Spec;
+use PHPUnit\Framework\Attributes\CoversClass as Covers;
+use App\Checkout as Subject;
+#[Covers(Subject::class), Covers(className: 'App\\Order')]
+#[Covers(Subject::OTHER), Covers(get_class($dynamic))]
+class Specification extends \PHPUnit\Framework\TestCase {}
+"#;
+    index(&idx, path, code);
+    assert_eq!(idx.coverage_paths("app\\checkout").unwrap(), [path]);
+    assert_eq!(idx.coverage_paths("App\\Order").unwrap(), [path]);
+    assert!(idx.coverage_paths("Spec\\Subject").unwrap().is_empty());
+    idx.close().unwrap();
+    let idx = open(cache.path());
+    assert_eq!(idx.coverage_paths("App\\Checkout").unwrap(), [path]);
+    let symbols = idx.semantic_snapshot().symbols_in(path);
+    let class = symbols
+        .iter()
+        .find(|s| s.kind == SymbolKind::Class)
+        .unwrap();
+    assert_eq!(
+        crate::covered_classes(class.attributes()).collect::<Vec<_>>(),
+        [r"App\Checkout", r"App\Order"]
+    );
+    index(&idx, path, &code.replace("Checkout", "Payment"));
+    assert!(idx.coverage_paths("App\\Checkout").unwrap().is_empty());
+    assert_eq!(idx.coverage_paths("App\\Payment").unwrap(), [path]);
+    idx.removed_files(&[path.to_owned()]).unwrap();
+    assert!(idx.coverage_paths("App\\Payment").unwrap().is_empty());
+    idx.close().unwrap();
+}

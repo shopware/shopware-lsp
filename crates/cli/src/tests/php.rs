@@ -421,3 +421,65 @@ fn move_class_previews_then_writes_the_same_psr4_move() {
     );
     assert!(!std::path::Path::new(&old).exists());
 }
+
+#[test]
+fn phpunit_navigation_create_test_previews_and_writes_in_nearest_package() {
+    let root = temp_dir();
+    write(
+        &path(root.path(), ".config/shopware-lsp.yaml"),
+        "version: 1\n",
+    );
+    write(
+        &path(root.path(), "composer.json"),
+        r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#,
+    );
+    let plugin = root.path().join("custom/plugins/Example");
+    write(
+        &path(&plugin, "composer.json"),
+        r#"{"autoload":{"psr-4":{"Example\\":"src/"}},"autoload-dev":{"psr-4":{"Example\\Tests\\":"tests/"}}}"#,
+    );
+    let class = path(&plugin, "src/Cart.php");
+    let test = path(&plugin, "tests/CartTest.php");
+    write(&class, "<?php namespace Example;\nclass Cart {}");
+    let invoke = |mode: &str| {
+        run(&[
+            "--root",
+            root.path().to_str().unwrap(),
+            "lsp",
+            "codeaction",
+            "--kind",
+            "refactor.rewrite",
+            "--exec",
+            "--title",
+            "^Create PHPUnit test 'CartTest'$",
+            mode,
+            &format!("{class}:2:8"),
+        ])
+    };
+    let preview = invoke("-d");
+    assert!(
+        preview.result.is_ok(),
+        "{:?} {}",
+        preview.result,
+        preview.err
+    );
+    assert!(
+        preview.out.contains("class CartTest extends TestCase"),
+        "{}",
+        preview.out
+    );
+    assert!(!std::path::Path::new(&test).exists());
+    let applied = invoke("-w");
+    assert!(
+        applied.result.is_ok(),
+        "{:?} {}",
+        applied.result,
+        applied.err
+    );
+    let content = std::fs::read_to_string(&test).unwrap();
+    assert!(content.contains("namespace Example\\Tests;"));
+    assert!(content.contains("markTestIncomplete"));
+    assert!(!content.contains("CoversClass"));
+    assert!(invoke("-w").result.is_err());
+    assert_eq!(std::fs::read_to_string(&test).unwrap(), content);
+}

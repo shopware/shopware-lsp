@@ -822,6 +822,57 @@ unrelated comments between the statements. Set
   axes, functions, element/attribute names, variables, strings, numbers, and
   operators with exact PHP host ranges
 
+#### PHPUnit navigation
+
+In the full PHP profile, click **Go to PHPUnit test** above a class or enum
+to open its test. When multiple tests match, the lens lets you pick one.
+Use **Go to tested class** on the test to jump back. The editor must support
+the `shopware.openReferences` command and have code lenses enabled.
+
+PHPUnit's `#[CoversClass]` takes precedence over the test's filename.
+For example, `CheckoutSpec` can link to both `Cart` and `Price`.
+
+```php
+use App\Cart;
+use App\Price;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\TestCase;
+
+#[CoversClass(Cart::class)]
+#[CoversClass(Price::class)]
+final class CheckoutSpec extends TestCase {}
+```
+
+Both classes link back to the test. The server resolves imported aliases,
+named `className` arguments and literal fully qualified class strings. It
+ignores dynamic expressions and unrelated attributes with the same short
+name. The test must extend PHPUnit's `TestCase` directly or indirectly.
+
+For conventional matches, the nearest Composer package supplies the PSR-4
+mappings. For split packages such as Shopware Core, the workspace mappings
+can also supply a match when they map the same class to the same file.
+For example,
+with `App\` mapped to `src/` and `App\Tests\` mapped to `tests/`,
+`src/Service/Cart.php` matches `tests/Service/CartTest.php`. The server also
+checks `Unit` and `Integration` subnamespaces under a general test mapping
+and separately mapped test suites. Both declarations must match their paths.
+
+If no test matches, put the cursor on the class name and select
+**Create PHPUnit test 'CartTest'**. This creates an explicitly incomplete
+test. When Composer identifies PHPUnit 10 or newer, the generated test
+includes `#[CoversClass]`. Replace `testExample()` with a test of the class's
+behavior. The action prefers a mapped unit suite, then a general test root.
+It skips ambiguous
+destinations and existing files. To preview the edit from the CLI, adjust
+the position to the class name and add `-w` only when ready to write.
+
+```bash
+shopware-lsp lsp codeaction --kind refactor.rewrite --title "^Create PHPUnit test 'CartTest'$" --exec src/Service/Cart.php:5:14
+```
+
+The workspace settings `features.codeLens` and `features.codeActions`
+control navigation and creation independently.
+
 #### Moving PHP classes
 
 Move one PHP file in an editor that sends `workspace/willRenameFiles`, or
