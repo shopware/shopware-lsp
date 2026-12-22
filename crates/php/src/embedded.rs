@@ -1,11 +1,14 @@
 //! Static PHP string arguments that embed JSON, CSS selectors or XPath
 //!.
 
+use std::sync::{Arc, LazyLock};
+
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::{PHP_MEMBER_CALL, PHP_NAME, PHP_SCOPED_CALL};
+use swlsp_php_semantic::{Document, Snapshot};
 use swlsp_php_types::Type;
 use swlsp_syntax::{SyntaxNode, TextRange, TextSize};
-use swlsp_textutil::lowercase;
+use swlsp_textutil::{FoldAsciiMatcher, lowercase};
 
 use crate::PhpIndex;
 use crate::assistant::name_context;
@@ -125,11 +128,55 @@ pub fn embedded_language_strings(
     if source.is_empty() {
         return Vec::new();
     }
-    struct Candidate {
-        call: SyntaxNode,
-        literal: SyntaxNode,
-        language: EmbeddedLanguage,
-        target: &'static str,
+    let candidates = candidates(source, root);
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let document = index.analyze_document(path, version, root, source);
+    let snapshot = index.semantic_snapshot().with_document(&document);
+    resolve_strings(source, candidates, &document, &snapshot)
+}
+
+/// Resolve embedded strings using the editor's current document and overlay,
+/// invoking `analyze` only when at least one candidate call exists.
+pub fn embedded_language_strings_with<E>(
+    source: &str,
+    root: &SyntaxNode,
+    analyze: impl FnOnce() -> Result<Option<(Arc<Document>, Arc<Snapshot>)>, E>,
+) -> Result<Vec<EmbeddedLanguageString>, E> {
+    if source.is_empty() {
+        return Ok(Vec::new());
+    }
+    let candidates = candidates(source, root);
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some((document, snapshot)) = analyze()? else {
+        return Ok(Vec::new());
+    };
+    Ok(resolve_strings(source, candidates, &document, &snapshot))
+}
+
+struct Candidate {
+    call: SyntaxNode,
+    literal: SyntaxNode,
+    language: EmbeddedLanguage,
+    target: &'static str,
+}
+
+fn candidates(source: &str, root: &SyntaxNode) -> Vec<Candidate> {
+    static METHODS: LazyLock<FoldAsciiMatcher> = LazyLock::new(|| {
+        FoldAsciiMatcher::new(&[
+            "fromjsonstring",
+            "setjson",
+            "filter",
+            "children",
+            "toxpath",
+            "evaluate",
+        ])
+    });
+    if !METHODS.contains_str(source) {
+        return Vec::new();
     }
     let mut candidates = Vec::new();
     for call in query::nodes(root, &[PHP_MEMBER_CALL, PHP_SCOPED_CALL]) {
@@ -153,11 +200,15 @@ pub fn embedded_language_strings(
             target,
         });
     }
-    if candidates.is_empty() {
-        return Vec::new();
-    }
-    let document = index.analyze_document(path, version, root, source);
-    let snapshot = index.semantic_snapshot().with_document(&document);
+    candidates
+}
+
+fn resolve_strings(
+    source: &str,
+    candidates: Vec<Candidate>,
+    document: &Document,
+    snapshot: &Snapshot,
+) -> Vec<EmbeddedLanguageString> {
     let relations = snapshot.relations();
 
     let mut result = Vec::new();
@@ -170,7 +221,7 @@ pub fn embedded_language_strings(
             && candidate.call.kind() == PHP_SCOPED_CALL
             && receiver.kind() == PHP_NAME
         {
-            let name = name_context(&document, u32::from(receiver.text_range().start()))
+            let name = name_context(document, u32::from(receiver.text_range().start()))
                 .resolve_class(query::node_text(&receiver).trim());
             receiver_type = Type::named(&name, Vec::new());
         }

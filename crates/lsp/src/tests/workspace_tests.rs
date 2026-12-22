@@ -272,8 +272,10 @@ fn initialize_advertises_twig_file_rename_edits() {
         semantic["legend"]["tokenTypes"],
         json!(protocol::SEMANTIC_TOKEN_TYPES)
     );
-    // An empty legend list must serialize as an array, never null.
-    assert_eq!(semantic["legend"]["tokenModifiers"], json!([]));
+    assert_eq!(
+        semantic["legend"]["tokenModifiers"],
+        json!(protocol::SEMANTIC_TOKEN_MODIFIERS)
+    );
     assert_eq!(semantic["full"], true);
     assert_eq!(semantic["range"], false);
     server.close_all().unwrap();

@@ -14,7 +14,7 @@ use swlsp_lsp_protocol::{
 };
 use swlsp_php::{
     EmbeddedLanguage, EmbeddedPhpString, PhpIndex, embedded_css_selectors, embedded_json_literals,
-    embedded_language_strings, embedded_xpath_expressions,
+    embedded_language_strings_with, embedded_xpath_expressions,
 };
 use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange, TextSize, Token, Tokens};
 
@@ -72,16 +72,16 @@ impl SemanticTokensProvider for EmbeddedLanguageProvider {
         let Some(php_index) = &self.php_index else {
             return Ok(Vec::new());
         };
-        let Some((path, document, root)) = php_document(request) else {
+        let Some((_, document, root)) = php_document(request) else {
             return Ok(Vec::new());
         };
-        let strings = embedded_language_strings(
-            php_index,
-            &path,
-            i64::from(document.version),
-            document.source(),
-            &root,
-        );
+        ctx.check()?;
+        let strings = embedded_language_strings_with(document.source(), &root, || {
+            Ok::<_, swlsp_lsp::BoxError>(
+                swlsp_lsp_phpanalysis::for_document(php_index, document)?
+                    .map(|state| (state.document.clone(), state.snapshot.clone())),
+            )
+        })?;
         Ok(collect(
             ctx,
             strings
