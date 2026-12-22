@@ -11,6 +11,7 @@
 //! registers them as the `php.semantic` problem inspection owning
 //! [`DIAGNOSTIC_IDS`].
 
+mod calls;
 mod completion;
 mod completion_imports;
 mod diagnostics;

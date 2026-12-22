@@ -117,8 +117,8 @@ configuration is needed.
 
 - **A full PHP engine**: symbols, inheritance, traits, PHPDoc generics and
   flow-sensitive type inference behind completion, hover, definitions,
-  type definitions, declarations, references, signature help, rename and
-  diagnostics.
+  type definitions, declarations, references, call hierarchy, signature help,
+  rename and diagnostics.
 - **Refactoring**: Extract Variable, Extract Method, Organize Imports and
   unused-import fixes.
 - **Typed Twig variables** from controllers, components, globals and

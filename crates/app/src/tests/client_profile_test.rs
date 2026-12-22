@@ -80,7 +80,7 @@ fn php_navigation_uses_unsaved_utf16_positions_and_feature_settings() {
     std::fs::create_dir(&config).unwrap();
     std::fs::write(
         config.join("shopware-lsp.yaml"),
-        "version: 1\nfeatures:\n  declaration: false\n",
+        "version: 1\nfeatures:\n  declaration: false\n  callHierarchy: false\n",
     )
     .unwrap();
     let server = Server::new(None, "", "test");
@@ -89,6 +89,7 @@ fn php_navigation_uses_unsaved_utf16_positions_and_feature_settings() {
     let init = client.initialize(root.path(), json!({}));
     assert_eq!(init["capabilities"]["typeDefinitionProvider"], true);
     assert!(init["capabilities"]["declarationProvider"].is_null());
+    assert!(init["capabilities"]["callHierarchyProvider"].is_null());
     client.wait_notification("shopware/indexingCompleted");
     let uri = file_uri(&root.path().join("Test.php"));
     client.open(&uri, 1, "<?php class Old {}");
@@ -106,6 +107,45 @@ fn php_navigation_uses_unsaved_utf16_positions_and_feature_settings() {
         "{locations}"
     );
     assert_eq!(client.call("textDocument/declaration", params), json!([]));
+    client.call("shutdown", json!({}));
+    client.notify("exit", json!({}));
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn framework_client_profile_suppresses_php_call_hierarchy() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let server = Server::new(None, "", "test");
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.call(
+        "initialize",
+        json!({
+            "rootUri": file_uri(root.path()),
+            "capabilities": {"textDocument": {"diagnostic": {}}},
+            "initializationOptions": {
+                "shopwareClient": {
+                    "protocolVersion": swlsp_lsp::CLIENT_PROTOCOL_VERSION,
+                    "presentationProfile": "framework",
+                    "supportedCommands": [],
+                },
+            },
+        }),
+    );
+    client.notify("initialized", json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = file_uri(&root.path().join("Calls.php"));
+    client.open(
+        &uri,
+        1,
+        "<?php function callee() {} function caller() { callee(); }",
+    );
+    let items = client.call(
+        "textDocument/prepareCallHierarchy",
+        json!({"textDocument":{"uri":uri},"position":{"line":0,"character":16}}),
+    );
+    assert!(items.is_null(), "{items}");
     client.call("shutdown", json!({}));
     client.notify("exit", json!({}));
     client.shutdown().unwrap();

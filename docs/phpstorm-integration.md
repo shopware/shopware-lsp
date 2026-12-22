@@ -145,8 +145,8 @@ profile; the adapter must not assume a fixed capability set.
 
 The `framework` profile keeps internal PHP semantic snapshots but suppresses
 their generic presentation. PhpStorm therefore remains responsible for plain
-PHP completion, definitions, type definitions, declarations, implementation and
-type hierarchy, references,
+PHP completion, definitions, type definitions, declarations, implementation,
+type hierarchy and call hierarchy, references,
 hover, signature help, unused-import hints and cleanup, Organize Imports, Extract Variable, Extract Method,
 PHP document outlines, occurrence highlights, folding,
 selection expansion, core PHP diagnostics, embedded-language validation,

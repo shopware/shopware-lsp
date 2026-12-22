@@ -146,6 +146,20 @@ fn production_workspace_serves_php_twig_and_administration_documents() {
         definition_text.contains(&file_uri(&greeter)),
         "PHP definition: {definition_text}"
     );
+    let callees = client.call(
+        "textDocument/prepareCallHierarchy",
+        text_position(&controller_uri, 13, 33),
+    );
+    assert_eq!(callees[0]["name"], "greet", "{callees}");
+    let incoming = client.call("callHierarchy/incomingCalls", json!({"item":callees[0]}));
+    assert_eq!(incoming[0]["from"]["name"], "show", "{incoming}");
+    assert_eq!(incoming[0]["fromRanges"][0]["start"]["line"], 13);
+    let outgoing = client.call(
+        "callHierarchy/outgoingCalls",
+        json!({"item":incoming[0]["from"]}),
+    );
+    assert_eq!(outgoing[0]["to"], callees[0], "{outgoing}");
+    assert_eq!(outgoing[0]["fromRanges"], incoming[0]["fromRanges"]);
     let completion = client.call(
         "textDocument/completion",
         text_position(&controller_uri, 18, 25),
