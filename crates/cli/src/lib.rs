@@ -445,6 +445,7 @@ impl Runner {
                 features_read::run_workspace_symbols(self, query.fresh, &query.query)
             }
             LspCommand::Codeaction(action) => features_write::run_code_action(self, &action),
+            LspCommand::MoveClass(flags) => features_write::run_move_class(self, &flags),
             LspCommand::Rename(rename) => features_write::run_rename(self, &rename),
             LspCommand::Execute(execute) => features_write::run_execute(
                 self,

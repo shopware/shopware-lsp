@@ -257,6 +257,9 @@ pub(crate) enum LspCommand {
     /// Preview or apply a rename
     #[usage(name = "rename", help_heading = "Changes", display_order = 32)]
     Rename(Rename),
+    /// Preview or apply a PSR-4 class move and update PHP references
+    #[usage(name = "move-class", help_heading = "Changes", display_order = 33)]
+    MoveClass(MoveClass),
     /// Execute a Shopware custom command (lists them without a method)
     #[usage(name = "execute", help_heading = "Raw requests", display_order = 33)]
     Execute(Execute),
@@ -435,6 +438,18 @@ pub(crate) struct Rename {
     pub new_name: String,
 }
 
+#[derive(Debug, Args)]
+pub(crate) struct MoveClass {
+    #[usage(flatten)]
+    pub edits: EditFlags,
+    /// Existing PSR-4 PHP file
+    #[usage(value_name = "SOURCE")]
+    pub source: String,
+    /// New PSR-4 PHP file
+    #[usage(value_name = "DESTINATION")]
+    pub destination: String,
+}
+
 /// How resulting edits are applied: previewed by default.
 #[derive(Debug, Args)]
 pub(crate) struct EditFlags {
@@ -509,6 +524,7 @@ impl LspCommand {
             LspCommand::WorkspaceSymbol(_) => "workspace-symbol",
             LspCommand::Codeaction(_) => "codeaction",
             LspCommand::Rename(_) => "rename",
+            LspCommand::MoveClass(_) => "move-class",
             LspCommand::Execute(_) => "execute",
             LspCommand::Request(_) => "request",
             LspCommand::ApiJson => "api-json",

@@ -150,7 +150,7 @@ type hierarchy and call hierarchy, references,
 hover, signature help, PHP parameter, reference, and callback type inlay hints, unused-import hints and cleanup, Organize Imports, Extract Variable, Extract Method,
 PHP document outlines, occurrence highlights, folding,
 selection expansion, semantic tokens, core PHP diagnostics, embedded-language validation,
-PHP-origin rename, general Twig semantic tokens, built-in Twig test/operator completion, and SCSS color
+PHP-origin rename, PHP class moves, general Twig semantic tokens, built-in Twig test/operator completion, and SCSS color
 previews. Shopware LSP still provides indexed and type-aware
 Shopware/Symfony/Twig/Administration/DAL results returned by its remaining
 providers.

@@ -57,6 +57,7 @@
     "lsp inlay-hints",
     "lsp linked-editing",
     "lsp links",
+    "lsp move-class",
     "lsp references",
     "lsp rename",
     "lsp request",

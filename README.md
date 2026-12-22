@@ -123,8 +123,8 @@ configuration is needed.
   reference with `&`. Disable either in the workspace configuration with
   `features.phpParameterHints` or `features.phpReferenceHints`. Inferred types
   for untyped callback parameters use `features.phpClosureParameterHints`.
-- **Refactoring**: Extract Variable, Extract Method, Organize Imports and
-  unused-import fixes.
+- **Refactoring** includes Extract Variable, Extract Method, Organize Imports,
+  unused-import fixes and [PSR-4 class moves](docs/reference.md#moving-php-classes).
 - **Typed Twig variables** from controllers, components, globals and
   annotations, with member completion and navigation back to PHP. Opt-in
   strict rules report access on null and undefined variables.

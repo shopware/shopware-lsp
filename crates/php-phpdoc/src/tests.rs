@@ -335,3 +335,41 @@ fn the_deprecation_note_is_kept() {
     assert!(bare.deprecated);
     assert_eq!(bare.deprecation, "");
 }
+
+#[test]
+fn move_type_sites_skip_keys_literals_and_descriptions() {
+    let mut names = Vec::new();
+    visit_type_names(
+        "/** @return array{Key?: Item::VALUE, Other: 'Item'} Item */",
+        |name| names.push(name),
+    );
+    assert_eq!(names, ["array", "Item"]);
+}
+
+#[test]
+fn move_type_sites_handle_spaced_types_multiline_shapes_and_extra_tags() {
+    let doc = r#"/**
+ * @template T of Entity = Product description about Ignored
+ * @mixin OldMixin trailing text
+ * @phpstan-use TraitA<Item>
+ * @return callable(Item): Result | null explanation
+ * @param array{
+ *     item: Item,
+ *     nested: list<Other>,
+ * } $data Ignored
+ */"#;
+    let mut names = Vec::new();
+    visit_type_names(doc, |name| {
+        // Every visited slice must point inside the original doc comment.
+        let offset = name.as_ptr() as usize - doc.as_ptr() as usize;
+        assert_eq!(&doc[offset..offset + name.len()], name);
+        names.push(name);
+    });
+    assert_eq!(
+        names,
+        [
+            "Entity", "Product", "OldMixin", "TraitA", "Item", "callable", "Item", "Result",
+            "null", "array", "Item", "list", "Other"
+        ]
+    );
+}

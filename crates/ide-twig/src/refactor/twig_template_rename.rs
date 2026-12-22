@@ -33,6 +33,9 @@ struct EditSource {
 }
 
 impl FileRenameProvider for TwigTemplateRenameProvider {
+    fn file_glob(&self) -> &'static str {
+        "**/*.twig"
+    }
     fn will_rename_files(
         &self,
         _ctx: &Context,

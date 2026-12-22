@@ -165,17 +165,23 @@ impl Server {
             );
         }
         if !registry.file_rename.is_empty() && self.feature_enabled("fileRename") {
+            let mut seen = std::collections::HashSet::new();
+            let filters = registry
+                .file_rename
+                .iter()
+                .map(|provider| provider.file_glob())
+                .filter(|glob| seen.insert(*glob))
+                .map(|glob| protocol::FileOperationFilter {
+                    scheme: "file".into(),
+                    pattern: protocol::FileOperationPattern {
+                        glob: glob.into(),
+                        matches: "file".into(),
+                        ..protocol::FileOperationPattern::default()
+                    },
+                })
+                .collect();
             let operations = protocol::FileOperationOptions {
-                will_rename: Some(protocol::FileOperationRegistrationOptions {
-                    filters: vec![protocol::FileOperationFilter {
-                        scheme: "file".into(),
-                        pattern: protocol::FileOperationPattern {
-                            glob: "**/*.twig".into(),
-                            matches: "file".into(),
-                            ..protocol::FileOperationPattern::default()
-                        },
-                    }],
-                }),
+                will_rename: Some(protocol::FileOperationRegistrationOptions { filters }),
                 ..protocol::FileOperationOptions::default()
             };
             capabilities.insert("workspace".into(), json!({"fileOperations": operations}));

@@ -13,6 +13,7 @@ swlsp-indexer = { path = "../indexer" }
 swlsp-php-binder = { path = "../php-binder" }
 swlsp-php-inference = { path = "../php-inference" }
 swlsp-php-phpstormmeta = { path = "../php-phpstormmeta" }
+swlsp-php-phpdoc = { path = "../php-phpdoc" }
 swlsp-php-project = { path = "../php-project" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-semantic = { path = "../php-semantic" }

@@ -166,6 +166,7 @@ macro_rules! empty_provider {
 }
 
 empty_provider!(FileRenameProvider {
+    fn file_glob(&self) -> &'static str {"**/*.twig"}
     fn will_rename_files(&self, _: &Context, _: &FileRenameRequest) -> ProviderResult<Option<protocol::WorkspaceEdit>> { Ok(None) }
 });
 empty_provider!(WorkspaceSymbolProvider {

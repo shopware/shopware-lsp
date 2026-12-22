@@ -39,6 +39,7 @@ shopware-lsp --root /path/to/project lsp workspace-symbol --fresh customer.detai
 shopware-lsp --root /path/to/project lsp codeaction --kind quickfix src/Controller.php:24:18
 shopware-lsp --root /path/to/project lsp codeaction --kind refactor.extract --end-line 30 --end-column 1 src/Controller.php:24:1
 shopware-lsp --root /path/to/project lsp rename -d src/Controller.php:24:18 NewName
+shopware-lsp --root /path/to/project lsp move-class src/Order.php src/Domain/Order.php
 shopware-lsp --root /path/to/project mcp
 ```
 
@@ -180,7 +181,7 @@ terminals only, `NO_COLOR` turns colors off and `FORCE_COLOR` or
 for the other workspace commands while they wait for the index; `-v` replaces
 it with plain progress lines.
 
-`lsp codeaction --exec` and `lsp rename` preview a unified diff unless `-w` is
+`lsp codeaction --exec`, `lsp rename` and `lsp move-class` preview a unified diff unless `-w` is
 supplied, so commands do not modify source files by default.
 
 `lsp workspace-symbol` normally reads the populated SQLite FTS catalog directly,
@@ -820,6 +821,30 @@ unrelated comments between the statements. Set
   typed DomCrawler `filterXPath()` / `evaluate()` expressions, including
   axes, functions, element/attribute names, variables, strings, numbers, and
   operators with exact PHP host ranges
+
+#### Moving PHP classes
+
+Move one PHP file in an editor that sends `workspace/willRenameFiles`, or
+preview the same changes from the project root before applying them.
+
+```bash
+shopware-lsp lsp move-class src/Order.php src/Domain/Purchase.php
+shopware-lsp lsp move-class --write src/Order.php src/Domain/Purchase.php
+```
+
+With `App\` mapped to `src/` in Composer, this moves `App\Order` to
+`App\Domain\Purchase`. The server updates the namespace, declaration, PHP
+imports, resolved class references and common single-line PHPDoc types such
+as `@param` and `@return`. It preserves aliases and can add `as Order` so
+existing callers can keep the old short name. Review string references,
+relative paths, Twig templates and XML or YAML service configuration separately.
+
+The full PHP profile and `features.fileRename` must be enabled. Both paths
+need unambiguous Composer PSR-4 mappings, including mappings in plugin
+manifests. The source must declare a single namespaced class, interface,
+trait or enum matching its path. The server skips vendor files, conflicting
+destinations and batch moves. When it cannot plan edits the CLI stops,
+but an editor may still move the file without updating references.
 
 ### PHP formatting
 - Formatting to

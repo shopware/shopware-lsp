@@ -58,18 +58,10 @@ pub fn is_constant_reference(node: &SyntaxNode) -> bool {
         PHP_MEMBER_ACCESS | PHP_MEMBER_CALL | PHP_SCOPED_ACCESS | PHP_SCOPED_CALL => {
             // A braced member expression can contain a constant; a literal
             // member name does not consume a namespace import.
-            let start = node.range_trimmed_trivia().start();
-            let mut previous = None;
-            for token in child_tokens(&parent) {
-                if token.text_range().start() >= start {
-                    break;
-                }
-                if !token.kind().is_trivia() {
-                    previous = Some(token);
-                }
-            }
-            previous.is_some_and(|token| token.text() == "{")
+            previous_non_trivia_token(&parent, node).is_some_and(|token| token.text() == "{")
         }
+        PHP_BINARY_EXPRESSION => !previous_non_trivia_token(&parent, node)
+            .is_some_and(|token| token.text().eq_ignore_ascii_case("instanceof")),
         PHP_FOR_STATEMENT
         | PHP_FOREACH_STATEMENT
         | PHP_ARROW_FUNCTION
@@ -85,7 +77,6 @@ pub fn is_constant_reference(node: &SyntaxNode) -> bool {
         | PHP_ARRAY_ACCESS
         | PHP_PARENTHESIZED
         | PHP_ASSIGNMENT_EXPRESSION
-        | PHP_BINARY_EXPRESSION
         | PHP_UNARY_EXPRESSION
         | PHP_TERNARY_EXPRESSION
         | PHP_MATCH_ARM
@@ -98,6 +89,23 @@ pub fn is_constant_reference(node: &SyntaxNode) -> bool {
         | PHP_PROPERTY_DECLARATION => true,
         _ => false,
     }
+}
+
+fn previous_non_trivia_token(
+    parent: &SyntaxNode,
+    node: &SyntaxNode,
+) -> Option<swlsp_syntax::SyntaxToken> {
+    let start = node.range_trimmed_trivia().start();
+    let mut previous = None;
+    for token in child_tokens(parent) {
+        if token.text_range().start() >= start {
+            break;
+        }
+        if !token.kind().is_trivia() {
+            previous = Some(token);
+        }
+    }
+    previous
 }
 
 /// One `if`/`elseif`/`else` branch.

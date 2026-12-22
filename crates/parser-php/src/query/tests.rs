@@ -228,3 +228,15 @@ fn modern_expressions_and_promoted_hooks_are_lossless_while_typing() {
         }
     }
 }
+
+#[test]
+fn is_constant_reference_excludes_instanceof_class_names() {
+    let parse = crate::parse("<?php $x instanceof Sub\\Other; CONST_A instanceof Foo; A + B;");
+    let constants: Vec<String> = parse
+        .root()
+        .descendants()
+        .filter(crate::query::is_constant_reference)
+        .map(|node| crate::query::name_value(&node))
+        .collect();
+    assert_eq!(constants, ["CONST_A", "A", "B"]);
+}

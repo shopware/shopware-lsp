@@ -1,6 +1,7 @@
 //! The PHP language domain: semantic features of plain PHP code,
 //! independent of any framework.
 
+mod class_move;
 pub mod codeaction;
 mod context;
 mod diagnostics;
@@ -82,6 +83,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
         s.php(),
     )));
     if server.domain_enabled("php") {
+        server.file_rename(Arc::new(class_move::ClassMove(s.php.clone())));
         server.semantic_tokens(Arc::new(semantic::PhpSymbolProvider(s.php())));
         server.inlay_hint(Arc::new(inlay::ArgumentHints {
             php: s.php.clone(),

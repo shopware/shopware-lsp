@@ -363,3 +363,61 @@ fn match_fixes_require_explicit_action_and_follow_configuration() {
         )
     );
 }
+
+#[test]
+fn move_class_previews_then_writes_the_same_psr4_move() {
+    let root = temp_dir();
+    write(
+        &path(root.path(), ".config/shopware-lsp.yaml"),
+        "version: 1\n",
+    );
+    let old = path(root.path(), "src/Old.php");
+    let new = path(root.path(), "src/Model/NewItem.php");
+    let caller = path(root.path(), "src/Consumer.php");
+    write(
+        &path(root.path(), "composer.json"),
+        r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#,
+    );
+    let source = r"<?php namespace App; class Old {}";
+    let usage = r"<?php namespace Client; use App\Old; new Old();";
+    write(&old, source);
+    write(&caller, usage);
+    let invoke = |flag: &str| {
+        run(&[
+            "--root",
+            root.path().to_str().unwrap(),
+            "lsp",
+            "move-class",
+            flag,
+            &old,
+            &new,
+        ])
+    };
+    let preview = invoke("-d");
+    assert!(
+        preview.result.is_ok(),
+        "{:?} {}",
+        preview.result,
+        preview.err
+    );
+    assert!(preview.out.contains("class NewItem"), "{}", preview.out);
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), source);
+    assert_eq!(std::fs::read_to_string(&caller).unwrap(), usage);
+    assert!(!std::path::Path::new(&new).exists());
+    let applied = invoke("-w");
+    assert!(
+        applied.result.is_ok(),
+        "{:?} {}",
+        applied.result,
+        applied.err
+    );
+    assert_eq!(
+        std::fs::read_to_string(&new).unwrap(),
+        r"<?php namespace App\Model; class NewItem {}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&caller).unwrap(),
+        r"<?php namespace Client; use App\Model\NewItem as Old; new Old();"
+    );
+    assert!(!std::path::Path::new(&old).exists());
+}
