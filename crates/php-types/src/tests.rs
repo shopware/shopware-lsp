@@ -184,6 +184,19 @@ fn parse_canonical_types() {
         ("self<RuleError>", "self<RuleError>"),
         ("static<T&Identified>", "static<Identified&T>"),
         ("callable(string, int=): bool", "callable(string,int=):bool"),
+        (
+            "callable(string ...$items): void",
+            "callable(...string $items):void",
+        ),
+        ("callable(string...): void", "callable(...string):void"),
+        (
+            "callable(Foo & Bar &$out): void",
+            "callable(&Bar&Foo $out):void",
+        ),
+        (
+            "callable(string &...$items): void",
+            "callable(&...string $items):void",
+        ),
         ("\\Closure(string): int", "callable(string):int"),
         (
             "array{id:int,name?:string,...}",

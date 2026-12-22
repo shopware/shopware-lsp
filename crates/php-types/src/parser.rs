@@ -117,17 +117,31 @@ impl<'a> TypeParser<'a> {
 
     fn parse_intersection(&mut self) -> ParseResult {
         let left = self.parse_postfix()?;
-        if !self.consume("&") {
+        if !self.consume_intersection_amp() {
             return Ok(left);
         }
         let mut values = vec![left];
         loop {
             values.push(self.parse_postfix()?);
-            if !self.consume("&") {
+            if !self.consume_intersection_amp() {
                 break;
             }
         }
         Ok(Type::intersection(values))
+    }
+
+    fn consume_intersection_amp(&mut self) -> bool {
+        let saved = self.position;
+        if !self.consume("&") {
+            return false;
+        }
+        self.skip_space();
+        let rest = &self.bytes()[self.position..];
+        if rest.first().is_some_and(|&byte| byte == b'$') || rest.starts_with(b"...") {
+            self.position = saved;
+            return false;
+        }
+        true
     }
 
     fn parse_postfix(&mut self) -> ParseResult {
@@ -223,6 +237,8 @@ impl<'a> TypeParser<'a> {
             };
             parameter.variadic = self.consume("...");
             parameter.ty = self.parse_union()?;
+            parameter.by_reference |= self.consume("&");
+            parameter.variadic |= self.consume("...");
             self.skip_space();
             if !self.at_end() && self.peek() == b'$' {
                 parameter.name = Name::from(self.parse_name().as_ref());

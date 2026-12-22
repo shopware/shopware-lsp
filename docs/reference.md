@@ -217,6 +217,27 @@ method. The hierarchy also skips unresolved dynamic calls and expressions
 such as `$object->method(...)` that create a callable without invoking it.
 The full PHP profile uses the existing `features.callHierarchy` switch.
 
+Use `lsp inlay-hints src/Controller.php` to inspect call-site hints. In the full
+PHP profile, positional arguments can display their parameter name and a
+leading `&` for pass-by-reference parameters. For example, given
+`function fill(&$target, $count)`, the call `fill($items, 3)` shows
+`&target:` and `count:`. A matching variable name hides the name label but
+keeps the `&`. Variadic parameters show the name once. Named arguments,
+unpacked arguments and calls without a unique target get no labels.
+
+The server also shows inferred parameter types inside closures and arrow
+functions passed as callbacks. For example, `array_map(fn($n) => $n + 1, [1, 2])`
+shows `int` before `$n`. Types can come from the iterated array or a PHPDoc
+callable signature, including resolved templates. Parameters with native type
+declarations, unknown types or `mixed` receive no type hint.
+
+All three hints default to enabled. To hide parameter names, set
+`features.phpParameterHints: false` in the workspace configuration. Set
+`features.phpReferenceHints: false` to hide reference markers and
+`features.phpClosureParameterHints: false` to hide inferred callback types.
+The shared
+`features.inlayHints` switch controls all inlay hints.
+
 Use `lsp semantic-tokens src/Controller.php` (or a `.html.twig` template) to
 inspect highlighting. In the full profile, `features.semanticTokens` covers PHP
 namespaces, imports, types, enum cases, functions, methods, properties,
@@ -2046,6 +2067,9 @@ shopware:
     remove: [country]
 features:
   codeLens: false
+  phpParameterHints: false
+  phpReferenceHints: true
+  phpClosureParameterHints: true
 indexing:
   # Zero disables this configurable ceiling; the parser limit remains.
   maxFileSizeMiB: 8

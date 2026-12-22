@@ -171,6 +171,14 @@ fn framework_client_profile_suppresses_php_call_hierarchy_and_tokens() {
         .clone();
     // Only the three `@var` comment annotation tokens on line 0 (`@var`, `item`, `\App\Item`).
     assert_eq!(twig_tokens.len(), 15, "{twig_tokens:?}");
+    client.change(&uri, 2, "<?php function f(&$x) {} f($other);");
+    let hints = client.call(
+        "textDocument/inlayHint",
+        json!({"textDocument":{"uri":uri},"range":{
+            "start":{"line":0,"character":0},"end":{"line":0,"character":35}
+        }}),
+    );
+    assert!(hints.is_null(), "{hints}");
     client.call("shutdown", json!({}));
     client.notify("exit", json!({}));
     client.shutdown().unwrap();
@@ -287,6 +295,77 @@ fn php_semantic_tokens_follow_unsaved_edits_and_encode_utf16() {
             0
         ])
     );
+    client.call("shutdown", json!({}));
+    client.notify("exit", json!({}));
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn php_argument_hints_follow_workspace_and_live_editor_features() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config = root.path().join(".config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(
+        config.join("shopware-lsp.yaml"),
+        "version: 1\nfeatures:\n  phpParameterHints: false\n",
+    )
+    .unwrap();
+    let server = Server::new(None, "", "test");
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root.path(), json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = file_uri(&root.path().join("Test.php"));
+    client.open(
+        &uri,
+        1,
+        "<?php function set(&$target,$value) {}\nset($x, 1);",
+    );
+    let hints = || {
+        let result = client.call(
+            "textDocument/inlayHint",
+            json!({"textDocument":{"uri":uri},"range":{
+                "start":{"line":1,"character":0},"end":{"line":1,"character":11}
+            }}),
+        );
+        result
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hint| hint["label"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hints(), ["&"]);
+    let configure = |features: Value| {
+        client.notify(
+            "workspace/didChangeConfiguration",
+            json!({"settings":{"features":features}}),
+        )
+    };
+    configure(json!({"phpParameterHints":true,"phpReferenceHints":false}));
+    assert_eq!(hints(), ["target:", "value:"]);
+    configure(json!({"phpParameterHints":true}));
+    assert_eq!(hints(), ["&target:", "value:"]);
+    client.change(&uri, 2, "<?php array_map(fn(\n/* 🦀 */ $n) => $n, [1,2]);");
+    configure(json!({"phpParameterHints":false,"phpReferenceHints":false}));
+    assert_eq!(hints(), ["int"]);
+    configure(json!({"phpClosureParameterHints":false}));
+    let range = json!({"textDocument":{"uri":uri},"range":{
+        "start":{"line":0,"character":0},"end":{"line":1,"character":28}
+    }});
+    assert!(
+        client
+            .call("textDocument/inlayHint", range.clone())
+            .is_null()
+    );
+    configure(json!({"phpClosureParameterHints":false,"phpParameterHints":true}));
+    let names = client.call("textDocument/inlayHint", range);
+    assert_eq!(names[0]["label"], "callback:");
+    assert_eq!(names[1]["label"], "array:");
+    assert_eq!(names.as_array().unwrap().len(), 2);
+    configure(json!({"inlayHints":false,"phpParameterHints":true}));
+    assert!(hints().is_empty());
     client.call("shutdown", json!({}));
     client.notify("exit", json!({}));
     client.shutdown().unwrap();

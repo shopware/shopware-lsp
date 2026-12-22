@@ -2,7 +2,7 @@
 
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::*;
-use swlsp_php_semantic::Symbol;
+use swlsp_php_semantic::{Symbol, TypeSource};
 use swlsp_php_types::{CallableParameter, Type};
 use swlsp_syntax::SyntaxNode;
 
@@ -113,21 +113,39 @@ impl Fs<'_, '_, '_> {
             let name = query::parameter_name(&parameter);
             let mut value =
                 self.parse_native_type(&query::parameter_type(&parameter), start(&parameter));
+            let variadic = has_direct_token(&parameter, TK_ELLIPSIS);
             // The context (the array a callback iterates) refines the
             // parameter only where it fits the declared type; a declared type
             // the context contradicts wins.
-            if let Some(contextual) = parameter_types.get(result.len())
+            let contextual = if variadic {
+                let remaining = parameter_types.get(result.len()..).unwrap_or(&[]);
+                if remaining.is_empty() || remaining.iter().any(Type::is_unknown) {
+                    None
+                } else if remaining.len() == 1 {
+                    Some(remaining[0].clone())
+                } else {
+                    Some(Type::union(remaining.iter().cloned()))
+                }
+            } else {
+                parameter_types.get(result.len()).cloned()
+            };
+            if let Some(contextual) = contextual
                 && !contextual.is_unknown()
-                && (value.is_unknown() || self.relations.is_subtype(contextual, &value))
+                && (value.is_unknown() || self.relations.is_subtype(&contextual, &value))
             {
-                value = contextual.clone();
+                value = contextual;
+            }
+            // Keep the contextual type available at the declaration even
+            // if the callback never reads this parameter.
+            if !parameter_types.is_empty() && !value.is_unknown() {
+                self.record(&parameter, &value, TypeSource::Signature, "");
             }
             env.set(&name, value.clone());
             result.push(CallableParameter {
                 name: name.as_str().into(),
                 ty: value,
                 optional: query::parameter_optional(&parameter),
-                variadic: has_direct_token(&parameter, TK_ELLIPSIS),
+                variadic,
                 by_reference: false,
             });
         }

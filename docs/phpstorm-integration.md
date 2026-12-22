@@ -147,7 +147,7 @@ The `framework` profile keeps internal PHP semantic snapshots but suppresses
 their generic presentation. PhpStorm therefore remains responsible for plain
 PHP completion, definitions, type definitions, declarations, implementation,
 type hierarchy and call hierarchy, references,
-hover, signature help, unused-import hints and cleanup, Organize Imports, Extract Variable, Extract Method,
+hover, signature help, PHP parameter, reference, and callback type inlay hints, unused-import hints and cleanup, Organize Imports, Extract Variable, Extract Method,
 PHP document outlines, occurrence highlights, folding,
 selection expansion, semantic tokens, core PHP diagnostics, embedded-language validation,
 PHP-origin rename, general Twig semantic tokens, built-in Twig test/operator completion, and SCSS color
