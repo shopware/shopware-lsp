@@ -10,7 +10,7 @@ use swlsp_lsp::{
     InspectionSpec, Problem, ProblemReporter, QuickFix, TextDocument,
 };
 use swlsp_rewrite::HandleError;
-use swlsp_syntax::{SyntaxElement, SyntaxNodeExt};
+use swlsp_syntax::SyntaxElement;
 
 use crate::inspections::removal::RemoveElement;
 use crate::inspections::suggestion::{SuggestionFix, suggestion_bound_fixes};
@@ -161,7 +161,7 @@ impl Inspection for BoundInspection {
     ) -> Result<(), BoxError> {
         for analyzer in &self.analyzers {
             let problems = analyzer.analyze(ctx, document)?;
-            self.report_problems(ctx, document, reporter, problems)?;
+            self.report_problems(ctx, reporter, problems)?;
         }
         Ok(())
     }
@@ -171,7 +171,6 @@ impl BoundInspection {
     fn report_problems(
         &self,
         ctx: &Context,
-        document: &TextDocument,
         reporter: &mut dyn ProblemReporter,
         problems: Vec<Problem>,
     ) -> Result<(), BoxError> {
@@ -181,7 +180,6 @@ impl BoundInspection {
             .iter()
             .map(|problem| &problem.id)
             .collect();
-        let root = document.root();
         for mut problem in problems {
             ctx.check()?;
             if !declared.contains(&problem.id) {
@@ -190,11 +188,6 @@ impl BoundInspection {
                     problem: problem.id.0.clone(),
                 }
                 .into());
-            }
-            if problem.element.is_none()
-                && let Some(root) = &root
-            {
-                problem.element = root.descendant_for_range(problem.range);
             }
             let payload = diagnostic_payload(problem.payload.take());
             if let Some(bind) = &self.bind {

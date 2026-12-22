@@ -96,6 +96,15 @@ fn class_reference_without_namespace_and_root() {
         r"\Vendor\One"
     );
     assert!(detached.class_reference("  ").is_err());
+
+    let strict = "<?php declare(strict_types=1);\n\nfinal class Demo {}";
+    let root = parse(strict);
+    let mut editor = Editor::new(strict, Some(&root));
+    assert_eq!(editor.class_reference(r"Vendor\One").unwrap(), "One");
+    assert_eq!(
+        apply(strict, &editor),
+        "<?php declare(strict_types=1);\n\nuse Vendor\\One;\n\nfinal class Demo {}"
+    );
 }
 
 // ----- types -----

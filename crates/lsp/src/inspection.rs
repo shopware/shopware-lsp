@@ -345,6 +345,11 @@ pub struct DocumentSnapshot {
 
 pub trait DocumentResolver: Send + Sync {
     fn resolve_document(&self, ctx: &Context, uri: &str) -> Result<DocumentSnapshot, BoxError>;
+
+    /// The open-editor snapshot of `uri`, without reading from disk.
+    fn open_document(&self, _uri: &str) -> Option<Arc<TextDocument>> {
+        None
+    }
 }
 
 /// Everything a quick fix receives.

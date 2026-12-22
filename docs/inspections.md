@@ -50,7 +50,7 @@ Languages: php. Domain: `php`.
 
 **`php.abstract`**
 
-- Fix: Implement the method the message names, or declare the class abstract.
+- Fix: Use Implement missing methods and replace the throwing stubs, implement the methods manually, or declare the class abstract.
 - Exceptions: Abstract classes, interfaces and traits are not checked; a method inherited from a parent or a trait counts.
 
 **`php.arguments`**

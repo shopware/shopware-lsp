@@ -323,6 +323,28 @@ fn all_method_ids_returns_only_effective_declarations() {
         resolver.all_method_ids(&named("Concrete")),
         ids(&["implemented"])
     );
+    let concrete = snapshot.symbol_view("concrete").unwrap();
+    let hierarchy = resolver.hierarchy_views(concrete);
+    assert_eq!(
+        hierarchy.iter().map(|view| view.id()).collect::<Vec<_>>(),
+        ["concrete", "contract"]
+    );
+    assert_eq!(
+        resolver
+            .method_declarations_in(&hierarchy, "run")
+            .iter()
+            .map(|view| view.id())
+            .collect::<Vec<_>>(),
+        ["implemented", "required"]
+    );
+    assert_eq!(
+        resolver
+            .method_declarations(concrete, "run")
+            .iter()
+            .map(|view| view.id())
+            .collect::<Vec<_>>(),
+        ["implemented", "required"]
+    );
 }
 
 #[test]

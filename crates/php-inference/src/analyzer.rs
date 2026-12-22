@@ -457,6 +457,16 @@ impl<'e> AnalyzerState<'e> {
     }
 
     pub(crate) fn report_range(&mut self, range: TextRange, code: &str, message: String) {
+        self.report_related(range, code, message, None);
+    }
+
+    pub(crate) fn report_related(
+        &mut self,
+        range: TextRange,
+        code: &str,
+        message: String,
+        related: Option<SymbolId>,
+    ) {
         if !self.collect_issues {
             return;
         }
@@ -469,6 +479,7 @@ impl<'e> AnalyzerState<'e> {
             return;
         }
         self.document.issues.push(Issue {
+            related,
             range,
             code: Str::from(code),
             message: Str::from(message),

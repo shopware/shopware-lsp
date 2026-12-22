@@ -637,6 +637,12 @@ holding objects are withheld when their lifetime cannot be preserved.
 Disabling the PHP domain or selecting the framework
 presentation profile disables both PHP refactorings.
 
+On a concrete class or enum, **Implement missing methods** generates all
+missing interface and abstract methods for `php.abstract`. Replace the
+throwing bodies with real implementations. This action is explicit and
+excluded from Fix All and `check --fix`. It skips conflicting contracts and
+defaults it cannot safely copy into the new scope.
+
 Unused namespace imports produce `php.unusedImport` hints with an unnecessary
 tag and a lazy **Remove unused import** quick fix. The `php.imports`
 inspection accounts for aliases, separate class/function/constant namespaces,

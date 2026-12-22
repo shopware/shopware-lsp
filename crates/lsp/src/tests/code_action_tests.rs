@@ -731,3 +731,95 @@ fn fix_all_skips_rewrites_that_opt_out() {
     );
     server.close_all().unwrap();
 }
+
+#[test]
+fn shared_anchor_quick_fix_merges_diagnostics_and_works_individually() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SharedFix(Arc<AtomicUsize>);
+    impl QuickFix for SharedFix {
+        fn id(&self) -> FixId {
+            TEST_FIX_ID.into()
+        }
+        fn present(
+            &self,
+            _ctx: &Context,
+            _fix: &FixContext,
+        ) -> Result<Option<FixPresentation>, BoxError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(FixPresentation {
+                title: "Fix shared".into(),
+                kind: Some(protocol::CodeActionKind::QUICKFIX),
+                preferred: false,
+                resolution: FixResolution::Lazy,
+            }))
+        }
+        fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
+            Some(self)
+        }
+    }
+    impl RewriteQuickFix for SharedFix {
+        fn supports_fix_all(&self) -> bool {
+            false
+        }
+        fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
+            TestInspectionFix.build(ctx, fix)
+        }
+    }
+    struct TwoSharedProblems(Arc<AtomicUsize>);
+    impl Inspection for TwoSharedProblems {
+        fn definition(&self) -> InspectionDefinition {
+            test_definition("test.invalid-value", false)
+        }
+        fn inspect(
+            &self,
+            _ctx: &Context,
+            document: &Arc<TextDocument>,
+            reporter: &mut dyn ProblemReporter,
+        ) -> Result<(), BoxError> {
+            for message in ["Missing A", "Missing B"] {
+                reporter.report(Problem {
+                    id: "test.invalid-value".into(),
+                    range: range(7, 10),
+                    element: element_at(document, 7, 10),
+                    message: message.into(),
+                    fixes: vec![bind_fix(TEST_FIX_ID, json!({"replacement": "good"}))],
+                    ..Problem::default()
+                })?;
+            }
+            Ok(())
+        }
+        fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
+            vec![Arc::new(SharedFix(self.0.clone()))]
+        }
+    }
+
+    let dir = temp_dir();
+    let present_calls = Arc::new(AtomicUsize::new(0));
+    let server = Server::new(None, &root_string(&dir), "test");
+    server.register_inspection(Arc::new(TwoSharedProblems(present_calls.clone())));
+    let uri = file_uri(&dir.path().join("test.yaml"));
+    server.documents.open_document(&uri, "first: bad\n", 1);
+    let document = server.documents.get_document(&uri).unwrap();
+    let diagnostics = server.diagnostics_for_document(&ctx(), &document);
+    assert_eq!(diagnostics.len(), 2);
+
+    // Passing all overlapping diagnostics produces one merged action and calls present() once.
+    let actions = server.code_action(
+        &ctx(),
+        &code_action_params(&uri, diagnostics.clone(), &["quickfix"]),
+    );
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].title, "Fix shared");
+    assert_eq!(actions[0].diagnostics.len(), 2);
+    assert_eq!(present_calls.load(Ordering::Relaxed), 1);
+
+    // Passing only the second diagnostic still offers the fix.
+    let second_only = server.code_action(
+        &ctx(),
+        &code_action_params(&uri, vec![diagnostics[1].clone()], &["quickfix"]),
+    );
+    assert_eq!(second_only.len(), 1);
+    assert_eq!(second_only[0].title, "Fix shared");
+    server.close_all().unwrap();
+}

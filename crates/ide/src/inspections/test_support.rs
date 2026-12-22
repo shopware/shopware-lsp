@@ -165,7 +165,23 @@ pub fn check_fix_with(
             Some((problem, bound))
         })
         .collect();
-    let [(problem, bound)] = candidates.as_slice() else {
+    let Some(&(problem, bound)) = candidates.first() else {
+        let reported: Vec<_> = problems
+            .iter()
+            .map(|problem| fixture::Marked::new(problem.id.as_str(), problem.range))
+            .collect();
+        panic!(
+            "expected one marked problem with fix {fix_id:?}, found 0; reported:\n{}",
+            fixture::render(&source, &reported)
+        );
+    };
+    let same_target = candidates.iter().all(|(other, other_bound)| {
+        other.id == problem.id
+            && other.range == problem.range
+            && other_bound.id == bound.id
+            && other_bound.payload == bound.payload
+    });
+    if !same_target {
         let reported: Vec<_> = problems
             .iter()
             .map(|problem| fixture::Marked::new(problem.id.as_str(), problem.range))
@@ -175,7 +191,7 @@ pub fn check_fix_with(
             candidates.len(),
             fixture::render(&source, &reported)
         );
-    };
+    }
     let fix = quick_fix_with_id(inspection, fix_id);
     let context = fix_context(&document, problem, bound, documents);
     let presentation = fix

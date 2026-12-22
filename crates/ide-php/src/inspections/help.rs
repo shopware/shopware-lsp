@@ -41,7 +41,7 @@ pub(crate) const PHP: &[RuleHelp] = &[
     ),
     help(
         "php.abstract",
-        "Implement the method the message names, or declare the class abstract.",
+        "Use Implement missing methods and replace the throwing stubs, implement the methods manually, or declare the class abstract.",
         "Abstract classes, interfaces and traits are not checked; a method inherited from a \
          parent or a trait counts.",
         "",

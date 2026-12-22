@@ -298,22 +298,23 @@ impl<'s> Validator<'s> {
             return;
         }
         let receiver = class_receiver_type(class);
-        let mut missing: Vec<String> = Vec::new();
+        let mut missing = Vec::new();
         MemberResolver::new(self.snapshot).visit_all_method_ids(&receiver, |method| {
             if !self.method_is_abstract(method) || self.has_concrete_method(&receiver, method) {
                 return true;
             }
-            missing.push(method.fully_qualified().to_owned());
+            missing.push((method.fully_qualified().to_owned(), method.symbol_id()));
             true
         });
-        for method in missing {
-            state.report_range(
+        for (method, id) in missing {
+            state.report_related(
                 class.selection_range,
                 "php.abstract",
                 format!(
                     "{} must implement abstract method {method}",
                     class.fully_qualified
                 ),
+                Some(id),
             );
         }
     }

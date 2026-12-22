@@ -3,7 +3,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use swlsp_php_semantic::{
-    Snapshot, Str, Symbol, SymbolId, SymbolKind, SymbolView, TemplateParameter,
+    Flags, Snapshot, Str, Symbol, SymbolId, SymbolKind, SymbolView, TemplateParameter,
 };
 use swlsp_php_types::{Kind, Type, substitute};
 use swlsp_textutil::{eq_ignore_case, lowercase};
@@ -182,6 +182,61 @@ impl<'a> MemberResolver<'a> {
         mut visit: impl FnMut(SymbolView<'a>) -> bool,
     ) -> bool {
         self.visit_member_ids(receiver, name, SymbolKind::Method, &mut visit)
+    }
+
+    /// Every reachable class-like declaration in `class`'s hierarchy
+    /// (including `class` itself), visited once. Callers querying multiple
+    /// member names can reuse this list with [`Self::method_declarations_in`].
+    pub fn hierarchy_views(&self, class: SymbolView<'a>) -> Vec<SymbolView<'a>> {
+        let Some(snapshot) = self.snapshot else {
+            return Vec::new();
+        };
+        let mut pending = vec![class];
+        let mut seen = FxHashSet::default();
+        let mut owners = Vec::new();
+        while let Some(owner) = pending.pop() {
+            if !seen.insert(owner.id()) {
+                continue;
+            }
+            owners.push(owner);
+            let (traits, parents, interfaces) = owner.hierarchy_names();
+            for related in traits.iter().chain(parents).chain(interfaces) {
+                snapshot.visit_class_views(related, |view| {
+                    pending.push(view);
+                    true
+                });
+            }
+        }
+        owners
+    }
+
+    /// Every non-synthetic method declaration named `name` across a
+    /// pre-collected [`Self::hierarchy_views`] list.
+    pub fn method_declarations_in(
+        &self,
+        hierarchy: &[SymbolView<'a>],
+        name: &str,
+    ) -> Vec<SymbolView<'a>> {
+        let Some(snapshot) = self.snapshot else {
+            return Vec::new();
+        };
+        let mut declarations = Vec::new();
+        for owner in hierarchy {
+            snapshot.visit_member_views(owner.id(), name, |member| {
+                if member.kind() == SymbolKind::Method && !member.flags().has(Flags::SYNTHETIC) {
+                    declarations.push(member);
+                }
+                true
+            });
+        }
+        declarations
+    }
+
+    /// Every declaration with this name, including contracts hidden by the
+    /// effective method. A generated implementation must satisfy all of them.
+    pub fn method_declarations(&self, class: SymbolView<'a>, name: &str) -> Vec<SymbolView<'a>> {
+        let hierarchy = self.hierarchy_views(class);
+        self.method_declarations_in(&hierarchy, name)
     }
 
     /// The effective methods visible on `receiver`. Overridden declarations
