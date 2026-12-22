@@ -437,7 +437,13 @@ fn packed_references_round_trip_with_fallbacks() {
             },
             kind: NameKind::from_u8((index % 5) as u8).unwrap(),
             target_kind: SymbolKind::from_u8((index % 16) as u8).unwrap(),
-            is_static: index % 4 == 0,
+            origin: match index % 5 {
+                0 => crate::ReferenceOrigin::Static,
+                1 => crate::ReferenceOrigin::DataProvider,
+                2 => crate::ReferenceOrigin::MockExpectation,
+                3 => crate::ReferenceOrigin::DataProviderAnnotation,
+                _ => crate::ReferenceOrigin::Code,
+            },
             write: index % 6 == 0,
             ..Reference::default()
         };

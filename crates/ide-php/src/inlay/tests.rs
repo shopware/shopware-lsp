@@ -92,7 +92,7 @@ final class ProductTest extends TestCase
 }
 ";
     let result = hints(
-        &PhpUnitProviderProvider::new(Some(php)),
+        &PhpUnitProviderProvider::new(Some(php.clone())),
         &request(TextDocument::new(
             "file:///project/tests/ProductTest.php",
             source,
@@ -110,4 +110,11 @@ final class ProductTest extends TestCase
         labels(&result),
         vec!["$name:", "$stock:", "$name:", "$stock:", "$gross:", "$net:"]
     );
+
+    // Non-file URIs (such as unsaved untitled buffers) degrade to empty hints instead of failing.
+    let untitled = hints(
+        &PhpUnitProviderProvider::new(Some(php)),
+        &request(TextDocument::new("untitled:Untitled-1.php", source, 1)),
+    );
+    assert!(untitled.is_empty());
 }

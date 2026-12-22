@@ -25,9 +25,7 @@ use crate::packed::{
     PackedId, PackedName, PackedParameter, ParameterExtras, ParameterTypeSource, SymbolDetail,
     derived_parameter_id, symbol_has_detail,
 };
-use crate::references::{
-    PackedReferences, ReferenceBloom, ReferenceRecord, ReferenceView, STATIC_FLAG, WRITE_FLAG,
-};
+use crate::references::{PackedReferences, ReferenceBloom, ReferenceRecord, ReferenceView};
 use crate::symbol::{
     Attribute, AttributeArgument, AttributeArrayItem, AttributeValue, AttributeValueKind,
     ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Parameter, Shared, SignatureExtras,
@@ -486,14 +484,7 @@ impl Encoder<'_> {
             self.w.uint(candidates.len() as u64);
             self.w.u8(reference.kind as u8);
             self.w.u8(reference.target_kind as u8);
-            let mut flags = 0u8;
-            if reference.is_static {
-                flags |= STATIC_FLAG as u8;
-            }
-            if reference.write {
-                flags |= WRITE_FLAG as u8;
-            }
-            self.w.u8(flags);
+            self.w.u8(reference.packed_flags() as u8);
         }
         self.w.len(values.len());
         for value in values {

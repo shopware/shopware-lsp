@@ -141,7 +141,7 @@ fn directive_target(lines: &[&str], line_index: usize, marker: usize) -> usize {
 fn comment_only_prefix(prefix: &str) -> bool {
     let prefix = prefix.trim();
     prefix.starts_with("//")
-        || prefix.starts_with('#')
+        || (prefix.starts_with('#') && !prefix.starts_with("#["))
         || prefix.starts_with("/*")
         || prefix.starts_with('*')
 }
@@ -164,7 +164,7 @@ fn next_code_line(lines: &[&str], start: usize) -> usize {
         }
         if line.is_empty()
             || line.starts_with("//")
-            || line.starts_with('#')
+            || (line.starts_with('#') && !line.starts_with("#["))
             || line.starts_with('*')
         {
             continue;

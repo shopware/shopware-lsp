@@ -12,7 +12,7 @@ use swlsp_syntax::TextRange;
 use swlsp_textutil::lowercase_char;
 
 use crate::atom::Atom;
-use crate::document::{Document, NameKind, Reference};
+use crate::document::{Document, NameKind, Reference, ReferenceOrigin};
 use crate::symbol::{SymbolId, SymbolKind};
 
 /// Adaptive power-of-two Bloom filter over all reference strings of a document.
@@ -226,8 +226,14 @@ const COUNT_MASK: u32 = 0xF;
 const KIND_SHIFT: u32 = CANDIDATE_SHIFT + 4;
 const TARGET_SHIFT: u32 = KIND_SHIFT + 3;
 const FLAGS_SHIFT: u32 = TARGET_SHIFT + 4;
-pub(crate) const STATIC_FLAG: u32 = 1;
+const FLAGS_MASK: u32 = 0x1F;
 pub(crate) const WRITE_FLAG: u32 = 2;
+
+impl Reference {
+    pub(crate) fn packed_flags(&self) -> u32 {
+        self.origin as u32 | (u32::from(self.write) * WRITE_FLAG)
+    }
+}
 
 /// Unpacked indexes of one reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,9 +360,10 @@ impl ReferenceTableBuilder {
     ) {
         let start: u32 = range.start().into();
         let end: u32 = range.end().into();
+        debug_assert!(flags <= FLAGS_MASK, "reference flags exceed packed width");
         let metadata = (kind as u32) << KIND_SHIFT
             | (target_kind as u32) << TARGET_SHIFT
-            | (flags & 0xF) << FLAGS_SHIFT;
+            | (flags & FLAGS_MASK) << FLAGS_SHIFT;
         let length = end - start;
         let compact = name <= INDEX_MASK
             && resolved <= INDEX_MASK
@@ -433,13 +440,6 @@ impl PackedReferences {
             let name = builder.string(Atom::intern(&reference.name));
             let resolved = builder.string(Atom::intern(&reference.resolved));
             let receiver = builder.ty(&reference.receiver);
-            let mut flags = 0;
-            if reference.is_static {
-                flags |= STATIC_FLAG;
-            }
-            if reference.write {
-                flags |= WRITE_FLAG;
-            }
             builder.push(
                 reference.range,
                 name,
@@ -450,7 +450,7 @@ impl PackedReferences {
                 candidates.len() as u8,
                 reference.kind,
                 reference.target_kind,
-                flags,
+                reference.packed_flags(),
             );
         }
         builder.finish()
@@ -470,7 +470,7 @@ impl PackedReferences {
         let kind = NameKind::from_u8(((meta >> KIND_SHIFT) & 0x7) as u8).unwrap_or_default();
         let target_kind =
             SymbolKind::from_u8(((meta >> TARGET_SHIFT) & 0xF) as u8).unwrap_or_default();
-        let flags = (meta >> FLAGS_SHIFT) & 0xF;
+        let flags = (meta >> FLAGS_SHIFT) & FLAGS_MASK;
         if meta & RANGE_MASK == FULL_SENTINEL {
             let full = self.full[packed.value_receiver as usize];
             return ReferenceRecord {
@@ -583,7 +583,7 @@ impl PackedReferences {
             scope: 0,
             kind: record.kind,
             target_kind: record.target_kind,
-            is_static: record.flags & STATIC_FLAG != 0,
+            origin: ReferenceOrigin::from_packed(record.flags),
             write: record.flags & WRITE_FLAG != 0,
             ..Reference::default()
         };

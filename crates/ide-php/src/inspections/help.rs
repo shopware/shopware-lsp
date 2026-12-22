@@ -96,6 +96,12 @@ pub(crate) const PHP: &[RuleHelp] = &[
         "",
     ),
     help(
+        "php.phpunitDataProvider",
+        "Point the test at an existing public provider. For PHPUnit 10 and newer declare the provider static and remove any use of $this.",
+        "Dynamic names and ambiguous targets are skipped. Legacy annotations require static methods only when the project declares PHPUnit 10 or newer.",
+        "Suppress an intentional exception with @noinspection php.phpunitDataProvider.",
+    ),
+    help(
         "php.parse",
         "Correct the syntax at the reported position; the message names what the parser \
          expected.",

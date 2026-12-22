@@ -865,6 +865,7 @@ impl ShopwareMigrationAnalyzer {
             }
             let range = reference.range;
             if reference.kind != NameKind::Member
+                || reference.origin.is_literal()
                 || !valid_source_range(range.start().into(), range.end().into(), source)
             {
                 continue;
@@ -873,7 +874,7 @@ impl ShopwareMigrationAnalyzer {
                 continue;
             };
             let target = reference.target_kind;
-            if target == SymbolKind::Property && !reference.is_static {
+            if target == SymbolKind::Property && !reference.is_static() {
                 if let Some(rule) = self.match_api_member_rule(
                     reference,
                     snapshot,
@@ -895,7 +896,7 @@ impl ShopwareMigrationAnalyzer {
                 }
                 continue;
             }
-            if target == SymbolKind::Method && !reference.is_static {
+            if target == SymbolKind::Method && !reference.is_static() {
                 if let Some(rule) =
                     self.match_api_member_rule(reference, snapshot, &API_METHOD_MIGRATIONS_BY_NAME)
                 {
@@ -915,7 +916,7 @@ impl ShopwareMigrationAnalyzer {
                 }
                 continue;
             }
-            if target == SymbolKind::Method && reference.is_static {
+            if target == SymbolKind::Method && reference.is_static() {
                 if let Some(rule) = self.match_api_member_rule(
                     reference,
                     snapshot,
@@ -945,7 +946,7 @@ impl ShopwareMigrationAnalyzer {
                 continue;
             }
             if target == SymbolKind::ClassConstant
-                && reference.is_static
+                && reference.is_static()
                 && let Some(rule) = self.match_api_member_rule(
                     reference,
                     snapshot,

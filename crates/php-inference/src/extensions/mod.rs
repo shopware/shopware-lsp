@@ -5,6 +5,7 @@ mod attribute_contracts;
 mod builtins;
 mod call_contracts;
 mod faker;
+mod phpunit;
 
 use swlsp_parser_php::query;
 use swlsp_php_resolver::NameContext;
@@ -16,6 +17,7 @@ pub use attribute_contracts::AttributeContracts;
 pub use builtins::Builtins;
 pub use call_contracts::CallContracts;
 pub use faker::FakerTypes;
+pub use phpunit::PhpUnitTypes;
 
 pub(crate) use call_contracts::normalize_contract_expression;
 
@@ -55,13 +57,18 @@ pub fn take_index_lookups() -> bool {
     INDEX_LOOKUP.with(|lookup| lookup.replace(false))
 }
 
+/// Revisit a file after the bulk index has published all declarations.
+pub(crate) fn require_settle() {
+    INDEX_LOOKUP.with(|lookup| lookup.set(true));
+}
+
 impl<'a> CallContext<'a> {
     /// Records that the type of this call is looked up in an index outside
     /// the PHP graph (the service container, say). Call it before the
     /// lookup, whether or not the lookup finds something: a miss may only
     /// mean the index is not complete yet.
     pub fn consults_index(&self) {
-        INDEX_LOOKUP.with(|lookup| lookup.set(true));
+        require_settle();
     }
 
     /// Source text of a node of the analyzed tree.

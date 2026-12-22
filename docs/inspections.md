@@ -42,6 +42,7 @@ Languages: php. Domain: `php`.
 | `php.inheritance` | warning | yes |
 | `php.override` | warning | yes |
 | `php.parse` | warning | yes |
+| `php.phpunitDataProvider` | warning | yes |
 | `php.redundantOverride` | warning | yes |
 | `php.returnType` | warning | yes |
 | `php.undefined` | warning | yes |
@@ -84,6 +85,12 @@ Languages: php. Domain: `php`.
 **`php.parse`**
 
 - Fix: Correct the syntax at the reported position; the message names what the parser expected.
+
+**`php.phpunitDataProvider`**
+
+- Fix: Point the test at an existing public provider. For PHPUnit 10 and newer declare the provider static and remove any use of $this.
+- Exceptions: Dynamic names and ambiguous targets are skipped. Legacy annotations require static methods only when the project declares PHPUnit 10 or newer.
+- Opt out: Suppress an intentional exception with @noinspection php.phpunitDataProvider.
 
 **`php.redundantOverride`**
 

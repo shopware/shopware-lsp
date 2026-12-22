@@ -197,3 +197,69 @@ fn settles_lookups_in_indexes_the_run_was_still_building() {
     assert_eq!(label_receiver(&idx, &paths[1]), "App\\Item");
     idx.close().unwrap();
 }
+
+#[test]
+fn phpunit_references_survive_restart_and_follow_test_edits() {
+    use swlsp_indexer::Indexer;
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let paths:Vec<_>= [
+        ("Test.php",r"<?php class Test extends BaseTest {
+            #[\PHPUnit\Framework\Attributes\DataProviderExternal(Repo::class, 'rows')]
+            function testIt(): void { $this->createMock(Repo::class)->method('load'); }
+        }"),
+        ("Base.php",r"<?php class BaseTest extends \PHPUnit\Framework\TestCase {}"),
+        ("Repo.php","<?php class Repo { public function load(): void {} public static function rows(): array { return []; } }"),
+    ].into_iter().map(|(name,source)|{
+        let path=project.path().join(name);
+        std::fs::write(&path,source).unwrap();
+        path.to_string_lossy().into_owned()
+    }).collect();
+    let counts = |idx: &PhpIndex| {
+        let snapshot = idx.semantic_snapshot();
+        let repo = idx.find_class("Repo").unwrap();
+        ["load", "rows"].map(|name| {
+            let method = &snapshot.members(&repo.id, name)[0];
+            snapshot.references_to(&method.id).len()
+        })
+    };
+    let idx = open(cache.path());
+    index_batch(&idx, &paths);
+    assert_eq!(counts(&idx), [1, 1]);
+    idx.close().unwrap();
+    let idx = open(cache.path());
+    assert_eq!(counts(&idx), [1, 1]);
+    index(
+        &idx,
+        &paths[0],
+        r"<?php class Test extends BaseTest { function testIt(): void { $this->createMock(Repo::class)->method('load'); } }",
+    );
+    assert_eq!(counts(&idx), [1, 0]);
+    idx.removed_files(&paths[..1]).unwrap();
+    assert_eq!(counts(&idx), [0, 0]);
+    idx.close().unwrap();
+}
+
+#[test]
+fn non_phpunit_files_do_not_request_settle() {
+    let cache = tempfile::tempdir().unwrap();
+    let idx = open(cache.path());
+    let base_source = "<?php class BaseService {}";
+    let service_source = r"<?php
+class Service extends BaseService {
+    /** @dataProvider rows */
+    public function handle($request): void {
+        $request->method('GET');
+    }
+}";
+    index(&idx, "/project/BaseService.php", base_source);
+    let _ = swlsp_php_inference::take_index_lookups();
+    let parsed =
+        swlsp_indexer::ParsedFile::new("/project/Service.php", service_source.as_bytes().to_vec());
+    let _ = idx.analyze_parsed_file(&parsed);
+    assert!(
+        !swlsp_php_inference::take_index_lookups(),
+        "ordinary classes with resolved non-TestCase parents must not schedule settle"
+    );
+    idx.close().unwrap();
+}

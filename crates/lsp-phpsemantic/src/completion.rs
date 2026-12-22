@@ -48,6 +48,9 @@ impl Provider {
         {
             return self.assistant_class_completions(mode, reference, request.line_index());
         }
+        if let Some(items) = method_literal_completions(&context, request) {
+            return items;
+        }
         let items = expected_argument_completions(&context, request);
         if !items.is_empty() {
             return items;
@@ -518,6 +521,59 @@ pub(crate) fn assistant_class_kind_allowed(mode: AssistantClassMode, kind: Symbo
         }
         AssistantClassMode::Classes => kind == SymbolKind::Class,
     }
+}
+
+// The linker identifies literal method references, including empty strings.
+// Replace just the content, without inserting call syntax or touching quotes.
+fn method_literal_completions(
+    context: &PhpContext,
+    request: &CompletionRequest,
+) -> Option<Vec<CompletionItem>> {
+    let literal = query::string_at(request.node.as_ref()?)?;
+    let range = query::string_content_range(&literal);
+    let reference = context
+        .document
+        .references
+        .iter()
+        .find(|r| r.origin.is_literal() && r.range == range)?;
+    let replacement = range_from_text(request.line_index()?, range);
+    let data_provider = reference.origin == swlsp_php_semantic::ReferenceOrigin::DataProvider;
+    let mut items = Vec::new();
+    MemberResolver::new(&context.snapshot).visit_all_method_ids(&reference.receiver, |method| {
+        if method.visibility() != swlsp_php_semantic::Visibility::Public
+            || method.flags().has(Flags::STATIC) != reference.is_static()
+            || method.flags().has(Flags::SYNTHETIC)
+            || (!reference.is_static() && method.flags().has(Flags::FINAL))
+            || method.name().starts_with("__")
+            || (data_provider
+                && is_phpunit_framework_container(&context.snapshot, method.container()))
+        {
+            return true;
+        }
+        items.push(CompletionItem {
+            label: method.name().to_owned(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: format_symbol(&method.materialize_stored()),
+            text_edit: Some(TextEdit::new(replacement, method.name())),
+            ..CompletionItem::default()
+        });
+        true
+    });
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+    Some(items)
+}
+
+fn is_phpunit_framework_container(
+    snapshot: &swlsp_php_semantic::Snapshot,
+    container: &str,
+) -> bool {
+    const PREFIX: &str = "PHPUnit\\Framework\\";
+    snapshot.symbol_view(container).is_some_and(|owner| {
+        let fqn = owner.fully_qualified().trim_start_matches('\\');
+        fqn.len() >= PREFIX.len()
+            && fqn.is_char_boundary(PREFIX.len())
+            && fqn[..PREFIX.len()].eq_ignore_ascii_case(PREFIX)
+    })
 }
 
 fn member_completions(

@@ -138,7 +138,7 @@ fn rich_document() -> Document {
         kind: NameKind::Class,
         receiver: named("App\\Repository"),
         target_kind: SymbolKind::Class,
-        is_static: true,
+        origin: crate::ReferenceOrigin::Static,
         write: true,
         range: range(50, 57),
         scope: 2,
