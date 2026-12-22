@@ -12,6 +12,7 @@ mod php_extract_method_test;
 mod php_extract_variable_test;
 mod php_imports_test;
 mod php_suppression_test;
+mod phpunit_navigation;
 mod providers_context_test;
 mod providers_document_lifecycle_test;
 mod providers_store_compliance_test;

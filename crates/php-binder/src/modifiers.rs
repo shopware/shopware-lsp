@@ -173,7 +173,9 @@ const BC_CHANGE_NAMESPACE: &str = "shopware\\core\\framework\\deprecation\\bccha
 
 fn retain_attribute_arguments(name: &str) -> bool {
     let name = lowercase(name.trim_matches('\\'));
-    if name.starts_with(BC_CHANGE_NAMESPACE) {
+    if name.starts_with(BC_CHANGE_NAMESPACE)
+        || name == "phpunit\\framework\\attributes\\coversclass"
+    {
         return true;
     }
     [

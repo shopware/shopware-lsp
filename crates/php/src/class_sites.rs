@@ -6,7 +6,9 @@ use std::path::Path;
 use swlsp_indexer::{ParsedFile, Result};
 use swlsp_parser_php::syntax::TK_BLOCK_COMMENT;
 use swlsp_php_resolver::NameContext;
-use swlsp_php_semantic::{Document, NameKind, ScopeKind};
+use swlsp_php_semantic::{
+    Attribute, AttributeValueKind, Document, NameKind, ScopeKind, SymbolKind,
+};
 use swlsp_syntax::{
     SyntaxNode, TextRange, TextSize,
     rowan::{NodeOrToken, WalkEvent},
@@ -129,6 +131,51 @@ fn is_vendor_file(path: &str, project_root: Option<&Path>) -> bool {
         .any(|part| part.as_os_str() == "vendor")
 }
 
+/// Only literal class strings and resolved X::class expressions have a
+/// stable target. PHPUnit's className string is already fully qualified.
+pub fn covered_classes(
+    attributes: &[Attribute],
+) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
+    attributes.iter().filter_map(|attribute| {
+        if !attribute
+            .name
+            .eq_ignore_ascii_case(r"PHPUnit\Framework\Attributes\CoversClass")
+        {
+            return None;
+        }
+        let value = attribute.argument("className", 0)?;
+        let class = match value.kind {
+            AttributeValueKind::ClassConstant => {
+                let (name, member) = value.value.rsplit_once("::")?;
+                if !member.eq_ignore_ascii_case("class") {
+                    return None;
+                }
+                Cow::Borrowed(name)
+            }
+            AttributeValueKind::String => {
+                let mut name = crate::embedded::attribute_string(&value.expression)?;
+                if name.starts_with('\\') {
+                    name.remove(0);
+                }
+                Cow::Owned(name)
+            }
+            _ => return None,
+        };
+        (!class.is_empty()
+            && !["self", "static", "parent"]
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&class)))
+        .then_some(class)
+    })
+}
+
+// A separate key in the class-site repository keeps navigation proportional
+// to the number of tests, even for a class with thousands of normal uses.
+fn coverage_key(name: &str) -> String {
+    format!("@covers:{}", name.to_ascii_lowercase())
+}
+
 pub(crate) fn keys(
     file: &ParsedFile,
     document: &Document,
@@ -138,6 +185,11 @@ pub(crate) fn keys(
         return Vec::new();
     }
     let mut names = BTreeSet::new();
+    for symbol in &document.symbols {
+        if symbol.kind == SymbolKind::Class {
+            names.extend(covered_classes(symbol.attributes()).map(|name| coverage_key(&name)));
+        }
+    }
     for scope in &document.scopes {
         if matches!(scope.kind, ScopeKind::File | ScopeKind::Namespace) {
             names.extend(
@@ -178,11 +230,19 @@ pub(crate) fn keys(
 }
 
 impl PhpIndex {
+    pub fn coverage_paths(&self, name: &str) -> Result<Vec<String>> {
+        self.site_paths(&coverage_key(name))
+    }
+
     pub fn class_usage_paths(&self, name: &str) -> Result<Vec<String>> {
+        self.site_paths(&name.to_ascii_lowercase())
+    }
+
+    fn site_paths(&self, key: &str) -> Result<Vec<String>> {
         Ok(self
             .inner
             .class_sites
-            .get_values_with_paths(&name.to_ascii_lowercase())?
+            .get_values_with_paths(key)?
             .into_iter()
             .map(|(path, _)| path)
             .collect())

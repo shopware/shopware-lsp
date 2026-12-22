@@ -26,6 +26,7 @@ use crate::server::{Server, read};
 
 const CODE_ACTION_ENVELOPE_SCHEMA: i64 = 2;
 const LEGACY_ACTION_SCHEMA: &str = "validated-workspace-edit-v1";
+const CREATION_ACTION_SCHEMA: &str = "validated-file-creation-v1";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +53,18 @@ struct LegacyActionEnvelope {
     kind: String,
     snapshots: Vec<LegacyActionSnapshot>,
     edit: Option<protocol::WorkspaceEdit>,
+}
+
+/// Replay a creation from its source instead of accepting a client-supplied
+/// resource operation. Both the input and the proposed output must still match.
+#[derive(Serialize, Deserialize)]
+struct CreationRequest {
+    schema: String,
+    uri: String,
+    range: protocol::Range,
+    source: String,
+    target: String,
+    content: String,
 }
 
 /// Failure to resolve a document snapshot.
@@ -434,11 +447,43 @@ impl Server {
             if !provider_matches_only(provider.as_ref(), &params.context.only) {
                 continue;
             }
+            if let Some(action) = self.creation_action(ctx, provider.as_ref(), &request) {
+                actions.push(action);
+            }
             for action in provider.get_code_actions(ctx, &request) {
                 actions.push(self.normalize_provider_action(ctx, action));
             }
         }
         self.filter_code_actions_for_client(actions)
+    }
+
+    fn creation_action(
+        &self,
+        ctx: &Context,
+        provider: &dyn ActionProvider,
+        request: &CodeActionRequest,
+    ) -> Option<protocol::CodeAction> {
+        let document = request.document.as_ref()?;
+        let (title, kind, file) = provider.create_file_action(ctx, request)?;
+        let data = CreationRequest {
+            schema: CREATION_ACTION_SCHEMA.to_owned(),
+            uri: document.uri.clone(),
+            range: request.params.range,
+            source: source_digest(document.source()),
+            target: file.uri.clone(),
+            content: source_digest(&file.content),
+        };
+        let plan = WorkspacePlan {
+            creates: vec![file],
+            ..Default::default()
+        };
+        Some(protocol::CodeAction {
+            title,
+            kind: Some(kind),
+            edit: Some(self.workspace_edit(ctx, &plan).ok()?),
+            data: Some(serde_json::to_value(data).ok()?),
+            ..Default::default()
+        })
     }
 
     fn inspection_code_actions(
@@ -652,6 +697,41 @@ impl Server {
         action: protocol::CodeAction,
     ) -> protocol::CodeAction {
         let data = action.data.clone().unwrap_or(Value::Null);
+        if let Ok(create) = CreationRequest::deserialize(&data)
+            && create.schema == CREATION_ACTION_SCHEMA
+        {
+            if ctx.is_cancelled() {
+                return action;
+            }
+            let mut params = protocol::CodeActionParams::default();
+            params.text_document.uri = create.uri;
+            params.range = create.range;
+            let syntax = self
+                .documents
+                .syntax_context(
+                    &params.text_document.uri,
+                    params.range.start.line,
+                    params.range.start.character,
+                )
+                .unwrap_or_default();
+            let request = CodeActionRequest { params, syntax };
+            let current = self
+                .registry()
+                .actions
+                .iter()
+                .filter_map(|provider| self.creation_action(ctx, provider.as_ref(), &request))
+                .find(|candidate| candidate.data == action.data && candidate.title == action.title);
+            if ctx.is_cancelled() {
+                return action;
+            }
+            let resolved = current.unwrap_or_else(|| {
+                disabled_code_action(
+                    action,
+                    "File creation is stale. Request code actions again.",
+                )
+            });
+            return self.filter_resolved_code_action_for_client(resolved);
+        }
         if let Ok(legacy) = LegacyActionEnvelope::deserialize(&data)
             && legacy.kind == LEGACY_ACTION_SCHEMA
         {

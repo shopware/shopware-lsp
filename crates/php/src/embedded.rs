@@ -242,7 +242,20 @@ fn resolve_strings(
 }
 
 fn decode_static_php_string(source: &str, literal: &SyntaxNode) -> Option<EmbeddedPhpString> {
-    let content_range = query::string_content_range(literal);
+    decode_quoted_string(source, query::string_content_range(literal))
+}
+
+/// Decode a PHP string already extracted as a quoted attribute argument.
+pub(crate) fn attribute_string(expression: &str) -> Option<String> {
+    let end = u32::try_from(expression.len()).ok()?.checked_sub(1)?;
+    if end < 1 {
+        return None;
+    }
+    let range = TextRange::new(1.into(), end.into());
+    String::from_utf8(decode_quoted_string(expression, range)?.value).ok()
+}
+
+fn decode_quoted_string(source: &str, content_range: TextRange) -> Option<EmbeddedPhpString> {
     let (start, end) = (
         u32::from(content_range.start()),
         u32::from(content_range.end()),

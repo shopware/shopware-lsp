@@ -25,8 +25,9 @@ mod persistence;
 mod return_inference;
 mod semantic_api;
 mod settle;
+mod test_roots;
 mod twig_context;
-pub use class_sites::{ClassSite, visit_class_sites};
+pub use class_sites::{ClassSite, covered_classes, visit_class_sites};
 
 /// The revision PHP analyses depend on: published PHP data, the project
 /// model and the data type extensions answer from.
@@ -124,6 +125,7 @@ struct ProjectState {
 /// the scanner asks about every directory and file it would otherwise skip.
 #[derive(Default)]
 struct SupplementalPaths {
+    tests: test_roots::PackageTests,
     roots: Vec<String>,
     files: Vec<String>,
     /// The directories of `files`.
@@ -208,6 +210,7 @@ fn load_project<S: AsRef<str>>(
     ));
     let files: Vec<String> = model.files.iter().map(|file| clean_path(file)).collect();
     let supplemental = SupplementalPaths {
+        tests: test_roots::PackageTests::default(),
         roots: model
             .source_roots()
             .iter()
@@ -989,6 +992,7 @@ impl SupplementalPathIndexer for PhpIndex {
         let overlaps = |root: &String| clean_within(root, &path) || clean_within(&path, root);
         supplemental.roots.iter().any(overlaps)
             || supplemental.file_directories.iter().any(overlaps)
+            || supplemental.tests.includes(self, &path, true)
     }
 
     fn should_index_path(&self, path: &str) -> bool {
@@ -1004,6 +1008,7 @@ impl SupplementalPathIndexer for PhpIndex {
             .iter()
             .any(|root| clean_within(root, &path))
             || supplemental.files.contains(&path)
+            || supplemental.tests.includes(self, &path, false)
     }
 }
 

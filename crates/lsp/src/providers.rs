@@ -358,6 +358,19 @@ pub trait CodeLensProvider: Send + Sync {
 /// Non-inspection code actions. Edits are revalidated against the current
 /// snapshots before they reach a client.
 pub trait ActionProvider: Send + Sync {
+    /// A single new file, validated by the server and regenerated on resolve.
+    fn create_file_action(
+        &self,
+        _ctx: &Context,
+        _request: &CodeActionRequest,
+    ) -> Option<(
+        String,
+        protocol::CodeActionKind,
+        swlsp_rewrite::CreateFilePlan,
+    )> {
+        None
+    }
+
     fn get_code_actions(
         &self,
         ctx: &Context,

@@ -1239,6 +1239,29 @@ impl Snapshot {
         result
     }
 
+    /// Class declarations in one file without expanding its methods and members.
+    pub fn class_declarations_in(&self, path: &str) -> Vec<SymbolView<'_>> {
+        if self.overlay_path() == Some(path) {
+            return self
+                .layer
+                .expanded
+                .symbols
+                .iter()
+                .filter(|s| s.kind == SymbolKind::Class)
+                .filter_map(|s| self.symbol_view(&s.id))
+                .collect();
+        }
+        if let Some(document) = self.layer.packed.path_document(path) {
+            return (0..document.symbols.len() as u32)
+                .map(|index| SymbolView::packed(document, index))
+                .filter(|s| s.kind() == SymbolKind::Class)
+                .collect();
+        }
+        self.base()
+            .map(|base| base.class_declarations_in(path))
+            .unwrap_or_default()
+    }
+
     /// Symbols declared in `path`.
     pub fn symbols_in(&self, path: &str) -> Vec<Symbol> {
         if self.overlay_path() == Some(path) {

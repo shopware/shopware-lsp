@@ -149,6 +149,13 @@ impl Server {
 }
 
 impl WeakServer {
+    /// Current in-memory snapshots, including newly created, unsaved files.
+    pub fn open_documents(&self) -> Vec<Arc<crate::document::TextDocument>> {
+        self.upgrade()
+            .map(|server| server.documents.documents())
+            .unwrap_or_default()
+    }
+
     /// The server, unless it has been dropped.
     pub fn upgrade(&self) -> Option<Server> {
         self.0.upgrade().map(|inner| Server { inner })

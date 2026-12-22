@@ -288,6 +288,13 @@ assets get indexed without every indexer walking generated media. Explicit
 workspace patterns from `indexing.exclude` are applied first and cannot be
 reopened by a supplemental indexer.
 
+The PHP index also reopens PSR-4 roots under a nested package's `tests/`
+directory, including `autoload-dev` mappings in Shopware plugins. The scanner
+checks the package manifest when it encounters that directory and caches
+the mapped roots for the lifetime of the project configuration. Only PHP
+files under those roots qualify. This rule excludes vendor packages and
+keeps the other directory exclusions in effect.
+
 **Files** — `is_scanned_path` accepts anything the language registry recognizes,
 with two deliberate exclusions:
 
