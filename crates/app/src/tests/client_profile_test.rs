@@ -154,6 +154,86 @@ fn framework_client_profile_suppresses_php_call_hierarchy_and_tokens() {
         )["data"],
         json!([])
     );
+    // Framework profile leaves generic Twig semantic tokens to the host IDE
+    // while keeping Twig UX Toolkit comment annotations active.
+    let twig_uri = file_uri(&root.path().join("templates/page.html.twig"));
+    client.open(
+        &twig_uri,
+        1,
+        "{# @var item \\App\\Item #}\n{% block main %}{{ item.title }}{% endblock %}",
+    );
+    let twig_tokens = client.call(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument":{"uri":twig_uri}}),
+    )["data"]
+        .as_array()
+        .unwrap()
+        .clone();
+    // Only the three `@var` comment annotation tokens on line 0 (`@var`, `item`, `\App\Item`).
+    assert_eq!(twig_tokens.len(), 15, "{twig_tokens:?}");
+    client.call("shutdown", json!({}));
+    client.notify("exit", json!({}));
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn twig_semantic_tokens_follow_unsaved_edits_and_encode_utf16() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config = root.path().join(".config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(config.join("shopware-lsp.yaml"), "version: 1\n").unwrap();
+    let server = Server::new(None, "", "test");
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root.path(), json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = file_uri(&root.path().join("templates/page.html.twig"));
+    let params = json!({"textDocument":{"uri":uri}});
+    client.open(&uri, 1, "{{ old }}");
+    // `old` at line 0, col 3, len 3, type=variable (3), modifiers=0
+    assert_eq!(
+        client.call("textDocument/semanticTokens/full", params.clone())["data"],
+        json!([0, 3, 3, 3, 0])
+    );
+    let prefix = "<span>🦀</span> {{ ";
+    client.change(
+        &uri,
+        2,
+        &format!("{{# @var item \\App\\Item #}}\n{prefix}item|upper }}}}"),
+    );
+    // Line 0: `@var` (keyword 0), `item` (variable 3), `\App\Item` (type 2)
+    // Line 1: `item` (variable 3), `upper` (function 7, defaultLibrary 64)
+    assert_eq!(
+        client.call("textDocument/semanticTokens/full", params)["data"],
+        json!([
+            0,
+            3,
+            4,
+            0,
+            0,
+            0,
+            5,
+            4,
+            3,
+            0,
+            0,
+            5,
+            9,
+            2,
+            0,
+            1,
+            prefix.encode_utf16().count(),
+            4,
+            3,
+            0,
+            0,
+            5,
+            5,
+            7,
+            64,
+        ])
+    );
     client.call("shutdown", json!({}));
     client.notify("exit", json!({}));
     client.shutdown().unwrap();

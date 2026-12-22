@@ -10,7 +10,7 @@ use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_php::PhpIndex;
 use swlsp_php_resolver::{MemberResolver, NameContext, ResolvedMember};
-use swlsp_php_semantic::{Flags, Snapshot, Symbol, SymbolKind, Visibility};
+use swlsp_php_semantic::{Flags, Snapshot, Symbol, Visibility};
 use swlsp_php_types::{Kind as TypeKind, Type};
 use swlsp_syntax::{Kind, SyntaxNode};
 use swlsp_textutil::eq_ignore_case;
@@ -93,6 +93,8 @@ pub struct PhpMemberResolution {
     pub members: Vec<ResolvedMember>,
 }
 
+type TemplateVariableMap = (String, HashMap<String, Type>);
+
 /// Maps Twig's attribute syntax onto the shared PHP semantic graph,
 /// independent of LSP transport so every feature resolves the same target.
 #[derive(Clone)]
@@ -105,6 +107,12 @@ pub struct PhpAccessResolver<'a> {
     /// The context types of the prepared document by name: they do not
     /// depend on where a name is read.
     context_names: Rc<RefCell<HashMap<String, Type>>>,
+    /// Template variables from PHP render calls for the prepared template.
+    template_vars: Rc<RefCell<Option<TemplateVariableMap>>>,
+    /// Workspace Twig globals by name, loaded once per resolver.
+    globals: Rc<RefCell<Option<HashMap<String, Type>>>>,
+    /// Resolved PHP member types by `(receiver_key, lowercase_member)`.
+    member_types: Rc<RefCell<HashMap<(String, String), Type>>>,
     /// What the templates around the prepared document provide.
     pub(crate) family: Rc<RefCell<Option<Rc<crate::undefined::Family>>>>,
     /// The types the assignments of the prepared document give, by the
@@ -132,6 +140,9 @@ impl<'a> PhpAccessResolver<'a> {
             type_annotations: None,
             sets: None,
             context_names: Rc::default(),
+            template_vars: Rc::default(),
+            globals: Rc::default(),
+            member_types: Rc::default(),
             family: Rc::default(),
             bindings: Rc::default(),
             subtypes: Rc::default(),
@@ -155,6 +166,7 @@ impl<'a> PhpAccessResolver<'a> {
         self.type_annotations = Some((root.clone(), Arc::new(twig_type_annotations(root))));
         self.sets = Some((root.clone(), Rc::new(set_index(root))));
         self.context_names = Rc::default();
+        self.template_vars = Rc::default();
         self.family = Rc::default();
         self.bindings = Rc::default();
         self
@@ -481,30 +493,50 @@ impl<'a> PhpAccessResolver<'a> {
         if let Some(annotated) = annotations.get(name) {
             return annotated.clone();
         }
-        let mut values = Vec::new();
-        if let Some(php) = self.php {
-            let variables = php
-                .twig_template_variables(&self.template_names(template_path))
-                .unwrap_or_default();
-            for variable in variables {
-                if variable.name != name {
-                    continue;
-                }
-                if let Ok(value) = swlsp_php_types::parse(&variable.ty)
-                    && !value.is_unknown()
-                {
-                    values.push(value);
-                }
+        if let Some(php) = self.php
+            && let Some(ty) = self.rendered_variable_type(php, template_path, name)
+        {
+            return ty;
+        }
+        let global = self.global_type(name);
+        if !global.is_unknown() {
+            return global;
+        }
+        self.inherited_name_type(template_path, root, name)
+    }
+
+    fn rendered_variable_type(
+        &self,
+        php: &PhpIndex,
+        template_path: &str,
+        name: &str,
+    ) -> Option<Type> {
+        if let Some((cached_path, map)) = self.template_vars.borrow().as_ref()
+            && cached_path == template_path
+        {
+            return map.get(name).cloned();
+        }
+        let mut grouped: HashMap<String, Vec<Type>> = HashMap::new();
+        for variable in php
+            .twig_template_variables(&self.template_names(template_path))
+            .unwrap_or_default()
+        {
+            if let Ok(value) = swlsp_php_types::parse(&variable.ty)
+                && !value.is_unknown()
+            {
+                grouped.entry(variable.name).or_default().push(value);
             }
         }
-        if values.is_empty() {
-            let global = self.global_type(name);
-            if !global.is_unknown() {
-                return global;
-            }
-            return self.inherited_name_type(template_path, root, name);
-        }
-        union_known_types(values)
+        let map: HashMap<String, Type> = grouped
+            .into_iter()
+            .filter_map(|(var_name, values)| {
+                let ty = union_known_types(values);
+                (!ty.is_unknown()).then_some((var_name, ty))
+            })
+            .collect();
+        let found = map.get(name).cloned();
+        *self.template_vars.borrow_mut() = Some((template_path.to_owned(), map));
+        found
     }
 
     /// The type of the Twig global `name`.
@@ -515,18 +547,49 @@ impl<'a> PhpAccessResolver<'a> {
                 _ => Type::unknown(),
             };
         };
-        let values = twig
-            .get_globals(name)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|global| swlsp_php_types::parse(&global.ty).ok())
-            .filter(|value| !value.is_unknown())
-            .collect();
-        let global = union_known_types(values);
+        let global = {
+            if self.globals.borrow().is_none() {
+                let mut grouped: HashMap<String, Vec<Type>> = HashMap::new();
+                for global in twig.get_all_globals().unwrap_or_default() {
+                    if let Ok(value) = swlsp_php_types::parse(&global.ty)
+                        && !value.is_unknown()
+                    {
+                        grouped.entry(global.name).or_default().push(value);
+                    }
+                }
+                let map: HashMap<String, Type> = grouped
+                    .into_iter()
+                    .filter_map(|(global_name, values)| {
+                        let ty = union_known_types(values);
+                        (!ty.is_unknown()).then_some((global_name, ty))
+                    })
+                    .collect();
+                *self.globals.borrow_mut() = Some(map);
+            }
+            self.globals
+                .borrow()
+                .as_ref()
+                .and_then(|map| map.get(name))
+                .cloned()
+                .unwrap_or_else(Type::unknown)
+        };
         if global.is_unknown() && name == "app" {
             return self.app_variable_type();
         }
         global
+    }
+
+    pub(crate) fn cached_php_member_type(&self, receiver: &Type, name: &str) -> Type {
+        if receiver.is_unknown() || name.is_empty() {
+            return Type::unknown();
+        }
+        let key = (receiver.key().into_owned(), swlsp_textutil::lowercase(name));
+        if let Some(known) = self.member_types.borrow().get(&key) {
+            return known.clone();
+        }
+        let value = resolve_php_member_type(&self.snapshot, receiver, name);
+        self.member_types.borrow_mut().insert(key, value.clone());
+        value
     }
 
     pub(crate) fn twig_function_type(&self, name: &str) -> Type {
@@ -804,29 +867,34 @@ pub fn resolve_php_members(
     if receiver.is_unknown() || name.is_empty() {
         return Vec::new();
     }
-    MemberResolver::new(snapshot)
-        .all(receiver)
-        .into_iter()
-        .filter(|member| {
+    let resolver = MemberResolver::new(snapshot);
+    let mut result = Vec::new();
+    let mut push = |members: Vec<ResolvedMember>| {
+        for member in members {
             let symbol = &member.symbol;
-            if symbol.visibility != Visibility::Public || symbol.flags.has(Flags::STATIC) {
-                return false;
+            if symbol.visibility == Visibility::Public && !symbol.flags.has(Flags::STATIC) {
+                result.push(member);
             }
-            match symbol.kind {
-                SymbolKind::Property => {
-                    eq_ignore_case(symbol.name.strip_prefix('$').unwrap_or(&symbol.name), name)
+        }
+    };
+    push(resolver.properties(receiver, name));
+    push(resolver.constants(receiver, name));
+    push(resolver.methods(receiver, name));
+    if name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+        for prefix in ["get", "is", "has"] {
+            let candidate = format!("{prefix}{name}");
+            for member in resolver.methods(receiver, &candidate) {
+                let symbol = &member.symbol;
+                if symbol.visibility == Visibility::Public
+                    && !symbol.flags.has(Flags::STATIC)
+                    && eq_ignore_case(&twig_attribute_name(&symbol.name), name)
+                {
+                    result.push(member);
                 }
-                SymbolKind::ClassConstant | SymbolKind::EnumCase => {
-                    eq_ignore_case(&symbol.name, name)
-                }
-                SymbolKind::Method => {
-                    eq_ignore_case(&symbol.name, name)
-                        || eq_ignore_case(&twig_attribute_name(&symbol.name), name)
-                }
-                _ => false,
             }
-        })
-        .collect()
+        }
+    }
+    result
 }
 
 pub fn resolve_php_member_type(snapshot: &Snapshot, receiver: &Type, name: &str) -> Type {

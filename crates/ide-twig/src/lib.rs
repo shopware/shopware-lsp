@@ -64,6 +64,13 @@ fn register(server: &Registrar<'_>, s: &Services) {
             Some(s.twig.clone()),
             s.php(),
         )));
+        if server.domain_enabled("twig") {
+            server.semantic_tokens(Arc::new(crate::semantic::TwigSymbolProvider::new(
+                Some(s.twig.clone()),
+                s.php(),
+                Some(s.twig_components.clone()),
+            )));
+        }
     }
     server.file_rename(Arc::new(crate::refactor::TwigTemplateRenameProvider::new(
         Some(s.twig.clone()),
