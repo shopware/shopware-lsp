@@ -27,6 +27,8 @@ fn shopware_trunk_framework_client_profile() {
     let capabilities = initialized["capabilities"]
         .as_object()
         .expect("capabilities");
+    assert!(!capabilities.contains_key("typeDefinitionProvider"));
+    assert!(!capabilities.contains_key("declarationProvider"));
     assert!(!capabilities.contains_key("implementationProvider"));
     assert!(!capabilities.contains_key("typeHierarchyProvider"));
     assert!(capabilities.contains_key("completionProvider"));

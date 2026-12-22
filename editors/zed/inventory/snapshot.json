@@ -5,6 +5,7 @@
     "codeLensProvider",
     "colorProvider",
     "completionProvider",
+    "declarationProvider",
     "definitionProvider",
     "diagnosticProvider",
     "documentFormattingProvider",
@@ -25,6 +26,7 @@
     "semanticTokensProvider",
     "signatureHelpProvider",
     "textDocumentSync",
+    "typeDefinitionProvider",
     "typeHierarchyProvider",
     "workspace",
     "workspaceSymbolProvider"
@@ -45,6 +47,7 @@
     "lsp codelens",
     "lsp colors",
     "lsp completion",
+    "lsp declaration",
     "lsp definition",
     "lsp execute",
     "lsp folding-ranges",
@@ -61,6 +64,7 @@
     "lsp semantic-tokens",
     "lsp signature",
     "lsp symbols",
+    "lsp type-definition",
     "lsp type-hierarchy",
     "lsp workspace-symbol",
     "mcp",
@@ -104,6 +108,7 @@
     "codeLens",
     "commands",
     "completion",
+    "declaration",
     "definition",
     "documentColors",
     "documentHighlights",
@@ -121,6 +126,7 @@
     "selectionRanges",
     "semanticTokens",
     "signatureHelp",
+    "typeDefinition",
     "typeHierarchy",
     "workspaceSymbols"
   ],
@@ -128,6 +134,7 @@
     "shopware_admin_api_service",
     "shopware_apply_code_action",
     "shopware_code_actions",
+    "shopware_declaration",
     "shopware_definition",
     "shopware_diagnostics",
     "shopware_entity_schema_apply",
@@ -142,6 +149,7 @@
     "shopware_references",
     "shopware_scaffold",
     "shopware_scaffold_catalog",
+    "shopware_type_definition",
     "shopware_workspace_symbols"
   ],
   "paletteCommands": [

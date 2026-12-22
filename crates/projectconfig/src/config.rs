@@ -514,6 +514,8 @@ const fn child(
 pub static FEATURE_CATALOG: &[CatalogEntry] = &[
     entry("completion", "Completion"),
     entry("definition", "Go to Definition"),
+    entry("typeDefinition", "Go to Type Definition"),
+    entry("declaration", "Go to Declaration"),
     entry("implementation", "Go to Implementation"),
     entry("typeHierarchy", "Type Hierarchy"),
     entry("callHierarchy", "Call Hierarchy"),
@@ -546,6 +548,8 @@ pub static MCP_TOOL_CATALOG: &[CatalogEntry] = &[
     entry("shopware_code_actions", "Code Actions"),
     entry("shopware_apply_code_action", "Apply Code Action"),
     entry("shopware_hover", "Hover"),
+    entry("shopware_type_definition", "Type Definitions"),
+    entry("shopware_declaration", "Declarations"),
     entry("shopware_definition", "Definitions"),
     entry("shopware_references", "References"),
     entry("shopware_workspace_symbols", "Workspace Symbols"),

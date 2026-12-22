@@ -190,13 +190,23 @@ full production LSP session first. Textual relevance is ranked before explicit
 symbol tiers; equally relevant PHP types rank above PHP globals, framework
 objects, PHP members, and framework members.
 
-The CLI exposes completion, definition, implementation, references, hover,
-signature help, call/type hierarchy, document and workspace symbols,
+The CLI exposes completion, definition, type definition, declaration,
+implementation, references, hover, signature help, call/type hierarchy,
+document and workspace symbols,
 highlights, folding ranges, links, semantic tokens, inlay hints, code lenses,
 selection ranges, linked editing, colors, code actions, and rename. Use
 `shopware-lsp lsp execute` to list the registered `shopware/...` analytics and
 generator requests, or `shopware-lsp lsp request` as a generic JSON-RPC escape
 hatch.
+
+In the full PHP profile, `lsp definition` on a variable goes to its binding.
+Use `lsp type-definition src/Controller.php:24:18` to jump to the inferred
+object types of a variable, property, or call. Unions and intersections can
+return multiple locations. Scalars and `null` have no source location.
+Use `lsp declaration src/Controller.php:24:18` to find the interfaces and
+abstract methods a method implements. Other symbols and methods without a
+contract go to their own declaration. The corresponding feature switches
+are `features.typeDefinition` and `features.declaration`.
 
 Operational flags include `--profile-cpu`, `--profile-mem`, and
 `--profile-trace`. `serve` additionally supports `--logfile`, `--rpc-trace`, a
@@ -221,8 +231,9 @@ example, an MCP client configuration can launch one server per workspace:
 ```
 
 The server advertises diagnostics, code actions, hover, definitions,
-references, and workspace-symbol search. `shopware_explain_diagnostic` takes a
-diagnostic code or an inspection ID and returns what the rule reports, how to
+type definitions (`shopware_type_definition`), declarations
+(`shopware_declaration`), references, and workspace-symbol search.
+`shopware_explain_diagnostic` takes a diagnostic code or an inspection ID and returns what the rule reports, how to
 fix a finding, what the rule deliberately leaves alone, how to opt out in the
 code, and how to configure or suppress it: the explanations of the
 [inspection reference](inspections.md), so an agent does not have to guess

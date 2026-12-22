@@ -57,15 +57,7 @@ impl Provider {
             return locations_for_symbols(&symbols, request.document.as_deref());
         }
         let offset = request_offset(line_index, request.params.position);
-        let mut symbols = Vec::new();
-        if let Some(reference) = swlsp_php::reference_at(&context.document, offset) {
-            symbols.extend(reference_candidates(&context.snapshot, reference));
-        }
-        if symbols.is_empty()
-            && let Some(symbol) = swlsp_php::symbol_at(&context.document, &context.snapshot, offset)
-        {
-            symbols.push(symbol);
-        }
+        let symbols = symbols_at(&context, offset);
         locations_for_symbols(&symbols, request.document.as_deref())
     }
 
@@ -313,4 +305,17 @@ impl Provider {
         }
         Some(result)
     }
+}
+
+pub(crate) fn symbols_at(context: &swlsp_php::PhpContext, offset: u32) -> Vec<Symbol> {
+    let mut symbols = Vec::new();
+    if let Some(reference) = swlsp_php::reference_at(&context.document, offset) {
+        symbols.extend(reference_candidates(&context.snapshot, reference));
+    }
+    if symbols.is_empty()
+        && let Some(symbol) = swlsp_php::symbol_at(&context.document, &context.snapshot, offset)
+    {
+        symbols.push(symbol);
+    }
+    symbols
 }

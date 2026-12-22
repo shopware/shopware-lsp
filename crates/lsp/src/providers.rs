@@ -143,6 +143,12 @@ pub trait GotoDefinitionProvider: Send + Sync {
     provider_name!();
 }
 
+/// A position-based navigation request returning zero or more locations.
+pub trait LocationProvider: Send + Sync {
+    fn locations(&self, ctx: &Context, request: &DefinitionRequest) -> Vec<protocol::Location>;
+    provider_name!();
+}
+
 pub trait ImplementationProvider: Send + Sync {
     fn get_implementation(
         &self,

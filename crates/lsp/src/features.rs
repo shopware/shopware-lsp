@@ -188,6 +188,45 @@ impl Server {
         locations
     }
 
+    pub(crate) fn navigation_locations(
+        &self,
+        ctx: &Context,
+        label: &str,
+        params: protocol::DefinitionParams,
+        providers: fn(&crate::server::Registry) -> &[std::sync::Arc<dyn LocationProvider>],
+    ) -> Vec<protocol::Location> {
+        let syntax = self
+            .syntax(&params.text_document.uri, params.position)
+            .unwrap_or_default();
+        let registry = self.registry();
+        let ctx = self.enrich_context(&registry, ctx, &syntax);
+        let request = DefinitionRequest { params, syntax };
+        let started = Instant::now();
+        let mut locations = Vec::new();
+        for provider in providers(&registry) {
+            if ctx.is_cancelled() {
+                break;
+            }
+            let provider_started = Instant::now();
+            let found = provider.locations(&ctx, &request);
+            self.trace(provider_started, |elapsed| {
+                format!(
+                    "LSP {label} provider {} took {elapsed:?} ({} locations)",
+                    provider.provider_name(),
+                    found.len()
+                )
+            });
+            locations.extend(found);
+        }
+        self.trace(started, |elapsed| {
+            format!(
+                "LSP {label} request took {elapsed:?} ({} locations)",
+                locations.len()
+            )
+        });
+        locations
+    }
+
     pub(crate) fn implementation(
         &self,
         ctx: &Context,

@@ -69,14 +69,12 @@ pub(crate) fn run_completion(runner: &Runner, args: &[String]) -> Result<(), Cli
     }
 }
 
-pub(crate) fn run_definition(runner: &Runner, args: &[String]) -> Result<(), CliError> {
-    let result: Option<Vec<Location>> = runner.position_request(args, "textDocument/definition")?;
-    runner.write_json(&result)
-}
-
-pub(crate) fn run_implementation(runner: &Runner, args: &[String]) -> Result<(), CliError> {
-    let result: Option<Vec<Location>> =
-        runner.position_request(args, "textDocument/implementation")?;
+pub(crate) fn run_locations(
+    runner: &Runner,
+    args: &[String],
+    method: &str,
+) -> Result<(), CliError> {
+    let result: Option<Vec<Location>> = runner.position_request(args, method)?;
     runner.write_json(&result)
 }
 

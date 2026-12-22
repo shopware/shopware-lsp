@@ -781,6 +781,8 @@ pub(crate) fn feature_for_method(method: &str) -> Option<&'static str> {
     Some(match method {
         "textDocument/completion" => "completion",
         "textDocument/definition" => "definition",
+        "textDocument/typeDefinition" => "typeDefinition",
+        "textDocument/declaration" => "declaration",
         "textDocument/implementation" => "implementation",
         "textDocument/prepareTypeHierarchy"
         | "typeHierarchy/supertypes"

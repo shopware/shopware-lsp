@@ -35,7 +35,7 @@ impl Server {
                 json!({"triggerCharacters": collect_trigger_characters(&registry)}),
             );
         }
-        let flags: [(&str, usize, &str); 17] = [
+        let flags = [
             (
                 "definitionProvider",
                 registry.definition.len(),
@@ -45,6 +45,16 @@ impl Server {
                 "implementationProvider",
                 registry.implementation.len(),
                 "implementation",
+            ),
+            (
+                "typeDefinitionProvider",
+                registry.type_definition.len(),
+                "typeDefinition",
+            ),
+            (
+                "declarationProvider",
+                registry.declaration.len(),
+                "declaration",
             ),
             (
                 "typeHierarchyProvider",

@@ -1894,3 +1894,4 @@ fn php_outline_anonymous_class_keeps_members_in_their_container() {
 }
 
 mod phpunit;
+mod targets;

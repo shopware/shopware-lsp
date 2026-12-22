@@ -1,8 +1,8 @@
 # Shopware MCP tools
 
-Exposes the Shopware Language Server's 18 MCP tools to the Agent Panel:
-diagnostics, hover, definitions, references, workspace symbols, code actions,
-scaffolding, and the DAL entity-schema workflow.
+Exposes the Shopware Language Server's MCP tools to the Agent Panel:
+diagnostics, hover, definitions, type definitions, declarations, references,
+workspace symbols, code actions, scaffolding, and the DAL entity-schema workflow.
 
 No separate install. The extension reuses the same `shopware-lsp` binary as the
 language server and downloads it if needed.

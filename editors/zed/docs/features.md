@@ -146,9 +146,9 @@ project. Full list and behaviour in [tasks.md](tasks.md).
 
 ## Agent Panel tools
 
-The same server also speaks MCP, so Zed's Agent Panel gets 18 Shopware tools —
-diagnostics, hover, definitions, references, workspace symbols, code actions,
-scaffolding, and the DAL entity-schema workflow.
+The same server also speaks MCP, so Zed's Agent Panel gets Shopware tools —
+diagnostics, hover, definitions, type definitions, declarations, references,
+workspace symbols, code actions, scaffolding, and the DAL entity-schema workflow.
 
 ![An agent using the Shopware workspace symbols and diagnostics tools](images/agent-panel-tool-call.png)
 

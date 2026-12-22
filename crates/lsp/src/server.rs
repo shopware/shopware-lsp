@@ -32,6 +32,8 @@ use crate::workspace::{WorkspaceFactory, WorkspaceRuntime};
 pub(crate) struct Registry {
     pub completion: Vec<Arc<dyn CompletionProvider>>,
     pub definition: Vec<Arc<dyn GotoDefinitionProvider>>,
+    pub type_definition: Vec<Arc<dyn LocationProvider>>,
+    pub declaration: Vec<Arc<dyn LocationProvider>>,
     pub implementation: Vec<Arc<dyn ImplementationProvider>>,
     pub type_hierarchy: Vec<Arc<dyn TypeHierarchyProvider>>,
     pub call_hierarchy: Vec<Arc<dyn CallHierarchyProvider>>,
@@ -299,6 +301,14 @@ impl Server {
 
     pub fn register_definition_provider(&self, provider: Arc<dyn GotoDefinitionProvider>) {
         self.update_registry(|registry| registry.definition.push(provider));
+    }
+
+    pub fn register_type_definition_provider(&self, provider: Arc<dyn LocationProvider>) {
+        self.update_registry(|registry| registry.type_definition.push(provider));
+    }
+
+    pub fn register_declaration_provider(&self, provider: Arc<dyn LocationProvider>) {
+        self.update_registry(|registry| registry.declaration.push(provider));
     }
 
     pub fn register_implementation_provider(&self, provider: Arc<dyn ImplementationProvider>) {
@@ -735,6 +745,20 @@ impl Server {
             "textDocument/definition" => {
                 value_handler(params, |p| null_if_empty(self.definition(ctx, p)))
             }
+            "textDocument/typeDefinition" => value_handler(params, |p| {
+                null_if_empty(
+                    self.navigation_locations(ctx, "typeDefinition", p, |registry| {
+                        &registry.type_definition
+                    }),
+                )
+            }),
+            "textDocument/declaration" => value_handler(params, |p| {
+                null_if_empty(
+                    self.navigation_locations(ctx, "declaration", p, |registry| {
+                        &registry.declaration
+                    }),
+                )
+            }),
             "textDocument/implementation" => {
                 value_handler(params, |p| null_if_empty(self.implementation(ctx, p)))
             }
