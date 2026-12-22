@@ -119,6 +119,10 @@ configuration is needed.
   flow-sensitive type inference behind completion, hover, definitions,
   type definitions, declarations, references, call hierarchy, signature help,
   rename and diagnostics.
+- **PHP argument hints** show parameter names and mark arguments passed by
+  reference with `&`. Disable either in the workspace configuration with
+  `features.phpParameterHints` or `features.phpReferenceHints`. Inferred types
+  for untyped callback parameters use `features.phpClosureParameterHints`.
 - **Refactoring**: Extract Variable, Extract Method, Organize Imports and
   unused-import fixes.
 - **Typed Twig variables** from controllers, components, globals and

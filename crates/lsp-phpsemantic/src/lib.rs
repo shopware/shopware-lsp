@@ -20,6 +20,7 @@ mod helpers;
 mod hierarchy;
 mod navigation;
 mod targets;
+pub use calls::{callee_name, invocation_targets};
 pub use targets::{Declaration, TypeDefinition};
 
 #[cfg(test)]

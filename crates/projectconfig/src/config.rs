@@ -525,6 +525,12 @@ pub static FEATURE_CATALOG: &[CatalogEntry] = &[
     entry("signatureHelp", "Signature Help"),
     entry("rename", "Rename"),
     entry("inlayHints", "Inlay Hints"),
+    entry(
+        "phpClosureParameterHints",
+        "PHP Inferred Closure Parameter Types",
+    ),
+    entry("phpParameterHints", "PHP Parameter Name Hints"),
+    entry("phpReferenceHints", "PHP Pass-by-Reference Hints"),
     entry("documentLinks", "Document Links"),
     entry("documentSymbols", "Document Symbols"),
     entry("documentHighlights", "Document Highlights"),

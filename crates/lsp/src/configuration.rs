@@ -332,7 +332,7 @@ impl Server {
         read(&self.configuration).effective.clone()
     }
 
-    pub(crate) fn feature_enabled(&self, id: &str) -> bool {
+    pub fn feature_enabled(&self, id: &str) -> bool {
         read(&self.configuration).effective.feature_enabled(id)
     }
 

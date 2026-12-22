@@ -1549,3 +1549,28 @@ class R {
         ]
     );
 }
+
+#[test]
+fn retains_contextual_type_at_unused_callback_parameter() {
+    let source = r#"<?php
+/** @param list<string> $names */
+function run(array $names) {
+    array_map(fn($unused, $extra) => 1, $names);
+}
+"#;
+    let (parsed, document, _) = analyze_source("/callback.php", source, false, builtins());
+    let arrow = query::nodes(
+        &parsed.root,
+        &[swlsp_parser_php::syntax::PHP_ARROW_FUNCTION],
+    )
+    .pop()
+    .unwrap();
+    let mut parameters = query::parameters(&arrow);
+    let unused = parameters.next().unwrap();
+    let extra = parameters.next().unwrap();
+    assert_eq!(document.type_of(&unused).ty, Type::STRING);
+    assert_eq!(
+        document.type_of(&extra).source,
+        swlsp_php_semantic::TypeSource::Unknown
+    );
+}

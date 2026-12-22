@@ -91,7 +91,22 @@ fn item(symbol: &Symbol, cache: &mut LocationCache<'_>) -> Option<CallHierarchyI
     })
 }
 
-fn callee_name(call: &SyntaxNode) -> Option<SyntaxNode> {
+/// Targets of a bound call, including the constructor selected by `new`.
+pub fn invocation_targets(
+    snapshot: &Snapshot,
+    reference: &Reference,
+    call: &SyntaxNode,
+) -> Vec<Symbol> {
+    let symbols = reference_candidates(snapshot, reference);
+    if call.kind() == PHP_OBJECT_CREATION {
+        constructors::targets(snapshot, symbols)
+    } else {
+        symbols
+    }
+}
+
+/// Direct callee of a named invocation. Dynamic expressions have no fixed name.
+pub fn callee_name(call: &SyntaxNode) -> Option<SyntaxNode> {
     match call.kind() {
         PHP_FUNCTION_CALL | PHP_OBJECT_CREATION => {
             call.children().next().filter(|n| n.kind() == PHP_NAME)
@@ -434,11 +449,7 @@ impl CallHierarchyProvider for Provider {
             if caller_name(&call) != Some(target.selection_range) {
                 continue;
             }
-            let mut symbols = reference_candidates(&state.snapshot, reference);
-            if call.kind() == PHP_OBJECT_CREATION {
-                symbols = constructors::targets(&state.snapshot, symbols);
-            }
-            for symbol in symbols {
+            for symbol in invocation_targets(&state.snapshot, reference, &call) {
                 if !callable(&symbol) {
                     continue;
                 }
