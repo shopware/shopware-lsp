@@ -193,6 +193,9 @@ empty_provider!(DocumentColorProvider {
 empty_provider!(InlayHintProvider {
     fn get_inlay_hints(&self, _: &Context, _: &InlayHintRequest) -> ProviderResult<Vec<protocol::InlayHint>> { Ok(vec![]) }
 });
+empty_provider!(LocationProvider {
+    fn locations(&self, _: &Context, _: &DefinitionRequest) -> Vec<protocol::Location> { vec![] }
+});
 empty_provider!(ImplementationProvider {
     fn get_implementation(&self, _: &Context, _: &ImplementationRequest) -> Vec<protocol::Location> { vec![] }
 });
@@ -226,6 +229,8 @@ fn initialize_advertises_twig_file_rename_edits() {
     server.register_selection_range_provider(nothing.clone());
     server.register_document_color_provider(nothing.clone());
     server.register_inlay_hint_provider(nothing.clone());
+    server.register_type_definition_provider(nothing.clone());
+    server.register_declaration_provider(nothing.clone());
     server.register_implementation_provider(nothing.clone());
     server.register_type_hierarchy_provider(nothing.clone());
     server.register_call_hierarchy_provider(nothing.clone());
@@ -250,6 +255,8 @@ fn initialize_advertises_twig_file_rename_edits() {
         "selectionRangeProvider",
         "colorProvider",
         "inlayHintProvider",
+        "typeDefinitionProvider",
+        "declarationProvider",
         "implementationProvider",
         "typeHierarchyProvider",
         "callHierarchyProvider",

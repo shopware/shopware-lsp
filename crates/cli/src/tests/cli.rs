@@ -615,6 +615,8 @@ fn workspace_cli_index_check_and_execute_use_production_lsp() {
         vec!["lsp", "codeaction", position.as_str()],
         vec!["lsp", "completion", &position],
         vec!["lsp", "definition", &position],
+        vec!["lsp", "type-definition", &position],
+        vec!["lsp", "declaration", &position],
         vec!["lsp", "implementation", &position],
         vec!["lsp", "references", &position],
         vec!["lsp", "hover", &position],

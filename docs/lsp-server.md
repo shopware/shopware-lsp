@@ -348,6 +348,8 @@ The full set, with its registration method:
 | --- | --- | --- |
 | `CompletionProvider` | `register_completion_provider` | `textDocument/completion` |
 | `GotoDefinitionProvider` | `register_definition_provider` | `textDocument/definition` |
+| `LocationProvider` | `register_type_definition_provider` | `textDocument/typeDefinition` |
+| `LocationProvider` | `register_declaration_provider` | `textDocument/declaration` |
 | `ImplementationProvider` | `register_implementation_provider` | `textDocument/implementation` |
 | `TypeHierarchyProvider` | `register_type_hierarchy_provider` | `prepareTypeHierarchy`, `supertypes`, `subtypes` |
 | `CallHierarchyProvider` | `register_call_hierarchy_provider` | `prepareCallHierarchy`, `incomingCalls`, `outgoingCalls` |

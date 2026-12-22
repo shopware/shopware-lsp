@@ -38,6 +38,8 @@ fn framework_client_profile_advertises_only_framework_presentation() {
     let framework = initialize_client_profile("framework");
 
     for capability in [
+        "typeDefinitionProvider",
+        "declarationProvider",
         "implementationProvider",
         "typeHierarchyProvider",
         "colorProvider",
@@ -68,4 +70,43 @@ fn framework_client_profile_advertises_only_framework_presentation() {
         .as_array()
         .unwrap();
     assert!(commands.contains(&json!("shopware/integration/catalog")));
+}
+
+#[test]
+fn php_navigation_uses_unsaved_utf16_positions_and_feature_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config = root.path().join(".config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(
+        config.join("shopware-lsp.yaml"),
+        "version: 1\nfeatures:\n  declaration: false\n",
+    )
+    .unwrap();
+    let server = Server::new(None, "", "test");
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    let init = client.initialize(root.path(), json!({}));
+    assert_eq!(init["capabilities"]["typeDefinitionProvider"], true);
+    assert!(init["capabilities"]["declarationProvider"].is_null());
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = file_uri(&root.path().join("Test.php"));
+    client.open(&uri, 1, "<?php class Old {}");
+    let prefix = "/* 🦀🦀🦀🦀🦀 */ echo ";
+    client.change(
+        &uri,
+        2,
+        &format!("<?php\nclass Fresh {{}}\n$value = new Fresh();\n{prefix}$value;"),
+    );
+    let params = json!({"textDocument":{"uri":uri},"position":{"line":3,"character":prefix.encode_utf16().count()+1}});
+    let locations = client.call("textDocument/typeDefinition", params.clone());
+    assert_eq!(
+        locations[0]["range"]["start"],
+        json!({"line":1,"character":6}),
+        "{locations}"
+    );
+    assert_eq!(client.call("textDocument/declaration", params), json!([]));
+    client.call("shutdown", json!({}));
+    client.notify("exit", json!({}));
+    client.shutdown().unwrap();
 }

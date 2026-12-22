@@ -18,6 +18,8 @@ mod editor;
 mod helpers;
 mod hierarchy;
 mod navigation;
+mod targets;
+pub use targets::{Declaration, TypeDefinition};
 
 #[cfg(test)]
 mod tests;

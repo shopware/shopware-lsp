@@ -142,115 +142,129 @@ pub(crate) enum LspCommand {
         display_order = 11
     )]
     Definition(At),
+    /// Find the object types of a PHP expression at a position
+    #[usage(
+        name = "type-definition",
+        help_heading = "At a position",
+        display_order = 12
+    )]
+    TypeDefinition(At),
+    /// Find PHP method contracts or the symbol declaration at a position
+    #[usage(
+        name = "declaration",
+        help_heading = "At a position",
+        display_order = 13
+    )]
+    Declaration(At),
     /// Show implementations at a position
     #[usage(
         name = "implementation",
         help_heading = "At a position",
-        display_order = 12
+        display_order = 14
     )]
     Implementation(At),
     /// Show references at a position
     #[usage(
         name = "references",
         help_heading = "At a position",
-        display_order = 13
+        display_order = 15
     )]
     References(At),
     /// Show completion items at a position
     #[usage(
         name = "completion",
         help_heading = "At a position",
-        display_order = 14
+        display_order = 16
     )]
     Completion(At),
     /// Show signature help at a position
-    #[usage(name = "signature", help_heading = "At a position", display_order = 15)]
+    #[usage(name = "signature", help_heading = "At a position", display_order = 17)]
     Signature(At),
     /// Show incoming and outgoing calls
     #[usage(
         name = "call-hierarchy",
         help_heading = "At a position",
-        display_order = 16
+        display_order = 18
     )]
     CallHierarchy(At),
     /// Show supertypes and subtypes
     #[usage(
         name = "type-hierarchy",
         help_heading = "At a position",
-        display_order = 17
+        display_order = 19
     )]
     TypeHierarchy(At),
     /// Show document highlights at a position
     #[usage(
         name = "highlights",
         help_heading = "At a position",
-        display_order = 18
+        display_order = 20
     )]
     Highlights(At),
     /// Show expandable selection ranges
     #[usage(
         name = "selection-ranges",
         help_heading = "At a position",
-        display_order = 19
+        display_order = 21
     )]
     SelectionRanges(At),
     /// Show linked editing ranges
     #[usage(
         name = "linked-editing",
         help_heading = "At a position",
-        display_order = 20
+        display_order = 22
     )]
     LinkedEditing(At),
     /// Show a document outline
-    #[usage(name = "symbols", help_heading = "For a file", display_order = 21)]
+    #[usage(name = "symbols", help_heading = "For a file", display_order = 23)]
     Symbols(File),
     /// Show folding ranges for a document
     #[usage(
         name = "folding-ranges",
         help_heading = "For a file",
-        display_order = 22
+        display_order = 24
     )]
     FoldingRanges(File),
     /// Show document links
-    #[usage(name = "links", help_heading = "For a file", display_order = 23)]
+    #[usage(name = "links", help_heading = "For a file", display_order = 25)]
     Links(File),
     /// Show semantic tokens
     #[usage(
         name = "semantic-tokens",
         help_heading = "For a file",
-        display_order = 24
+        display_order = 26
     )]
     SemanticTokens(File),
     /// Show inlay hints
-    #[usage(name = "inlay-hints", help_heading = "For a file", display_order = 25)]
+    #[usage(name = "inlay-hints", help_heading = "For a file", display_order = 27)]
     InlayHints(File),
     /// Show code lenses
-    #[usage(name = "codelens", help_heading = "For a file", display_order = 26)]
+    #[usage(name = "codelens", help_heading = "For a file", display_order = 28)]
     Codelens(File),
     /// Show document colors
-    #[usage(name = "colors", help_heading = "For a file", display_order = 27)]
+    #[usage(name = "colors", help_heading = "For a file", display_order = 29)]
     Colors(File),
     /// Search workspace symbols
     #[usage(
         name = "workspace-symbol",
         help_heading = "For the workspace",
-        display_order = 28
+        display_order = 30
     )]
     WorkspaceSymbol(WorkspaceSymbol),
     /// List or apply code actions
-    #[usage(name = "codeaction", help_heading = "Changes", display_order = 29)]
+    #[usage(name = "codeaction", help_heading = "Changes", display_order = 31)]
     Codeaction(Codeaction),
     /// Preview or apply a rename
-    #[usage(name = "rename", help_heading = "Changes", display_order = 30)]
+    #[usage(name = "rename", help_heading = "Changes", display_order = 32)]
     Rename(Rename),
     /// Execute a Shopware custom command (lists them without a method)
-    #[usage(name = "execute", help_heading = "Raw requests", display_order = 31)]
+    #[usage(name = "execute", help_heading = "Raw requests", display_order = 33)]
     Execute(Execute),
     /// Send an arbitrary LSP request
-    #[usage(name = "request", help_heading = "Raw requests", display_order = 32)]
+    #[usage(name = "request", help_heading = "Raw requests", display_order = 34)]
     Request(Request),
     /// Print the supported CLI and language API
-    #[usage(name = "api-json", help_heading = "Raw requests", display_order = 33)]
+    #[usage(name = "api-json", help_heading = "Raw requests", display_order = 35)]
     ApiJson,
 }
 
@@ -474,6 +488,8 @@ impl LspCommand {
         match self {
             LspCommand::Hover(_) => "hover",
             LspCommand::Definition(_) => "definition",
+            LspCommand::TypeDefinition(_) => "type-definition",
+            LspCommand::Declaration(_) => "declaration",
             LspCommand::Implementation(_) => "implementation",
             LspCommand::References(_) => "references",
             LspCommand::Completion(_) => "completion",

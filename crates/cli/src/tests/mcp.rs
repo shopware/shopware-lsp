@@ -74,6 +74,8 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         "shopware_code_actions",
         "shopware_apply_code_action",
         "shopware_hover",
+        "shopware_type_definition",
+        "shopware_declaration",
         "shopware_definition",
         "shopware_references",
         "shopware_workspace_symbols",
@@ -99,6 +101,8 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         ("shopware_code_actions", "actions"),
         ("shopware_apply_code_action", "diff"),
         ("shopware_hover", "hover"),
+        ("shopware_type_definition", "locations"),
+        ("shopware_declaration", "locations"),
         ("shopware_definition", "locations"),
         ("shopware_references", "locations"),
         ("shopware_workspace_symbols", "symbols"),
@@ -1226,4 +1230,27 @@ fn compact_entity_schema_diff_keeps_table_rename_questions() {
         ..SchemaDiff::default()
     });
     assert_eq!(summary.entity_rename_questions, questions);
+}
+
+#[test]
+fn mcp_php_navigation_distinguishes_method_contract_and_return_type() {
+    let root = temp_dir();
+    write(
+        &path(root.path(), "Test.php"),
+        "<?php
+class Item {}
+interface Factory { public function make(): Item; }
+class Builder implements Factory {
+    public function make(): Item { return new Item(); }
+}
+",
+    );
+    let mut client = McpClient::connect(root.path());
+    for (tool, line) in [("shopware_type_definition", 2), ("shopware_declaration", 3)] {
+        let result = client.call_ok(tool, json!({"path":"Test.php","line":5,"column":22}));
+        assert_eq!(
+            result["locations"][0]["range"]["start"]["line"], line,
+            "{result}"
+        );
+    }
 }

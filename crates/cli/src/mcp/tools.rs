@@ -45,6 +45,18 @@ pub(crate) fn dispatch(
         "shopware_code_actions" => output(&code_actions(runtime, decode(arguments)?)?),
         "shopware_apply_code_action" => output(&apply_code_action(runtime, decode(arguments)?)?),
         "shopware_hover" => output(&hover(runtime, decode(arguments)?)?),
+        "shopware_type_definition" => output(&locations(
+            runtime,
+            decode(arguments)?,
+            "textDocument/typeDefinition",
+            false,
+        )?),
+        "shopware_declaration" => output(&locations(
+            runtime,
+            decode(arguments)?,
+            "textDocument/declaration",
+            false,
+        )?),
         "shopware_definition" => output(&locations(
             runtime,
             decode(arguments)?,

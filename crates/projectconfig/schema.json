@@ -127,6 +127,8 @@
       "additionalProperties": false,
       "properties": {
         "completion": { "type": "boolean" }, "definition": { "type": "boolean" },
+        "typeDefinition": { "type": "boolean" },
+        "declaration": { "type": "boolean" },
         "implementation": { "type": "boolean" }, "typeHierarchy": { "type": "boolean" },
         "callHierarchy": { "type": "boolean" }, "references": { "type": "boolean" },
         "codeLens": { "type": "boolean" }, "hover": { "type": "boolean" },
@@ -149,6 +151,8 @@
         "shopware_code_actions": { "type": "boolean" },
         "shopware_apply_code_action": { "type": "boolean" },
         "shopware_hover": { "type": "boolean" },
+        "shopware_type_definition": { "type": "boolean" },
+        "shopware_declaration": { "type": "boolean" },
         "shopware_definition": { "type": "boolean" },
         "shopware_references": { "type": "boolean" },
         "shopware_workspace_symbols": { "type": "boolean" },

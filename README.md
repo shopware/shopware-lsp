@@ -117,7 +117,8 @@ configuration is needed.
 
 - **A full PHP engine**: symbols, inheritance, traits, PHPDoc generics and
   flow-sensitive type inference behind completion, hover, definitions,
-  references, signature help, rename and diagnostics.
+  type definitions, declarations, references, signature help, rename and
+  diagnostics.
 - **Refactoring**: Extract Variable, Extract Method, Organize Imports and
   unused-import fixes.
 - **Typed Twig variables** from controllers, components, globals and
@@ -167,6 +168,8 @@ shopware-lsp --root /path/to/project format src
 
 # Ask where something is defined or used.
 shopware-lsp --root /path/to/project lsp definition src/Controller.php:24:18
+shopware-lsp --root /path/to/project lsp type-definition src/Controller.php:24:18
+shopware-lsp --root /path/to/project lsp declaration src/Controller.php:24:18
 shopware-lsp --root /path/to/project lsp references src/Controller.php:24:18
 ```
 

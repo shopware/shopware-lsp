@@ -402,9 +402,17 @@ impl Runner {
         let one = |value: String| vec![value];
         match request {
             LspCommand::Hover(at) => features_read::run_hover(self, &one(at.position)),
-            LspCommand::Definition(at) => features_read::run_definition(self, &one(at.position)),
+            LspCommand::Definition(at) => {
+                features_read::run_locations(self, &one(at.position), "textDocument/definition")
+            }
+            LspCommand::TypeDefinition(at) => {
+                features_read::run_locations(self, &one(at.position), "textDocument/typeDefinition")
+            }
+            LspCommand::Declaration(at) => {
+                features_read::run_locations(self, &one(at.position), "textDocument/declaration")
+            }
             LspCommand::Implementation(at) => {
-                features_read::run_implementation(self, &one(at.position))
+                features_read::run_locations(self, &one(at.position), "textDocument/implementation")
             }
             LspCommand::References(at) => features_read::run_references(self, &one(at.position)),
             LspCommand::Completion(at) => features_read::run_completion(self, &one(at.position)),
@@ -597,6 +605,7 @@ const LSP_METHODS: &[&str] = &[
     "textDocument/codeLens",
     "textDocument/colorPresentation",
     "textDocument/completion",
+    "textDocument/declaration",
     "textDocument/definition",
     "textDocument/diagnostic",
     "textDocument/documentColor",
@@ -615,6 +624,7 @@ const LSP_METHODS: &[&str] = &[
     "textDocument/selectionRange",
     "textDocument/semanticTokens/full",
     "textDocument/signatureHelp",
+    "textDocument/typeDefinition",
     "typeHierarchy/subtypes",
     "typeHierarchy/supertypes",
     "workspace/symbol",

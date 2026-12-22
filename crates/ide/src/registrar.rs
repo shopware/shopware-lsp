@@ -147,6 +147,8 @@ impl<'a> Registrar<'a> {
     registrations! {
         completion => register_completion_provider, CompletionProvider, "completion";
         definition => register_definition_provider, GotoDefinitionProvider, "definition";
+        type_definition => register_type_definition_provider, LocationProvider, "typeDefinition";
+        declaration => register_declaration_provider, LocationProvider, "declaration";
         implementation => register_implementation_provider, ImplementationProvider, "implementation";
         type_hierarchy => register_type_hierarchy_provider, TypeHierarchyProvider, "typeHierarchy";
         call_hierarchy => register_call_hierarchy_provider, CallHierarchyProvider, "callHierarchy";

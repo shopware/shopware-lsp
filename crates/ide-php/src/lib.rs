@@ -62,6 +62,12 @@ fn register(server: &Registrar<'_>, s: &Services) {
     let features = &s.php_features;
     server.completion(features.clone());
     server.definition(features.clone());
+    server.type_definition(Arc::new(swlsp_lsp_phpsemantic::TypeDefinition(
+        features.clone(),
+    )));
+    server.declaration(Arc::new(swlsp_lsp_phpsemantic::Declaration(
+        features.clone(),
+    )));
     server.implementation(features.clone());
     server.type_hierarchy(features.clone());
     server.references(features.clone());
