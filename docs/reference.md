@@ -217,14 +217,18 @@ method. The hierarchy also skips unresolved dynamic calls and expressions
 such as `$object->method(...)` that create a callable without invoking it.
 The full PHP profile uses the existing `features.callHierarchy` switch.
 
-Use `lsp semantic-tokens src/Controller.php` to inspect highlighting. In the
-full PHP profile, `features.semanticTokens` covers namespaces, imports, types,
-enum cases, functions, methods, properties, constants, parameters and local
-variables. Traits use the `type` token. Class and global constants use
-`readonly` property and variable tokens respectively. The CLI reports
-modifier bits in legend order (`declaration`, `readonly`, `static`, `abstract`,
+Use `lsp semantic-tokens src/Controller.php` (or a `.html.twig` template) to
+inspect highlighting. In the full profile, `features.semanticTokens` covers PHP
+namespaces, imports, types, enum cases, functions, methods, properties,
+constants, parameters and local variables, as well as Twig blocks, macros,
+imports, variables, parameters, filters, functions, tests, PHP-backed member
+chains, `{% types %}` declarations and Twig components outside Administration
+Vue markup. Traits use the `type` token. Class and global constants use
+`readonly` property and variable tokens respectively. The CLI reports modifier
+bits in legend order (`declaration`, `readonly`, `static`, `abstract`,
 `deprecated`, `modification`, `defaultLibrary`). Supported Symfony string
-arguments retain their JSON, CSS selector and XPath highlighting.
+arguments retain their JSON, CSS selector and XPath highlighting, and Twig
+comments retain `@var`, `@prop` and `@block` annotation highlighting.
 
 Operational flags include `--profile-cpu`, `--profile-mem`, and
 `--profile-trace`. `serve` additionally supports `--logfile`, `--rpc-trace`, a

@@ -13,8 +13,7 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _};
 
 use crate::macros::{direct_child, literal_name};
 use crate::php_access::{
-    PhpAccessResolver, direct_twig_children, first_twig_child, resolve_php_member_type,
-    union_known_types,
+    PhpAccessResolver, direct_twig_children, first_twig_child, union_known_types,
 };
 use crate::template_variable::is_descendant_node;
 
@@ -396,7 +395,7 @@ impl PhpAccessResolver<'_> {
                 if members.iter().all(|member| {
                     matches!(member.kind(), TypeKind::Object | TypeKind::Intersection)
                 }) {
-                    return resolve_php_member_type(self.snapshot(), receiver, name);
+                    return self.cached_php_member_type(receiver, name);
                 }
                 all_known(
                     members
@@ -417,7 +416,7 @@ impl PhpAccessResolver<'_> {
             | TypeKind::List
             | TypeKind::NonEmptyList
             | TypeKind::Iterable => self.iterable_types(receiver).1,
-            _ => resolve_php_member_type(self.snapshot(), receiver, name),
+            _ => self.cached_php_member_type(receiver, name),
         }
     }
 
