@@ -1,6 +1,7 @@
 //! PHP inspections.
 
 mod implement_methods;
+mod match_arms;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -113,9 +114,11 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
 fn semantic_inspection(features: Arc<PhpFeatures>) -> Arc<dyn swlsp_lsp::Inspection> {
     Arc::new(BoundInspection {
         definition: PhpSemanticAnalyzer::INSPECTION.definition(),
-        fixes: vec![Arc::new(implement_methods::ImplementMethods(
-            features.clone(),
-        ))],
+        fixes: vec![
+            Arc::new(implement_methods::ImplementMethods(features.clone())),
+            Arc::new(match_arms::MatchFix::Add(features.clone())),
+            Arc::new(match_arms::MatchFix::Remove(features.clone())),
+        ],
         analyzers: vec![Arc::new(PhpSemanticAnalyzer(features))],
         bind: None,
     })

@@ -270,6 +270,13 @@ fn identifier_matches(identifier: &str, code: &str) -> bool {
                 || identifier.contains("implements")
         }
         "php.abstract" => identifier.contains("abstract"),
+        "php.matchmissing" => {
+            identifier == "match.unhandled" || identifier == "phpunhandledmatchconditioninspection"
+        }
+        "php.matchimpossible" => {
+            identifier == "match.alwaysfalse"
+                || identifier == "phpmatchconditionnevermatchesinspection"
+        }
         "php.visibility" => {
             identifier.contains("visibility")
                 || identifier.contains("access")

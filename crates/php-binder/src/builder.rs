@@ -1012,6 +1012,13 @@ impl<'s> Builder<'s> {
         );
         apply_attribute_type_semantics(&mut symbol, context);
         apply_attribute_flags(&mut symbol);
+        if let Some(value) = node
+            .children()
+            .last()
+            .and_then(|n| swlsp_php_literal::backing_literal(&n))
+        {
+            symbol.set_enum_backing(value);
+        }
         self.add_symbol(scope, symbol);
         self.mark_declaration(name_node.as_ref());
         self.bind_attribute_references(node, scope, context);

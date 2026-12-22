@@ -124,6 +124,8 @@ impl Snapshot {
                             + metadata.attributes.len() * size_of::<crate::symbol::Attribute>()
                             + metadata.constant_array.len()
                                 * size_of::<crate::symbol::ConstantArrayItem>()
+                            + usize::from(metadata.enum_backing.is_some())
+                                * size_of::<swlsp_php_types::Type>()
                             + metadata.doc_summary.len();
                     }
                 }

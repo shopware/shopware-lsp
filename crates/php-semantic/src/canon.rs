@@ -143,6 +143,9 @@ pub(crate) trait CanonSink {
                 item.value = self.text(&item.value);
                 item.ty = self.ty(&item.ty);
             }
+            if let Some(backing) = &mut value.enum_backing {
+                **backing = self.ty(backing);
+            }
             Arc::new(value)
         });
         *detail = Arc::new(SymbolDetail {

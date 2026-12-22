@@ -663,6 +663,18 @@ throwing bodies with real implementations. This action is explicit and
 excluded from Fix All and `check --fix`. It skips conflicting contracts and
 defaults it cannot safely copy into the new scope.
 
+For a `match` on a single enum, **Add missing match arms** inserts one
+`throw new \UnhandledMatchError()` placeholder per missing case. Replace each
+placeholder with the intended result. A default arm or a dynamic condition
+prevents this check. **Remove duplicate match arm** is available for a repeated
+literal or enum case when the whole arm can be removed without losing comments.
+Both actions require explicit selection and are excluded from Fix All.
+
+PHP compares match conditions strictly. For example, `'1'` cannot match an
+integer subject. For a backed enum, `php.enumValue` warns when a literal
+passed to `from()` matches no known backing value. It leaves `tryFrom()`
+alone so callers can test input and handle `null`.
+
 In PHPUnit tests, completion inside `$mock->method('…')` and
 `$mock->expects(…)->method('…')` suggests methods of the mocked type.
 Definition, hover, references and rename follow literal method names on

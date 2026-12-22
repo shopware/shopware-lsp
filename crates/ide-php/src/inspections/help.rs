@@ -72,6 +72,30 @@ pub(crate) const PHP: &[RuleHelp] = &[
         "",
     ),
     help(
+        "php.enumValue",
+        "Use a declared backing value in from(). Use tryFrom() and handle null if invalid input is expected.",
+        "Only checks literal arguments when every case has a known backing value of the same type. Skips dynamic values and tryFrom().",
+        "Suppress php.enumValue when deliberately testing ValueError.",
+    ),
+    help(
+        "php.matchMissing",
+        "Handle the listed enum cases or add a default arm. The quick fix adds throwing arms for you to fill in.",
+        "Skips subjects without a unique enum type, dynamic conditions and matches with a default arm.",
+        "Suppress php.matchMissing if the unhandled cases should throw.",
+    ),
+    help(
+        "php.matchImpossible",
+        "Choose a condition of the same type as the subject. PHP match uses strict comparisons.",
+        "Skips comparisons whose types may overlap, including unknown types and unions.",
+        "Suppress php.matchImpossible if you are deliberately testing an impossible comparison.",
+    ),
+    help(
+        "php.matchDuplicate",
+        "Remove the repeated condition. The quick fix removes an entire arm only when its sole condition is duplicated and no comments would be lost.",
+        "Checks only known literals and resolved enum cases.",
+        "Suppress php.matchDuplicate if you need to keep the repeated condition.",
+    ),
+    help(
         "php.extension",
         "If the runtime has the extension, add it to php.extensions (or remove it from \
          php.disabledExtensions) in .config/shopware-lsp.yaml; otherwise stop using the symbol.",

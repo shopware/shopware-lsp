@@ -306,3 +306,60 @@ fn implement_methods_requires_explicit_action_and_respects_configuration() {
         "<?php\nclass Child implements Contract {\n    public function load(int $n = 42): void\n    {\n        throw new LogicException('Not implemented.');\n    }\n}\n"
     );
 }
+
+#[test]
+fn match_fixes_require_explicit_action_and_follow_configuration() {
+    let root = temp_dir();
+    let file = path(root.path(), "Match.php");
+    let config = path(root.path(), ".config/shopware-lsp.yaml");
+    let source = "<?php\nenum Status { case A; case B; }\nfunction run(Status $s) {\n    return match ($s) {\n        Status::A => 1,\n        Status::A => 2,\n    };\n}";
+    write(&file, source);
+    let check = || {
+        run(&[
+            "--root",
+            root.path().to_str().unwrap(),
+            "check",
+            "--only",
+            "php.matchMissing,php.matchDuplicate",
+            "--fix",
+            &file,
+        ])
+    };
+    write(
+        &config,
+        r#"{"version":1,"diagnostics":{"rules":{"php.matchMissing":"off","php.matchDuplicate":"off"}}}"#,
+    );
+    let off = check();
+    assert!(off.result.is_ok(), "{}", off.err);
+    assert!(!off.out.contains("[php.match"), "{}", off.out);
+    write(&config, r#"{"version":1}"#);
+    let enabled = check();
+    assert!(
+        enabled.out.contains("[php.matchMissing]") && enabled.out.contains("[php.matchDuplicate]"),
+        "{} {}",
+        enabled.out,
+        enabled.err
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+    let mut client = McpClient::connect(root.path());
+    for (line, column, title) in [
+        (6, 10, "Remove duplicate match arm"),
+        (4, 19, "Add missing match arms"),
+    ] {
+        let mut args = json!({"path":"Match.php","line":line,"column":column,"kind":"quickfix"});
+        let listed = client.call_ok("shopware_code_actions", args.clone());
+        assert!(
+            action_titles(&listed).contains(&title.to_owned()),
+            "{listed}"
+        );
+        args["title"] = json!(title);
+        client.call_ok("shopware_apply_code_action", args);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        source.replace(
+            "Status::A => 2,",
+            r"\Status::B => throw new \UnhandledMatchError(),"
+        )
+    );
+}

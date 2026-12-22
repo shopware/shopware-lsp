@@ -647,3 +647,224 @@ namespace Tests {
 }",
     );
 }
+
+#[test]
+fn match_conditions_and_enum_values() {
+    check(
+        r"<?php
+enum State: string { case Ready = 'ready'; case Off = 'off'; }
+function test(State $s, int $i) {
+    $a = match ({|php.matchMissing:$s|}) {
+        State::Ready => 1,
+        {|php.matchDuplicate:State::Ready|} => 2,
+    };
+    $b = match ($i) { {|php.matchImpossible:'1'|} => 1, {|php.matchImpossible:1.0|} => 0, 1 => 2, default => 0 };
+    State::from({|php.enumValue:'other'|});
+    State::from('ready');
+    State::tryFrom('other');
+}",
+    );
+}
+
+#[test]
+fn match_skips_unknown_conditions_open_types_and_probes() {
+    check(
+        r"<?php
+enum Status: int { case A = 1; case B = 2; }
+function test(Status $s, mixed $other, int $i, Status|string $open) {
+    $a = match ($s) { Status::A => 1, default => 0 };
+    $b = match ($s) { Status::A, Status::B => 1 };
+    $c = match ($s) { $other => 1 };
+    $d = match ($open) { Status::A => 1 };
+    $e = match ($other) { '1' => 1, 1 => 0 };
+    $f = match ($i) { 1, 2 => 0, {|php.matchDuplicate:1|}, 3 => 2 };
+    Status::from(2);
+    Status::from({|php.enumValue:3|});
+    Status::from($i);
+    Status::tryFrom(3);
+}",
+    );
+}
+
+#[test]
+fn match_fixes_follow_indexed_enums_across_restart_and_reject_stale_edits() {
+    use crate::inspections::test_support::{
+        check_diagnostics, check_fix, fix_context, quick_fix_with_id,
+    };
+    use swlsp_lsp_phpsemantic::{ADD_ARMS, REMOVE_ARM};
+    let cache = tempfile::tempdir().unwrap();
+    let path = "/project/Status.php";
+    let index = PhpIndex::open(cache.path(), None).unwrap();
+    index
+        .index(&ParsedFile::new(
+            path,
+            br"<?php namespace Vendor; enum Status: string { case A = 'a'; case B = 'b'; }"
+                .to_vec(),
+        ))
+        .unwrap();
+    index.close().unwrap();
+    let index = PhpIndex::open(cache.path(), None).unwrap();
+    let features = Arc::new(PhpFeatures::new(Some(index.clone())));
+    let inspection = semantic_inspection(features);
+    let fixture = r"<?php
+use Vendor\Status as S;
+function run(S $s) {
+    return match ({|php.matchMissing:$s|}) {
+        S::A => 1
+    };
+}";
+    let expected = r"<?php
+use Vendor\Status as S;
+function run(S $s) {
+    return match ($s) {
+        S::A => 1,
+        \Vendor\Status::B => throw new \UnhandledMatchError(),
+    };
+}";
+    let action = check_fix(inspection.as_ref(), URI, fixture, ADD_ARMS, expected);
+    assert_eq!(action.title, "Add missing match arms");
+    check_diagnostics(inspection.as_ref(), URI, expected);
+    check_fix(
+        inspection.as_ref(),
+        URI,
+        &fixture.replace('\n', "\r\n"),
+        ADD_ARMS,
+        &expected.replace('\n', "\r\n"),
+    );
+    check_diagnostics(
+        inspection.as_ref(),
+        URI,
+        r"<?php use Vendor\Status as S; S::from({|php.enumValue:'c'|});",
+    );
+    let duplicate = "<?php function f(int $i) { return match ($i) { 1 => 1, {|php.matchDuplicate:1|} => 2, default => 0 }; }";
+    let removed = "<?php function f(int $i) { return match ($i) { 1 => 1, default => 0 }; }";
+    let action = check_fix(inspection.as_ref(), URI, duplicate, REMOVE_ARM, removed);
+    assert_eq!(action.title, "Remove duplicate match arm");
+    check_diagnostics(inspection.as_ref(), URI, removed);
+    let (doc, problems) = check_diagnostics(inspection.as_ref(), URI, fixture);
+    let mut context = fix_context(&doc, &problems[0], &problems[0].fixes[0], None);
+    let registered = quick_fix_with_id(inspection.as_ref(), ADD_ARMS);
+    let fix = registered.as_rewrite().unwrap();
+    assert!(!fix.supports_fix_all());
+    let ctx = swlsp_lsp::Context::background();
+    index
+        .index(&ParsedFile::new(
+            path,
+            br"<?php namespace Vendor; enum Status: string { case A = 'a'; case C = 'c'; }"
+                .to_vec(),
+        ))
+        .unwrap();
+    assert!(fix.build(&ctx, &context).is_err());
+    check_diagnostics(
+        inspection.as_ref(),
+        URI,
+        r"<?php use Vendor\Status as S; S::from('c');",
+    );
+    context.document = Arc::new(TextDocument::new(URI, doc.source(), 2));
+    assert!(
+        fix.build(&ctx, &context)
+            .unwrap_err()
+            .downcast_ref::<swlsp_rewrite::HandleError>()
+            .is_some_and(swlsp_rewrite::HandleError::is_stale)
+    );
+    index.close().unwrap();
+}
+
+#[test]
+fn match_keeps_comments_grouped_conditions_and_generators() {
+    use crate::inspections::test_support::check_diagnostics;
+    let cache = tempfile::tempdir().unwrap();
+    let index = PhpIndex::open(cache.path(), None).unwrap();
+    let inspection = semantic_inspection(Arc::new(PhpFeatures::new(Some(index.clone()))));
+    let (_, problems) = check_diagnostics(
+        inspection.as_ref(),
+        URI,
+        r"<?php
+function run(int $i) {
+    return match ($i) {
+        1 => 0,
+        {|php.matchDuplicate:1|} => 1 /* keep */,
+        {|php.matchDuplicate:1|}, 2 => 2,
+        {|php.matchDuplicate:2|} => (yield 3),
+        default => 4,
+    };
+}",
+    );
+    assert!(problems.iter().all(|p| p.fixes.is_empty()));
+    index.close().unwrap();
+}
+
+#[test]
+fn match_and_enum_diagnostics_leave_unproven_values_alone() {
+    check(
+        r#"<?php
+enum Mode: string { case A = 'one'; case B = 't'.'wo'; }
+enum Side { case Left; case Right; }
+enum Other { case Left; }
+class Factory { public static function from(string $s) {} }
+function run(Side $s, string $input) {
+    Mode::from('two');
+    Mode::from("$input");
+    Factory::from('missing');
+    $a = match ($s) { {|php.matchImpossible:Other::Left|} => 0, Side::Left => 1, default => 2 };
+    $b = match (Side::Left) { Side::Left => 1 };
+    $c = match (true) { {|php.matchImpossible:false|} => 1, default => 2 };
+    $d = match ($s) { Side::Left => 1 }; // @phpstan-ignore-line
+}"#,
+    );
+}
+
+#[test]
+fn match_and_enum_edge_cases_named_args_empty_match_and_phpstan_suppressions() {
+    use crate::inspections::test_support::{check_diagnostics, check_fix};
+    use swlsp_lsp_phpsemantic::ADD_ARMS;
+
+    check(
+        r#"<?php
+enum OrderState: string { case Pending = 'p'; case Paid = 'a'; case Cancelled = 'c'; }
+function run(OrderState $s, int $i, bool $b) {
+    OrderState::from(value: {|php.enumValue:'bad'|});
+    {|php.arguments:OrderState::from(wrong: 'bad')|};
+    $a = match ($b) { \true => 1, {|php.matchDuplicate:true|} => 2, \false => 3 };
+    $c = match ($i) { -9223372036854775808 => 1, default => 0 };
+    // @phpstan-ignore match.unhandled
+    $d = match ($s) { OrderState::Pending => 1 };
+    // @phpstan-ignore match.alwaysFalse
+    $e = match ($i) { '1' => 1, default => 0 };
+}"#,
+    );
+
+    let cache = tempfile::tempdir().unwrap();
+    let index = PhpIndex::open(cache.path(), None).unwrap();
+    let inspection = semantic_inspection(Arc::new(PhpFeatures::new(Some(index.clone()))));
+
+    // Preserves enum declaration order (Pending, Paid, Cancelled) and formats single-line empty match.
+    let empty_single = r"<?php
+enum OrderState { case Pending; case Paid; case Cancelled; }
+function run(OrderState $s) { return match ({|php.matchMissing:$s|}) {}; }";
+    let expected_single = r"<?php
+enum OrderState { case Pending; case Paid; case Cancelled; }
+function run(OrderState $s) { return match ($s) { \OrderState::Pending => throw new \UnhandledMatchError(), \OrderState::Paid => throw new \UnhandledMatchError(), \OrderState::Cancelled => throw new \UnhandledMatchError(), }; }";
+    check_fix(
+        inspection.as_ref(),
+        URI,
+        empty_single,
+        ADD_ARMS,
+        expected_single,
+    );
+
+    // Declines quick fix on an empty match containing a comment inside braces.
+    let (_, problems) = check_diagnostics(
+        inspection.as_ref(),
+        URI,
+        r"<?php
+enum OrderState { case Pending; }
+function run(OrderState $s) {
+    return match ({|php.matchMissing:$s|}) { // todo
+    };
+}",
+    );
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].fixes.is_empty());
+    index.close().unwrap();
+}

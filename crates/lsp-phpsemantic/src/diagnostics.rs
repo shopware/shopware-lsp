@@ -1,6 +1,8 @@
 //! PHP semantic diagnostics.
 
+mod matching;
 mod redundant_override;
+pub use matching::{ADD_ARMS, REMOVE_ARM};
 
 use std::collections::HashSet;
 
@@ -60,8 +62,12 @@ pub const DIAGNOSTIC_IDS: &[&str] = &[
     "php.arguments",
     "php.deprecated",
     "php.duplicate",
+    "php.enumValue",
     "php.extension",
     "php.inheritance",
+    "php.matchDuplicate",
+    "php.matchImpossible",
+    "php.matchMissing",
     "php.override",
     "php.parse",
     "php.phpunitDataProvider",
@@ -192,6 +198,7 @@ impl DiagnosticRun<'_> {
         self.add_parse_errors();
         self.add_language_level_problems();
         self.add_reference_problems();
+        self.add_match_problems(ctx);
         self.add_semantic_issues();
         self.add_duplicate_declarations();
         self.add_redundant_overrides(ctx);
@@ -278,6 +285,14 @@ impl DiagnosticRun<'_> {
                 continue;
             }
             if !candidates.is_empty() {
+                if !reference.origin.is_literal()
+                    && let [method] = candidates.as_slice()
+                    && method.flags.has(Flags::SYNTHETIC)
+                    && method.kind == SymbolKind::Method
+                    && method.name.eq_ignore_ascii_case("from")
+                {
+                    self.check_enum_from(reference, method);
+                }
                 self.add_resolved_reference_problems(reference, &candidates);
                 continue;
             }

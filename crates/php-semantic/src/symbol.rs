@@ -491,6 +491,8 @@ impl SymbolHierarchy {
 pub struct SymbolMetadata {
     pub attributes: Vec<Attribute>,
     pub constant_array: Vec<ConstantArrayItem>,
+    /// Literal backing value, distinct from the enum case object itself.
+    pub enum_backing: Option<Box<Type>>,
     pub doc_summary: Str,
     /// The text of the `@deprecated` tag: since when, what to use instead.
     pub deprecation: Str,
@@ -500,6 +502,7 @@ impl SymbolMetadata {
     fn is_empty(&self) -> bool {
         self.attributes.is_empty()
             && self.constant_array.is_empty()
+            && self.enum_backing.is_none()
             && self.doc_summary.is_empty()
             && self.deprecation.is_empty()
     }
@@ -700,6 +703,15 @@ impl Symbol {
         self.metadata.update(|metadata| metadata.deprecation = note);
     }
 
+    pub fn enum_backing(&self) -> Option<&Type> {
+        self.metadata.get()?.enum_backing.as_deref()
+    }
+
+    pub fn set_enum_backing(&mut self, value: Type) {
+        self.metadata
+            .update(|metadata| metadata.enum_backing = Some(Box::new(value)));
+    }
+
     pub fn set_doc_summary(&mut self, summary: impl Into<Str>) {
         let summary = summary.into();
         self.metadata
@@ -757,6 +769,7 @@ impl Symbol {
         self.metadata = Shared::<SymbolMetadata>::new(SymbolMetadata {
             attributes,
             constant_array,
+            enum_backing: None,
             doc_summary: doc_summary.into(),
             deprecation: Str::default(),
         });
