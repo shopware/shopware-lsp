@@ -37,6 +37,22 @@ fn framework_client_profile_advertises_only_framework_presentation() {
     let full = initialize_client_profile("full");
     let framework = initialize_client_profile("framework");
 
+    for (capabilities, php) in [(&full, true), (&framework, false)] {
+        let filters = capabilities["workspace"]["fileOperations"]["willRename"]["filters"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            filters
+                .iter()
+                .any(|filter| filter["pattern"]["glob"] == "**/*.php"),
+            php
+        );
+        assert!(
+            filters
+                .iter()
+                .any(|filter| filter["pattern"]["glob"] == "**/*.twig")
+        );
+    }
     for capability in [
         "typeDefinitionProvider",
         "declarationProvider",

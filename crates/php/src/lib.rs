@@ -19,12 +19,14 @@ mod context;
 mod embedded;
 mod language_levels;
 pub use language_levels::LanguageLevels;
+mod class_sites;
 mod loader;
 mod persistence;
 mod return_inference;
 mod semantic_api;
 mod settle;
 mod twig_context;
+pub use class_sites::{ClassSite, visit_class_sites};
 
 /// The revision PHP analyses depend on: published PHP data, the project
 /// model and the data type extensions answer from.
@@ -143,6 +145,8 @@ struct BatchState {
 
 pub(crate) struct Inner {
     pub(crate) workspace_graphs: Arc<DataIndexer<PersistedWorkspaceGraph>>,
+    class_sites: DataIndexer<u8>,
+    class_site_marker: Vec<u8>,
     pub(crate) twig_contexts: DataIndexer<TwigTemplateContext>,
     pub(crate) semantic_store: SemanticStore,
     owned_store: Option<Store>,
@@ -176,6 +180,7 @@ impl std::fmt::Debug for PhpIndex {
 struct PreparedPhpDocument {
     graph: Arc<Mutex<Option<WorkspaceGraph>>>,
     encoded_storage: Vec<u8>,
+    class_sites: Vec<String>,
     twig_contexts: Vec<TwigTemplateContext>,
     settle: Option<settle::Candidate>,
 }
@@ -273,6 +278,12 @@ impl PhpIndex {
         let workspace_graphs = DataIndexer::in_store(&store, WORKSPACE_GRAPH_NAMESPACE)
             .map_err(|err| close_owned(err.context("create PHP workspace graph repository")))?
             .without_value_compression();
+        let class_sites = DataIndexer::in_store(&store, "php.class_sites")
+            .map_err(|err| close_owned(err.context("create PHP class reference repository")))?
+            .without_value_compression();
+        let class_site_marker = class_sites
+            .encode_for_storage(&0u8)
+            .map_err(|err| close_owned(err.context("encode PHP class reference marker")))?;
         let twig_contexts = DataIndexer::in_store(&store, TWIG_CONTEXT_NAMESPACE)
             .map_err(|err| close_owned(err.context("create PHP Twig context repository")))?;
         let workspace_graphs = Arc::new(workspace_graphs);
@@ -282,6 +293,8 @@ impl PhpIndex {
         let index = PhpIndex {
             inner: Arc::new(Inner {
                 workspace_graphs,
+                class_sites,
+                class_site_marker,
                 twig_contexts,
                 semantic_store: SemanticStore::new(),
                 owned_store,
@@ -485,9 +498,14 @@ impl PhpIndex {
             ),
             None => Vec::new(),
         };
+        let project_root = read(&self.inner.project)
+            .project
+            .as_ref()
+            .map(|project| project.root.clone());
         Ok(Some(PreparedPhpDocument {
             graph: Arc::new(Mutex::new(Some(graph))),
             encoded_storage,
+            class_sites: class_sites::keys(file, &document, project_root.as_deref()),
             twig_contexts,
             settle,
         }))
@@ -513,6 +531,16 @@ impl PhpIndex {
             [(
                 path.as_str(),
                 [(path.as_str(), prepared.encoded_storage.as_slice())],
+            )],
+        )?;
+        self.inner.class_sites.batch_save_encoded_items_in(
+            mutation,
+            [(
+                path.as_str(),
+                prepared
+                    .class_sites
+                    .iter()
+                    .map(|name| (name.as_str(), self.inner.class_site_marker.as_slice())),
             )],
         )?;
         self.inner.twig_contexts.batch_save_items_in(
@@ -589,6 +617,9 @@ impl PhpIndex {
         self.inner.loader.clear();
         let mut errors = Vec::new();
         if let Err(error) = self.inner.workspace_graphs.close() {
+            errors.push(error);
+        }
+        if let Err(error) = self.inner.class_sites.close() {
             errors.push(error);
         }
         if let Err(error) = self.inner.twig_contexts.close() {
@@ -860,6 +891,7 @@ impl Indexer for PhpIndex {
             self.inner
                 .workspace_graphs
                 .batch_delete_by_file_paths(paths),
+            self.inner.class_sites.batch_delete_by_file_paths(paths),
             self.inner.twig_contexts.batch_delete_by_file_paths(paths),
         ]
         .into_iter()
@@ -879,6 +911,7 @@ impl Indexer for PhpIndex {
     fn clear(&self) -> Result<()> {
         let errors: Vec<Error> = [
             self.inner.workspace_graphs.clear(),
+            self.inner.class_sites.clear(),
             self.inner.twig_contexts.clear(),
         ]
         .into_iter()
@@ -988,6 +1021,9 @@ impl TransactionalRemover for PhpIndex {
                 .workspace_graphs
                 .batch_delete_by_file_paths_in(Some(mutation), paths),
             self.inner
+                .class_sites
+                .batch_delete_by_file_paths_in(Some(mutation), paths),
+            self.inner
                 .twig_contexts
                 .batch_delete_by_file_paths_in(Some(mutation), paths),
         ]
@@ -1007,6 +1043,7 @@ impl TransactionalClearer for PhpIndex {
     fn clear_in(&self, mutation: &Mutation) -> Result<()> {
         let errors: Vec<Error> = [
             self.inner.workspace_graphs.clear_in(Some(mutation)),
+            self.inner.class_sites.clear_in(Some(mutation)),
             self.inner.twig_contexts.clear_in(Some(mutation)),
         ]
         .into_iter()

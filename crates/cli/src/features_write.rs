@@ -188,3 +188,39 @@ fn parse_json_argument(runner: &Runner, argument: Option<&str>) -> Result<Value,
     serde_json::from_slice(&content)
         .map_err(|error| CliError::fail(format!("parse JSON argument: {error}")))
 }
+
+pub(crate) fn run_move_class(
+    runner: &Runner,
+    flags: &crate::args::MoveClass,
+) -> Result<(), CliError> {
+    if !flags.source.ends_with(".php") || !flags.destination.ends_with(".php") {
+        return Err(CliError::fail("class moves require two .php paths"));
+    }
+    let session = runner.connect()?;
+    let document = session.open_document(&flags.source)?;
+    let destination = swlsp_uriutil::filepath::abs(&flags.destination)
+        .map_err(|err| CliError::fail(format!("resolve move destination: {err}")))?;
+    let edit: Option<WorkspaceEdit> = session.call(
+        "workspace/willRenameFiles",
+        json!({"files":[{
+            "oldUri":document.uri,"newUri":swlsp_uriutil::file_uri(&destination)
+        }]}),
+    )?;
+    let Some(edit) = edit.filter(|e| e.changes.contains_key(&document.uri)) else {
+        return Err(CliError::fail(
+            "cannot plan PHP class move: check PSR-4 mappings, class name, destination and fileRename setting",
+        ));
+    };
+    let _ = session.close();
+    crate::edit::move_class(
+        &mut runner.out.clone(),
+        &runner.workspace_root()?,
+        &document,
+        &destination,
+        &edit,
+        EditMode {
+            write: flags.edits.write,
+            diff: flags.edits.diff,
+        },
+    )
+}

@@ -37,6 +37,10 @@ pub fn apply_workspace_edit(
     let Some(edit) = edit else {
         return Err(CliError::fail("command returned no workspace edit"));
     };
+    prepare(edit, mode)?.finish(writer)
+}
+
+fn prepare(edit: &WorkspaceEdit, mode: EditMode) -> Result<Applier, CliError> {
     let mut applier = Applier {
         mode,
         documents: HashMap::new(),
@@ -53,7 +57,7 @@ pub fn apply_workspace_edit(
     for change in &edit.document_changes {
         applier.apply_document_change(change)?;
     }
-    applier.finish(writer)
+    Ok(applier)
 }
 
 struct Applier {
@@ -293,4 +297,105 @@ pub fn apply_protocol_text_edits(
         last_start = start;
     }
     Ok(String::from_utf8_lossy(&result).into_owned())
+}
+
+/// Commit the source file last. A failed destination create must never
+/// overwrite another file or leave callers pointing at a missing class.
+pub(crate) fn move_class(
+    writer: &mut dyn Write,
+    root: &str,
+    source: &crate::session::CliDocument,
+    destination: &str,
+    edit: &WorkspaceEdit,
+    mode: EditMode,
+) -> Result<(), CliError> {
+    use std::{fs, path::Path};
+    let mut plan = prepare(edit, mode)?;
+    let Some(moved) = plan.documents.remove(&source.uri) else {
+        return Err(CliError::fail("missing class declaration edit"));
+    };
+    let root = fs::canonicalize(root)
+        .map_err(|e| CliError::fail(format!("resolve workspace root: {e}")))?;
+    let dest = Path::new(destination);
+    let parent = dest
+        .parent()
+        .ok_or_else(|| CliError::fail("invalid move destination"))?;
+    let existing = parent
+        .ancestors()
+        .find(|p| p.exists())
+        .ok_or_else(|| CliError::fail("missing destination parent"))?;
+    if dest.symlink_metadata().is_ok()
+        || !existing.canonicalize().is_ok_and(|p| p.starts_with(&root))
+    {
+        return Err(CliError::fail(
+            "move destination exists or is outside workspace",
+        ));
+    }
+    for doc in plan.documents.values().chain([&moved]) {
+        let path = Path::new(&doc.path);
+        if path.is_symlink() || !path.canonicalize().is_ok_and(|p| p.starts_with(&root)) {
+            return Err(CliError::fail(format!("unsafe move target {}", doc.path)));
+        }
+    }
+    if moved.before != source.source {
+        return Err(CliError::fail("source changed during class move"));
+    }
+    let mut callers: Vec<_> = plan.documents.values().collect();
+    callers.sort_by_key(|d| &d.path);
+    if mode.diff || !mode.write {
+        let from_header = swlsp_uriutil::filepath::to_slash(&source.path);
+        let to_header = swlsp_uriutil::filepath::to_slash(destination);
+        let diff = similar::TextDiff::from_lines(&moved.before, &moved.after)
+            .unified_diff()
+            .context_radius(3)
+            .header(&from_header, &to_header)
+            .to_string();
+        writer
+            .write_all(diff.as_bytes())
+            .map_err(|e| CliError::fail(format!("write move diff: {e}")))?;
+        for caller in &callers {
+            finish_document(writer, EditMode::default(), caller)?;
+        }
+    }
+    if !mode.write {
+        return Ok(());
+    }
+    fs::create_dir_all(parent)
+        .map_err(|e| CliError::fail(format!("create move directory: {e}")))?;
+    let mut file = fs::File::create_new(dest)
+        .map_err(|e| CliError::fail(format!("create {destination}: {e}")))?;
+    let mut written = 0;
+    let result = (|| -> std::io::Result<()> {
+        file.set_permissions(fs::metadata(&source.path)?.permissions())?;
+        file.write_all(moved.after.as_bytes())?;
+        drop(file);
+        for caller in &callers {
+            if fs::read(&caller.path)? != caller.before.as_bytes() {
+                return Err(std::io::Error::other(format!(
+                    "{} changed during move",
+                    caller.path
+                )));
+            }
+            written += 1;
+            write_file(&caller.path, caller.after.as_bytes(), caller.mode)?;
+        }
+        if fs::read(&source.path)? != source.source.as_bytes() {
+            return Err(std::io::Error::other("source changed during move"));
+        }
+        fs::remove_file(&source.path)
+    })();
+    if let Err(error) = result {
+        let mut failures = Vec::new();
+        for caller in callers.iter().take(written).rev() {
+            if let Err(e) = write_file(&caller.path, caller.before.as_bytes(), caller.mode) {
+                failures.push(format!("restore {}: {e}", caller.path));
+            }
+        }
+        if let Err(e) = fs::remove_file(dest) {
+            failures.push(format!("remove {destination}: {e}"));
+        }
+        failures.insert(0, format!("move {}: {error}", source.path));
+        return Err(CliError::fail(failures.join(", ")));
+    }
+    Ok(())
 }

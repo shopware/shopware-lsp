@@ -377,6 +377,7 @@ pub trait WorkspaceSymbolProvider: Send + Sync {
 }
 
 pub trait FileRenameProvider: Send + Sync {
+    fn file_glob(&self) -> &'static str;
     fn will_rename_files(
         &self,
         ctx: &Context,

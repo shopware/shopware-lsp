@@ -9,7 +9,7 @@ use swlsp_textutil::{eq_ignore_case, lowercase};
 
 mod references;
 
-pub use references::visit_reference_names;
+pub use references::{visit_reference_names, visit_type_names};
 
 #[cfg(test)]
 mod tests;
@@ -438,6 +438,10 @@ impl<'a> LogicalLineScanner<'a> {
             }
         }
         None
+    }
+
+    pub(crate) fn push_back(&mut self, line: &'a str) {
+        self.pending = Some(line);
     }
 }
 

@@ -124,6 +124,18 @@ impl PhpIndex {
         self.analyze_document(path, version, &tree.root(), tree.source())
     }
 
+    /// Binds symbols, scopes, and syntax-level references without running type
+    /// inference or overlaying workspace snapshots.
+    pub fn bind_document(
+        &self,
+        path: &str,
+        version: i64,
+        root: &SyntaxNode,
+        source: &str,
+    ) -> Document {
+        Binder::new().bind_node(path, version, Some(root), source)
+    }
+
     /// The fully linked document shared by every indexer preparing the same
     /// immutable file. The scanner releases it before persistence, so
     /// semantic documents never become long-lived index state. It is
