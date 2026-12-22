@@ -70,6 +70,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
     )));
     server.implementation(features.clone());
     server.type_hierarchy(features.clone());
+    server.call_hierarchy(features.clone());
     server.references(features.clone());
     server.hover(features.clone());
     server.document_symbol(features.clone());

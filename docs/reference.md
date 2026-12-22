@@ -208,6 +208,15 @@ abstract methods a method implements. Other symbols and methods without a
 contract go to their own declaration. The corresponding feature switches
 are `features.typeDefinition` and `features.declaration`.
 
+Use `lsp call-hierarchy src/Controller.php:24:18` on a PHP function or method
+name to see its callers and the functions and methods it calls. Each result
+groups the call sites for a single caller or callee. For `new Child()`, the
+hierarchy shows the constructor that runs, even if the parent declares it.
+Calls inside closures and arrow functions are excluded from the enclosing
+method. The hierarchy also skips unresolved dynamic calls and expressions
+such as `$object->method(...)` that create a callable without invoking it.
+The full PHP profile uses the existing `features.callHierarchy` switch.
+
 Operational flags include `--profile-cpu`, `--profile-mem`, and
 `--profile-trace`. `serve` additionally supports `--logfile`, `--rpc-trace`, a
 runtime profiling endpoint through `--debug`, and a single-client TCP or Unix
