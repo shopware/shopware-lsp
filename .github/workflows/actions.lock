@@ -19,6 +19,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'codspeedhq/action@v5.6.0'
         - 'jdx/mr-boxington-action@v1.10.2'
+        - 'runs-on/action@v2.7.1'
     '.github/workflows/release.yml':
         - 'actions/attest@v4.2.2'
         - 'actions/checkout@v7.0.1'
@@ -102,6 +103,11 @@ dependencies:
         commit: 'sha1-f603d3be9d8dd9871a265776e625a27b00effe05'
         owner_id: 160145231
         repo_id: 749429568
+    'runs-on/action@v2.7.1':
+        ref: 'v2.7.1'
+        commit: 'sha1-4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670'
+        owner_id: 150241074
+        repo_id: 905733180
     'taiki-e/install-action@v2.87.31':
         ref: 'v2.87.31'
         commit: 'sha1-1e29709c0ec63babbe8f266397a465f29a825f91'
