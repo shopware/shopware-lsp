@@ -33,7 +33,7 @@ jobs:
     name: Benchmarks
     if: ${{ github.repository == 'shopware/shopware-lsp' }}
     # Keep the instance type fixed so walltime results use the same CPU generation.
-    runs-on: runs-on=${{ github.run_id }}/cpu=2/family=m8g.large/image=ubuntu24-full-arm64/spot=price-capacity-optimized
+    runs-on: runs-on=${{ github.run_id }}/cpu=4/family=m8a.xlarge/image=ubuntu24-full-x64/extras=s3-cache/spot=price-capacity-optimized
     timeout-minutes: 30
     env:
       CARGO_CODSPEED_VERSION: '6.0.0'
@@ -42,6 +42,9 @@ jobs:
       id-token: write # required for OIDC authentication with CodSpeed
 
     steps:
+      - name: Set up RunsOn Magic Cache
+        uses: runs-on/action@v2.7.1
+
       - name: Checkout code
         uses: actions/checkout@v7.0.1
         with:
@@ -51,6 +54,13 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           cache-key: codspeed
+          # Backed by RunsOn S3 Magic Cache (no 10 GB GitHub quota cap), so
+          # save a fresh target tree per main commit and let PRs restore their
+          # base commit's compiled workspace crates directly.
+          primary-key: mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: |
+            mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-
+            mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-
 
       # Reuse the tool independently of Cargo.lock changes.
       - name: Restore cargo-codspeed

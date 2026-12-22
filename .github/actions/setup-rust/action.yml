@@ -8,6 +8,14 @@ inputs:
   cache-key:
     description: Cache scope for this job or release target
     required: true
+  primary-key:
+    description: Optional explicit primary key for mr-boxington-action (overrides generated dependency key)
+    required: false
+    default: ''
+  restore-keys:
+    description: Optional newline-separated fallback restore keys for mr-boxington-action
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -32,6 +40,8 @@ runs:
         backend: github
         # Scope fallback restores too. A suffix only separates exact hits.
         cache-generation: v1-${{ inputs.cache-key }}
+        cache-key: ${{ inputs.primary-key }}
+        restore-keys: ${{ inputs.restore-keys }}
         # Keep the dependency-keyed target tree. Per-commit rustc state
         # across the test matrix can fill the 10 GB quota in two pushes.
         incremental: false
