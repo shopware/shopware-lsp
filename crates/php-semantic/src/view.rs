@@ -183,6 +183,17 @@ impl<'a> SymbolView<'a> {
         }
     }
 
+    /// Backing literal value of an enum case without materializing the full
+    /// symbol. Lazily restored summaries load their details on demand.
+    pub fn enum_backing(&self) -> Option<Type> {
+        match self.0 {
+            ViewRepr::Packed(document, index, _) => document
+                .detail(index)
+                .and_then(|detail| detail.metadata.get()?.enum_backing.as_deref().cloned()),
+            ViewRepr::Expanded(symbol) => symbol.enum_backing().cloned(),
+        }
+    }
+
     pub fn path(&self) -> &'a str {
         match self.0 {
             ViewRepr::Packed(document, _, _) => &document.path,

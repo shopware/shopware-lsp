@@ -34,7 +34,7 @@ use crate::symbol::{
 };
 use crate::workspace::{WorkspaceGraphDecoder, WorkspaceGraphLoader};
 
-const FORMAT_VERSION: u8 = 4;
+const FORMAT_VERSION: u8 = 5;
 const MAX_COLLECTION: u64 = 1 << 24;
 const MAX_STRING: u64 = 128 << 20;
 const MAX_ATTRIBUTE_DEPTH: usize = 64;
@@ -308,6 +308,10 @@ impl Encoder<'_> {
                 }
                 self.w.text(&metadata.doc_summary);
                 self.w.text(&metadata.deprecation);
+                self.w.bool(metadata.enum_backing.is_some());
+                if let Some(value) = &metadata.enum_backing {
+                    self.ty(value);
+                }
             }
         }
     }
@@ -1176,6 +1180,11 @@ impl<'a> Decoder<'a, '_> {
                 constant_array,
                 doc_summary,
                 deprecation,
+                enum_backing: if self.r.bool()? {
+                    Some(Box::new(self.ty()?))
+                } else {
+                    None
+                },
             })
         } else {
             Shared::default()

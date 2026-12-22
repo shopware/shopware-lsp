@@ -38,8 +38,12 @@ Languages: php. Domain: `php`.
 | `php.arguments` | warning | yes |
 | `php.deprecated` | warning | yes |
 | `php.duplicate` | warning | yes |
+| `php.enumValue` | warning | yes |
 | `php.extension` | warning | yes |
 | `php.inheritance` | warning | yes |
+| `php.matchDuplicate` | warning | yes |
+| `php.matchImpossible` | warning | yes |
+| `php.matchMissing` | warning | yes |
 | `php.override` | warning | yes |
 | `php.parse` | warning | yes |
 | `php.phpunitDataProvider` | warning | yes |
@@ -68,6 +72,12 @@ Languages: php. Domain: `php`.
 
 - Fix: Keep one declaration of the class: rename or remove the other, or correct the namespace so it matches the file's PSR-4 path.
 
+**`php.enumValue`**
+
+- Fix: Use a declared backing value in from(). Use tryFrom() and handle null if invalid input is expected.
+- Exceptions: Only checks literal arguments when every case has a known backing value of the same type. Skips dynamic values and tryFrom().
+- Opt out: Suppress php.enumValue when deliberately testing ValueError.
+
 **`php.extension`**
 
 - Fix: If the runtime has the extension, add it to php.extensions (or remove it from php.disabledExtensions) in .config/shopware-lsp.yaml; otherwise stop using the symbol.
@@ -76,6 +86,24 @@ Languages: php. Domain: `php`.
 **`php.inheritance`**
 
 - Fix: Do not extend the class: use composition, or decorate its service. A class marked @final in its PHPDoc is not meant to be extended and may become final.
+
+**`php.matchDuplicate`**
+
+- Fix: Remove the repeated condition. The quick fix removes an entire arm only when its sole condition is duplicated and no comments would be lost.
+- Exceptions: Checks only known literals and resolved enum cases.
+- Opt out: Suppress php.matchDuplicate if you need to keep the repeated condition.
+
+**`php.matchImpossible`**
+
+- Fix: Choose a condition of the same type as the subject. PHP match uses strict comparisons.
+- Exceptions: Skips comparisons whose types may overlap, including unknown types and unions.
+- Opt out: Suppress php.matchImpossible if you are deliberately testing an impossible comparison.
+
+**`php.matchMissing`**
+
+- Fix: Handle the listed enum cases or add a default arm. The quick fix adds throwing arms for you to fill in.
+- Exceptions: Skips subjects without a unique enum type, dynamic conditions and matches with a default arm.
+- Opt out: Suppress php.matchMissing if the unhandled cases should throw.
 
 **`php.override`**
 

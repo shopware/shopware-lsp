@@ -48,7 +48,7 @@ fn documents(namespace: &str) -> Vec<Document> {
         Vec::new(),
         Vec::new(),
     );
-    let method = Symbol {
+    let mut method = Symbol {
         id: method_id.clone(),
         kind: SymbolKind::Method,
         name: Str::from("run"),
@@ -65,6 +65,9 @@ fn documents(namespace: &str) -> Vec<Document> {
         }],
         ..Symbol::default()
     };
+    method.set_enum_backing(swlsp_php_types::Type::literal_string(&format!(
+        "{namespace}:ready"
+    )));
     let service = Document {
         path: Str::from(service_path.as_str()),
         namespace: Str::from(namespace),
@@ -103,6 +106,7 @@ fn observe(snapshot: &Snapshot, namespace: &str) -> Vec<String> {
         method.fully_qualified.to_string(),
         method.container.as_str().to_string(),
         method.parameters[0].name.to_string(),
+        method.enum_backing().expect("enum backing").to_string(),
         class.hierarchy.get().unwrap().extends[0].to_string(),
     ];
     let symbol = snapshot.symbol(method.id.as_str()).expect("method by id");

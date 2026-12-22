@@ -129,6 +129,7 @@ fn rich_symbol() -> Symbol {
         }],
         "Finds a product.",
     );
+    symbol.set_enum_backing(Type::literal_string("ready"));
     symbol
 }
 

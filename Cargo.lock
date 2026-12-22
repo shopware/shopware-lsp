@@ -3868,6 +3868,7 @@ dependencies = [
  "swlsp-parser-php",
  "swlsp-php",
  "swlsp-php-languagelevel",
+ "swlsp-php-literal",
  "swlsp-php-project",
  "swlsp-php-resolver",
  "swlsp-php-semantic",
