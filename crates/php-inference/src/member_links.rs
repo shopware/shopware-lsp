@@ -1,9 +1,11 @@
 //! Member reference linking after inference.
 
+pub(crate) mod phpunit;
+
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::*;
 use swlsp_php_resolver::{MemberResolver, NameContext};
-use swlsp_php_semantic::{Document, NameKind, Reference, Snapshot, Str, Symbol, SymbolKind};
+use swlsp_php_semantic::{Document, NameKind, Reference, Snapshot, Str, SymbolKind, SymbolView};
 use swlsp_php_types::Type;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::lowercase;
@@ -25,16 +27,22 @@ pub fn link_members_owned(
 ) -> Document {
     let resolver = MemberResolver::new(snapshot);
     let mut static_receiver_types = NamedTypeCache::default();
+    let mut phpunit = phpunit::LinkState::default();
     let mut references = Vec::new();
     query::visit(
         root,
         &[
+            PHP_METHOD_DECLARATION,
             PHP_MEMBER_CALL,
             PHP_SCOPED_CALL,
             PHP_MEMBER_ACCESS,
             PHP_SCOPED_ACCESS,
         ],
         |node| {
+            if node.kind() == PHP_METHOD_DECLARATION {
+                phpunit.providers(&document, snapshot, node, &mut references);
+                return true;
+            }
             let nodes = direct_nodes(node);
             if nodes.len() < 2 {
                 return true;
@@ -67,6 +75,12 @@ pub fn link_members_owned(
             if name.is_empty() || (is_static && swlsp_textutil::eq_ignore_case(&name, "class")) {
                 return true;
             }
+            if node.kind() == PHP_MEMBER_CALL
+                && name.eq_ignore_ascii_case("method")
+                && let Some(target) = phpunit.expectation(&document, snapshot, node, &receiver)
+            {
+                references.push(target);
+            }
             let dynamic_class_property = node.kind() == PHP_SCOPED_CALL
                 && receiver_node.kind() == PHP_OBJECT_CREATION
                 && name.starts_with('$');
@@ -81,7 +95,11 @@ pub fn link_members_owned(
                 kind: NameKind::Member,
                 receiver: receiver.clone(),
                 target_kind,
-                is_static,
+                origin: if is_static {
+                    swlsp_php_semantic::ReferenceOrigin::Static
+                } else {
+                    swlsp_php_semantic::ReferenceOrigin::Code
+                },
                 write: member_is_write(node),
                 range: name_node.range_trimmed_trivia(),
                 ..Reference::default()
@@ -174,13 +192,13 @@ fn static_receiver_type(
 ) -> Type {
     match lowercase(name).as_str() {
         "self" | "static" => {
-            if let Some(class) = enclosing_class_at(document, snapshot, offset) {
-                return named_types.type_for(&class.fully_qualified);
+            if let Some(class) = enclosing_class_view(document, snapshot, offset) {
+                return named_types.type_for(class.fully_qualified());
             }
         }
         "parent" => {
-            if let Some(class) = enclosing_class_at(document, snapshot, offset)
-                && let Some(parent) = class.extends().first()
+            if let Some(class) = enclosing_class_view(document, snapshot, offset)
+                && let Some(parent) = class.hierarchy_names().1.first()
             {
                 return named_types.type_for(parent);
             }
@@ -192,18 +210,22 @@ fn static_receiver_type(
     Type::UNKNOWN
 }
 
-fn enclosing_class_at(document: &Document, snapshot: &Snapshot, offset: u32) -> Option<Symbol> {
+pub(crate) fn enclosing_class_view<'a>(
+    document: &Document,
+    snapshot: &'a Snapshot,
+    offset: u32,
+) -> Option<SymbolView<'a>> {
     let mut scope = document.scope_at(offset)?;
     loop {
         if !scope.owner.is_empty()
-            && let Some(symbol) = snapshot.symbol(&scope.owner)
+            && let Some(symbol) = snapshot.symbol_view(&scope.owner)
         {
-            if symbol.is_class_like() {
+            if symbol.kind().is_class_like() {
                 return Some(symbol);
             }
-            if !symbol.container.is_empty()
-                && let Some(container) = snapshot.symbol(&symbol.container)
-                && container.is_class_like()
+            if !symbol.container().is_empty()
+                && let Some(container) = snapshot.symbol_view(symbol.container())
+                && container.kind().is_class_like()
             {
                 return Some(container);
             }

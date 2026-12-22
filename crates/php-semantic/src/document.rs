@@ -169,9 +169,43 @@ fn scope_symbol_matches(symbol: &Symbol, normalized_name: &str) -> bool {
     }
 }
 
+/// How the source names a member. Persisted in the reference flags with
+/// bit 0 for static dispatch and bit 1 reserved for writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ReferenceOrigin {
+    #[default]
+    Code = 0,
+    Static = 1,
+    MockExpectation = 4,
+    DataProvider = 5,
+    DataProviderAnnotation = 8,
+}
+
+impl ReferenceOrigin {
+    pub(crate) fn from_packed(flags: u32) -> Self {
+        match flags & !crate::references::WRITE_FLAG {
+            1 => Self::Static,
+            4 => Self::MockExpectation,
+            5 => Self::DataProvider,
+            8 => Self::DataProviderAnnotation,
+            _ => Self::Code,
+        }
+    }
+
+    pub fn is_literal(self) -> bool {
+        !matches!(self, Self::Code | Self::Static)
+    }
+
+    pub fn is_data_provider(self) -> bool {
+        matches!(self, Self::DataProvider | Self::DataProviderAnnotation)
+    }
+}
+
 /// A syntactic name use, resolved or unresolved.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reference {
+    pub origin: ReferenceOrigin,
     pub name: Str,
     pub receiver: Type,
     pub resolved: SymbolId,
@@ -181,7 +215,6 @@ pub struct Reference {
     pub scope: ScopeId,
     pub kind: NameKind,
     pub target_kind: SymbolKind,
-    pub is_static: bool,
     pub write: bool,
 }
 
@@ -193,6 +226,13 @@ pub struct ReferenceTargets {
 }
 
 impl Reference {
+    pub fn is_static(&self) -> bool {
+        matches!(
+            self.origin,
+            ReferenceOrigin::Static | ReferenceOrigin::DataProvider
+        )
+    }
+
     /// Ordered, resolver-normalized lookup candidates.
     pub fn qualified_names(&self) -> &[Str] {
         self.targets
@@ -473,7 +513,9 @@ impl Document {
             references: self
                 .references
                 .iter()
-                .filter(|reference| reference.kind != NameKind::Variable)
+                .filter(|reference| {
+                    reference.kind != NameKind::Variable && !reference.name.is_empty()
+                })
                 .map(|reference| Reference {
                     scope: 0,
                     ..reference.clone()

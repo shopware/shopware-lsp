@@ -64,6 +64,7 @@ pub const DIAGNOSTIC_IDS: &[&str] = &[
     "php.inheritance",
     "php.override",
     "php.parse",
+    "php.phpunitDataProvider",
     "php.redundantOverride",
     "php.returnType",
     "php.undefined",
@@ -105,6 +106,7 @@ impl Provider {
             semantic: &analysis.document,
             snapshot: &analysis.snapshot,
             suppressions: swlsp_php_suppression::parse(document.source()),
+            phpunit_ten_or_newer: None,
             diagnostics: Vec::new(),
         };
         let problems = run.analyze(ctx);
@@ -181,6 +183,7 @@ struct DiagnosticRun<'a> {
     semantic: &'a Document,
     snapshot: &'a Snapshot,
     suppressions: Suppressions,
+    phpunit_ten_or_newer: Option<bool>,
     diagnostics: Vec<Problem>,
 }
 
@@ -270,12 +273,77 @@ impl DiagnosticRun<'_> {
     fn add_reference_problems(&mut self) {
         for reference in &self.semantic.references {
             let candidates = reference_candidates(self.snapshot, reference);
+            if reference.origin.is_data_provider() {
+                self.check_data_provider(reference, &candidates);
+                continue;
+            }
             if !candidates.is_empty() {
                 self.add_resolved_reference_problems(reference, &candidates);
                 continue;
             }
             self.add_undefined_reference_problem(reference);
         }
+    }
+
+    fn phpunit_ten_or_newer(&mut self) -> bool {
+        *self.phpunit_ten_or_newer.get_or_insert_with(|| {
+            self.provider
+                .index()
+                .and_then(|i| i.project())
+                .and_then(|p| p.dependency_version(&["phpunit/phpunit"]))
+                .is_some_and(|v| v.major >= 10)
+        })
+    }
+
+    fn data_provider_suppressed(&self, range: TextRange, code: &str) -> bool {
+        if self.suppressed(range, code) {
+            return true;
+        }
+        // A `@noinspection` placed inside the method's docblock targets the
+        // first code line after the docblock (an attribute or the method line).
+        let Some(method) = self
+            .root
+            .token_at(range.start())
+            .and_then(|token| token.parent())
+            .and_then(|node| query::method_at(&node))
+        else {
+            return false;
+        };
+        if self.suppressed(method.range_trimmed_trivia(), code) {
+            return true;
+        }
+        query::direct_child(&method, PHP_NAME)
+            .is_some_and(|name| self.suppressed(name.range_trimmed_trivia(), code))
+    }
+
+    fn check_data_provider(&mut self, reference: &Reference, candidates: &[Symbol]) {
+        const CODE: &str = "php.phpunitDataProvider";
+        if reference.name.is_empty() || self.data_provider_suppressed(reference.range, CODE) {
+            return;
+        }
+        // PHPUnit introduced the attributes with v10. An annotation by
+        // itself is not enough evidence to require a static method.
+        let reason = match candidates {
+            [] if diagnosable_member_reference(self.snapshot, reference) => "does not exist",
+            [method] if method.visibility != Visibility::Public => "must be public",
+            [method]
+                if !method.flags.has(Flags::STATIC)
+                    && (reference.origin == swlsp_php_semantic::ReferenceOrigin::DataProvider
+                        || self.phpunit_ten_or_newer()) =>
+            {
+                "must be static"
+            }
+            _ => return,
+        };
+        self.diagnostics.push(problem(
+            CODE,
+            reference.range,
+            DiagnosticSeverity::WARNING,
+            format!(
+                "PHPUnit data provider {}::{} {reason}",
+                reference.receiver, reference.name
+            ),
+        ));
     }
 
     fn add_resolved_reference_problems(&mut self, reference: &Reference, candidates: &[Symbol]) {
@@ -404,7 +472,7 @@ impl DiagnosticRun<'_> {
                 None
             }
             NameKind::Member => {
-                if !self.diagnosable_undefined_member(reference) {
+                if reference.name.is_empty() || !self.diagnosable_undefined_member(reference) {
                     return None;
                 }
                 Some(undefined_member_message(reference))
@@ -590,7 +658,7 @@ fn late_static_member_may_be_declared_by_subclass(
     snapshot: &Snapshot,
     reference: &Reference,
 ) -> bool {
-    if !reference.is_static {
+    if !reference.is_static() {
         return false;
     }
     let Some(node) = root.node_at(reference.range.start()) else {
@@ -1179,9 +1247,9 @@ fn class_has_dynamic_member_fallback(
         return true;
     }
     let names: &[&str] = match reference.target_kind {
-        SymbolKind::Method if reference.is_static => &["__callStatic"],
+        SymbolKind::Method if reference.is_static() => &["__callStatic"],
         SymbolKind::Method => &["__call"],
-        SymbolKind::Property if reference.is_static => return false,
+        SymbolKind::Property if reference.is_static() => return false,
         SymbolKind::Property if reference.write => &["__set"],
         SymbolKind::Property => &["__get", "__isset"],
         _ => return false,
@@ -1293,7 +1361,10 @@ fn any_member_accessible(
                 visibility = candidate.write_visibility;
             }
         }
-        if visibility == Visibility::Public {
+        if visibility == Visibility::Public
+            || (visibility == Visibility::Protected
+                && reference.origin == swlsp_php_semantic::ReferenceOrigin::MockExpectation)
+        {
             return true;
         }
         if let Some(current) = &current

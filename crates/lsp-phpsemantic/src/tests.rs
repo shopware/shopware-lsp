@@ -1892,3 +1892,5 @@ fn php_outline_anonymous_class_keeps_members_in_their_container() {
     assert_eq!(source_range(&document, anonymous.selection_range), "class");
     assert_eq!(outline_names(&anonymous.children), ["run"]);
 }
+
+mod phpunit;

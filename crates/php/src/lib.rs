@@ -426,8 +426,9 @@ impl PhpIndex {
 
     pub(crate) fn type_extensions(&self) -> Vec<Arc<dyn Extension>> {
         let extensions = read(&self.inner.extensions);
-        let mut result: Vec<Arc<dyn Extension>> = Vec::with_capacity(extensions.len() + 2);
+        let mut result: Vec<Arc<dyn Extension>> = Vec::with_capacity(extensions.len() + 3);
         result.push(Arc::new(swlsp_php_inference::AttributeContracts));
+        result.push(Arc::new(swlsp_php_inference::PhpUnitTypes));
         result.extend(extensions.iter().cloned());
         result.push(Arc::new(swlsp_php_inference::CallContracts));
         result

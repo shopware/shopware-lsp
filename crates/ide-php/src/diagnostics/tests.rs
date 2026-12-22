@@ -550,3 +550,100 @@ fn implement_methods_preserves_crlf_and_omits_doc_only_types() {
     );
     index.close().unwrap();
 }
+
+#[test]
+fn phpunit_data_provider_visibility_and_static_contracts() {
+    check(
+        r"<?php
+namespace PHPUnit\Framework { abstract class TestCase {} }
+namespace PHPUnit\Framework\Attributes { class DataProvider {} }
+namespace Tests {
+    use PHPUnit\Framework\Attributes\DataProvider as Cases;
+    class Demo extends \PHPUnit\Framework\TestCase {
+        public function instance() {}
+        private static function hidden() {}
+        public static function valid() {}
+        #[Cases('{|php.phpunitDataProvider:missing|}')]
+        #[Cases(methodName: '{|php.phpunitDataProvider:instance|}')]
+        #[Cases('{|php.phpunitDataProvider:hidden|}')]
+        #[Cases('valid')]
+        public function testExample() {}
+        /** @dataProvider instance */
+        public function testLegacy() {}
+    }
+}",
+    );
+}
+
+#[test]
+fn phpunit_annotation_requires_static_only_from_ten() {
+    for (version, expected) in [
+        ("9.6.0", "cases"),
+        ("10.0.0", "{|php.phpunitDataProvider:cases|}"),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("composer.json"), "{}").unwrap();
+        std::fs::write(
+            project.path().join("composer.lock"),
+            format!(r#"{{"packages-dev":[{{"name":"phpunit/phpunit","version":"{version}"}}]}}"#),
+        )
+        .unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let index = PhpIndex::open(cache.path(), None).unwrap();
+        index.configure_project(project.path()).unwrap();
+        let analyzer = PhpSemanticAnalyzer(Arc::new(PhpFeatures::new(Some(index.clone()))));
+        check_problems(
+            &analyzer,
+            URI,
+            &format!(
+                r"<?php
+namespace PHPUnit\Framework;
+abstract class TestCase {{}}
+class Test extends TestCase {{
+    public function cases() {{}}
+    /** @dataProvider {expected} */
+    function testIt() {{}}
+}}"
+            ),
+        );
+        index.close().unwrap();
+    }
+}
+
+#[test]
+fn phpunit_data_provider_suppression_and_mock_visibility() {
+    check(
+        r"<?php
+namespace PHPUnit\Framework { abstract class TestCase {} }
+namespace PHPUnit\Framework\MockObject { interface MockObject { public function method(string $name): void; } }
+namespace PHPUnit\Framework\Attributes { class DataProvider {} }
+namespace Tests {
+    use PHPUnit\Framework\Attributes\DataProvider;
+    use PHPUnit\Framework\MockObject\MockObject;
+    class Subject {
+        public function pub(): void {}
+        protected function prot(): void {}
+        private function priv(): void {}
+    }
+    class Demo extends \PHPUnit\Framework\TestCase {
+        public function instance(): array { return []; }
+
+        /** @noinspection php.phpunitDataProvider */
+        #[DataProvider('instance')]
+        public function testSuppressedAttribute(): void {}
+
+        /**
+         * @noinspection php.phpunitDataProvider
+         * @dataProvider missing
+         */
+        public function testSuppressedAnnotation(): void {}
+
+        public function testMockVisibility(Subject&MockObject $mock): void {
+            $mock->method('pub');
+            $mock->method('prot');
+            $mock->method('{|php.visibility:priv|}');
+        }
+    }
+}",
+    );
+}

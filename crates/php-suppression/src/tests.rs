@@ -206,3 +206,25 @@ fn phpstan_directive_stops_at_first_non_dotted_word() {
         ["phpundefinedmethodinspection", "other"]
     );
 }
+
+#[test]
+fn php8_attributes_are_code_lines_not_hash_comments() {
+    let source = "<?php
+/** @noinspection php.phpunitDataProvider */
+#[DataProvider('cases')]
+public function testAttribute(): void {}
+
+#[DataProvider('inline')] // @noinspection php.phpunitDataProvider
+public function testInline(): void {}
+
+# plain hash comment
+/** @noinspection php.undefined */
+# another hash comment
+missing();
+";
+    let set = parse(source);
+    assert!(set.suppresses(offset(source, "'cases'"), "php.phpunitDataProvider"));
+    assert!(!set.suppresses(offset(source, "testAttribute"), "php.phpunitDataProvider"));
+    assert!(set.suppresses(offset(source, "'inline'"), "php.phpunitDataProvider"));
+    assert!(set.suppresses(offset(source, "missing"), "php.undefined"));
+}

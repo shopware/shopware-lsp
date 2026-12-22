@@ -59,8 +59,8 @@ pub use call_contract::{
 pub use codec::DecodeError;
 pub use document::{
     CompactTypeFactTable, Confidence, Document, ImportTable, Issue, NameKind, NodeId, Reference,
-    ReferenceTargets, Scope, ScopeId, ScopeKind, TypeFact, TypeFactProfileStats, TypeSource,
-    node_identity, profile_type_facts,
+    ReferenceOrigin, ReferenceTargets, Scope, ScopeId, ScopeKind, TypeFact, TypeFactProfileStats,
+    TypeSource, node_identity, profile_type_facts,
 };
 pub use lazy_returns::ReturnInference;
 pub use snapshot::{ReferenceLocation, Snapshot};

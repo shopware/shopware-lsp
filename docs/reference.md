@@ -643,6 +643,18 @@ throwing bodies with real implementations. This action is explicit and
 excluded from Fix All and `check --fix`. It skips conflicting contracts and
 defaults it cannot safely copy into the new scope.
 
+In PHPUnit tests, completion inside `$mock->method('…')` and
+`$mock->expects(…)->method('…')` suggests methods of the mocked type.
+Definition, hover, references and rename follow literal method names on
+unambiguous PHPUnit mocks and stubs. Dynamic expressions are left alone.
+
+`#[DataProvider]`, `#[DataProviderExternal]` with a class constant and local
+`@dataProvider` annotations link to the provider. The attributes support
+method name completion. The `php.phpunitDataProvider` diagnostic checks for
+missing and non-public providers and requires static methods for attributes
+or when Composer identifies PHPUnit 10 or newer. Yielded data sets in the
+same file show the consuming test's parameter names as inlay hints.
+
 Unused namespace imports produce `php.unusedImport` hints with an unnecessary
 tag and a lazy **Remove unused import** quick fix. The `php.imports`
 inspection accounts for aliases, separate class/function/constant namespaces,
