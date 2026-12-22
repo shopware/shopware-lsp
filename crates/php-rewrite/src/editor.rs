@@ -2,12 +2,12 @@
 
 use rustc_hash::FxHashMap;
 use swlsp_parser_php::query::{class_name, classes, namespace, nodes, use_declarations};
-use swlsp_parser_php::syntax::{PHP_NAMESPACE, TK_OPEN_TAG};
+use swlsp_parser_php::syntax::{PHP_EXPRESSION_STATEMENT, PHP_NAMESPACE, TK_KEYWORD, TK_OPEN_TAG};
 use swlsp_php_resolver::{ImportKind, parse_use_declaration};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
 use swlsp_rewrite::{Builder, Edit, RewriteError, SyntaxRange};
-use swlsp_syntax::{SyntaxNode, TextRange, TextSize};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
 /// A rejected or failed PHP rewrite.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -194,6 +194,18 @@ fn import_insertion_offset(root: &SyntaxNode) -> u32 {
         if let Some(end) = text.find([';', '{']) {
             return u32::from(namespace.text_range().start()) + end as u32 + 1;
         }
+    }
+    if let Some(declare) = root.children().next().filter(|node| {
+        node.kind() == PHP_EXPRESSION_STATEMENT
+            && node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .find(|token| !token.kind().is_trivia())
+                .is_some_and(|token| {
+                    token.kind() == TK_KEYWORD && token.text().eq_ignore_ascii_case("declare")
+                })
+    }) {
+        return u32::from(declare.range_trimmed_trivia().end());
     }
     if let Some(open_tag) = root.first_token()
         && open_tag.kind() == TK_OPEN_TAG

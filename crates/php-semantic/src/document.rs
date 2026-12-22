@@ -426,6 +426,8 @@ impl CompactTypeFactTable {
 /// A diagnostic produced while analyzing a document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Issue {
+    /// Declaration that caused the issue, when needed for a semantic fix.
+    pub related: Option<SymbolId>,
     pub range: TextRange,
     pub code: Str,
     pub message: Str,

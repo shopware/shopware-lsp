@@ -39,6 +39,9 @@ use crate::helpers::{
 /// The source of every problem this analyzer reports.
 pub const SOURCE: &str = "shopware-php";
 
+/// Quick fix ID bound to `php.abstract` problems.
+pub const IMPLEMENT_METHODS_FIX_ID: &str = "php.implement-missing-methods";
+
 /// The `php.semantic` inspection: every diagnostic in [`DIAGNOSTIC_IDS`].
 pub const INSPECTION: InspectionSpec = InspectionSpec {
     id: "php.semantic",
@@ -436,12 +439,18 @@ impl DiagnosticRun<'_> {
 
     fn add_semantic_issues(&mut self) {
         for issue in &self.semantic.issues {
-            self.diagnostics.push(problem(
+            let mut reported = problem(
                 &issue.code,
                 issue.range,
                 DiagnosticSeverity::ERROR,
                 issue.message.to_string(),
-            ));
+            );
+            if &*issue.code == "php.abstract" {
+                reported
+                    .fixes
+                    .push(swlsp_lsp::bind_fix(IMPLEMENT_METHODS_FIX_ID, ()));
+            }
+            self.diagnostics.push(reported);
         }
     }
 

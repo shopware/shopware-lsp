@@ -235,6 +235,10 @@ impl DocumentResolver for ServerDocumentResolver {
     fn resolve_document(&self, ctx: &Context, uri: &str) -> Result<DocumentSnapshot, BoxError> {
         self.0.resolve_snapshot(ctx, uri).map_err(Into::into)
     }
+
+    fn open_document(&self, uri: &str) -> Option<Arc<TextDocument>> {
+        self.0.documents.get_document(uri)
+    }
 }
 
 impl DocumentResolver for Server {
@@ -245,6 +249,10 @@ impl DocumentResolver for Server {
             _ => return Err(Box::new(DocumentError::OutsideWorkspace(uri.to_owned()))),
         }
         self.resolve_snapshot(ctx, uri).map_err(Into::into)
+    }
+
+    fn open_document(&self, uri: &str) -> Option<Arc<TextDocument>> {
+        self.documents.get_document(uri)
     }
 }
 
@@ -268,6 +276,10 @@ impl DocumentResolver for crate::server::WeakServer {
         self.upgrade()
             .ok_or_else(server_gone)?
             .resolve_document(ctx, uri)
+    }
+
+    fn open_document(&self, uri: &str) -> Option<Arc<TextDocument>> {
+        self.upgrade()?.open_document(uri)
     }
 }
 
@@ -442,8 +454,19 @@ impl Server {
         };
         let registry = self.registry();
         let resolve_support = read(&self.session).code_action_resolve_support;
-        let mut result = Vec::new();
+        let mut result: Vec<protocol::CodeAction> = Vec::new();
         let mut fix_all: Vec<(Arc<RegisteredInspection>, DiagnosticId, FixId)> = Vec::new();
+        // Diagnostics sharing the same inspection, fix, anchor and payloads
+        // (such as multiple `php.abstract` issues on one class) merge into
+        // one code action carrying all covered diagnostics.
+        type ActionKey = (
+            String,
+            FixId,
+            rewrite::ElementHandle,
+            Option<Value>,
+            Option<Value>,
+        );
+        let mut emitted: Vec<(ActionKey, Option<usize>)> = Vec::new();
         for diagnostic in &request.params.context.diagnostics {
             if ctx.is_cancelled() {
                 return result;
@@ -479,6 +502,19 @@ impl Server {
                 let Some(fix) = registered.fixes.get(&bound.id) else {
                     continue;
                 };
+                let key: ActionKey = (
+                    envelope.inspection.clone(),
+                    bound.id.clone(),
+                    envelope.anchor.clone(),
+                    envelope.payload.clone(),
+                    bound.payload.clone(),
+                );
+                if let Some((_, existing)) = emitted.iter().find(|(seen, _)| *seen == key) {
+                    if let Some(index) = existing {
+                        result[*index].diagnostics.push(diagnostic.clone());
+                    }
+                    continue;
+                }
                 let fix_context = FixContext {
                     document: document.clone(),
                     diagnostic: diagnostic.clone(),
@@ -488,9 +524,11 @@ impl Server {
                     documents: self.document_resolver(),
                 };
                 let Ok(Some(presentation)) = fix.present(ctx, &fix_context) else {
+                    emitted.push((key, None));
                     continue;
                 };
                 if !kind_matches_only(presentation.kind.as_ref(), &request.params.context.only) {
+                    emitted.push((key, None));
                     continue;
                 }
                 let data = CodeActionEnvelope {
@@ -511,6 +549,7 @@ impl Server {
                 if presentation.resolution == FixResolution::Eager || !resolve_support {
                     self.populate_inspection_edit(ctx, &mut action, fix.as_ref(), &fix_context);
                 }
+                emitted.push((key, Some(result.len())));
                 result.push(action);
                 if fix
                     .as_rewrite()

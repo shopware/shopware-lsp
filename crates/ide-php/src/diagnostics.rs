@@ -1,9 +1,11 @@
 //! PHP inspections.
 
+mod implement_methods;
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use swlsp_ide::inspections::analyzer_inspection;
+use swlsp_ide::inspections::{BoundInspection, DeclaredAnalyzer};
 use swlsp_ide::{Registrar, Services};
 use swlsp_language::LanguageId;
 use swlsp_lsp::{DocumentObserver, TextDocument};
@@ -103,11 +105,20 @@ fn register_language_levels_observer(server: &Registrar<'_>, levels: &Arc<Langua
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     register_language_levels_observer(server, &s.php_language_levels);
     server.rule_help("php", crate::inspections::help::PHP);
-    server.inspection(analyzer_inspection(PhpSemanticAnalyzer(
-        s.php_features.clone(),
-    )));
+    server.inspection(semantic_inspection(s.php_features.clone()));
     server.inspection(crate::inspections::new_php_imports(s.php()));
     server.inspection(Arc::new(crate::inspections::UselessVariable));
+}
+
+fn semantic_inspection(features: Arc<PhpFeatures>) -> Arc<dyn swlsp_lsp::Inspection> {
+    Arc::new(BoundInspection {
+        definition: PhpSemanticAnalyzer::INSPECTION.definition(),
+        fixes: vec![Arc::new(implement_methods::ImplementMethods(
+            features.clone(),
+        ))],
+        analyzers: vec![Arc::new(PhpSemanticAnalyzer(features))],
+        bind: None,
+    })
 }
 
 #[cfg(test)]

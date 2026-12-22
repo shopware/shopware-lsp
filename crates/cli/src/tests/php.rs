@@ -248,3 +248,61 @@ fn check_php_version_uses_the_minimum_of_each_package() {
         }
     }
 }
+
+#[test]
+fn implement_methods_requires_explicit_action_and_respects_configuration() {
+    let root = temp_dir();
+    let file = path(root.path(), "Child.php");
+    let source = "<?php\nclass Child implements Contract {}\n";
+    write(&file, source);
+    write(
+        &path(root.path(), "Contract.php"),
+        "<?php interface Contract { function load(int $n = 42): void; }",
+    );
+    let config = path(root.path(), ".config/shopware-lsp.yaml");
+    let mut args = json!({"path":"Child.php", "line":2, "column":7, "kind":"quickfix"});
+    let title = "Implement missing methods";
+    write(
+        &config,
+        r#"{"version":1,"diagnostics":{"rules":{"php.abstract":"off"}}}"#,
+    );
+    {
+        let mut client = McpClient::connect(root.path());
+        let listed = client.call_ok("shopware_code_actions", args.clone());
+        assert!(
+            !action_titles(&listed).contains(&title.to_owned()),
+            "{listed}"
+        );
+    }
+    write(&config, r#"{"version":1}"#);
+    let check = run(&[
+        "--root",
+        root.path().to_str().unwrap(),
+        "check",
+        "--only",
+        "php.abstract",
+        "--fix",
+        &file,
+    ]);
+    assert!(
+        check.out.contains("[php.abstract]"),
+        "{} {}",
+        check.out,
+        check.err
+    );
+    assert!(!check.out.contains("[fixable]"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+    let mut client = McpClient::connect(root.path());
+    let listed = client.call_ok("shopware_code_actions", args.clone());
+    assert!(
+        action_titles(&listed).contains(&title.to_owned()),
+        "{listed}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+    args["title"] = json!(title);
+    client.call_ok("shopware_apply_code_action", args);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "<?php\nclass Child implements Contract {\n    public function load(int $n = 42): void\n    {\n        throw new LogicException('Not implemented.');\n    }\n}\n"
+    );
+}
