@@ -104,6 +104,14 @@ pub fn is_excluded_twig_path(template_path: &str) -> bool {
         || normalized.contains(".phpdoc/template")
 }
 
+/// `name` without a leading `@Bundle/`.
+pub(crate) fn without_bundle(name: &str) -> &str {
+    match name.strip_prefix('@') {
+        Some(rest) => rest.split_once('/').map_or(name, |(_, path)| path),
+        None => name,
+    }
+}
+
 /// The portable names by which Twig can address a file: Shopware's
 /// `@Storefront` convention, standard Symfony `templates/` paths and bundle
 /// namespaces.

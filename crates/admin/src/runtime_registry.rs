@@ -45,6 +45,7 @@ pub struct AdminCMSRegistration {
     pub config_component: String,
     pub preview_component: String,
     pub slots: Vec<AdminCMSReference>,
+    pub default_config: Option<AdminCmsConfig>,
     pub file_path: String,
     pub line: u32,
     pub name_range: AdminSourceRange,
@@ -397,6 +398,12 @@ fn parse_cms_registration_call(
         config_component: string_prop("configComponent"),
         preview_component: string_prop("previewComponent"),
         slots: Vec::new(),
+        default_config: if kind == AdminCMSRegistrationKind::Element {
+            property_value_of(config.as_ref(), "defaultConfig")
+                .and_then(|value| cms_config::registration_config(root, &value, line_index))
+        } else {
+            None
+        },
     };
     if kind == AdminCMSRegistrationKind::Block
         && let Some(slots) = property_value_of(config.as_ref(), "slots")

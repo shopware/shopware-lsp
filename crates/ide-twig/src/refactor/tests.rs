@@ -186,6 +186,40 @@ fn php_twig_rename_provider_updates_typed_twig_usages() {
             .collect()
     };
 
+    let source =
+        r"🛒 {# @var test \MyNamespace\TestBrokenRefactor #} {{ test.foo }} {{ test.foo }}";
+    let request = rename_request(
+        &paths["shortcut.html.twig"],
+        source,
+        (source.find(".foo").unwrap() + 2) as u32,
+        "bar",
+    );
+    let from_twig = provider
+        .rename(&Context::background(), &request)
+        .unwrap()
+        .unwrap();
+    assert_eq!(texts(&from_twig, "shortcut.html.twig"), ["bar", "bar"]);
+    assert_eq!(texts(&from_twig, "method.html.twig"), ["getBar"]);
+    assert_eq!(
+        from_twig.changes[&file_uri(&php_path)][0].new_text,
+        "getBar"
+    );
+
+    let edited = TextDocument::new(
+        file_uri(&paths["method.html.twig"]),
+        r"{# @var test \MyNamespace\TestBrokenRefactor #}
+{{ test.foo }}",
+        2,
+    );
+    twig_index.set_open_template(&paths["method.html.twig"], edited.tree());
+    let edit = provider
+        .rename(&Context::background(), &request)
+        .unwrap()
+        .unwrap();
+    assert_eq!(texts(&edit, "method.html.twig"), ["bar"]);
+    assert_eq!(edit.changes[&edited.uri][0].range.start.line, 1);
+    twig_index.set_open_template(&paths["method.html.twig"], None);
+
     let edit = rename("RestVar", "RenamedVar");
     assert_eq!(texts(&edit, "field.html.twig"), ["RenamedVar"]);
     let edit = rename("getFoo", "getBar");
@@ -340,4 +374,111 @@ fn template_rename_name_selection() {
         rename_template_basename("foo/old.html.twig", "new.html.twig"),
         "foo/new.html.twig"
     );
+}
+
+#[test]
+fn local_rename_observes_nested_loop_shadowing_and_rejects_collisions() {
+    let provider = PhpTwigRenameProvider::new(None, None, None);
+    let source = "🛒 {% set item = product.name %}{{ item }}{% for item in products %}{{ item.name }}{% endfor %}{{ item }}";
+    let rename = |needle: &str, next: &str| {
+        provider
+            .rename(
+                &Context::background(),
+                &rename_request(
+                    "/project/view.twig",
+                    source,
+                    (source.find(needle).unwrap() + 1) as u32,
+                    next,
+                ),
+            )
+            .unwrap()
+    };
+    let edits = rename("item =", "label").unwrap();
+    let local = edits.changes.values().next().unwrap();
+    assert_eq!(local.len(), 3);
+    assert!(local.iter().all(|e| e.new_text == "label"));
+    assert_eq!(local[0].range.start.character, 10);
+    let edits = rename("item in", "child").unwrap();
+    assert_eq!(edits.changes.values().next().unwrap().len(), 2);
+    assert!(rename("item =", "product").is_none());
+    assert!(rename("item =", "not valid").is_none());
+}
+
+#[test]
+fn local_rename_keeps_shorthand_hash_key() {
+    let source = "{% set color = 'red' %}{{ render({color}) }}";
+    let provider = PhpTwigRenameProvider::new(None, None, None);
+    let request = rename_request("/project/view.twig", source, 8, "accent");
+    let edit = provider
+        .rename(&Context::background(), &request)
+        .unwrap()
+        .unwrap();
+    let edits = edit.changes.values().next().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[1].new_text, "color: accent");
+}
+
+#[test]
+fn local_rename_respects_with_boundaries_and_shorthand_collisions() {
+    let provider = PhpTwigRenameProvider::new(None, None, None);
+
+    // `{% with {} only %}` owns its own bindings and must not merge with outer `set`.
+    let isolated = "{% set a = 1 %}{% with {} only %}{% set a = 2 %}{{ a }}{% endwith %}{{ a }}";
+    let inner_offset = isolated.find("a = 2").unwrap() as u32;
+    let edit = provider
+        .rename(
+            &Context::background(),
+            &rename_request("/project/view.twig", isolated, inner_offset, "inner"),
+        )
+        .unwrap()
+        .unwrap();
+    let edits = edit.changes.values().next().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert!(edits.iter().all(|e| e.new_text == "inner"));
+
+    // A shadowed `with { color: ... }` binding keeps `{color}` bound to the `with` scope.
+    let shadowed =
+        "{% set color = 'red' %}{% with { color: 'blue' } %}{{ {color} }}{% endwith %}{{ color }}";
+    let edit = provider
+        .rename(
+            &Context::background(),
+            &rename_request("/project/view.twig", shadowed, 8, "tint"),
+        )
+        .unwrap()
+        .unwrap();
+    let edits = edit.changes.values().next().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert!(edits.iter().all(|e| e.new_text == "tint"));
+
+    // Renaming into an existing shorthand `{bar}` or macro parameter collides and is rejected.
+    let shorthand_collision = "{% set x = 1 %}{{ {bar} }}";
+    assert!(
+        provider
+            .rename(
+                &Context::background(),
+                &rename_request("/project/view.twig", shorthand_collision, 8, "bar"),
+            )
+            .unwrap()
+            .is_none()
+    );
+    for macro_collision in [
+        "{% macro m(bar) %}{% set x = 1 %}{% endmacro %}",
+        "{% macro m(bar = 1) %}{% set x = 1 %}{% endmacro %}",
+    ] {
+        assert!(
+            provider
+                .rename(
+                    &Context::background(),
+                    &rename_request(
+                        "/project/view.twig",
+                        macro_collision,
+                        (macro_collision.find("x = 1").unwrap()) as u32,
+                        "bar",
+                    ),
+                )
+                .unwrap()
+                .is_none(),
+            "{macro_collision}"
+        );
+    }
 }

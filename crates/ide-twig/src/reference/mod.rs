@@ -20,5 +20,22 @@ pub use twig_template::TwigTemplateReferenceProvider;
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::reference::*;
 
+/// Persisted byte ranges use the same source as the live reference lookup.
+fn template_location(
+    index: &swlsp_twig::TwigIndexer,
+    files: &mut FileLines,
+    path: &str,
+    range: swlsp_syntax::TextRange,
+) -> Option<swlsp_lsp_protocol::Location> {
+    if let Some(tree) = index.open_template(path) {
+        let lines = swlsp_syntax::LineIndex::new(tree.source_arc().clone());
+        return Some(swlsp_lsp_protocol::Location {
+            uri: swlsp_uriutil::file_uri(path),
+            range: swlsp_lsp::protocol_range(&lines, range),
+        });
+    }
+    files.location(path, range)
+}
+
 #[cfg(test)]
 mod tests;

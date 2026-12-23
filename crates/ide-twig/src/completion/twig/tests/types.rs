@@ -106,6 +106,35 @@ fn twig_types_tag_feeds_for_loop_element_completion() {
 }
 
 #[test]
+fn collection_loop_completes_getters_in_a_set_expression() {
+    let (php_dir, twig_dir) = (tmp(), tmp());
+    let php = php_index(&php_dir);
+    index(
+        &php,
+        "/project/src/Cms.php",
+        r"<?php
+namespace App;
+class Page { public function getSections(): ?Sections { return null; } }
+/** @implements \IteratorAggregate<string, Section> */
+class Sections implements \IteratorAggregate {}
+class Section { public function getBackgroundColor(): ?string { return null; } }",
+    );
+    let provider =
+        TwigCompletionProvider::new("/project", Some(twig_index(&twig_dir)), None, Some(php));
+    let items = caret_items(
+        &provider,
+        PAGE,
+        r"{# @var cmsPage \App\Page #}
+{% for section in cmsPage.sections %}
+    {% set sectionBgColor = section.<caret> %}
+{% endfor %}",
+    );
+    let color = require_completion(&items, "backgroundColor");
+    assert_eq!(color.kind, Some(CompletionItemKind::PROPERTY));
+    assert_eq!(color.detail, "null|string via getBackgroundColor()");
+}
+
+#[test]
 fn twig_types_tag_feeds_incomplete_statement_completion() {
     let (provider, _dirs) = types_fixture();
     let items = caret_items(

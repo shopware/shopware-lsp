@@ -118,3 +118,23 @@ fn twig_include_parameter_completion_uses_unsaved_target_overlay() {
     require_completion(&items, "fresh");
     assert!(!labels(&items).contains(&"stale".to_string()));
 }
+
+#[test]
+fn template_inputs_do_not_mask_completion_in_expressions() {
+    let dir = tmp();
+    let twig = twig_index(&dir);
+    index(
+        twig.as_ref(),
+        "/project/templates/card.html.twig",
+        "{{ product.name }}",
+    );
+    let provider = TwigIncludeParameterCompletionProvider::new(Some(twig), None);
+    for source in [
+        "{% sw_include 'card.html.twig' with { layout: element.translated.config.",
+        "{% embed 'card.html.twig' with { layout: product.",
+        "{{ include('card.html.twig', { layout: product.",
+        "{{ include('card.html.twig', { layout: { ne",
+    ] {
+        assert!(include_items(&provider, source).is_empty(), "{source}");
+    }
+}

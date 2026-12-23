@@ -1,6 +1,6 @@
 //! Twig attribute access resolved against the PHP semantic graph.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,9 +18,7 @@ use swlsp_textutil::eq_ignore_case;
 use crate::extension_parser::{callback_method_name, last_name_part};
 use crate::indexer::TwigIndexer;
 use crate::inference::{SetIndex, set_index};
-use crate::macros::{direct_child, literal_name};
 use crate::path::template_names;
-use crate::template_variable::{first_token_offset, is_descendant_node};
 use crate::types_tag::types_tag_declarations;
 
 pub const TWIG_LOOP_CONTEXT_CLASS: &str = "Twig\\Runtime\\LoopContext";
@@ -93,30 +91,92 @@ pub struct PhpMemberResolution {
     pub members: Vec<ResolvedMember>,
 }
 
+#[derive(Clone)]
+struct ContextName {
+    ty: Type,
+    input: bool,
+}
+
 type TemplateVariableMap = (String, HashMap<String, Type>);
+
+/// Repeated accesses on the same receiver in a prepared template share
+/// the PHP hierarchy walk. Keep the member spelling for property lookups.
+#[derive(Default)]
+struct ReceiverMembers {
+    definite: Option<bool>,
+    by_name: HashMap<String, Vec<ResolvedMember>>,
+}
+
+/// Reuse parse-derived facts and render arguments across different names
+/// read from the same caller. Annotations and `set` indexes are computed
+/// lazily because many callers only supply a literal `with` hash or have no
+/// top-level assignments.
+#[derive(Clone)]
+struct CallerFacts {
+    root: SyntaxNode,
+    annotations: Rc<OnceCell<Arc<HashMap<String, Type>>>>,
+    sets: Rc<OnceCell<Rc<SetIndex>>>,
+    variables: Rc<RefCell<Option<TemplateVariableMap>>>,
+}
+
+impl CallerFacts {
+    fn new(root: &SyntaxNode) -> Self {
+        Self {
+            root: root.clone(),
+            annotations: Rc::default(),
+            sets: Rc::default(),
+            variables: Rc::default(),
+        }
+    }
+
+    fn annotations(&self) -> &Arc<HashMap<String, Type>> {
+        self.annotations
+            .get_or_init(|| Arc::new(twig_type_annotations(&self.root)))
+    }
+
+    fn sets(&self) -> &Rc<SetIndex> {
+        self.sets.get_or_init(|| Rc::new(set_index(&self.root)))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct CrossTemplateCache {
+    documents: RefCell<HashMap<String, CallerFacts>>,
+    pub sites: RefCell<HashMap<String, Rc<Vec<crate::TemplateReference>>>>,
+    pub callers: RefCell<crate::context::CallerTypes>,
+    pub parents: RefCell<HashMap<String, Option<String>>>,
+    pub configs: RefCell<HashMap<String, Option<Rc<crate::cms_config::ConfigTypes>>>>,
+}
+
+pub(crate) type GlobalTypeMap = Arc<HashMap<String, Type>>;
 
 /// Maps Twig's attribute syntax onto the shared PHP semantic graph,
 /// independent of LSP transport so every feature resolves the same target.
 #[derive(Clone)]
 pub struct PhpAccessResolver<'a> {
+    pub(crate) live: bool,
+    pub(crate) lenient: bool,
+    pub(crate) cross: Rc<CrossTemplateCache>,
     pub php: Option<&'a PhpIndex>,
     pub twig: Option<&'a TwigIndexer>,
     snapshot: Arc<Snapshot>,
-    type_annotations: Option<(SyntaxNode, Arc<HashMap<String, Type>>)>,
-    sets: Option<(SyntaxNode, Rc<SetIndex>)>,
+    prepared: Option<CallerFacts>,
     /// The context types of the prepared document by name: they do not
     /// depend on where a name is read.
-    context_names: Rc<RefCell<HashMap<String, Type>>>,
+    context_names: Rc<RefCell<HashMap<String, ContextName>>>,
+    /// Cached template-input flags from fast short-circuit checks.
+    input_flags: Rc<RefCell<HashMap<String, bool>>>,
     /// Template variables from PHP render calls for the prepared template.
     template_vars: Rc<RefCell<Option<TemplateVariableMap>>>,
     /// Workspace Twig globals by name, loaded once per resolver.
-    globals: Rc<RefCell<Option<HashMap<String, Type>>>>,
+    globals: Rc<RefCell<Option<GlobalTypeMap>>>,
     /// Resolved PHP member types by `(receiver_key, lowercase_member)`.
     member_types: Rc<RefCell<HashMap<(String, String), Type>>>,
+    members: Rc<RefCell<HashMap<Type, ReceiverMembers>>>,
     /// What the templates around the prepared document provide.
     pub(crate) family: Rc<RefCell<Option<Rc<crate::undefined::Family>>>>,
-    /// The types the assignments of the prepared document give, by the
-    /// offset of the `set` tag and the variable name.
+    /// Types of assignments and loop targets in the prepared document,
+    /// keyed by the declaration offset and variable name.
     pub(crate) bindings: Rc<RefCell<HashMap<(u32, String), Type>>>,
     /// The known subclasses of a class, by its lowercase name.
     subtypes: Rc<RefCell<HashMap<String, Rc<Vec<String>>>>>,
@@ -137,16 +197,36 @@ impl<'a> PhpAccessResolver<'a> {
             php,
             twig,
             snapshot,
-            type_annotations: None,
-            sets: None,
+            prepared: None,
             context_names: Rc::default(),
+            input_flags: Rc::default(),
             template_vars: Rc::default(),
+            live: true,
+            lenient: false,
+            cross: Rc::default(),
             globals: Rc::default(),
             member_types: Rc::default(),
+            members: Rc::default(),
             family: Rc::default(),
             bindings: Rc::default(),
             subtypes: Rc::default(),
         }
+    }
+
+    /// Completion, hover, definition and highlighting can use evidence
+    /// from a subset of callers. A strict resolver must never share cached
+    /// bindings with one that accepts partial evidence.
+    pub fn for_suggestions(php: Option<&'a PhpIndex>, twig: Option<&'a TwigIndexer>) -> Self {
+        Self {
+            lenient: true,
+            ..Self::new(php, twig)
+        }
+    }
+
+    /// Disk index extraction must not persist a transient unsaved caller.
+    pub(crate) fn for_indexing(mut self) -> Self {
+        self.live = false;
+        self
     }
 
     pub fn snapshot(&self) -> &Arc<Snapshot> {
@@ -155,18 +235,40 @@ impl<'a> PhpAccessResolver<'a> {
 
     /// Prepares immutable document-wide facts consulted repeatedly while
     /// resolving one Twig tree.
-    pub fn for_document(mut self, root: &SyntaxNode) -> Self {
-        if self
-            .type_annotations
-            .as_ref()
-            .is_some_and(|(cached, _)| cached == root)
-        {
+    pub fn for_document(self, root: &SyntaxNode) -> Self {
+        if self.is_prepared(root) {
             return self;
         }
-        self.type_annotations = Some((root.clone(), Arc::new(twig_type_annotations(root))));
-        self.sets = Some((root.clone(), Rc::new(set_index(root))));
+        self.with_facts(CallerFacts::new(root))
+    }
+
+    pub(crate) fn caller_root(&self, twig: &TwigIndexer, path: &str) -> Option<SyntaxNode> {
+        if let Some(facts) = self.cross.documents.borrow().get(path) {
+            return Some(facts.root.clone());
+        }
+        twig.caller_root(path, self.live)
+    }
+
+    pub(crate) fn in_template(&self, path: &str, root: &SyntaxNode) -> Self {
+        if self.is_prepared(root) {
+            return self.clone();
+        }
+        let mut documents = self.cross.documents.borrow_mut();
+        if let Some(facts) = documents.get(path)
+            && &facts.root == root
+        {
+            return self.clone().with_facts(facts.clone());
+        }
+        let facts = CallerFacts::new(root);
+        documents.insert(path.to_owned(), facts.clone());
+        self.clone().with_facts(facts)
+    }
+
+    fn with_facts(mut self, facts: CallerFacts) -> Self {
+        self.template_vars = facts.variables.clone();
+        self.prepared = Some(facts);
         self.context_names = Rc::default();
-        self.template_vars = Rc::default();
+        self.input_flags = Rc::default();
         self.family = Rc::default();
         self.bindings = Rc::default();
         self
@@ -174,17 +276,24 @@ impl<'a> PhpAccessResolver<'a> {
 
     /// Whether [`Self::for_document`] prepared this resolver for `root`.
     pub(crate) fn is_prepared(&self, root: &SyntaxNode) -> bool {
-        self.type_annotations
+        self.prepared
             .as_ref()
-            .is_some_and(|(cached, _)| cached == root)
+            .is_some_and(|facts| &facts.root == root)
+    }
+
+    fn prepared_annotations(&self, root: &SyntaxNode) -> Option<Arc<HashMap<String, Type>>> {
+        self.prepared
+            .as_ref()
+            .filter(|facts| &facts.root == root)
+            .map(|facts| facts.annotations().clone())
     }
 
     /// The `{% set %}` tags prepared by [`Self::for_document`] for `root`.
     pub(crate) fn prepared_sets(&self, root: &SyntaxNode) -> Option<Rc<SetIndex>> {
-        self.sets
+        self.prepared
             .as_ref()
-            .filter(|(cached, _)| cached == root)
-            .map(|(_, sets)| sets.clone())
+            .filter(|facts| &facts.root == root)
+            .map(|facts| facts.sets().clone())
     }
 
     pub fn resolve_name(
@@ -193,6 +302,18 @@ impl<'a> PhpAccessResolver<'a> {
         root: &SyntaxNode,
         name_node: &SyntaxNode,
     ) -> Option<PhpMemberResolution> {
+        let (_, resolution) = self.resolve_named_access(template_path, root, name_node)?;
+        (!resolution.members.is_empty()).then_some(resolution)
+    }
+
+    /// Resolve the receiver once for providers that handle array keys as
+    /// well as PHP members. Array keys have no corresponding PHP symbol.
+    pub fn resolve_named_access(
+        &self,
+        template_path: &str,
+        root: &SyntaxNode,
+        name_node: &SyntaxNode,
+    ) -> Option<(SyntaxNode, PhpMemberResolution)> {
         if name_node.kind() != TWIG_LITERAL_NAME {
             return None;
         }
@@ -200,7 +321,8 @@ impl<'a> PhpAccessResolver<'a> {
             current.kind() == TWIG_ACCESSOR
                 && accessor_member_name_node(current).as_ref() == Some(name_node)
         })?;
-        self.resolve_accessor(template_path, root, &accessor)
+        let resolution = self.accessor_resolution(template_path, root, &accessor)?;
+        Some((accessor, resolution))
     }
 
     pub fn resolve_accessor(
@@ -225,7 +347,11 @@ impl<'a> PhpAccessResolver<'a> {
     ) -> Option<PhpMemberResolution> {
         self.accessor_resolution(template_path, root, accessor)
             .filter(|resolution| {
-                definite_twig_object_receiver(&self.snapshot, &resolution.receiver)
+                let receiver = &resolution.receiver;
+                let mut cache = self.members.borrow_mut();
+                let definite = &mut cache.entry(receiver.clone()).or_default().definite;
+                *definite
+                    .get_or_insert_with(|| definite_twig_object_receiver(&self.snapshot, receiver))
             })
             // A value declared as a base class may be one of its subclasses
             // at runtime: a member only they have is not a mistake.
@@ -306,7 +432,16 @@ impl<'a> PhpAccessResolver<'a> {
         if receiver.is_unknown() {
             return None;
         }
-        let members = resolve_php_members(&self.snapshot, &receiver, &name);
+        let members = if self.is_prepared(root) {
+            let mut cache = self.members.borrow_mut();
+            let members = &mut cache.entry(receiver.clone()).or_default().by_name;
+            members
+                .entry(name.clone())
+                .or_insert_with(|| resolve_php_members(&self.snapshot, &receiver, &name))
+                .clone()
+        } else {
+            resolve_php_members(&self.snapshot, &receiver, &name)
+        };
         Some(PhpMemberResolution {
             name,
             name_node,
@@ -336,6 +471,26 @@ impl<'a> PhpAccessResolver<'a> {
         self.expression_type(template_path, root, first_twig_child(first).as_ref())
     }
 
+    /// Known array keys, including those present on only some branches.
+    pub fn array_keys(&self, receiver: &Type) -> Vec<(String, Type)> {
+        let mut keys = std::collections::BTreeSet::new();
+        for ty in if receiver.kind() == TypeKind::Union {
+            receiver.arguments()
+        } else {
+            std::slice::from_ref(receiver)
+        } {
+            if ty.kind() == TypeKind::ArrayShape {
+                keys.extend(ty.fields().iter().map(|f| f.name.to_string()));
+            }
+        }
+        keys.into_iter()
+            .map(|key| {
+                let ty = self.attribute_type(receiver, &key);
+                (key, ty)
+            })
+            .collect()
+    }
+
     pub(crate) fn expression_type(
         &self,
         template_path: &str,
@@ -356,7 +511,8 @@ impl<'a> PhpAccessResolver<'a> {
                 TWIG_LITERAL_NAME | TWIG_ACCESSOR | TWIG_FUNCTION_CALL
             )
             && let Some(path) = crate::narrowing::expression_path(node)
-            && crate::narrowing::non_null_paths(node).contains(&path)
+            && crate::narrowing::non_null_paths(node, self.prepared_sets(root).as_deref())
+                .contains(&path)
         {
             return crate::inference::without_null(&value);
         }
@@ -385,7 +541,29 @@ impl<'a> PhpAccessResolver<'a> {
                 let receiver = self.accessor_receiver_type(template_path, root, node);
                 let text = name_node.text_string();
                 let name = text.trim();
+                if let Some(ty) =
+                    self.cms_config_member_type(template_path, root, node, &receiver, name)
+                {
+                    return ty;
+                }
+                if name == "translated"
+                    && let Some(shape) = self.translated_shape(&receiver)
+                {
+                    return shape;
+                }
                 let value = self.attribute_type(&receiver, name);
+                let value = if name == "data"
+                    && let Some((_, data)) =
+                        self.cms_data_for_slot(template_path, root, node, &receiver)
+                {
+                    if crate::inference::is_nullable(&value) {
+                        Type::nullable(data)
+                    } else {
+                        data
+                    }
+                } else {
+                    value
+                };
                 let value = self.framework_member_type(template_path, root, &receiver, name, value);
                 // `a?.b` is null when `a` is.
                 if crate::narrowing::is_null_safe(node)
@@ -450,10 +628,8 @@ impl<'a> PhpAccessResolver<'a> {
             return self.root_name_type(template_path, root, name);
         }
         let annotated = self
-            .type_annotations
-            .as_ref()
-            .filter(|(cached, _)| cached == root)
-            .and_then(|(_, annotations)| annotations.get(name).cloned());
+            .prepared_annotations(root)
+            .and_then(|annotations| annotations.get(name).cloned());
         annotated.unwrap_or_else(|| self.global_type(name))
     }
 
@@ -463,46 +639,99 @@ impl<'a> PhpAccessResolver<'a> {
         root: &SyntaxNode,
         name: &str,
     ) -> Type {
+        self.context_name(template_path, root, name).ty
+    }
+
+    /// The token collector has already excluded locals and isolated scopes.
+    /// Keep the origin alongside the type so a global isn't confused with
+    /// a parameter received from a controller or a calling template.
+    pub fn is_template_input(&self, path: &str, root: &SyntaxNode, name: &str) -> bool {
         if name.is_empty() {
-            return Type::unknown();
+            return false;
         }
-        let prepared = self
-            .type_annotations
-            .as_ref()
-            .is_some_and(|(cached, _)| cached == root);
-        if !prepared {
-            return self.uncached_root_name_type(template_path, root, name);
+        let prepared = self.is_prepared(root);
+        if prepared {
+            if let Some(known) = self.context_names.borrow().get(name) {
+                return known.input;
+            }
+            if let Some(&known) = self.input_flags.borrow().get(name) {
+                return known;
+            }
+        }
+        let annotations = self
+            .prepared_annotations(root)
+            .unwrap_or_else(|| Arc::new(twig_type_annotations(root)));
+        let input = if annotations.contains_key(name) {
+            false
+        } else if self
+            .php
+            .is_some_and(|php| self.rendered_variable_type(php, path, name).is_some())
+        {
+            true
+        } else if !self.global_type(name).is_unknown() {
+            false
+        } else {
+            self.has_inherited_name_type(path, root, name)
+        };
+        if prepared {
+            self.input_flags.borrow_mut().insert(name.to_owned(), input);
+        }
+        input
+    }
+
+    fn context_name(&self, template_path: &str, root: &SyntaxNode, name: &str) -> ContextName {
+        if name.is_empty() {
+            return ContextName {
+                ty: Type::unknown(),
+                input: false,
+            };
+        }
+        if !self.is_prepared(root) {
+            return self.uncached_root_name(template_path, root, name);
         }
         if let Some(known) = self.context_names.borrow().get(name) {
             return known.clone();
         }
-        let value = self.uncached_root_name_type(template_path, root, name);
+        let value = self.uncached_root_name(template_path, root, name);
         self.context_names
             .borrow_mut()
             .insert(name.to_owned(), value.clone());
         value
     }
 
-    fn uncached_root_name_type(&self, template_path: &str, root: &SyntaxNode, name: &str) -> Type {
-        let cached = self
-            .type_annotations
-            .as_ref()
-            .filter(|(cached, _)| cached == root)
-            .map(|(_, annotations)| annotations.clone());
-        let annotations = cached.unwrap_or_else(|| Arc::new(twig_type_annotations(root)));
-        if let Some(annotated) = annotations.get(name) {
-            return annotated.clone();
+    fn uncached_root_name(
+        &self,
+        template_path: &str,
+        root: &SyntaxNode,
+        name: &str,
+    ) -> ContextName {
+        let annotations = self
+            .prepared_annotations(root)
+            .unwrap_or_else(|| Arc::new(twig_type_annotations(root)));
+        // A local type hint by itself does not establish a caller.
+        if let Some(ty) = annotations.get(name) {
+            return ContextName {
+                ty: ty.clone(),
+                input: false,
+            };
         }
         if let Some(php) = self.php
             && let Some(ty) = self.rendered_variable_type(php, template_path, name)
         {
-            return ty;
+            return ContextName { ty, input: true };
         }
         let global = self.global_type(name);
         if !global.is_unknown() {
-            return global;
+            return ContextName {
+                ty: global,
+                input: false,
+            };
         }
-        self.inherited_name_type(template_path, root, name)
+        let ty = self.inherited_name_type(template_path, root, name);
+        ContextName {
+            input: !ty.is_unknown(),
+            ty,
+        }
     }
 
     fn rendered_variable_type(
@@ -549,22 +778,7 @@ impl<'a> PhpAccessResolver<'a> {
         };
         let global = {
             if self.globals.borrow().is_none() {
-                let mut grouped: HashMap<String, Vec<Type>> = HashMap::new();
-                for global in twig.get_all_globals().unwrap_or_default() {
-                    if let Ok(value) = swlsp_php_types::parse(&global.ty)
-                        && !value.is_unknown()
-                    {
-                        grouped.entry(global.name).or_default().push(value);
-                    }
-                }
-                let map: HashMap<String, Type> = grouped
-                    .into_iter()
-                    .filter_map(|(global_name, values)| {
-                        let ty = union_known_types(values);
-                        (!ty.is_unknown()).then_some((global_name, ty))
-                    })
-                    .collect();
-                *self.globals.borrow_mut() = Some(map);
+                *self.globals.borrow_mut() = Some(twig.global_types());
             }
             self.globals
                 .borrow()
@@ -692,47 +906,6 @@ impl<'a> PhpAccessResolver<'a> {
         result
     }
 
-    /// The key and value variables introduced by enclosing Twig for loops.
-    /// Only the loop body owns them.
-    pub(crate) fn loop_variable_type(
-        &self,
-        template_path: &str,
-        root: &SyntaxNode,
-        name_node: &SyntaxNode,
-        name: &str,
-    ) -> Option<Type> {
-        if name.is_empty() {
-            return None;
-        }
-        for current in name_node.ancestors().skip(1) {
-            if current.kind() != TWIG_FOR || !twig_for_body_contains(&current, name_node) {
-                continue;
-            }
-            let Some(start) = direct_child(&current, TWIG_FOR_BLOCK) else {
-                continue;
-            };
-            let (names, collection) = twig_for_binding(&start);
-            let Some(collection) = collection else {
-                continue;
-            };
-            if names.is_empty() {
-                continue;
-            }
-            let (key_type, value_type) =
-                self.iterable_types(&self.expression_type(template_path, root, Some(&collection)));
-            if names.len() == 1 && names[0] == name {
-                return Some(value_type);
-            }
-            if names.len() > 1 && names[0] == name {
-                return Some(key_type);
-            }
-            if names.len() > 1 && names[1] == name {
-                return Some(value_type);
-            }
-        }
-        None
-    }
-
     /// The key and element types a value exposes in a Twig for loop.
     pub fn iterable_types(&self, value: &Type) -> (Type, Type) {
         match value.kind() {
@@ -743,6 +916,9 @@ impl<'a> PhpAccessResolver<'a> {
                 return (Type::int(), value.argument(0));
             }
             TypeKind::ArrayShape => {
+                if let Some(item) = self.config_map_item(value) {
+                    return (Type::string(), item);
+                }
                 let values = value
                     .fields()
                     .iter()
@@ -750,12 +926,22 @@ impl<'a> PhpAccessResolver<'a> {
                     .collect();
                 return (Type::array_key(), union_known_types(values));
             }
-            TypeKind::Object if self.twig_traversable_object(value) => match value.argument_count()
-            {
-                1 => return (Type::array_key(), value.argument(0)),
-                2 => return (value.argument(0), value.argument(1)),
-                _ => {}
-            },
+            TypeKind::Object => {
+                // A collection can bind or reorder its iterator's type arguments
+                // anywhere along the PHPDoc extends/implements chain.
+                let types = swlsp_php_resolver::iterable_types(value, self.snapshot.relations());
+                if !types.1.is_unknown() || value.argument_count() == 0 {
+                    return types;
+                }
+                // Preserve explicitly typed traversables without a generic parent.
+                if self.twig_traversable_object(value) {
+                    match value.arguments() {
+                        [element] => return (Type::array_key(), element.clone()),
+                        [key, element] => return (key.clone(), element.clone()),
+                        _ => {}
+                    }
+                }
+            }
             TypeKind::Union | TypeKind::Intersection => {
                 let mut keys = Vec::new();
                 let mut values = Vec::new();
@@ -784,37 +970,6 @@ impl<'a> PhpAccessResolver<'a> {
             .iter()
             .any(|target| self.snapshot.is_subtype_of(name, target))
     }
-}
-
-fn twig_for_body_contains(loop_node: &SyntaxNode, node: &SyntaxNode) -> bool {
-    loop_node
-        .children()
-        .find(|child| child.kind() == BODY)
-        .is_some_and(|body| is_descendant_node(node, &body))
-}
-
-fn twig_for_binding(start: &SyntaxNode) -> (Vec<String>, Option<SyntaxNode>) {
-    let Some(in_offset) = first_token_offset(start, TK_IN) else {
-        return (Vec::new(), None);
-    };
-    let mut names = Vec::new();
-    let mut collection = None;
-    for child in start.children() {
-        let child_start = u32::from(child.text_range().start());
-        match child.kind() {
-            TWIG_LITERAL_NAME if child_start < in_offset => {
-                let (name, _) = literal_name(&child);
-                if !name.is_empty() {
-                    names.push(name);
-                }
-            }
-            TWIG_EXPRESSION if child_start >= in_offset && collection.is_none() => {
-                collection = Some(child)
-            }
-            _ => {}
-        }
-    }
-    (names, collection)
 }
 
 fn definite_twig_object_receiver(snapshot: &Snapshot, receiver: &Type) -> bool {
@@ -1079,7 +1234,7 @@ pub(crate) fn twig_var_annotation_type_first(first: &str, second: &str) -> bool 
         && !crate::php_usage::is_non_class_twig_type(second)
 }
 
-pub(crate) fn accessor_member_name_node(accessor: &SyntaxNode) -> Option<SyntaxNode> {
+pub fn accessor_member_name_node(accessor: &SyntaxNode) -> Option<SyntaxNode> {
     if accessor.kind() != TWIG_ACCESSOR {
         return None;
     }
@@ -1116,6 +1271,24 @@ pub(crate) fn union_known_types(values: Vec<Type>) -> Type {
         1 => result.pop().expect("one value"),
         _ => Type::union(result),
     }
+}
+
+pub(crate) fn build_global_type_map(globals: Vec<crate::Global>) -> HashMap<String, Type> {
+    let mut grouped: HashMap<String, Vec<Type>> = HashMap::new();
+    for global in globals {
+        if let Ok(value) = swlsp_php_types::parse(&global.ty)
+            && !value.is_unknown()
+        {
+            grouped.entry(global.name).or_default().push(value);
+        }
+    }
+    grouped
+        .into_iter()
+        .filter_map(|(global_name, values)| {
+            let ty = union_known_types(values);
+            (!ty.is_unknown()).then_some((global_name, ty))
+        })
+        .collect()
 }
 
 fn callback_receiver_class(callback: &str) -> String {

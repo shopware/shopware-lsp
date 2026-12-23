@@ -51,6 +51,7 @@ impl Drop for DepthGuard {
 pub(crate) struct SetBinding {
     /// The whole tag, with body and `endset` for a capture.
     pub(crate) set: SyntaxNode,
+    pub(crate) target: SyntaxNode,
     /// The assigned expression; `None` for a capture.
     pub(crate) value: Option<SyntaxNode>,
 }
@@ -69,12 +70,14 @@ pub(crate) fn set_index(root: &SyntaxNode) -> SetIndex {
         let names = direct_twig_children(&assignment, TWIG_LITERAL_NAME);
         let values = direct_twig_children(&assignment, TWIG_EXPRESSION);
         for (index, name) in names.iter().enumerate() {
+            let target = name.clone();
             let (name, _) = literal_name(name);
             if name.is_empty() {
                 continue;
             }
             result.entry(name).or_default().push(SetBinding {
                 set: set.clone(),
+                target,
                 value: values.get(index).cloned(),
             });
         }
@@ -115,12 +118,58 @@ pub(crate) fn reach(set: &SyntaxNode, name_node: &SyntaxNode) -> Reach {
         }
         match ancestor.kind() {
             // A block and an embed render with a copy of the context.
-            TWIG_BLOCK | TWIG_EMBED | TWIG_MACRO => return Reach::Never,
+            TWIG_BLOCK | TWIG_WITH | TWIG_EMBED | TWIG_MACRO => return Reach::Never,
             TWIG_IF | TWIG_FOR => result = Reach::Sometimes,
             _ => {}
         }
     }
     result
+}
+
+/// Assignments visible at a read, newest first. A complete if/elseif/else
+/// replaces the old value just like an unconditional assignment.
+pub(crate) fn reaching_sets<'a>(
+    bindings: &'a [SetBinding],
+    node: &SyntaxNode,
+) -> (Vec<&'a SetBinding>, bool) {
+    let mut result = Vec::new();
+    for binding in bindings.iter().rev() {
+        let relation = reach(&binding.set, node);
+        if relation == Reach::Never {
+            continue;
+        }
+        if relation == Reach::Sometimes
+            && let Some(branch) = enclosing(&binding.set, TWIG_IF)
+            && !is_descendant_node(node, &branch)
+            && reach(&branch, node) == Reach::Always
+            && direct_child(&branch, TWIG_ELSE_BLOCK).is_some()
+        {
+            let bodies: Vec<_> = branch.children().filter(|n| n.kind() == BODY).collect();
+            let complete: Option<Vec<_>> = bodies
+                .iter()
+                .map(|body| {
+                    bindings
+                        .iter()
+                        .rev()
+                        .find(|b| b.set.parent().as_ref() == Some(body))
+                })
+                .collect();
+            if let Some(complete) = complete
+                && !complete.is_empty()
+                && !bindings.iter().any(|b| {
+                    is_descendant_node(&b.set, &branch) && !complete.iter().any(|c| c.set == b.set)
+                })
+            {
+                result.extend(complete);
+                return (result, true);
+            }
+        }
+        result.push(binding);
+        if relation == Reach::Always {
+            return (result, true);
+        }
+    }
+    (result, false)
 }
 
 fn enclosing(node: &SyntaxNode, kind: swlsp_syntax::Kind) -> Option<SyntaxNode> {
@@ -151,7 +200,7 @@ pub(crate) fn macro_parameter_names(macro_node: &SyntaxNode) -> Vec<String> {
 }
 
 /// The parameter names of an arrow function, in order.
-fn arrow_parameter_names(arrow: &SyntaxNode) -> Vec<String> {
+pub(crate) fn arrow_parameter_names(arrow: &SyntaxNode) -> Vec<String> {
     direct_child(arrow, TWIG_ARGUMENTS)
         .map(|arguments| {
             twigquery::iterate_nodes(&arguments, &[TWIG_LITERAL_NAME])
@@ -171,6 +220,42 @@ fn arrow_filter(arrow: &SyntaxNode) -> Option<(SyntaxNode, String)> {
     })?;
     let name = twigquery::filter_name(&filter)?;
     Some((filter, name))
+}
+
+pub(crate) enum ScopedBinding {
+    Expression(SyntaxNode),
+    Global,
+}
+
+/// A hash entry or an `only` boundary shadows an outer variable in the body.
+pub(crate) fn scoped_hash_binding(
+    scope: &SyntaxNode,
+    name_node: &SyntaxNode,
+    name: &str,
+) -> Option<ScopedBinding> {
+    let header = match scope.kind() {
+        TWIG_WITH => direct_child(scope, TWIG_WITH_STARTING_BLOCK),
+        TWIG_EMBED => direct_child(scope, TWIG_EMBED_STARTING_BLOCK),
+        _ => return None,
+    }?;
+    if is_descendant_node(name_node, &header) {
+        return None;
+    }
+    let hash = twigquery::iterate_nodes(&header, &[TWIG_LITERAL_HASH]).next();
+    let value = hash.as_ref().and_then(|hash| {
+        direct_child(hash, TWIG_LITERAL_HASH_ITEMS)?
+            .children()
+            .filter(|pair| pair.kind() == TWIG_LITERAL_HASH_PAIR)
+            .find(|pair| {
+                direct_child(pair, TWIG_LITERAL_HASH_KEY)
+                    .and_then(|key| hash_key(&key))
+                    .is_some_and(|key| key == name)
+            })
+            .and_then(|pair| direct_child(&pair, TWIG_EXPRESSION))
+    });
+    value.map(ScopedBinding::Expression).or_else(|| {
+        crate::template_variable::has_token(&header, TK_ONLY).then_some(ScopedBinding::Global)
+    })
 }
 
 impl PhpAccessResolver<'_> {
@@ -248,7 +333,9 @@ impl PhpAccessResolver<'_> {
         node: &SyntaxNode,
         name: &str,
     ) -> Option<Type> {
-        let sets = set_index(root);
+        let sets = self
+            .prepared_sets(root)
+            .unwrap_or_else(|| std::rc::Rc::new(set_index(root)));
         let binding = sets.get(name)?.iter().rev().find(|binding| {
             binding.set.parent().as_ref() == node.parent().as_ref()
                 && binding.set.text_range().end() <= node.text_range().end()
@@ -269,38 +356,16 @@ impl PhpAccessResolver<'_> {
         name_node: &SyntaxNode,
         name: &str,
     ) -> Option<Type> {
-        for scope in name_node.ancestors().skip(1) {
-            let header = match scope.kind() {
-                TWIG_WITH => direct_child(&scope, TWIG_WITH_STARTING_BLOCK),
-                TWIG_EMBED => direct_child(&scope, TWIG_EMBED_STARTING_BLOCK),
-                _ => continue,
-            };
-            let Some(header) = header else {
-                continue;
-            };
-            if is_descendant_node(name_node, &header) {
-                continue;
+        let binding = name_node
+            .ancestors()
+            .skip(1)
+            .find_map(|scope| scoped_hash_binding(&scope, name_node, name))?;
+        Some(match binding {
+            ScopedBinding::Expression(value) => {
+                self.expression_type(template_path, root, Some(&value))
             }
-            let hash = twigquery::iterate_nodes(&header, &[TWIG_LITERAL_HASH]).next();
-            let value = hash.as_ref().and_then(|hash| {
-                direct_child(hash, TWIG_LITERAL_HASH_ITEMS)?
-                    .children()
-                    .filter(|pair| pair.kind() == TWIG_LITERAL_HASH_PAIR)
-                    .find(|pair| {
-                        direct_child(pair, TWIG_LITERAL_HASH_KEY)
-                            .and_then(|key| hash_key(&key))
-                            .is_some_and(|key| key == name)
-                    })
-                    .and_then(|pair| direct_child(&pair, TWIG_EXPRESSION))
-            });
-            if let Some(value) = value {
-                return Some(self.expression_type(template_path, root, Some(&value)));
-            }
-            if crate::template_variable::has_token(&header, TK_ONLY) {
-                return Some(self.global_type(name));
-            }
-        }
-        None
+            ScopedBinding::Global => self.global_type(name),
+        })
     }
 
     fn assigned_type(
@@ -320,21 +385,16 @@ impl PhpAccessResolver<'_> {
             }
         };
         let bindings = sets.get(name)?;
-        let mut values = Vec::new();
-        let mut bound = false;
-        for binding in bindings.iter().rev() {
-            let reach = reach(&binding.set, name_node);
-            if reach == Reach::Never {
-                continue;
-            }
-            bound = true;
-            values.push(self.binding_type(template_path, root, name, binding));
-            if reach == Reach::Always {
-                return Some(all_known(values));
-            }
-        }
-        if !bound {
+        let (visible, exhaustive) = reaching_sets(bindings, name_node);
+        if visible.is_empty() {
             return None;
+        }
+        let mut values: Vec<_> = visible
+            .iter()
+            .map(|binding| self.binding_type(template_path, root, name, binding))
+            .collect();
+        if exhaustive {
+            return Some(all_known(values));
         }
         // Assigned on some paths only: elsewhere the variable keeps the
         // value it had before, which must be known as well.
@@ -343,6 +403,11 @@ impl PhpAccessResolver<'_> {
         } else {
             self.root_name_type(template_path, root, name)
         };
+        // Storefront templates sometimes provide their element settings
+        // as a fallback only when an optional caller variable is absent.
+        if outer.is_unknown() && values.iter().all(|ty| self.config_map_item(ty).is_some()) {
+            return Some(all_known(values));
+        }
         values.push(outer);
         Some(all_known(values))
     }
@@ -350,7 +415,7 @@ impl PhpAccessResolver<'_> {
     /// The type one assignment gives `name`, computed once per document: a
     /// variable reassigned in many branches would otherwise be typed again
     /// for every path through them.
-    fn binding_type(
+    pub(crate) fn binding_type(
         &self,
         template_path: &str,
         root: &SyntaxNode,
@@ -360,14 +425,26 @@ impl PhpAccessResolver<'_> {
         let Some(value) = &binding.value else {
             return self.captured_type();
         };
+        self.cached_binding_type(root, binding.set.text_range().start(), name, || {
+            self.expression_type(template_path, root, Some(value))
+        })
+    }
+
+    pub(crate) fn cached_binding_type(
+        &self,
+        root: &SyntaxNode,
+        offset: swlsp_syntax::TextSize,
+        name: &str,
+        compute: impl FnOnce() -> Type,
+    ) -> Type {
         if !self.is_prepared(root) {
-            return self.expression_type(template_path, root, Some(value));
+            return compute();
         }
-        let key = (u32::from(binding.set.text_range().start()), name.to_owned());
+        let key = (u32::from(offset), name.to_owned());
         if let Some(known) = self.bindings.borrow().get(&key) {
             return known.clone();
         }
-        let result = self.expression_type(template_path, root, Some(value));
+        let result = compute();
         self.bindings.borrow_mut().insert(key, result.clone());
         result
     }
@@ -384,7 +461,7 @@ impl PhpAccessResolver<'_> {
 
     /// The type of the member `name` of `receiver`: a PHP property or
     /// method, an array element or a shape field.
-    pub(crate) fn attribute_type(&self, receiver: &Type, name: &str) -> Type {
+    pub fn attribute_type(&self, receiver: &Type, name: &str) -> Type {
         match receiver.kind() {
             TypeKind::Union => {
                 let members: Vec<&Type> = receiver
@@ -408,7 +485,7 @@ impl PhpAccessResolver<'_> {
                 match receiver.fields().iter().find(|field| &*field.name == name) {
                     Some(field) if field.optional => Type::nullable(field.ty.clone()),
                     Some(field) => field.ty.clone(),
-                    None => Type::unknown(),
+                    None => self.config_map_item(receiver).unwrap_or_else(Type::unknown),
                 }
             }
             TypeKind::Array
@@ -611,7 +688,7 @@ impl PhpAccessResolver<'_> {
             let value = match direct_child(&item, TWIG_EXPRESSION) {
                 Some(value) => self.expression_type(template_path, root, Some(&value)),
                 // `{name}` is short for `{name: name}`.
-                None => Type::unknown(),
+                None => self.name_type_at(template_path, root, &item, &key),
             };
             let value = if value.is_unknown() {
                 Type::mixed()
@@ -628,7 +705,7 @@ impl PhpAccessResolver<'_> {
 }
 
 /// The literal name of a hash key: a bare word or a plain string.
-fn hash_key(key: &SyntaxNode) -> Option<String> {
+pub(crate) fn hash_key(key: &SyntaxNode) -> Option<String> {
     if let Some(string) = key
         .descendants()
         .find(|node| node.kind() == TWIG_LITERAL_STRING)

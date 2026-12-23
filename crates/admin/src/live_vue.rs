@@ -17,6 +17,8 @@ pub(crate) struct LiveLegacyDocument {
     pub directives: Vec<AdminDirective>,
     pub filters: Vec<AdminFilter>,
     pub cms: Vec<AdminCMSRegistration>,
+    pub cms_constants: HashMap<String, cms_config::ConfigConstant>,
+    pub cms_source: Option<Arc<str>>,
     pub privileges: Vec<AdminPrivilege>,
 }
 
@@ -626,6 +628,10 @@ pub(crate) fn parse_live_runtime_document(
 ) -> LiveLegacyDocument {
     let (mixins, modules) = parse_mixins_and_modules(root, file_path, line_index);
     let (services, stores) = parse_admin_runtime_registries(root, file_path, line_index);
+    let cms = parse_admin_cms_registrations(root, file_path, line_index);
+    let cms_constants = cms_config::config_constants(root, line_index.source());
+    let cms_source =
+        (!cms.is_empty() || !cms_constants.is_empty()).then(|| Arc::from(line_index.source()));
     LiveLegacyDocument {
         mixins,
         modules,
@@ -634,7 +640,9 @@ pub(crate) fn parse_live_runtime_document(
         store_factory: parse_admin_store_factory(root, file_path, line_index),
         directives: parse_admin_directives(root, file_path, line_index),
         filters: parse_admin_filters(root, file_path, line_index),
-        cms: parse_admin_cms_registrations(root, file_path, line_index),
+        cms,
+        cms_constants,
+        cms_source,
         privileges: parse_admin_privileges(root, file_path, line_index),
         ..Default::default()
     }

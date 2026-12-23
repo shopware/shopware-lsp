@@ -1049,6 +1049,76 @@ but an editor may still move the file without updating references.
   collection-loop snippets at the current line
 - Scope-aware `loop.*` completion with Twig 3's fixed keys and dynamic Twig 4
   members resolved from `Twig\Runtime\LoopContext`
+- Twig `for` loops and filters infer keys and elements from PHP collections,
+  including inherited PHPDoc `@extends` and `@implements` bindings. In
+  `{% for section in cmsPage.sections %}`, hover on `section` shows its entity
+  type and Go to Definition returns to the loop declaration. Completing
+  `section.` offers `backgroundColor`, which navigates to
+  `CmsSectionEntity::getBackgroundColor()` when `cmsPage` is a `CmsPageEntity`
+- Local `set` variables show their inferred type and assignment on hover.
+  Go to Definition follows the reaching assignments, including both sides of
+  a complete `if`/`else`. Find References and Rename distinguish nested loop
+  targets and local variables within one template. Renaming a shorthand
+  hash value preserves the original key. Editors requesting inlay hints
+  receive short type hints for assignments and loop targets in the visible range.
+- Template context follows indexed `include`, `sw_include`, `embed` and
+  inheritance links, including unsaved callers, explicit `with` values and
+  `only` boundaries. Inference follows up to three levels and eight callers
+  per template. Known alternatives contribute a union. When only some
+  callers supply a known type, completion, hover, Go to Definition and
+  semantic highlighting use those callers. Diagnostics, Find References
+  and Rename use caller inference only when every caller supplies a known type.
+- In `storefront/element/cms-element-<type>.html.twig`, the server identifies
+  `element` as a `CmsSlotEntity` through services tagged
+  `shopware.cms.data_resolver`. It matches the literal or class constant
+  returned by `getType()` and follows the object passed to the slot's
+  `setData()` in `enrich()`. This includes objects created locally and
+  results from typed loader methods. Completion and hover on `element.data`
+  show the data class and resolver when both are known. This also works for
+  plugin resolvers. If multiple resolver classes claim the same element
+  type, the server leaves the mapping unresolved.
+  For example, `element.data.product` in the product box points to
+  `ProductBoxStruct::getProduct()` and supplies the product type to the
+  included card templates.
+- With the Administration domain enabled, CMS element templates also
+  complete keys from the matching `registerCmsElement` call's `defaultConfig`.
+  This covers `element.config`, `element.translated.config` and
+  `element.fieldConfig.elements`, including local aliases. For example,
+  hovering `element.translated.config.boxLayout.value` in the product box
+  shows the string default `'standard'`. Go to Definition on `boxLayout`
+  opens its JavaScript or TypeScript declaration. The server follows literal
+  objects, local constant spreads and named imports of constant objects.
+  Runtime values can differ, so these suggestions do not drive diagnostics
+  or renames.
+- Semantic highlighting distinguishes local `set` and loop variables from
+  known template inputs and named include arguments (`parameter`). A type
+  annotation alone does not establish that a name is a template input.
+  Resolved PHP properties, getter aliases and methods carry the `phpMember`
+  modifier. Registered CMS keys and their `source` and `value` members carry
+  `cmsConfig`. For example, `section.backgroundColor` has a
+  `property.phpMember` token and `element.config.boxLayout` has a
+  `property.cmsConfig` token. A field backed by a PHP getter can have both
+  modifiers. Editors retain the base token type and any `deprecated` or
+  `readonly` flags. Colors depend on the theme. In VS Code, use selectors
+  such as `property.cmsConfig:twig` and `property.phpMember:twig` in the
+  `rules` of `editor.semanticTokenColorCustomizations`.
+- For a computed include such as `'section-' ~ section.type ~ '.html.twig'`,
+  hover, Go to Definition and Find References show possible indexed templates
+  matching the fixed prefix and suffix within a directory. A single known
+  string assignment narrows the candidates. Explicit callers take precedence
+  over pattern matches for typing. File rename leaves computed paths alone.
+- Literal hash keys support completion, hover and navigation back to a
+  direct assignment. Shapes retain string keys across `merge`, `default`,
+  `map` and `filter`, with filtered keys treated as optional.
+- For an entity known to the Shopware DAL, `entity.translated.` completes
+  indexed `TranslatedField` names. Hover uses the getter type when available.
+  Go to Definition opens the field declaration. The existing
+  `twig.member.missing` rule flags likely typos in translated keys.
+- Find References on a typed Twig attribute includes the PHP declaration
+  when requested, PHP callers, and matching Twig usages. For an unambiguous
+  member, Rename also works from Twig. Renaming `section.backgroundColor` to
+  `backgroundTint` renames the getter to `getBackgroundTint` and preserves
+  getter shortcuts in other templates.
 - Native `{% types { variable: 'PHP\\Type' } %}` declarations with optional
   keys, class completion/navigation, persistent PHP references, typed member
   intelligence, loop-element inference, and `if`/`for` statement suggestions

@@ -1,0 +1,250 @@
+use super::indexer::{index_php, php_index};
+use crate::macros::direct_child;
+use crate::{PhpAccessResolver, TwigIndexer};
+use std::sync::Arc;
+use swlsp_indexer::{Indexer, ParsedFile};
+use swlsp_parser_twig::{
+    query,
+    syntax::{TWIG_EXPRESSION, TWIG_VAR},
+};
+use swlsp_php::PhpIndex;
+use swlsp_symfony::ServiceIndex;
+
+const SLOT: &str = r"<?php
+namespace Shopware\Core\Content\Cms\Aggregate\CmsSlot;
+class CmsSlotEntity {
+    public function getData(): \App\BaseStruct {}
+}";
+const RESOLVER: &str = r"<?php
+namespace App;
+use Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity as Slot;
+use Plugin\TeaserStruct as Teaser;
+class TeaserResolver {
+    private const TYPE = 'my-teaser';
+    public function getType(): string { return self::TYPE; }
+    public function enrich(Slot $item): void {
+        $other->setData(new Other());
+        $local = static function(Slot $item) { $item->setData(new Other()); };
+        $data = new Teaser();
+        $item->setData($data);
+    }
+}";
+const SERVICES: &str = r"services:
+  plugin.teaser:
+    class: App\TeaserResolver
+    tags: ['shopware.cms.data_resolver']
+";
+const TEMPLATE: &str = "/project/custom/plugins/Theme/src/Resources/views/storefront/element/cms-element-my-teaser.html.twig";
+
+fn file(path: &str, source: &str) -> ParsedFile {
+    ParsedFile::new(path, source.as_bytes().to_vec())
+}
+
+fn printed(php: &PhpIndex, twig: &TwigIndexer, path: &str, source: &str) -> Vec<String> {
+    let root = swlsp_parser_twig::parse(source).root();
+    let resolver = PhpAccessResolver::new(Some(php), Some(twig)).for_document(&root);
+    query::iterate_nodes(&root, &[TWIG_VAR])
+        .map(|print| {
+            resolver
+                .expression_type(path, &root, direct_child(&print, TWIG_EXPRESSION).as_ref())
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn cms_resolver_types_follow_services_php_and_cache_restarts() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path();
+    let php = php_index(cache);
+    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let open = || {
+        let twig = TwigIndexer::new(cache, None).unwrap();
+        twig.set_dependencies(Some(php.clone()), Some(services.clone()));
+        twig
+    };
+    let resolver = "/project/src/TeaserResolver.php";
+    let service = "/project/config/services.yaml";
+    index_php(&php, "/project/src/Slot.php", SLOT);
+    index_php(
+        &php,
+        "/project/src/Teaser.php",
+        r"<?php namespace Plugin; class TeaserStruct { public string $title; }",
+    );
+    let update = |twig: &TwigIndexer, source: &str| {
+        let parsed = file(resolver, source);
+        twig.index(&parsed).unwrap();
+        php.index(&parsed).unwrap();
+    };
+    let types = |twig: &TwigIndexer| {
+        printed(
+            &php,
+            twig,
+            TEMPLATE,
+            "{{ element.data }}{{ element.data.title }}",
+        )
+    };
+    let first = open();
+    update(&first, RESOLVER);
+    assert_eq!(types(&first), ["unknown", "unknown"]);
+    services.index(&file(service, SERVICES)).unwrap();
+    assert_eq!(types(&first), [r"Plugin\TeaserStruct", "string"]);
+    first.close().unwrap();
+
+    let twig = open();
+    assert_eq!(types(&twig), [r"Plugin\TeaserStruct", "string"]);
+    assert_eq!(
+        printed(
+            &php,
+            &twig,
+            "/project/templates/cms-element-my-teaser.html.twig",
+            "{{ element.data }}"
+        ),
+        ["unknown"]
+    );
+    let override_path = "/project/templates/override.html.twig";
+    let explicit = swlsp_parser_twig::parse(
+        "{% sw_include '@Storefront/storefront/element/cms-element-my-teaser.html.twig' with {element: {data: other}} %}",
+    );
+    twig.set_open_template(override_path, Some(&explicit.tree));
+    assert_eq!(types(&twig), ["unknown", "unknown"]);
+    let root = swlsp_parser_twig::parse("{{ element.data.title }}").root();
+    let accessor = query::iterate_nodes(&root, &[swlsp_parser_twig::syntax::TWIG_ACCESSOR])
+        .next()
+        .unwrap();
+    let suggestions =
+        PhpAccessResolver::for_suggestions(Some(&php), Some(&twig)).for_document(&root);
+    assert_eq!(
+        suggestions
+            .accessor_receiver_type(TEMPLATE, &root, &accessor)
+            .to_string(),
+        r"Plugin\TeaserStruct"
+    );
+    twig.set_open_template(override_path, None);
+    let shadow = r"{# @var other \Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity #}
+        {{ other.data }}{% set element = other %}{{ element.data }}";
+    assert_eq!(
+        printed(&php, &twig, TEMPLATE, shadow),
+        [r"App\BaseStruct", r"App\BaseStruct"]
+    );
+    services.removed_files(&[service.to_owned()]).unwrap();
+    assert_eq!(types(&twig), ["unknown", "unknown"]);
+    services.index(&file(service, SERVICES)).unwrap();
+    assert_eq!(types(&twig), [r"Plugin\TeaserStruct", "string"]);
+
+    let direct = RESOLVER
+        .replace("self::TYPE", "'my-teaser'")
+        .replace("$item->setData($data)", "$item->setData(new Other())");
+    update(&twig, &direct);
+    assert_eq!(types(&twig), [r"App\Other", "unknown"]);
+    update(&twig, &direct.replace("my-teaser", "new-name"));
+    assert_eq!(types(&twig), ["unknown", "unknown"]);
+    update(&twig, &direct.replace("setData", "unrelated"));
+    assert_eq!(types(&twig), [r"App\BaseStruct", "unknown"]);
+    update(&twig, RESOLVER);
+    twig.removed_files(&[resolver.to_owned()]).unwrap();
+    assert_eq!(types(&twig), [r"App\BaseStruct", "unknown"]);
+    twig.close().unwrap();
+    services.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn cms_dispatch_uses_inherited_enrich_and_rejects_competing_resolvers() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path();
+    let php = php_index(cache);
+    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let twig = TwigIndexer::new(cache, None).unwrap();
+    twig.set_dependencies(Some(php.clone()), Some(services.clone()));
+    index_php(&php, "/project/Slot.php", SLOT);
+    let types = || printed(&php, &twig, TEMPLATE, "{{ element.data }}");
+    let service = "/project/config/services.yaml";
+    services.index(&file(service, SERVICES)).unwrap();
+    let source = r"<?php
+        namespace App;
+        use Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity;
+        class Names { public const PROMO = 'my-teaser'; }
+        abstract class BaseResolver {
+            public function enrich(CmsSlotEntity $slot): void {
+                $slot->setData(new Promotion());
+            }
+        }
+        class TeaserResolver extends BaseResolver {
+            public function getType(): string { return Names::PROMO; }
+        }
+        class OtherResolver {
+            public function getType(): string { return 'my-teaser'; }
+            public function enrich(CmsSlotEntity $slot): void {
+                $slot->setData(new Other());
+            }
+        }";
+    let update = |src: &str| {
+        let parsed = file("/project/Resolvers.php", src);
+        twig.index(&parsed).unwrap();
+        php.index(&parsed).unwrap();
+    };
+    update(source);
+    assert_eq!(types(), [r"App\Promotion"]);
+    let competing =
+        format!("{SERVICES}  App\\OtherResolver:\n    tags: ['shopware.cms.data_resolver']\n");
+    services.index(&file(service, &competing)).unwrap();
+    assert_eq!(types(), ["unknown"]);
+    services.index(&file(service, SERVICES)).unwrap();
+    assert_eq!(types(), [r"App\Promotion"]);
+    update(&source.replace("Names::PROMO", "$this->unresolved()"));
+    assert_eq!(types(), ["unknown"]);
+    update(&source.replace(
+        "$slot->setData(new Promotion());",
+        "if ($other) { $slot->setData(new Other()); } else { $slot->setData(new Promotion()); }",
+    ));
+    assert_eq!(types(), [r"App\BaseStruct"]);
+    twig.close().unwrap();
+    services.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn cms_loader_return_types_follow_the_php_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path();
+    let php = php_index(cache);
+    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let twig = TwigIndexer::new(cache, None).unwrap();
+    twig.set_dependencies(Some(php.clone()), Some(services.clone()));
+    index_php(&php, "/project/Slot.php", SLOT);
+    services
+        .index(&file("/project/config/services.yaml", SERVICES))
+        .unwrap();
+    let source = r"<?php namespace App;
+        use Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity;
+        class TeaserResolver {
+            public function __construct(private readonly Loader $loader) {}
+            public function getType(): string { return 'my-teaser'; }
+            public function enrich(CmsSlotEntity $slot): void {
+                $tree = $this->loader->load($slot);
+                $slot->setData($tree);
+            }
+        }";
+    let update = |src: &str| {
+        let parsed = file("/project/TeaserResolver.php", src);
+        twig.index(&parsed).unwrap();
+        php.index(&parsed).unwrap();
+    };
+    let types = || printed(&php, &twig, TEMPLATE, "{{ element.data }}");
+    update(source);
+    assert_eq!(types(), [r"App\BaseStruct"]);
+    let loader = "/project/Loader.php";
+    let interface = "<?php namespace App; interface Loader { public function load($slot): Tree; }";
+    index_php(&php, loader, interface);
+    assert_eq!(types(), [r"App\Tree"]);
+    index_php(&php, loader, &interface.replace("Tree", "UpdatedTree"));
+    assert_eq!(types(), [r"App\UpdatedTree"]);
+    update(&source.replace("setData($tree)", "setData($this->loader->load($slot))"));
+    assert_eq!(types(), [r"App\UpdatedTree"]);
+    php.removed_files(&[loader.to_owned()]).unwrap();
+    assert_eq!(types(), [r"App\BaseStruct"]);
+    twig.close().unwrap();
+    services.close().unwrap();
+    php.close().unwrap();
+}

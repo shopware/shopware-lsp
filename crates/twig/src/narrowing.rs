@@ -11,6 +11,7 @@ use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, SyntaxToken};
 
+use crate::inference::SetIndex;
 use crate::macros::direct_child;
 use crate::php_access::{direct_twig_children, first_twig_child};
 use crate::template_variable::is_descendant_node;
@@ -147,17 +148,19 @@ fn test_name(node: &SyntaxNode) -> String {
 /// a.b is not null %}` and then `{% if guarded %}`.
 const MAX_GUARD_DEPTH: u32 = 4;
 
-fn facts(condition: &SyntaxNode) -> Facts {
-    facts_at(condition, 0)
-}
-
 /// The condition a boolean variable holds where `name_node` reads it: the
 /// value of the one `{% set %}` that always reaches the read.
-fn assigned_condition(name_node: &SyntaxNode) -> Option<SyntaxNode> {
+fn assigned_condition(name_node: &SyntaxNode, sets: Option<&SetIndex>) -> Option<SyntaxNode> {
     let name = name_node.text_string();
     let name = name.trim();
-    let root = name_node.ancestors().last()?;
-    let sets = crate::inference::set_index(&root);
+    let computed;
+    let sets = match sets {
+        Some(sets) => sets,
+        None => {
+            computed = crate::inference::set_index(&name_node.ancestors().last()?);
+            &computed
+        }
+    };
     let mut reaching = sets.get(name)?.iter().rev().filter(|binding| {
         crate::inference::reach(&binding.set, name_node) != crate::inference::Reach::Never
     });
@@ -168,20 +171,21 @@ fn assigned_condition(name_node: &SyntaxNode) -> Option<SyntaxNode> {
     last.value.clone()
 }
 
-fn facts_at(condition: &SyntaxNode, depth: u32) -> Facts {
+fn facts_at(condition: &SyntaxNode, depth: u32, sets: Option<&SetIndex>) -> Facts {
     let node = unwrap(condition);
     if node.kind() == TWIG_LITERAL_NAME
         && depth < MAX_GUARD_DEPTH
-        && let Some(value) = assigned_condition(&node)
+        && let Some(value) = assigned_condition(&node, sets)
     {
         // The variable itself is truthy, and so is what it was set from.
-        let own = facts_at(&node.clone(), MAX_GUARD_DEPTH);
-        let held = facts_at(&value, depth + 1);
+        let own = facts_at(&node, MAX_GUARD_DEPTH, sets);
+        let held = facts_at(&value, depth + 1, sets);
         return Facts {
             when_true: own.when_true.union(&held.when_true).cloned().collect(),
             when_false: own.when_false.union(&held.when_false).cloned().collect(),
         };
     }
+    let facts = |node: &SyntaxNode| facts_at(node, depth, sets);
     let truthy = |subject: &SyntaxNode| Facts {
         when_true: expression_path(subject)
             .map(|path| with_prefixes(&path))
@@ -279,12 +283,13 @@ fn facts_at(condition: &SyntaxNode, depth: u32) -> Facts {
 /// The paths that are not null where `node` is evaluated, by the conditions
 /// around it: `if`/`elseif`/`else` branches, ternaries, and the left side
 /// of `and` and `or`.
-pub(crate) fn non_null_paths(node: &SyntaxNode) -> HashSet<String> {
+pub(crate) fn non_null_paths(node: &SyntaxNode, sets: Option<&SetIndex>) -> HashSet<String> {
+    let facts = |node: &SyntaxNode| facts_at(node, 0, sets);
     let mut result = HashSet::new();
     let mut inner = node.clone();
     for ancestor in node.ancestors().skip(1) {
         match ancestor.kind() {
-            TWIG_IF if inner.kind() == BODY => branch_facts(&ancestor, &inner, &mut result),
+            TWIG_IF if inner.kind() == BODY => branch_facts(&ancestor, &inner, &mut result, facts),
             TWIG_CONDITIONAL_EXPRESSION => {
                 let parts = direct_twig_children(&ancestor, TWIG_EXPRESSION);
                 // `a ?: c` has no part between `?` and `:`.
@@ -326,7 +331,12 @@ pub(crate) fn non_null_paths(node: &SyntaxNode) -> HashSet<String> {
 
 /// The facts of the branch `body` of `if_node`: its own condition holds and
 /// every earlier one does not.
-fn branch_facts(if_node: &SyntaxNode, body: &SyntaxNode, result: &mut HashSet<String>) {
+fn branch_facts(
+    if_node: &SyntaxNode,
+    body: &SyntaxNode,
+    result: &mut HashSet<String>,
+    facts: impl Fn(&SyntaxNode) -> Facts,
+) {
     let mut earlier: Vec<SyntaxNode> = Vec::new();
     let mut own: Option<SyntaxNode> = None;
     for child in if_node.children() {

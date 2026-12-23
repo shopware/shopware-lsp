@@ -7,6 +7,7 @@
 //! limit keeps chains of includes and cycles bounded.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::path::clean;
@@ -25,13 +26,18 @@ use crate::template_variable::{
     direct_function_hash, direct_with_hash, has_token, include_function_propagates_context,
 };
 
+/// Multiple paths through an inheritance graph often converge on the same
+/// caller. Keep results within a suggestion request, including the remaining
+/// traversal budget so a longer path cannot hide a type on a shorter one.
+pub(crate) type CallerTypes = std::collections::HashMap<(String, String, u32), Type>;
+
 /// How many templates a type may be followed through.
-const MAX_HOPS: u32 = 2;
+const MAX_HOPS: u32 = 3;
 /// More referencing sites than this are not followed: a template used that
 /// widely gets no single type from its users.
 const MAX_SITES: usize = 8;
 /// Parsed templates kept per thread.
-const CACHED_TEMPLATES: usize = 32;
+const CACHED_TEMPLATES: usize = 128;
 
 thread_local! {
     static HOPS: Cell<u32> = const { Cell::new(0) };
@@ -109,49 +115,6 @@ pub(crate) fn node_at(
     start.ancestors().find(|node| kinds.contains(&node.kind()))
 }
 
-/// The literal start of every template name an `include` or `embed` builds
-/// at runtime: `'@Storefront/element/cms-element-' ~ element.type ~ '.twig'`
-/// starts with `@Storefront/element/cms-element-`.
-pub(crate) fn dynamic_include_prefixes(root: &SyntaxNode) -> Vec<(String, TextRange)> {
-    let mut result = Vec::new();
-    for tag in twigquery::iterate_nodes(
-        root,
-        &[
-            TWIG_INCLUDE,
-            SHOPWARE_TWIG_SW_INCLUDE,
-            TWIG_EMBED_STARTING_BLOCK,
-        ],
-    ) {
-        let Some(mut current) = direct_child(&tag, TWIG_EXPRESSION) else {
-            continue;
-        };
-        let mut concatenated = false;
-        // The leftmost operand of the concatenation.
-        loop {
-            let next = match current.kind() {
-                TWIG_EXPRESSION | TWIG_PARENTHESES_EXPRESSION => current.children().next(),
-                TWIG_BINARY_EXPRESSION => {
-                    concatenated = true;
-                    current.children().next()
-                }
-                _ => None,
-            };
-            match next {
-                Some(next) => current = next,
-                None => break,
-            }
-        }
-        if concatenated
-            && current.kind() == TWIG_LITERAL_STRING
-            && let Some(prefix) = twigquery::string_value(&current)
-            && !prefix.is_empty()
-        {
-            result.push((prefix, current.text_range()));
-        }
-    }
-    result
-}
-
 /// The innermost node at `offset`.
 pub(crate) fn node_at_offset(
     root: &SyntaxNode,
@@ -186,11 +149,6 @@ const INCLUDE_KINDS: &[swlsp_syntax::Kind] = &[
 ];
 
 impl PhpAccessResolver<'_> {
-    /// The resolver for another template, sharing the indexes.
-    fn in_template(&self, root: &SyntaxNode) -> Self {
-        self.clone().for_document(root)
-    }
-
     /// The type of `name` where `anchor` stands in its template, as if the
     /// name were read there.
     pub(crate) fn name_type_at(
@@ -211,7 +169,7 @@ impl PhpAccessResolver<'_> {
 
     /// The type `name` gets from the templates around this one: a variable
     /// its parent assigns, or what every template that includes or extends
-    /// it provides. Unknown as soon as one of them provides nothing known.
+    /// it provides. Only interactive suggestions may skip unknown callers.
     pub(crate) fn inherited_name_type(
         &self,
         template_path: &str,
@@ -221,17 +179,134 @@ impl PhpAccessResolver<'_> {
         let Some(twig) = self.twig else {
             return Type::unknown();
         };
+        if let Some(slot) = self.cms_slot_type(template_path, name) {
+            return slot;
+        }
         let Some(_hop) = hop() else {
             return Type::unknown();
         };
-        let assigned = self.parent_assigned_type(root, name);
+        let depth = HOPS.get();
+        if let Some(cached) = self.cached_caller_type(template_path, name, depth) {
+            return cached;
+        }
+        let value = self.caller_type(twig, template_path, root, name, false);
+        self.cross.callers.borrow_mut().insert(
+            (template_path.to_owned(), name.to_owned(), depth),
+            value.clone(),
+        );
+        value
+    }
+
+    /// Whether `name` receives a known type from the surrounding templates.
+    /// In lenient mode this stops at the first caller that supplies a known
+    /// type instead of resolving and unioning every caller.
+    pub(crate) fn has_inherited_name_type(
+        &self,
+        template_path: &str,
+        root: &SyntaxNode,
+        name: &str,
+    ) -> bool {
+        if !self.lenient {
+            return !self
+                .inherited_name_type(template_path, root, name)
+                .is_unknown();
+        }
+        let Some(twig) = self.twig else {
+            return false;
+        };
+        if let Some(slot) = self.cms_slot_type(template_path, name) {
+            return !slot.is_unknown();
+        }
+        let Some(_hop) = hop() else {
+            return false;
+        };
+        let depth = HOPS.get();
+        if let Some(cached) = self.cached_caller_type(template_path, name, depth) {
+            return !cached.is_unknown();
+        }
+        let value = self.caller_type(twig, template_path, root, name, true);
+        if value.is_unknown() {
+            // All callers were checked and none provided a type; safe to memoize.
+            self.cross
+                .callers
+                .borrow_mut()
+                .insert((template_path.to_owned(), name.to_owned(), depth), value);
+            return false;
+        }
+        true
+    }
+
+    fn cached_caller_type(&self, template_path: &str, name: &str, depth: u32) -> Option<Type> {
+        let callers = self.cross.callers.borrow();
+        if let Some(ty) = callers.get(&(template_path.to_owned(), name.to_owned(), depth)) {
+            return Some(ty.clone());
+        }
+        for shallower in 1..depth {
+            if callers
+                .get(&(template_path.to_owned(), name.to_owned(), shallower))
+                .is_some_and(Type::is_unknown)
+            {
+                return Some(Type::unknown());
+            }
+        }
+        None
+    }
+
+    fn caller_type(
+        &self,
+        twig: &crate::TwigIndexer,
+        template_path: &str,
+        root: &SyntaxNode,
+        name: &str,
+        stop_on_first: bool,
+    ) -> Type {
+        let assigned = self.parent_assigned_type(template_path, root, name);
         if !assigned.is_unknown() {
             return assigned;
         }
+        let sites = self.caller_sites(twig, template_path);
+        if sites.is_empty() || sites.len() > MAX_SITES {
+            return Type::unknown();
+        }
+        let own_path = clean(template_path);
+        let mut values = Vec::new();
+        for site in sites.iter() {
+            let other_root = if clean(&site.file_path) == own_path {
+                Some(root.clone())
+            } else {
+                self.caller_root(twig, &site.file_path)
+            };
+            let value = other_root.and_then(|other_root| {
+                let tag = node_at(&other_root, site.range, INCLUDE_KINDS)?;
+                Some(
+                    self.in_template(&site.file_path, &other_root)
+                        .provided_type(&site.file_path, &other_root, &tag, name),
+                )
+            });
+            if let Some(value) = value.filter(|ty| !ty.is_unknown()) {
+                if stop_on_first {
+                    return value;
+                }
+                values.push(value);
+            } else if !self.lenient {
+                return Type::unknown();
+            }
+        }
+        all_known(values)
+    }
+
+    fn caller_sites(
+        &self,
+        twig: &crate::TwigIndexer,
+        template_path: &str,
+    ) -> Rc<Vec<crate::TemplateReference>> {
+        if let Some(sites) = self.cross.sites.borrow().get(template_path) {
+            return sites.clone();
+        }
         let references = twig
-            .get_template_references(&twig.template_names(template_path))
+            .caller_references(&twig.template_names(template_path), self.live)
             .unwrap_or_default();
-        let sites: Vec<_> = references
+        let mut sites: Vec<_> = references
             .into_iter()
             .filter(|reference| {
                 matches!(
@@ -242,27 +317,17 @@ impl PhpAccessResolver<'_> {
                 )
             })
             .collect();
-        if sites.is_empty() || sites.len() > MAX_SITES {
-            return Type::unknown();
+        // A pattern can also happen to match a statically included helper
+        // (e.g. cms-section-block-container). Prefer its explicit callers.
+        if sites.iter().any(|s| !s.template.contains('*')) {
+            sites.retain(|s| !s.template.contains('*'));
         }
-        let own_path = clean(template_path);
-        let mut values = Vec::new();
-        for site in sites {
-            let other_root = if clean(&site.file_path) == own_path {
-                Some(root.clone())
-            } else {
-                load_template(&site.file_path)
-            };
-            let Some(other_root) = other_root else {
-                return Type::unknown();
-            };
-            let Some(tag) = node_at(&other_root, site.range, INCLUDE_KINDS) else {
-                return Type::unknown();
-            };
-            let other = self.in_template(&other_root);
-            values.push(other.provided_type(&site.file_path, &other_root, &tag, name));
-        }
-        all_known(values)
+        let sites = Rc::new(sites);
+        self.cross
+            .sites
+            .borrow_mut()
+            .insert(template_path.to_owned(), sites.clone());
+        sites
     }
 
     /// What the tag or call `tag`, which renders another template, provides
@@ -343,43 +408,52 @@ impl PhpAccessResolver<'_> {
 
     /// The type a parent template assigns to `name`, followed up the
     /// `extends` chain.
-    fn parent_assigned_type(&self, root: &SyntaxNode, name: &str) -> Type {
+    fn parent_assigned_type(&self, template_path: &str, root: &SyntaxNode, name: &str) -> Type {
         let Some(twig) = self.twig else {
             return Type::unknown();
         };
-        let Some(extends) = root
-            .children()
-            .find(|child| matches!(child.kind(), TWIG_EXTENDS | SHOPWARE_TWIG_SW_EXTENDS))
-        else {
-            return Type::unknown();
+        let parent_path = if let Some(cached) = self.cross.parents.borrow().get(template_path) {
+            cached.clone()
+        } else {
+            let resolved = root
+                .children()
+                .find(|child| matches!(child.kind(), TWIG_EXTENDS | SHOPWARE_TWIG_SW_EXTENDS))
+                .and_then(|extends| {
+                    let parent_name = direct_child(&extends, TWIG_EXPRESSION)
+                        .and_then(|expression| first_twig_child(&expression))
+                        .filter(|parent| parent.kind() == TWIG_LITERAL_STRING)
+                        .and_then(|parent| twigquery::string_value(&parent))?;
+                    let parents = twig
+                        .get_twig_files_for_reference(Some(&extends), &parent_name)
+                        .unwrap_or_default();
+                    // An ambiguous parent (the same name in several bundles) is not
+                    // followed.
+                    let [parent] = parents.as_slice() else {
+                        return None;
+                    };
+                    Some(parent.path.clone())
+                });
+            self.cross
+                .parents
+                .borrow_mut()
+                .insert(template_path.to_owned(), resolved.clone());
+            resolved
         };
-        let Some(parent_name) = direct_child(&extends, TWIG_EXPRESSION)
-            .and_then(|expression| first_twig_child(&expression))
-            .filter(|parent| parent.kind() == TWIG_LITERAL_STRING)
-            .and_then(|parent| twigquery::string_value(&parent))
-        else {
-            return Type::unknown();
-        };
-        let parents = twig
-            .get_twig_files_for_reference(Some(&extends), &parent_name)
-            .unwrap_or_default();
-        // An ambiguous parent (the same name in several bundles) is not
-        // followed.
-        let [parent] = parents.as_slice() else {
+        let Some(parent_path) = parent_path else {
             return Type::unknown();
         };
         let Some(_hop) = hop() else {
             return Type::unknown();
         };
-        let Some(parent_root) = load_template(&parent.path) else {
+        let Some(parent_root) = self.caller_root(twig, &parent_path) else {
             return Type::unknown();
         };
-        let other = self.in_template(&parent_root);
-        let assigned = other.top_level_assigned_type(&parent.path, &parent_root, name);
+        let other = self.in_template(&parent_path, &parent_root);
+        let assigned = other.top_level_assigned_type(&parent_path, &parent_root, name);
         if !assigned.is_unknown() {
             return assigned;
         }
-        other.parent_assigned_type(&parent_root, name)
+        other.parent_assigned_type(&parent_path, &parent_root, name)
     }
 
     /// The type of the `index`-th parameter of a macro: what its call sites
@@ -431,7 +505,7 @@ impl PhpAccessResolver<'_> {
                     if clean(&usage.file_path) == own_path {
                         continue;
                     }
-                    let Some(other_root) = load_template(&usage.file_path) else {
+                    let Some(other_root) = self.caller_root(twig, &usage.file_path) else {
                         return Type::unknown();
                     };
                     // An import names the macro without calling it.
@@ -453,7 +527,7 @@ impl PhpAccessResolver<'_> {
             if function_name_operand(&call).is_none() {
                 continue;
             }
-            let other = self.in_template(&call_root);
+            let other = self.in_template(&path, &call_root);
             let value = match call_argument(&call, index, parameter) {
                 Some(argument) => other.expression_type(&path, &call_root, Some(&argument)),
                 None => match &default {

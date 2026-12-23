@@ -194,3 +194,106 @@ fn macro_parameters_take_the_types_of_their_arguments() {
         ]
     );
 }
+
+#[test]
+fn computed_includes_pass_types_through_nested_templates_and_live_edits() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let caller = r"{# @var product \App\Product #}
+{% for item in product.images %}{% sw_include 'card-' ~ layout ~ '.html.twig' %}{% endfor %}";
+    let (php, twig) = project(
+        root,
+        &[
+            ("index.html.twig", caller),
+            (
+                "card-photo.html.twig",
+                "{{ item.url }}{% include 'inner.html.twig' with {photo:item} only %}",
+            ),
+            ("card-photo.txt.twig", "{{ item }}"),
+            ("inner.html.twig", "{{ photo.url }}{{ item }}"),
+        ],
+    );
+    let types = |name| printed(root, &php, &twig, name);
+    assert_eq!(types("card-photo.html.twig"), ["string"]);
+    assert_eq!(types("card-photo.txt.twig"), ["unknown"]);
+    assert_eq!(types("inner.html.twig"), ["string", "unknown"]);
+    let path = root.join("templates/index.html.twig");
+    let path = path.to_str().unwrap();
+    let edited = swlsp_parser_twig::parse("{% include 'another.html.twig' %}");
+    twig.set_open_template(path, Some(&edited.tree));
+    assert_eq!(types("card-photo.html.twig"), ["unknown"]);
+    twig.set_open_template(path, None);
+    assert_eq!(types("card-photo.html.twig"), ["string"]);
+    twig.index(&ParsedFile::new(path, b"no include".to_vec()))
+        .unwrap();
+    assert_eq!(types("card-photo.html.twig"), ["unknown"]);
+    twig.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn computed_targets_respect_suffix_and_constant_operands() {
+    let root=swlsp_parser_twig::parse("{% set layout = 'default' %}{% include 'section-' ~ layout ~ '.twig' %}{% include 'x-' ~ section.type ~ '.html.twig' %}").root();
+    let refs = computed_includes("from.twig", &root);
+    assert_eq!(
+        refs.iter().map(|r| r.template.as_str()).collect::<Vec<_>>(),
+        ["section-default.twig", "x-*.html.twig"]
+    );
+    assert!(include_matches("x-*.html.twig", "x-sidebar.html.twig"));
+    assert!(!include_matches("x-*.html.twig", "x-sidebar.txt.twig"));
+    assert!(!include_matches("x-*.html.twig", "x-sub/card.html.twig"));
+    assert!(twig_template_references("from.twig", &root).is_empty());
+}
+
+#[test]
+fn partial_callers_supply_suggestions_only_and_follow_unsaved_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = r"{# @var product \App\Product #}
+        {% sw_include 'box.html.twig' with {item: product} %}";
+    let card = "{{ item.name }}";
+    let (php, twig) = project(
+        dir.path(),
+        &[
+            ("known.html.twig", known),
+            (
+                "other.html.twig",
+                "{% include 'box.html.twig' with {item: dynamic} only %}",
+            ),
+            ("box.html.twig", "{% include 'card.html.twig' %}"),
+            ("card.html.twig", card),
+        ],
+    );
+    let path = dir.path().join("templates/card.html.twig");
+    let path = path.to_str().unwrap();
+    let root = swlsp_parser_twig::parse(card).root();
+    let accessor = twigquery::nodes(&root, &[swlsp_parser_twig::syntax::TWIG_ACCESSOR])
+        .pop()
+        .unwrap();
+    let receiver = |resolver: PhpAccessResolver<'_>| {
+        resolver
+            .for_document(&root)
+            .accessor_receiver_type(path, &root, &accessor)
+            .to_string()
+    };
+    let suggested = || receiver(PhpAccessResolver::for_suggestions(Some(&php), Some(&twig)));
+    let strict = || receiver(PhpAccessResolver::new(Some(&php), Some(&twig)));
+    assert_eq!(suggested(), r"App\Product");
+    assert_eq!(strict(), "unknown");
+    let caller = dir.path().join("templates/known.html.twig");
+    let caller = caller.to_str().unwrap();
+    twig.set_open_template(
+        caller,
+        Some(&swlsp_parser_twig::parse(&known.replace("Product", "Media")).tree),
+    );
+    assert_eq!(suggested(), r"App\Media");
+    assert_eq!(strict(), "unknown");
+    twig.set_open_template(
+        caller,
+        Some(&swlsp_parser_twig::parse("{% include 'box.html.twig' only %}").tree),
+    );
+    assert_eq!(suggested(), "unknown");
+    twig.set_open_template(caller, None);
+    assert_eq!(suggested(), r"App\Product");
+    twig.close().unwrap();
+    php.close().unwrap();
+}

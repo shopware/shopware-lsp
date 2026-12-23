@@ -20,6 +20,7 @@ mod types;
 mod tests;
 
 pub use completion::TwigCompletionProvider;
+pub(crate) use completion::is_twig_identifier;
 pub use component_variable::TwigComponentVariableCompletionProvider;
 pub use constant::TwigConstantCompletionProvider;
 pub use container_constant::ContainerConstantCompletionProvider;

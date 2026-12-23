@@ -62,6 +62,33 @@ class Bar {
 }
 
 #[test]
+fn collection_loop_hover_resolves_target_receiver_and_getter() {
+    let php = r"<?php
+namespace App;
+/** @implements \IteratorAggregate<string, Section> */
+class Sections implements \IteratorAggregate {}
+class Section { public function getBackgroundColor(): ?string { return null; } }";
+    let source = r"{# @var sections \App\Sections #}
+{% for id, section in sections %}
+    {% set sectionBgColor = section.backgroundColor %}
+{% endfor %}";
+    for (needle, expected, ty) in [
+        ("id,", "id", "string"),
+        ("section in", "section", r"App\Section"),
+        ("section.", "section", r"App\Section"),
+        (
+            "backgroundColor",
+            "backgroundColor",
+            r"App\Section::getBackgroundColor(): null|string",
+        ),
+    ] {
+        let (result, text) = member_hover(php, source, needle);
+        assert_eq!(text, expected);
+        assert!(result.contents.value.contains(ty), "{result:?}");
+    }
+}
+
+#[test]
 fn twig_php_class_constant_hover() {
     let (result, text) = member_hover(
         r"<?php
@@ -77,4 +104,25 @@ class Bar {
     assert!(value.contains("Foo\\Bar::KIND"));
     assert!(value.contains("The model kind"));
     assert_eq!(text, "KIND");
+}
+
+#[test]
+fn assigned_variable_hover_shows_type_and_origin_in_condition() {
+    let (hover, range) = member_hover(
+        "<?php class Product {public function getColor(): ?string {return null;}}",
+        r"{# @var product \Product #}{% set color = product.color %}{% if color %}{% endif %}",
+        "color",
+    );
+    assert_eq!(range, "color");
+    assert!(hover.contents.value.contains("null|string"));
+    assert!(hover.contents.value.contains("color = product.color"));
+
+    let (unknown, range) = member_hover(
+        "<?php class Product {}",
+        r"{% set label = missing %}{{ label }}",
+        "label",
+    );
+    assert_eq!(range, "label");
+    assert!(!unknown.contents.value.contains("unknown"), "{unknown:?}");
+    assert!(unknown.contents.value.contains("label = missing"));
 }

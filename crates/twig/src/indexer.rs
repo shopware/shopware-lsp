@@ -17,7 +17,7 @@ use swlsp_indexer::{
 };
 use swlsp_php::PhpIndex;
 use swlsp_symfony::ServiceIndex;
-use swlsp_syntax::SyntaxNode;
+use swlsp_syntax::{SyntaxNode, Tree};
 
 use crate::bundle::{BundleCache, BundleNamespaces};
 use crate::compare_fold;
@@ -42,11 +42,11 @@ use crate::path::{
     clean, convert_to_relative_path, ext, is_excluded_twig_path, is_storefront_dist_directory,
     is_template_asset_path, storefront_dist_relative, template_names, to_slash,
 };
-use crate::php_access::PhpAccessResolver;
+use crate::php_access::{GlobalTypeMap, PhpAccessResolver};
 use crate::php_usage::{
     ConstantReference, ConstantUsageCatalog, PhpUsageCatalog, PhpUsageReference,
     constant_reference_key, constant_references_in_document, php_usage_reference_key,
-    php_usage_references_in_document, unique_constant_references, unique_php_usage_references,
+    unique_constant_references, unique_php_usage_references,
 };
 use crate::reference::{
     TemplateReference, TemplateReferenceCatalog, normalize_template_reference,
@@ -58,10 +58,18 @@ use crate::template_variable::{
 };
 use crate::token_parser::{TwigTag, is_twig_token_parser_candidate, parse_twig_token_parsers};
 
+mod callers;
+mod cms;
+pub(crate) mod php_usages;
+use php_usages::php_usage_records;
+
 type Records<T> = BTreeMap<String, T>;
+type CachedGlobalTypes = (u64, u64, GlobalTypeMap);
 
 #[derive(Default)]
 struct Dependencies {
+    cms_config: Option<Arc<dyn crate::CmsConfigProvider>>,
+    translations: Option<Arc<crate::translated::TranslatedFields>>,
     php: Option<PhpIndex>,
     services: Option<Arc<ServiceIndex>>,
     routes: Option<Arc<swlsp_symfony::RouteIndexer>>,
@@ -86,9 +94,13 @@ pub struct TwigIndexer {
     macro_usages: DataIndexer<MacroUsageRecord>,
     template_variables: DataIndexer<TemplateVariableCatalog>,
     globals: DataIndexer<GlobalCatalog>,
+    global_types: RwLock<Option<CachedGlobalTypes>>,
+    cms_data: DataIndexer<cms::DataSource>,
+    cms_elements: RwLock<cms::Elements>,
     template_references: DataIndexer<TemplateReferenceCatalog>,
     constant_usages: DataIndexer<ConstantUsageCatalog>,
     php_usages: DataIndexer<PhpUsageCatalog>,
+    callers: callers::Callers,
     extension_usages: DataIndexer<ExtensionUsageCatalog>,
     dependencies: RwLock<Dependencies>,
     global_paths: Arc<RwLock<HashSet<String>>>,
@@ -117,7 +129,9 @@ struct PreparedTemplate {
 }
 
 /// Records extracted from one PHP file.
+#[derive(Default)]
 struct PreparedPhp {
+    cms_data: Records<cms::DataSource>,
     functions: Records<TwigFunction>,
     filters: Records<TwigFilter>,
     tests: Records<TwigTest>,
@@ -131,7 +145,8 @@ struct PreparedPhp {
 
 impl PreparedPhp {
     fn has_non_global_records(&self) -> bool {
-        !self.functions.is_empty()
+        !self.cms_data.is_empty()
+            || !self.functions.is_empty()
             || !self.filters.is_empty()
             || !self.tests.is_empty()
             || !self.operators.is_empty()
@@ -205,7 +220,10 @@ impl TwigIndexer {
                 "twig.template_variables",
                 store,
             )?,
+            cms_data: repository(dir, "twig_cms_data.index", "twig.cms_data", store)?,
+            cms_elements: RwLock::default(),
             globals: repository(dir, "twig_global.index", "twig.globals", store)?,
+            global_types: RwLock::default(),
             template_references: repository(
                 dir,
                 "twig_template_reference.index",
@@ -219,6 +237,7 @@ impl TwigIndexer {
                 store,
             )?,
             php_usages: repository(dir, "twig_php_usage.index", "twig.php_usages", store)?,
+            callers: Default::default(),
             extension_usages: repository(
                 dir,
                 "twig_extension_usage.index",
@@ -238,6 +257,7 @@ impl TwigIndexer {
             indexer.tests.get_all_file_paths()?,
             indexer.operators.get_all_file_paths()?,
             indexer.tags.get_all_file_paths()?,
+            indexer.cms_data.get_all_file_paths()?,
             indexer.template_references.get_all_file_paths()?,
         ] {
             for path in paths {
@@ -257,6 +277,8 @@ impl TwigIndexer {
     /// PHP usage resolution.
     pub fn set_dependencies(&self, php: Option<PhpIndex>, services: Option<Arc<ServiceIndex>>) {
         self.bundles.clear();
+        *write(&self.cms_elements) = cms::Elements::default();
+        *write(&self.global_types) = None;
         *write(&self.published_symbols) = None;
         let mut dependencies = write(&self.dependencies);
         dependencies.php = php;
@@ -314,6 +336,27 @@ impl TwigIndexer {
             .collect()
     }
 
+    pub fn set_cms_config_provider(&self, provider: Arc<dyn crate::CmsConfigProvider>) {
+        write(&self.dependencies).cms_config = Some(provider);
+    }
+
+    pub(crate) fn cms_config(&self, element: &str) -> Option<crate::CmsConfig> {
+        let provider = read(&self.dependencies).cms_config.clone()?;
+        provider.cms_config(element)
+    }
+
+    pub fn set_translated_fields_provider(
+        &self,
+        provider: Arc<dyn crate::TranslatedFieldsProvider>,
+    ) {
+        write(&self.dependencies).translations =
+            Some(Arc::new(crate::translated::TranslatedFields::new(provider)));
+    }
+
+    pub(crate) fn translations(&self) -> Option<Arc<crate::translated::TranslatedFields>> {
+        read(&self.dependencies).translations.clone()
+    }
+
     pub(crate) fn php_index(&self) -> Option<PhpIndex> {
         read(&self.dependencies).php.clone()
     }
@@ -340,6 +383,7 @@ impl TwigIndexer {
             self.macro_usages.revision(),
             self.template_variables.revision(),
             self.globals.revision(),
+            self.cms_data.revision(),
             self.template_references.revision(),
             self.constant_usages.revision(),
             self.php_usages.revision(),
@@ -348,10 +392,15 @@ impl TwigIndexer {
         .iter()
         .sum::<u64>();
         let dependencies = read(&self.dependencies);
-        own + dependencies
-            .php
-            .as_ref()
-            .map_or(0, |php| php.revision() + php.analysis_revision())
+        own + self.callers.revision()
+            + dependencies
+                .translations
+                .as_ref()
+                .map_or(0, |index| index.revision())
+            + dependencies
+                .php
+                .as_ref()
+                .map_or(0, |php| php.revision() + php.analysis_revision())
             + dependencies
                 .services
                 .as_ref()
@@ -479,40 +528,41 @@ impl TwigIndexer {
 
         prepared.references =
             template_reference_records(path, twig_template_references(path, &root));
-        let dynamic = crate::context::dynamic_include_prefixes(&root);
+        let dynamic = crate::computed_includes(path, &root);
         if !dynamic.is_empty() {
             prepared.references.insert(
                 DYNAMIC_INCLUDE_KEY.to_owned(),
                 TemplateReferenceCatalog {
                     file_path: path.to_owned(),
-                    references: dynamic
-                        .into_iter()
-                        .map(|(prefix, range)| TemplateReference {
-                            template: format!("{prefix}*"),
-                            file_path: path.to_owned(),
-                            range,
-                            kind: crate::TemplateReferenceKind::Include,
-                        })
-                        .collect(),
+                    references: dynamic,
                 },
             );
         }
-        let php = self.php_index();
-        let resolver = PhpAccessResolver::new(php.as_ref(), Some(self)).for_document(&root);
-        for reference in constant_references_in_document(path, &root, &resolver) {
-            let key = constant_reference_key(&reference);
-            if key.is_empty() {
-                continue;
+        if parsed
+            .source()
+            .as_bytes()
+            .windows(8)
+            .any(|window| window.eq_ignore_ascii_case(b"constant"))
+        {
+            let php = self.php_index();
+            let resolver = PhpAccessResolver::new(php.as_ref(), Some(self))
+                .for_indexing()
+                .for_document(&root);
+            for reference in constant_references_in_document(path, &root, &resolver) {
+                let key = constant_reference_key(&reference);
+                if key.is_empty() {
+                    continue;
+                }
+                prepared
+                    .constants
+                    .entry(key.clone())
+                    .or_insert_with(|| ConstantUsageCatalog {
+                        key,
+                        references: Vec::new(),
+                    })
+                    .references
+                    .push(reference);
             }
-            prepared
-                .constants
-                .entry(key.clone())
-                .or_insert_with(|| ConstantUsageCatalog {
-                    key,
-                    references: Vec::new(),
-                })
-                .references
-                .push(reference);
         }
         for usage in extension_usages_in_document(path, &root) {
             let key = extension_usage_key(usage.kind, &usage.name);
@@ -529,21 +579,7 @@ impl TwigIndexer {
                 .usages
                 .push(usage);
         }
-        for reference in php_usage_references_in_document(path, &root, &resolver) {
-            let key = php_usage_reference_key(&reference);
-            if key.is_empty() {
-                continue;
-            }
-            prepared
-                .php_usages
-                .entry(key.clone())
-                .or_insert_with(|| PhpUsageCatalog {
-                    key,
-                    references: Vec::new(),
-                })
-                .references
-                .push(reference);
-        }
+        prepared.php_usages = php_usage_records(path, &root);
         prepared.symbols = template_workspace_symbols(parsed, &prepared.file, &macros);
         PreparedFile::Template(Box::new(prepared))
     }
@@ -556,6 +592,7 @@ impl TwigIndexer {
             content.contains("getOperators") || content.contains("getExpressionParsers");
         let token_parser_candidate = is_twig_token_parser_candidate(content);
         let has_get_globals = content.contains("getGlobals");
+        let cms_candidate = content.contains("enrich") && content.contains("setData");
         let render_parameters = crate::global::may_set_render_parameters(content);
         let reference_candidate = crate::reference::is_php_template_reference_candidate(content);
         let tracked = self.has_php_path(path) || self.has_global_path(path);
@@ -566,37 +603,18 @@ impl TwigIndexer {
             && !has_get_globals
             && !render_parameters
             && !reference_candidate
+            && !cms_candidate
         {
-            if !tracked {
-                return None;
-            }
-            return Some(PreparedPhp {
-                functions: Records::new(),
-                filters: Records::new(),
-                tests: Records::new(),
-                operators: Records::new(),
-                tags: Records::new(),
-                globals: None,
-                references: Records::new(),
-                symbols: Vec::new(),
-            });
+            return tracked.then(PreparedPhp::default);
         }
 
-        let tree = file.syntax_tree();
-        let root = tree.map(swlsp_syntax::Tree::root);
-        let mut prepared = PreparedPhp {
-            functions: Records::new(),
-            filters: Records::new(),
-            tests: Records::new(),
-            operators: Records::new(),
-            tags: Records::new(),
-            globals: None,
-            references: Records::new(),
-            symbols: Vec::new(),
-        };
-        let Some(root) = root else {
+        let mut prepared = PreparedPhp::default();
+        let Some(root) = file.syntax_tree().map(Tree::root) else {
             return tracked.then_some(prepared);
         };
+        if cms_candidate && let Some(php) = self.php_index() {
+            prepared.cms_data = cms::data_sources(&root, &php.analyze_parsed_file(file));
+        }
         if callable_candidate {
             let callables = parse_twig_extension_tree(path, &root, content, file.line_index());
             prepared.symbols =
@@ -708,6 +726,7 @@ impl TwigIndexer {
                 save(&self.tests, mutation, path, &php.tests)?;
                 save(&self.operators, mutation, path, &php.operators)?;
                 save(&self.tags, mutation, path, &php.tags)?;
+                save(&self.cms_data, mutation, path, &php.cms_data)?;
                 file.add_workspace_symbols(php.symbols.iter().cloned());
                 self.save_globals_or_clear(file, php.globals.as_deref(), &[])?;
                 save(&self.template_references, mutation, path, &php.references)?;
@@ -831,6 +850,7 @@ impl TwigIndexer {
             self.template_variables
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.globals.batch_delete_by_file_paths_in(mutation, paths),
+            self.cms_data.batch_delete_by_file_paths_in(mutation, paths),
             self.template_references
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.constant_usages
@@ -862,6 +882,8 @@ impl TwigIndexer {
 
     fn clear_all(&self, mutation: Option<&Mutation>) -> Result<()> {
         self.bundles.clear();
+        *write(&self.cms_elements) = cms::Elements::default();
+        *write(&self.global_types) = None;
         *write(&self.published_symbols) = None;
         join_errors([
             self.blocks.clear_in(mutation),
@@ -876,6 +898,7 @@ impl TwigIndexer {
             self.macro_usages.clear_in(mutation),
             self.template_variables.clear_in(mutation),
             self.globals.clear_in(mutation),
+            self.cms_data.clear_in(mutation),
             self.template_references.clear_in(mutation),
             self.constant_usages.clear_in(mutation),
             self.php_usages.clear_in(mutation),
@@ -1042,13 +1065,14 @@ impl TwigIndexer {
     /// The literal starts of the template names built at runtime that some
     /// template includes: `'@Storefront/element/cms-element-' ~ type`.
     pub fn dynamic_include_prefixes(&self) -> Vec<String> {
-        let mut prefixes: Vec<String> = self
-            .template_references
-            .get_values(DYNAMIC_INCLUDE_KEY)
-            .unwrap_or_default()
-            .into_iter()
-            .flat_map(|catalog| catalog.references)
-            .map(|reference| reference.template.trim_end_matches('*').to_owned())
+        let mut prefixes: Vec<_> = self
+            .computed_references()
+            .iter()
+            .filter_map(|r| {
+                r.template
+                    .split_once('*')
+                    .map(|(prefix, _)| prefix.to_owned())
+            })
             .collect();
         prefixes.sort();
         prefixes.dedup();
@@ -1064,8 +1088,8 @@ impl TwigIndexer {
             .get_values_by_path(file_path)?
             .into_iter()
             .flat_map(|catalog| catalog.references)
-            // An include of a name built at runtime names no template.
-            .filter(|reference| !reference.template.ends_with('*'))
+            // Computed targets cannot be rewritten like literal paths.
+            .filter(|reference| !reference.template.contains('*'))
             .collect();
         Ok(unique_template_references(references))
     }
@@ -1087,6 +1111,15 @@ impl TwigIndexer {
 
     pub fn get_all_template_files(&self) -> Result<Vec<String>> {
         self.namespaces()?.catalog(&self.files)
+    }
+
+    pub(crate) fn matching_catalog(
+        &self,
+        prefix: &str,
+        predicate: impl FnMut(&str) -> bool,
+    ) -> Result<Vec<String>> {
+        self.namespaces()?
+            .matching_catalog(&self.files, prefix, predicate)
     }
 
     /// The cheap availability question used while presenting an extends
@@ -1237,6 +1270,24 @@ impl TwigIndexer {
                 .then_with(|| left.name.cmp(&right.name))
         });
         Ok(result)
+    }
+
+    pub(crate) fn global_types(&self) -> GlobalTypeMap {
+        let globals_rev = self.globals.revision();
+        let services_rev = self
+            .service_index()
+            .map_or(0, |services| services.revision());
+        if let Some((cached_globals, cached_services, map)) = read(&self.global_types).as_ref()
+            && *cached_globals == globals_rev
+            && *cached_services == services_rev
+        {
+            return map.clone();
+        }
+        let map = Arc::new(crate::php_access::build_global_type_map(
+            self.get_all_globals().unwrap_or_default(),
+        ));
+        *write(&self.global_types) = Some((globals_rev, services_rev, map.clone()));
+        map
     }
 
     pub fn get_globals(&self, name: &str) -> Result<Vec<Global>> {
@@ -1720,6 +1771,7 @@ impl Indexer for TwigIndexer {
             self.macro_usages.close(),
             self.template_variables.close(),
             self.globals.close(),
+            self.cms_data.close(),
             self.template_references.close(),
             self.constant_usages.close(),
             self.php_usages.close(),

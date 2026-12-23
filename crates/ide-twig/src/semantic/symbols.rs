@@ -338,16 +338,15 @@ impl<'a> Collector<'a> {
         Some(snapshot)
     }
 
-    fn access_resolver(&mut self) -> Option<&PhpAccessResolver<'a>> {
-        if self.access.is_none() {
-            let php = self.php?;
-            let resolver = PhpAccessResolver::new(Some(php), self.twig).for_document(self.root);
+    fn prepare_access(&mut self) {
+        if self.access.is_none() && (self.php.is_some() || self.twig.is_some()) {
+            let resolver =
+                PhpAccessResolver::for_suggestions(self.php, self.twig).for_document(self.root);
             if self.snapshot.is_none() {
                 self.snapshot = Some(resolver.snapshot().clone());
             }
             self.access = Some(resolver);
         }
-        self.access.as_ref()
     }
 
     fn is_function_deprecated(&mut self, name: &str) -> bool {
@@ -481,7 +480,7 @@ impl<'a> Collector<'a> {
             TWIG_FUNCTION_CALL => self.visit_function_call(node),
             TWIG_NAMED_ARGUMENT => self.visit_named_argument(node),
             TWIG_ACCESSOR => self.visit_accessor(node, false),
-            TWIG_LITERAL_HASH_PAIR => self.visit_hash_pair(node),
+            TWIG_LITERAL_HASH_ITEMS => self.visit_hash_items(node),
             TWIG_COMPONENT_STARTING_BLOCK => self.visit_component_starting_block(node),
             HTML_STARTING_TAG => self.visit_html_starting_tag(node),
             HTML_ENDING_TAG => {
@@ -1158,53 +1157,81 @@ impl<'a> Collector<'a> {
         let Some((member_name, member_range)) = rhs_name else {
             return Ok(());
         };
-        let (token_type, modifiers) = match self.resolve_php_member(node, &member_name, is_call) {
-            Some(summary) => (summary.token_type, summary.modifiers),
-            None => (
-                if is_call {
-                    SEMANTIC_TOKEN_METHOD
-                } else {
-                    SEMANTIC_TOKEN_PROPERTY
-                },
-                0,
-            ),
-        };
-        self.emit(member_range, token_type, modifiers);
+        let summary = self.member_summary(node, &member_name, is_call);
+        self.emit(member_range, summary.token_type, summary.modifiers);
         Ok(())
     }
 
-    fn resolve_php_member(
+    fn member_summary(
         &mut self,
         accessor: &SyntaxNode,
         member_name: &str,
         is_call: bool,
-    ) -> Option<MemberSummary> {
-        self.access_resolver()?;
-        let receiver = self
-            .access
-            .as_ref()?
-            .accessor_receiver_type(&self.path, self.root, accessor);
+    ) -> MemberSummary {
+        let mut summary = MemberSummary {
+            token_type: if is_call {
+                SEMANTIC_TOKEN_METHOD
+            } else {
+                SEMANTIC_TOKEN_PROPERTY
+            },
+            modifiers: 0,
+        };
+        self.prepare_access();
+        let Some(access) = self.access.as_ref() else {
+            return summary;
+        };
+        let receiver = access.accessor_receiver_type(&self.path, self.root, accessor);
         if receiver.is_unknown() {
-            return None;
+            return summary;
         }
-        let key = (receiver.key().into_owned(), lowercase(member_name), is_call);
-        if let Some(cached) = self.member_cache.get(&key) {
-            return *cached;
+
+        // Only PHP metadata is structural. Two identical array shapes or
+        // FieldConfig objects can have different registration origins.
+        let config = !is_call && access.is_cms_config_member(&receiver, member_name);
+        if receiver.kind() != swlsp_php_types::Kind::ArrayShape {
+            let key = (receiver.key().into_owned(), member_name.to_owned(), is_call);
+            let resolved = self.member_cache.entry(key).or_insert_with(|| {
+                resolve_php_member_summary(access.snapshot(), &receiver, member_name, is_call)
+            });
+            if let Some(php) = *resolved {
+                summary = php;
+                summary.modifiers |= SEMANTIC_MODIFIER_PHP_MEMBER;
+            }
         }
-        let snapshot = self.snapshot()?;
-        let summary = resolve_php_member_summary(&snapshot, &receiver, member_name, is_call);
-        self.member_cache.insert(key, summary);
+        if config {
+            summary.modifiers |= SEMANTIC_MODIFIER_CMS_CONFIG;
+        }
         summary
     }
 
-    fn visit_hash_pair(&mut self, node: &SyntaxNode) -> ProviderResult<()> {
+    fn visit_hash_items(&mut self, node: &SyntaxNode) -> ProviderResult<()> {
+        let key_type = if node
+            .parent()
+            .is_some_and(|hash| swlsp_twig::is_include_parameter_hash(&hash))
+        {
+            SEMANTIC_TOKEN_PARAMETER
+        } else {
+            SEMANTIC_TOKEN_PROPERTY
+        };
+        for child in node.children() {
+            if child.kind() == TWIG_LITERAL_HASH_PAIR {
+                self.tick()?;
+                self.visit_hash_pair(&child, key_type)?;
+            } else {
+                self.visit(&child)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_hash_pair(&mut self, node: &SyntaxNode, key_type: u32) -> ProviderResult<()> {
         let has_colon = node.child_token_of_kind(TK_COLON).is_some();
         for child in node.children() {
             if child.kind() == TWIG_LITERAL_HASH_KEY {
                 if child.children().next().is_none() {
                     if let Some(word) = child.child_token_of_kind(TK_WORD) {
                         if has_colon {
-                            self.emit(word.text_range(), SEMANTIC_TOKEN_PROPERTY, 0);
+                            self.emit(word.text_range(), key_type, 0);
                         } else {
                             self.emit_variable_ref(word.text(), word.text_range());
                         }
@@ -1398,7 +1425,18 @@ impl<'a> Collector<'a> {
             );
             return;
         }
-        self.emit(range, SEMANTIC_TOKEN_VARIABLE, 0);
+        let mut token = SEMANTIC_TOKEN_VARIABLE;
+        if !self.scopes.iter().any(|frame| frame.isolated) {
+            self.prepare_access();
+            if self
+                .access
+                .as_ref()
+                .is_some_and(|access| access.is_template_input(&self.path, self.root, name))
+            {
+                token = SEMANTIC_TOKEN_PARAMETER;
+            }
+        }
+        self.emit(range, token, 0);
     }
 
     fn emit_function_call_name(&mut self, name: &str, range: TextRange) {
@@ -1534,8 +1572,10 @@ fn resolve_php_member_summary(
     }
 
     let mut properties = MemberAccumulator::default();
+    // The PHP index folds names for lookup. Properties and constants
+    // require exact spelling, unlike methods and virtual getter names.
     resolver.visit_property_ids(receiver, name, |view| {
-        if is_public_instance_member(view) {
+        if is_public_instance_member(view) && view.name().trim_start_matches('$') == name {
             properties.push(view, SEMANTIC_TOKEN_PROPERTY);
         }
         true
@@ -1546,7 +1586,7 @@ fn resolve_php_member_summary(
 
     let mut constants = MemberAccumulator::default();
     resolver.visit_constant_ids(receiver, name, |view| {
-        if is_public_instance_member(view) {
+        if is_public_instance_member(view) && view.name() == name {
             let token_type = if view.kind() == SymbolKind::EnumCase {
                 SEMANTIC_TOKEN_ENUM_MEMBER
             } else {

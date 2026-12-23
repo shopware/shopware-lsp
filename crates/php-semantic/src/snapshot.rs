@@ -848,6 +848,7 @@ impl Snapshot {
         let [function_contracts, method_contracts] = index_contracts(&contracts);
         let packed = PackedIndex::build(documents);
         let layer = Arc::new(Layer {
+            reference_queries: Some(ReferenceQueryCache::default()),
             packed,
             function_contracts,
             method_contracts,
