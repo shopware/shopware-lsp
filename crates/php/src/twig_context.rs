@@ -1,6 +1,6 @@
 //! PHP values exposed to Twig templates by controllers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,11 @@ pub struct TwigTemplateContext {
     /// it does not follow.
     #[serde(default)]
     pub open: bool,
+    /// Only populated when a file renders this template more than once.
+    /// Navigation keeps its merged variables and source ranges, while type
+    /// generation needs to distinguish omissions from nullable values.
+    #[serde(default)]
+    pub renders: Vec<BTreeMap<String, String>>,
 }
 
 /// Per-generation cache of merged template variables.
@@ -74,7 +79,8 @@ pub(crate) struct TwigCache {
 
 const UNKNOWN: &str = "unknown";
 
-pub(crate) fn extract_twig_template_contexts(
+/// Render inputs from one PHP snapshot, shared by indexing and open-document navigation.
+pub fn extract_twig_template_contexts(
     path: &str,
     root: &SyntaxNode,
     source: &str,
@@ -85,32 +91,24 @@ pub(crate) fn extract_twig_template_contexts(
     if !has_twig_ext && !has_template_attr {
         return Vec::new();
     }
-    let mut contexts: HashMap<String, Collector<'_>> = HashMap::new();
-    fn collector_for<'a, 'm>(
-        contexts: &'m mut HashMap<String, Collector<'a>>,
-        template: &str,
-        path: &'a str,
-        document: &'a Document,
-        scope: Option<SyntaxNode>,
-    ) -> Option<&'m mut Collector<'a>> {
+    let mut contexts = BTreeMap::<String, Vec<Collector<'_>>>::new();
+    let mut render = |template: &str, scope: Option<SyntaxNode>, value: Option<&SyntaxNode>| {
         let template = normalize_twig_template_name(template);
         if template.is_empty() {
-            return None;
+            return;
         }
-        Some(
-            contexts
-                .entry(template.clone())
-                .or_insert_with(|| Collector {
-                    template,
-                    path,
-                    document,
-                    scope,
-                    variables: HashMap::new(),
-                    visited: HashSet::new(),
-                    open: false,
-                }),
-        )
-    }
+        let mut collector = Collector {
+            template: template.clone(),
+            path,
+            document,
+            scope,
+            variables: HashMap::new(),
+            visited: HashSet::new(),
+            open: false,
+        };
+        collector.collect(value, 0);
+        contexts.entry(template).or_default().push(collector);
+    };
 
     let kinds: &[swlsp_syntax::Kind] = match (has_twig_ext, has_template_attr) {
         (true, true) => &[PHP_MEMBER_CALL, PHP_FUNCTION_CALL, PHP_METHOD_DECLARATION],
@@ -122,15 +120,13 @@ pub(crate) fn extract_twig_template_contexts(
     query::visit(root, kinds, |node| {
         if node.kind() == PHP_METHOD_DECLARATION {
             for template in method_template_names(root, node) {
-                let Some(collector) =
-                    collector_for(&mut contexts, &template, path, document, Some(node.clone()))
-                else {
-                    continue;
-                };
-                collector.scope = Some(node.clone());
                 query::visit(node, &[PHP_RETURN_STATEMENT], |statement| {
                     if query::function_like_at(statement).as_ref() == Some(node) {
-                        collector.collect(statement.first_child().as_ref(), 0);
+                        render(
+                            &template,
+                            Some(node.clone()),
+                            statement.first_child().as_ref(),
+                        );
                     }
                     true
                 });
@@ -140,31 +136,44 @@ pub(crate) fn extract_twig_template_contexts(
         let Some((template, context)) = twig_render_arguments(node) else {
             return true;
         };
-        let scope = query::function_like_at(node);
-        if let Some(collector) =
-            collector_for(&mut contexts, &template, path, document, scope.clone())
-        {
-            collector.scope = scope;
-            collector.collect(Some(&context), 0);
-        }
+        render(&template, query::function_like_at(node), context.as_ref());
         true
     });
 
-    let mut result: Vec<TwigTemplateContext> = contexts
-        .into_values()
-        .map(|collector| {
-            let mut variables: Vec<TwigTemplateVariable> =
-                collector.variables.into_values().collect();
-            sort_by_lower_name(&mut variables);
-            TwigTemplateContext {
-                template: collector.template,
-                variables,
-                open: collector.open,
+    contexts
+        .into_iter()
+        .map(|(template, calls)| merge_renders(template, calls))
+        .collect()
+}
+
+fn merge_renders(template: String, calls: Vec<Collector<'_>>) -> TwigTemplateContext {
+    let mut context = TwigTemplateContext {
+        template,
+        ..Default::default()
+    };
+    let multiple = calls.len() > 1;
+    let mut variables = HashMap::new();
+    for call in calls {
+        context.open |= call.open;
+        if !multiple {
+            variables = call.variables;
+            break;
+        }
+        context.renders.push(
+            call.variables
+                .values()
+                .map(|v| (v.name.clone(), v.ty.clone()))
+                .collect(),
+        );
+        for (name, variable) in call.variables {
+            if variable.ty != UNKNOWN || !variables.contains_key(&name) {
+                variables.insert(name, variable);
             }
-        })
-        .collect();
-    result.sort_by(|left, right| left.template.cmp(&right.template));
-    result
+        }
+    }
+    context.variables = variables.into_values().collect();
+    sort_by_lower_name(&mut context.variables);
+    context
 }
 
 /// Sorts by lower-cased name. Names that collide only in case keep a
@@ -177,7 +186,7 @@ fn sort_by_lower_name(variables: &mut [TwigTemplateVariable]) {
     });
 }
 
-fn twig_render_arguments(call: &SyntaxNode) -> Option<(String, SyntaxNode)> {
+fn twig_render_arguments(call: &SyntaxNode) -> Option<(String, Option<SyntaxNode>)> {
     let name = lowercase(&query::call_method_name(call));
     let context_index = match name.as_str() {
         "render" | "renderview" | "renderstorefront" | "stream" | "htmltemplate"
@@ -193,7 +202,7 @@ fn twig_render_arguments(call: &SyntaxNode) -> Option<(String, SyntaxNode)> {
     if !lowercase(&template).ends_with(".twig") {
         return None;
     }
-    let context = argument_expression(call, &["parameters", "context"], context_index)?;
+    let context = argument_expression(call, &["parameters", "context"], context_index);
     Some((template, context))
 }
 
@@ -633,6 +642,67 @@ fn array_access_parts(node: &SyntaxNode) -> (String, Option<SyntaxNode>) {
 }
 
 impl PhpIndex {
+    /// The PHP callers of a template, including empty render contexts.
+    /// Keep the path so an open controller can replace all its saved calls.
+    pub fn twig_render_contexts(
+        &self,
+        names: &[String],
+    ) -> swlsp_indexer::Result<Vec<(String, TwigTemplateContext)>> {
+        let mut result = Vec::new();
+        let mut seen = HashSet::new();
+        for name in names {
+            let template = normalize_twig_template_name(name);
+            if !template.is_empty() && seen.insert(template.clone()) {
+                result.extend(self.inner.twig_contexts.get_values_with_paths(&template)?);
+            }
+        }
+        self.enrich_unknown_twig_contexts(&mut result);
+        Ok(result)
+    }
+
+    fn enrich_unknown_twig_contexts(&self, contexts: &mut [(String, TwigTemplateContext)]) {
+        let mut paths: Vec<String> = contexts
+            .iter()
+            .filter(|(path, context)| {
+                !path.is_empty()
+                    && (context.variables.iter().any(|v| v.ty == UNKNOWN)
+                        || context
+                            .renders
+                            .iter()
+                            .any(|render| render.values().any(|ty| ty == UNKNOWN)))
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        paths.sort_unstable();
+        paths.dedup();
+        if paths.is_empty() {
+            return;
+        }
+        let mut fresh: HashMap<(String, String), TwigTemplateContext> = HashMap::new();
+        for path in paths {
+            let Ok(content) = std::fs::read(&path) else {
+                continue;
+            };
+            let source = String::from_utf8_lossy(&content);
+            let tree = swlsp_parser_php::parse(&source).tree;
+            let root = tree.root();
+            let document = self.analyze_document(&path, 0, &root, tree.source());
+            for context in extract_twig_template_contexts(&path, &root, tree.source(), &document) {
+                let template = normalize_twig_template_name(&context.template);
+                fresh.insert((path.clone(), template), context);
+            }
+        }
+        if fresh.is_empty() {
+            return;
+        }
+        for (path, context) in contexts {
+            let template = normalize_twig_template_name(&context.template);
+            if let Some(updated) = fresh.get(&(path.clone(), template)) {
+                *context = updated.clone();
+            }
+        }
+    }
+
     /// The merged PHP context of every portable name of one Twig file. A
     /// concrete inferred type wins over an unknown value.
     pub fn twig_template_variables<S: AsRef<str>>(

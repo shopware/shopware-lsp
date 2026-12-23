@@ -3,6 +3,7 @@
 mod component;
 mod deprecation;
 mod enums;
+mod include;
 mod live_event;
 mod macros;
 mod markup;
@@ -20,6 +21,7 @@ mod tests;
 pub use component::TwigComponentAnalyzer;
 pub use deprecation::TwigDeprecationAnalyzer;
 pub use enums::TwigEnumAnalyzer;
+pub(crate) use include::{INCLUDE_FIX, IncludeAnalyzer, IncludeEdit};
 pub use live_event::LiveComponentEventAnalyzer;
 pub use macros::TwigMacroAnalyzer;
 pub use markup::TwigMarkupAnalyzer;

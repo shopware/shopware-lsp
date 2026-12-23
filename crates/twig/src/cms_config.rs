@@ -7,6 +7,9 @@ use swlsp_php_types::{Kind, ShapeField, Type};
 use swlsp_syntax::{SyntaxNode, TextRange};
 
 pub trait CmsConfigProvider: Send + Sync {
+    fn cms_block(&self, _name: &str) -> Option<crate::CmsBlock> {
+        None
+    }
     fn cms_config(&self, element: &str) -> Option<CmsConfig>;
 }
 
@@ -141,7 +144,7 @@ pub struct CmsConfigMember {
     pub is_source: bool,
 }
 
-fn unwrap_nullable(ty: &Type) -> Option<&Type> {
+pub(crate) fn unwrap_nullable(ty: &Type) -> Option<&Type> {
     if ty.kind() == Kind::Object {
         return Some(ty);
     }
@@ -161,20 +164,23 @@ impl PhpAccessResolver<'_> {
         if !self.lenient || !path.contains("cms-element-") {
             return None;
         }
+        self.config_for_element(&self.cms_element_name(path)?)
+    }
+
+    fn config_for_element(&self, element: &str) -> Option<Rc<ConfigTypes>> {
         let cache = &self.cross.configs;
-        if let Some(config) = cache.borrow().get(path) {
+        if let Some(config) = cache.borrow().get(element) {
             return config.clone();
         }
-        let config = self
-            .twig?
-            .cms_config(&self.cms_element_name(path)?)
-            .map(|config| {
-                Rc::new(ConfigTypes::new(
-                    config,
-                    !self.snapshot().classes(FIELD).is_empty(),
-                ))
-            });
-        cache.borrow_mut().insert(path.to_owned(), config.clone());
+        let config = self.twig?.cms_config(element).map(|config| {
+            Rc::new(ConfigTypes::new(
+                config,
+                !self.snapshot().classes(FIELD).is_empty(),
+            ))
+        });
+        cache
+            .borrow_mut()
+            .insert(element.to_owned(), config.clone());
         config
     }
 
@@ -210,8 +216,8 @@ impl PhpAccessResolver<'_> {
                     .find_map(|config| config.entry(single, name).map(|(field, _)| field.kind.ty()))
             }
             "config" | "translated" | "fieldConfig" => {
-                self.original_slot(path, root, accessor, receiver)?;
-                let config = self.config_for(path)?;
+                let element = self.slot_element_name(path, root, accessor, receiver)?;
+                let config = self.config_for_element(&element)?;
                 Some(match name {
                     "config" => config.raw.clone(),
                     "fieldConfig" => config.collection.clone(),

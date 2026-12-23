@@ -112,12 +112,15 @@ fn hovers(server: &Registrar<'_>, s: &Services) {
         Some(s.twig.clone()),
         php(),
     )));
-    server.hover(Arc::new(TwigHoverProvider::new(
-        root(),
-        Some(s.extensions.clone()),
-        php(),
-        Some(s.twig.clone()),
-    )));
+    server.hover(Arc::new(
+        TwigHoverProvider::new(
+            root(),
+            Some(s.extensions.clone()),
+            php(),
+            Some(s.twig.clone()),
+        )
+        .with_server(server.server.downgrade()),
+    ));
     if let Some(versioning) = crate::versioning(server, s) {
         server.hover(Arc::new(TwigVersioningHoverProvider::new(Some(versioning))));
     }

@@ -17,6 +17,11 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     server.action(Arc::new(codeaction::TwigCodeActionProvider::new(
         versioning.clone(),
     )));
+    server.action(Arc::new(codeaction::TwigTypesProvider::new(
+        s.twig.clone(),
+        php(),
+        server.server.downgrade(),
+    )));
     // These offer code actions and run them as commands.
     let template_generator = Arc::new(codeaction::TwigTemplateGeneratorProvider::new(Some(
         s.twig.clone(),

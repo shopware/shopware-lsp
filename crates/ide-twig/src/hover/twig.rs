@@ -8,12 +8,14 @@ use swlsp_extension::ExtensionIndexer;
 use swlsp_lsp::{Context, HoverProvider, HoverRequest, ProviderResult};
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_twig::query as twigquery;
-use swlsp_parser_twig::syntax::{TWIG_ACCESSOR, TWIG_LITERAL_NAME, TWIG_VAR};
+use swlsp_parser_twig::syntax::{
+    TWIG_ACCESSOR, TWIG_ASSIGNMENT, TWIG_FOR_BLOCK, TWIG_LITERAL_NAME,
+};
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::{Flags, SymbolKind};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_theme::IconProvider;
-use swlsp_twig::{LoopBinding, PhpAccessResolver, TwigIndexer};
+use swlsp_twig::{OriginKind, PhpAccessResolver, TwigIndexer};
 use swlsp_uriutil::filepath;
 
 use crate::hover::{
@@ -43,6 +45,7 @@ fn config_hover(member: &swlsp_twig::CmsConfigMember) -> String {
 pub struct TwigHoverProvider {
     icon_provider: Option<IconProvider>,
     project_root: String,
+    server: Option<swlsp_lsp::WeakServer>,
     php: Option<PhpIndex>,
     twig: Option<Arc<TwigIndexer>>,
 }
@@ -59,45 +62,95 @@ impl TwigHoverProvider {
             icon_provider: extensions
                 .map(|extensions| IconProvider::new(project_root.clone(), extensions)),
             project_root,
+            server: None,
             php,
             twig,
         }
     }
 
-    fn suggestion_resolver<'a, 'b>(
-        &'a self,
-        root: &SyntaxNode,
-        slot: &'b mut Option<PhpAccessResolver<'a>>,
-    ) -> &'b PhpAccessResolver<'a> {
-        slot.get_or_insert_with(|| {
-            PhpAccessResolver::for_suggestions(self.php.as_ref(), self.twig.as_deref())
-                .for_document(root)
-        })
+    pub(crate) fn with_server(mut self, server: swlsp_lsp::WeakServer) -> Self {
+        self.server = Some(server);
+        self
     }
 
-    fn php_member_hover<'a>(
-        &'a self,
+    fn name_hover(&self, ctx: &Context, request: &HoverRequest, node: &SyntaxNode) -> HoverResult {
+        let (Some(root), Some(name), Some(index)) = (
+            request.root.as_ref(),
+            twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_NAME]),
+            request.line_index(),
+        ) else {
+            return Ok(None);
+        };
+        let member = name.ancestors().skip(1).find(|current| {
+            current.kind() == TWIG_ACCESSOR
+                && swlsp_twig::accessor_member_name_node(current).as_ref() == Some(&name)
+        });
+        if member.is_none()
+            && !swlsp_twig::is_variable_use(&name)
+            && !name
+                .parent()
+                .is_some_and(|p| matches!(p.kind(), TWIG_ASSIGNMENT | TWIG_FOR_BLOCK))
+        {
+            return Ok(None);
+        }
+        let path = swlsp_uriutil::path(request_uri(request))?;
+        let resolver = PhpAccessResolver::for_suggestions(self.php.as_ref(), self.twig.as_deref())
+            .for_document(root);
+        let range = Some(hover_protocol_range(name.range_trimmed_trivia(), index));
+        let member_hover = if member.is_some() {
+            let Some(hover) = self.php_member_hover(&path, request, &name, &resolver)? else {
+                return Ok(None);
+            };
+            Some(hover)
+        } else {
+            None
+        };
+        let trace = resolver.variable_origins(&path, root, &name, &|| ctx.is_cancelled());
+        if ctx.is_cancelled() {
+            return Ok(None);
+        }
+        let mut hover = match member_hover {
+            Some(hover) => Some(hover),
+            None => self.variable_hover(&path, root, &name, &resolver, &trace, range)?,
+        };
+        if (member.is_some() || swlsp_twig::is_variable_use(&name))
+            && let Some(ty) =
+                resolver.narrowed_type_at(&path, root, member.as_ref().unwrap_or(&name))
+        {
+            let text = format!("**Type in this branch** `{ty}`");
+            match &mut hover {
+                Some(hover) => {
+                    let _ = write!(hover.contents.value, "\n\n{text}");
+                }
+                None => hover = Some(markdown_hover(text, range)),
+            }
+        }
+        let Some(mut hover) = hover else {
+            return Ok(None);
+        };
+        super::origin::append_origins(
+            &mut hover.contents.value,
+            trace,
+            request,
+            ctx,
+            self.server.as_ref(),
+            self.php.as_ref(),
+        );
+        Ok(Some(hover))
+    }
+
+    fn php_member_hover(
+        &self,
+        template_path: &str,
         request: &HoverRequest,
-        node: &SyntaxNode,
-        resolver_slot: &mut Option<PhpAccessResolver<'a>>,
+        name_node: &SyntaxNode,
+        resolver: &PhpAccessResolver<'_>,
     ) -> HoverResult {
         let (Some(root), Some(php)) = (request.root.as_ref(), self.php.as_ref()) else {
             return Ok(None);
         };
-        let Some(name_node) = twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_NAME]) else {
-            return Ok(None);
-        };
-        let is_member = name_node.ancestors().skip(1).any(|current| {
-            current.kind() == TWIG_ACCESSOR
-                && swlsp_twig::accessor_member_name_node(&current).as_ref() == Some(&name_node)
-        });
-        if !is_member {
-            return Ok(None);
-        }
-        let template_path = swlsp_uriutil::path(request_uri(request))?;
-        let resolver = self.suggestion_resolver(root, resolver_slot);
         let Some((accessor, resolution)) =
-            resolver.resolve_named_access(&template_path, root, &name_node)
+            resolver.resolve_named_access(template_path, root, name_node)
         else {
             return Ok(None);
         };
@@ -111,7 +164,7 @@ impl TwigHoverProvider {
                 .find(|(name, _)| name == &resolution.name)
         {
             let label = if resolver
-                .translated_fields(&template_path, root, &accessor)
+                .translated_fields(template_path, root, &accessor)
                 .is_some()
             {
                 "Shopware translated field"
@@ -146,7 +199,7 @@ impl TwigHoverProvider {
         }
         if resolution.name == "data"
             && let Some((class, data)) =
-                resolver.cms_data_for_slot(&template_path, root, &accessor, &resolution.receiver)
+                resolver.cms_data_for_slot(template_path, root, &accessor, &resolution.receiver)
         {
             sections.push(format!("CMS data `{data}` from `{class}::enrich()`"));
         }
@@ -165,86 +218,44 @@ impl TwigHoverProvider {
         )))
     }
 
-    fn variable_hover<'a>(
-        &'a self,
-        request: &HoverRequest,
+    fn variable_hover(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
         node: &SyntaxNode,
-        resolver_slot: &mut Option<PhpAccessResolver<'a>>,
+        resolver: &PhpAccessResolver<'_>,
+        trace: &swlsp_twig::OriginTrace,
+        range: Option<protocol::Range>,
     ) -> HoverResult {
-        let Some(name_node) = twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_NAME]) else {
-            return Ok(None);
-        };
-        let Some(line_index) = request.line_index() else {
-            return Ok(None);
-        };
-        let range = Some(hover_protocol_range(
-            name_node.range_trimmed_trivia(),
-            line_index,
-        ));
-        let name = name_node.text().to_string().trim().to_owned();
-        let path = swlsp_uriutil::path(request_uri(request))?;
-        if let Some(root) = request.root.as_ref()
-            && let Some(binding) = LoopBinding::at(&name_node)
-        {
-            let resolver = self.suggestion_resolver(root, resolver_slot);
-            let ty = binding.ty(resolver, &path, root);
-            return Ok((!ty.is_unknown()).then(|| {
-                markdown_hover(
-                    format!("**Twig loop variable** `{name}`\n\nPHP type: `{ty}`"),
-                    range,
-                )
-            }));
-        }
-        let mut declarations = None;
-        if let Some(root) = request.root.as_ref() {
-            let resolver = self.suggestion_resolver(root, resolver_slot);
-            let assignments = resolver.assignments_at(root, &name_node);
-            if !assignments.is_empty() {
-                let ty = resolver.local_type(&path, root, &name_node);
-                let mut description = if ty.is_unknown() {
-                    format!("**Twig variable** `{name}`")
-                } else {
-                    format!("**Twig variable** `{name}` · `{ty}`")
-                };
-                for assignment in assignments.iter().take(4) {
-                    if let Some(expr) = assignment.expression
-                        && let Some(text) = request
-                            .source()
-                            .get(usize::from(expr.start())..usize::from(expr.end()))
-                    {
-                        let short: String = text.chars().take(160).collect();
-                        description.push_str(&format!(
-                            "\n\n```twig\n{name} = {}\n```",
-                            short.replace('`', "ˋ")
-                        ));
+        let name = node.text_string().trim().to_owned();
+        let first = trace.steps.first();
+        if let Some(step) = first.filter(|step| step.root.as_ref() == Some(root)) {
+            match step.kind {
+                OriginKind::Loop | OriginKind::LoopKey => {
+                    let mut text = format!("**Twig loop variable** `{name}`");
+                    if !step.ty.is_unknown() {
+                        let _ = write!(text, "\n\nPHP type: `{}`", step.ty);
                     }
+                    return Ok(Some(markdown_hover(text, range)));
                 }
-                return Ok(Some(markdown_hover(description, range)));
-            }
-            let declared =
-                declarations.get_or_insert_with(|| swlsp_twig::twig_type_declarations(root));
-            if !declared.contains_key(&name)
-                && let Some(ty) = resolver.inherited_variable(&path, root, &name_node)
-            {
-                return Ok(Some(markdown_hover(
-                    format!("**Inherited Twig variable** `{name}` · `{ty}`"),
-                    range,
-                )));
+                OriginKind::Assignment | OriginKind::With => {
+                    let ty = resolver.local_type(path, root, node);
+                    let mut text = format!("**Twig variable** `{name}`");
+                    if !ty.is_unknown() {
+                        let _ = write!(text, " · `{ty}`");
+                    }
+                    return Ok(Some(markdown_hover(text, range)));
+                }
+                _ => {}
             }
         }
-        if twigquery::closest_node_of_kind(&name_node, &[TWIG_VAR]).is_none() {
+        if !swlsp_twig::is_variable_use(node) {
             return Ok(None);
         }
-        if let Some(accessor) = twigquery::closest_node_of_kind(&name_node, &[TWIG_ACCESSOR]) {
-            let first = twigquery::iterate_nodes(&accessor, &[TWIG_LITERAL_NAME]).next();
-            if first.as_ref() != Some(&name_node) {
-                return Ok(None);
-            }
-        }
-        if let Some(root) = request.root.as_ref()
-            && let Some(declaration) = declarations
-                .get_or_insert_with(|| swlsp_twig::twig_type_declarations(root))
-                .get(&name)
+        if matches!(
+            first.map(|step| &step.kind),
+            Some(OriginKind::Annotation | OriginKind::Types)
+        ) && let Some(declaration) = resolver.declarations_for(root).get(&name)
         {
             let mut markdown = format!(
                 "**Twig variable** `{name}`\n\nDeclared type: `{}`",
@@ -264,10 +275,36 @@ impl TwigHoverProvider {
             }
             return Ok(Some(markdown_hover(markdown, range)));
         }
+        if !matches!(
+            first.map(|s| &s.kind),
+            Some(OriginKind::Global | OriginKind::Render(_))
+        ) {
+            if let Some(ty) = resolver.inherited_variable(path, root, node) {
+                return Ok(Some(markdown_hover(
+                    format!("**Inherited Twig variable** `{name}` · `{ty}`"),
+                    range,
+                )));
+            }
+            if first.is_some() {
+                return Ok(Some(markdown_hover(
+                    format!("**Inherited Twig variable** `{name}`"),
+                    range,
+                )));
+            }
+        }
+        self.external_variable_hover(path, &name, range)
+    }
+
+    fn external_variable_hover(
+        &self,
+        path: &str,
+        name: &str,
+        range: Option<protocol::Range>,
+    ) -> HoverResult {
         if let Some(php) = self.php.as_ref() {
             let names = self.twig.as_deref().map_or_else(
-                || swlsp_twig::template_names(&path),
-                |twig| twig.template_names(&path),
+                || swlsp_twig::template_names(path),
+                |twig| twig.template_names(path),
             );
             let variables = php.twig_template_variables(&names)?;
             if let Some(variable) = variables.iter().find(|variable| variable.name == name) {
@@ -287,7 +324,7 @@ impl TwigHoverProvider {
         let Some(twig) = self.twig.as_deref() else {
             return Ok(None);
         };
-        let globals = twig.get_globals(&name)?;
+        let globals = twig.get_globals(name)?;
         let Some(global) = globals.first() else {
             return Ok(None);
         };
@@ -375,23 +412,46 @@ fn append_twig_documentation(
 }
 
 impl HoverProvider for TwigHoverProvider {
-    fn get_hover(&self, _ctx: &Context, request: &HoverRequest) -> HoverResult {
-        if !request_uri(request).to_lowercase().ends_with(".twig") {
+    fn get_hover(&self, ctx: &Context, request: &HoverRequest) -> HoverResult {
+        if ctx.is_cancelled() || !request_uri(request).to_lowercase().ends_with(".twig") {
             return Ok(None);
         }
         let Some(node) = request.node.as_ref() else {
             return Ok(None);
         };
         let documentation = swlsp_twig::documentation_for_node(node);
-        if let Some(twig) = self.twig.as_ref()
-            && let Some(pattern) = swlsp_twig::include_pattern_at(node)
-            && let Ok(names) = twig.matching_templates(&pattern)
+        let literal_path = twigquery::literal_string_at(node)
+            .map(|_| swlsp_uriutil::path(request_uri(request)).unwrap_or_default());
+        if let (Some(twig), Some(root), Some(path)) = (
+            self.twig.as_deref(),
+            request.root.as_ref(),
+            literal_path.as_deref(),
+        ) && let Some(arg) = twig.cms_slot_argument(path, root, node)
+            && let Some(slot) = arg.slot()
+        {
+            return Ok(Some(markdown_hover(
+                format!(
+                    "**CMS block slot** `{}` in `{}`\n\nDefault element `{}`. The element can be replaced in Shopping Experiences.",
+                    arg.name, arg.block.name, slot.element
+                ),
+                request_byte_range(request, Some(arg.range)),
+            )));
+        }
+        if let (Some(twig), Some(path)) = (self.twig.as_ref(), literal_path)
+            && let Some(swlsp_twig::IncludeSuggestions { names, preferred }) =
+                twig.include_suggestions(&path, node, &|| ctx.is_cancelled())
             && !names.is_empty()
         {
             let items = names
                 .iter()
                 .take(10)
-                .map(|n| format!("- `{n}`"))
+                .map(|n| {
+                    if Some(n) == preferred.as_ref() {
+                        format!("- `{n}` (registered default)")
+                    } else {
+                        format!("- `{n}`")
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             return Ok(Some(markdown_hover(
@@ -399,14 +459,8 @@ impl HoverProvider for TwigHoverProvider {
                 None,
             )));
         }
-        let mut resolver = None;
-        match self.php_member_hover(request, node, &mut resolver) {
-            Ok(None) => {}
-            result => return result.map(|hover| append_twig_documentation(hover, &documentation)),
-        }
-        match self.variable_hover(request, node, &mut resolver) {
-            Ok(None) => {}
-            result => return result.map(|hover| append_twig_documentation(hover, &documentation)),
+        if let Some(hover) = self.name_hover(ctx, request, node)? {
+            return Ok(append_twig_documentation(Some(hover), &documentation));
         }
         match self.icon_hover(request, node) {
             Ok(None) => {}

@@ -47,8 +47,29 @@ fn register(server: &Registrar<'_>, s: &Services) {
             swlsp_parser_twig::syntax::HTML_COMMENT,
         ]),
     );
-    let opened = s.twig.clone();
-    let closed = s.twig.clone();
+    let twig = s.twig.clone();
+    let lsp = server.server.downgrade();
+    let update = move |path: &str, tree: Option<&swlsp_syntax::Tree>| {
+        twig.set_open_template(path, tree);
+        let Some(lsp) = lsp.upgrade() else {
+            return;
+        };
+        if lsp.initialization_options().cli_mode {
+            return;
+        }
+        let callers = twig.open_include_callers(path);
+        if !callers.is_empty() {
+            lsp.refresh_open_document_diagnostics(|doc| {
+                doc.language == Some(LanguageId::Twig)
+                    && swlsp_uriutil::path(&doc.uri).is_ok_and(|path| {
+                        callers
+                            .iter()
+                            .any(|caller| swlsp_twig::same_path(caller, &path))
+                    })
+            });
+        }
+    };
+    let opened = update.clone();
     server.document_observer(
         "twigCallers",
         swlsp_lsp::DocumentObserver {
@@ -56,7 +77,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                 if doc.language == Some(LanguageId::Twig)
                     && let Ok(path) = swlsp_uriutil::path(&doc.uri)
                 {
-                    opened.set_open_template(&path, doc.tree());
+                    opened(&path, doc.tree());
                 }
             })),
             did_close: Some(Arc::new(move |uri| {
@@ -65,7 +86,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                     .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("twig"))
                     && let Ok(path) = swlsp_uriutil::path(uri)
                 {
-                    closed.set_open_template(&path, None);
+                    update(&path, None);
                 }
             })),
         },

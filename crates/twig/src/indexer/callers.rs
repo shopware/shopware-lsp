@@ -1,7 +1,10 @@
 //! Caller lookup overlays the reference index with the open documents.
 use super::{DYNAMIC_INCLUDE_KEY, TwigIndexer, read, write};
-use crate::path::clean;
-use crate::{TemplateReference, computed_includes, include_matches, twig_template_references};
+use crate::path::{clean, without_bundle};
+use crate::{
+    TemplateReference, TemplateReferenceKind, TemplateVariableCatalog, computed_includes,
+    include_matches, twig_template_references,
+};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -15,6 +18,7 @@ struct Live {
     tree: Tree,
     direct: Vec<TemplateReference>,
     computed: Vec<TemplateReference>,
+    catalog: TemplateVariableCatalog,
 }
 
 #[derive(Default)]
@@ -39,6 +43,7 @@ impl TwigIndexer {
                 tree: tree.clone(),
                 direct: twig_template_references(&path, &root),
                 computed: computed_includes(&path, &root),
+                catalog: TemplateVariableCatalog::in_document(&path, &root),
             };
             write(&self.callers.live).insert(path, live);
         } else if write(&self.callers.live).remove(&path).is_none() {
@@ -51,6 +56,41 @@ impl TwigIndexer {
         read(&self.callers.live)
             .get(&clean(path))
             .map(|doc| doc.tree.clone())
+    }
+
+    pub(super) fn open_template_catalog(&self, path: &str) -> Option<TemplateVariableCatalog> {
+        read(&self.callers.live)
+            .get(&clean(path))
+            .map(|doc| doc.catalog.clone())
+    }
+
+    /// Direct open callers whose diagnostics can depend on this template.
+    /// Compare the relative name as Shopware may replace a bundle namespace.
+    pub fn open_include_callers(&self, path: &str) -> Vec<String> {
+        let path = clean(path);
+        {
+            let open = read(&self.callers.live);
+            if open.is_empty() || (open.len() == 1 && open.contains_key(&path)) {
+                return Vec::new();
+            }
+        }
+        // Resolve namespace-aware template names before taking the live lock.
+        let names = self.template_names(&path);
+        let open = read(&self.callers.live);
+        open.iter()
+            .filter(|(caller, doc)| {
+                **caller != path
+                    && doc.direct.iter().any(|r| {
+                        matches!(
+                            r.kind,
+                            TemplateReferenceKind::Include | TemplateReferenceKind::Embed
+                        ) && names
+                            .iter()
+                            .any(|name| without_bundle(name) == without_bundle(&r.template))
+                    })
+            })
+            .map(|(caller, _)| caller.clone())
+            .collect()
     }
 
     pub(super) fn open_template_paths(&self) -> Vec<String> {

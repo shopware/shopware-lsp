@@ -193,6 +193,26 @@ fn inner_bindings_shadow_a_loop_variable_without_changing_its_type_afterwards() 
 }
 
 #[test]
+fn assignments_in_isolated_scopes_override_only_the_local_binding() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let types = printed_types(
+        &php,
+        "{% set label = 'outer' %}
+{% with {label: 2} only %}
+    {{ label }}
+    {% if changed %}{% set label = 'temporary' %}{% endif %}
+    {{ label }}
+    {% set label = true %}
+    {{ label }}
+{% endwith %}
+{{ label }}",
+    );
+    assert_eq!(types, ["int", "int|string", "bool", "string"]);
+    php.close().unwrap();
+}
+
+#[test]
 fn only_traversable_objects_expose_explicit_element_types() {
     let cache = tempfile::tempdir().unwrap();
     let php = php_index(cache.path());
@@ -433,4 +453,113 @@ fn prepared_guards_respect_assignment_order_and_document_boundaries() {
         }
         assert_eq!(nullable, expected);
     }
+}
+
+#[test]
+fn guards_narrow_instanceof_across_boolean_expressions_and_branches() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let source = r"{# @var item \App\Product|\App\Media|null #}
+{% if item is instanceof('App\\Media') %}
+    {{ item }}{{ item.url }}
+{% elseif item is not null %}
+    {{ item }}
+{% endif %}
+{% set isProduct = item is instanceof('\\App\\Product') %}
+{% if not isProduct %}{{ item }}{% else %}{{ item.name }}{% endif %}
+{% if item is instanceof('App\\Product') or item is instanceof('App\\Media') %}{{ item }}{% endif %}
+{{ item }}
+{% if item is instanceof(type) %}{{ item }}{% endif %}
+{% if item is instanceof('App\\Missing') %}{{ item }}{% endif %}";
+    assert_eq!(
+        printed_types(&php, source),
+        [
+            r"App\Media",
+            "string",
+            r"App\Product",
+            r"App\Media|null",
+            "string",
+            r"App\Media|App\Product",
+            r"App\Media|App\Product|null",
+            r"App\Media|App\Product|null",
+            r"App\Media|App\Product|null",
+        ]
+    );
+    php.close().unwrap();
+}
+
+#[test]
+fn guards_respect_reassignments_shadowing_and_the_php_class_hierarchy() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    index_php(
+        &php,
+        "/project/src/Models.php",
+        r"<?php namespace App;
+        class Special extends Product { public int $custom; }
+        class Box { public Product $item; }
+    ",
+    );
+    let source = r"{# @var item \App\Product #}{# @var other \App\Product #}
+{# @var box \App\Box #}{# @var items \App\Product[] #}
+{% if box.item is instanceof('App\\Special') %}{{ box.item.custom }}{% endif %}
+{% set guard = item is instanceof('App\\Special') %}
+{% if guard %}
+    {{ item.custom }}
+    {% for item in items %}{{ item }}{% endfor %}
+    {% with {item: other} %}{{ item }}{% endwith %}
+    {{ item }}
+    {% set item = other %}{{ item }}
+{% endif %}
+{% set item = other %}{% if guard %}{{ item }}{% endif %}
+{% if item.manufacturer is not null %}
+   {% set item = other %}{{ item.manufacturer }}
+{% endif %}";
+    assert_eq!(
+        printed_types(&php, source),
+        [
+            "int",
+            "int",
+            r"App\Product",
+            r"App\Product",
+            r"App\Special",
+            r"App\Product",
+            r"App\Product",
+            r"App\Manufacturer|null"
+        ]
+    );
+    php.close().unwrap();
+}
+
+#[test]
+fn guards_follow_short_circuit_and_ternary_evaluation_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let php = app_index(temp.path());
+    let source = r"{# @var item \App\Media|\App\Product #}
+{{ item is instanceof('App\\Media') ? item.url : item.name }}
+{{ item is not instanceof('App\\Product') or item.name }}
+{{ item is instanceof('App\\Media') and item.url }}
+{{ item is instanceof('App\\Media') or item.name }}
+{{ item.name }}";
+    let root = swlsp_parser_twig::parse(source).root();
+    let resolver = PhpAccessResolver::new(Some(&php), None).for_document(&root);
+    let actual = twigquery::iterate_nodes(&root, &[swlsp_parser_twig::syntax::TWIG_ACCESSOR])
+        .map(|node| {
+            resolver
+                .accessor_receiver_type("/project/templates/card.html.twig", &root, &node)
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            r"App\Media",
+            r"App\Product",
+            r"App\Product",
+            r"App\Media",
+            r"App\Product",
+            r"App\Media|App\Product"
+        ]
+    );
+    php.close().unwrap();
 }

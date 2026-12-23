@@ -3,6 +3,7 @@
 mod component;
 mod deprecation;
 mod enums_macros;
+mod include;
 mod markup;
 mod member;
 mod null_access;

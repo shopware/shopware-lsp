@@ -256,6 +256,9 @@ impl PhpAccessResolver<'_> {
     }
 
     pub(crate) fn cms_slot_type(&self, path: &str, name: &str) -> Option<Type> {
+        if name == "block" {
+            return self.cms_block_type(path);
+        }
         if name != "element" {
             return None;
         }
@@ -281,8 +284,18 @@ impl PhpAccessResolver<'_> {
         Some(Type::named(SLOT, vec![]))
     }
 
-    /// The template dispatch narrows only the original element, never a
-    /// second slot, a macro parameter or a re-bound local of the same name.
+    /// Fallback for projects without the PHP definition of getSlot().
+    pub(crate) fn cms_get_slot_type(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+        call: &SyntaxNode,
+    ) -> Option<Type> {
+        self.slot_call(path, root, call)?.slot()?;
+        Some(Type::nullable(Type::named(SLOT, vec![])))
+    }
+
+    /// Specialize the dispatched element or a known block slot default.
     /// Returns the resolver class and the object it writes to the slot.
     pub fn cms_data_for_slot(
         &self,
@@ -291,21 +304,35 @@ impl PhpAccessResolver<'_> {
         accessor: &SyntaxNode,
         receiver: &Type,
     ) -> Option<(String, Type)> {
-        self.original_slot(path, root, accessor, receiver)?;
-        let element = self.cms_element(path)?;
+        let name = self.slot_element_name(path, root, accessor, receiver)?;
+        let element = self.twig?.cms_element(self.snapshot(), &name)?;
         Some((element.resolver, element.data?))
     }
 
-    pub(crate) fn original_slot(
+    pub(crate) fn slot_element_name(
         &self,
         path: &str,
         root: &SyntaxNode,
         accessor: &SyntaxNode,
         receiver: &Type,
-    ) -> Option<()> {
-        if receiver.name() != SLOT {
-            return None;
+    ) -> Option<String> {
+        if crate::cms_config::unwrap_nullable(receiver).is_some_and(|ty| ty.name() == SLOT) {
+            return self.guarded_element(root, accessor, || {
+                if let Some(slot) = self.block_slot_receiver(path, root, accessor) {
+                    return Some(slot.slot()?.element.clone());
+                }
+                self.dispatched_element_name(path, root, accessor)
+            });
         }
+        None
+    }
+
+    fn dispatched_element_name(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+        accessor: &SyntaxNode,
+    ) -> Option<String> {
         let value = direct_child(&direct_child(accessor, TWIG_OPERAND)?, TWIG_LITERAL_NAME)?;
         if value.text_string().trim() != "element"
             || value.ancestors().any(|n| n.kind() == TWIG_MACRO)
@@ -318,6 +345,6 @@ impl PhpAccessResolver<'_> {
         {
             return None;
         }
-        Some(())
+        self.cms_element_name(path)
     }
 }

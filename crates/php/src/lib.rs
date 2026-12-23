@@ -74,7 +74,8 @@ pub use persistence::{
 };
 pub use semantic_api::{compare_fold, reference_at, symbol_at};
 pub use twig_context::{
-    TwigRange, TwigTemplateContext, TwigTemplateVariable, guessed_controller_template,
+    TwigRange, TwigTemplateContext, TwigTemplateVariable, extract_twig_template_contexts,
+    guessed_controller_template,
 };
 
 use loader::WorkspaceGraphRepositoryLoader;

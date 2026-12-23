@@ -4,6 +4,7 @@
 //! ranges to UTF-16 positions only when building the protocol range.
 
 mod live_component_event;
+mod origin;
 mod twig;
 mod twig_component;
 mod twig_constant;

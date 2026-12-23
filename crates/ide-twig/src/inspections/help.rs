@@ -70,6 +70,24 @@ pub(crate) const MARKUP: &[RuleHelp] = &[
 
 pub(crate) const TWIG: &[RuleHelp] = &[
     help(
+        "twig.include.missing",
+        "Pass the required input in the variables map. The quick fix can forward a compatible variable of the same name.",
+        "Only isolated calls to a single template with a types tag are checked. Calls with dynamic maps and known globals are skipped.",
+        "Mark an optional input with ? after its name in the types tag.",
+    ),
+    help(
+        "twig.include.typo",
+        "Check the argument name against the target's types tag. The quick fix corrects a likely typo and preserves the value.",
+        "Only an unambiguous one-edit match is reported. Templates can accept additional inputs.",
+        "Declare the additional input in the target if the spelling is intentional.",
+    ),
+    help(
+        "twig.include.type",
+        "Pass a value compatible with the declared input type. A quick fix removes quotes from simple boolean and integer literals.",
+        "Unknown types and unions with a compatible alternative are skipped.",
+        "Use a union in the types tag if the template accepts several types.",
+    ),
+    help(
         "twig.template.missing",
         "Correct the template name, or create the template; quick fixes offer close names \
          and, for a name below templates/, create the file.",

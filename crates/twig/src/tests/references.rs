@@ -83,6 +83,68 @@ fn template_dependencies_respect_provided_and_isolated_contexts() {
 }
 
 #[test]
+fn include_completion_recovers_unfinished_arguments_and_replaces_whole_names() {
+    for (marked, key, expected) in [
+        ("{% include 'x' with {  |", true, ""),
+        ("{% sw_include 'x' with {a: b,\n   |", true, ""),
+        ("{% embed 'x' with { '|title': foo } %}", true, "title"),
+        ("{{ include('x', {ti|tle: foo}) }}", true, "title"),
+        ("{% include 'x' with {title:   |", false, ""),
+        ("{% include 'x' with {'title':|} %}", false, ""),
+        ("{{ include('x', {title: |caption}) }}", false, "caption"),
+        (
+            "{{ include(variables: {title: caption|}, template: 'x') }}",
+            false,
+            "caption",
+        ),
+    ] {
+        let offset = marked.find('|').unwrap() as u32;
+        let source = marked.replace('|', "");
+        let root = swlsp_parser_twig::parse(&source).root();
+        assert_eq!(root.text().to_string(), source);
+        let context = include_completion_at(&root, offset).expect(marked);
+        let range = match context.position {
+            IncludePosition::Key { current } => {
+                assert!(key, "{marked}");
+                current.map(|(_, range)| range)
+            }
+            IncludePosition::Value { name, range } => {
+                assert!(!key, "{marked}");
+                assert_eq!(name, "title");
+                Some(range)
+            }
+        };
+        if let Some(range) = range {
+            assert!(range.contains_inclusive(offset.into()), "{marked}");
+            assert_eq!(&source[range], expected, "{marked}");
+        } else {
+            assert!(expected.is_empty(), "{marked}");
+        }
+    }
+}
+
+#[test]
+fn include_completion_leaves_nested_and_computed_expressions_alone() {
+    for marked in [
+        "{% include name with {#} %}",
+        "{% include 'x' ~ postfix with {#} %}",
+        "{% include 'x' with {options: {nested: #}} %}",
+        "{% include 'x' with {title: product.#} %}",
+        "{% include 'x' with {title: product|upper#} %}",
+        "{% include 'x' with {(key): #} %}",
+        "{{ include('x', {title: [item#]}) }}",
+        "{{ other('x', {title: #}) }}",
+        "{{ include('x', {}, with_context: {title: #}) }}",
+    ] {
+        let offset = marked.find('#').unwrap() as u32;
+        let source = marked.replace('#', "");
+        let root = swlsp_parser_twig::parse(&source).root();
+        assert_eq!(root.text().to_string(), source);
+        assert!(include_completion_at(&root, offset).is_none(), "{marked}");
+    }
+}
+
+#[test]
 fn include_parameter_context_recognizes_supported_forms() {
     for (source, needle, template, kind) in [
         (
@@ -446,4 +508,109 @@ class LegacyTokenParser implements \Twig\TokenParser\TokenParserInterface {
         .expect("deprecated");
     assert!(message.contains("modern"));
     reopened.close().unwrap();
+}
+
+#[test]
+fn include_argument_contract_tracks_index_and_live_document() {
+    let cache = tempfile::tempdir().unwrap();
+    let path = "/project/templates/card.html.twig";
+    let source = "🎉\n{% types { product: 'App\\\\Product', title?: 'string' } %}{{ title }}";
+    let caller = swlsp_parser_twig::parse("{% include 'card.html.twig' only %}");
+    let literal = include_calls(&caller.root()).next().unwrap().literal;
+    let index = TwigIndexer::new(cache.path(), None).unwrap();
+    index
+        .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+        .unwrap();
+    index.close().unwrap();
+
+    let index = TwigIndexer::new(cache.path(), None).unwrap();
+    let contract = index.include_contract(&literal, None).unwrap().unwrap();
+    assert_eq!(contract.parameters.len(), 2);
+    assert_eq!(&source[contract.parameters[0].name_range], "product");
+    assert_eq!(contract.parameters[0].ty, r"App\Product");
+    assert!(contract.parameters[1].optional);
+    let variables = index.get_template_variables(&["card.html.twig"]).unwrap();
+    assert_eq!(variables.len(), 2);
+    assert_eq!(variables[1].range, contract.parameters[1].name_range);
+
+    let live = swlsp_parser_twig::parse("{% types { price: 'int' } %}");
+    index.set_open_template(path, Some(&live.tree));
+    assert_eq!(
+        index
+            .include_contract(&literal, None)
+            .unwrap()
+            .unwrap()
+            .parameters[0]
+            .name,
+        "price"
+    );
+    assert!(
+        index
+            .find_template_variable("title", &["card.html.twig"])
+            .unwrap()
+            .is_empty()
+    );
+    index.set_open_template(path, None);
+    assert_eq!(
+        index.include_contract(&literal, None).unwrap().unwrap(),
+        contract
+    );
+
+    index
+        .index(&ParsedFile::new(
+            path,
+            b"{# @var product Product #}{{ product }}".to_vec(),
+        ))
+        .unwrap();
+    assert!(index.include_contract(&literal, None).unwrap().is_none());
+    index
+        .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+        .unwrap();
+    index.removed_files(&[path.to_owned()]).unwrap();
+    assert!(index.include_contract(&literal, None).unwrap().is_none());
+
+    // Shape braces inside quoted types must not fool closing-brace detection.
+    index
+        .index(&ParsedFile::new(
+            path,
+            b"{% types { data: 'array{a: int}' } %}".to_vec(),
+        ))
+        .unwrap();
+    assert_eq!(
+        index
+            .include_contract(&literal, None)
+            .unwrap()
+            .unwrap()
+            .parameters
+            .len(),
+        1
+    );
+    index
+        .index(&ParsedFile::new(
+            path,
+            b"{% types { data: 'array{a: int}' %}".to_vec(),
+        ))
+        .unwrap();
+    assert!(index.include_contract(&literal, None).unwrap().is_none());
+    index.close().unwrap();
+}
+
+#[test]
+fn include_argument_query_skips_dynamic_or_unfinished_maps() {
+    for source in [
+        "{% include 'card.html.twig' with {title: } only %}",
+        "{% include 'card.html.twig' with {(key): title} only %}",
+        "{% include 'card.html.twig' with {title: a, title: b} only %}",
+        "{% include 'card.html.twig' with {...values} only %}",
+        "{% include 'card.html.twig' with values|merge({title: x}) only %}",
+        "{% include 'card.html.twig' ~ suffix with {x: y} only %}",
+        "{% include 'card.html.twig' with {x: y} only ",
+        "{{ include('card.html.twig', values, false) }}",
+        "{{ include(['card.html.twig', 'other.twig'], {}, false) }}",
+        "{{ include('card.html.twig', {foo: true}, false }}",
+    ] {
+        let tree = swlsp_parser_twig::parse(source);
+        assert_eq!(tree.root().text().to_string(), source);
+        assert_eq!(include_calls(&tree.root()).count(), 0, "{source}");
+    }
 }

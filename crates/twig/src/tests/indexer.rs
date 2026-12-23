@@ -1088,3 +1088,54 @@ fn bundle_changes_refresh_only_template_symbols() {
     php.close().unwrap();
     store.close().unwrap();
 }
+
+#[test]
+fn instanceof_guards_select_the_persisted_constant_receiver() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = php_index(cache.path());
+    index_php(
+        &php,
+        "/project/src/Types.php",
+        r"<?php namespace App;
+        class First { public const LABEL = 'first'; }
+        class Second { public const LABEL = 'second'; }",
+    );
+    let open = || {
+        let twig = TwigIndexer::new(cache.path(), None).unwrap();
+        twig.set_dependencies(Some(php.clone()), None);
+        twig
+    };
+    let path = "/project/templates/card.html.twig";
+    let source = r"{# @var value \App\First|\App\Second #}
+        {% if value is instanceof('App\\First') %}
+          {{ constant('LABEL', value) }}
+        {% endif %}";
+    let count = |twig: &TwigIndexer, class: &str| {
+        twig.get_constant_references(&ConstantReference {
+            class: class.into(),
+            name: "LABEL".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .len()
+    };
+    let twig = open();
+    twig.index(&file(path, source)).unwrap();
+    assert_eq!(count(&twig, r"App\First"), 1);
+    assert_eq!(count(&twig, r"App\Second"), 0);
+    twig.close().unwrap();
+    let twig = open();
+    assert_eq!(count(&twig, r"App\First"), 1);
+    assert_eq!(count(&twig, r"App\Second"), 0);
+    twig.index(&file(
+        path,
+        &source.replace("is instanceof", "is not instanceof"),
+    ))
+    .unwrap();
+    assert_eq!(count(&twig, r"App\First"), 0);
+    assert_eq!(count(&twig, r"App\Second"), 1);
+    twig.removed_files(&[path.to_owned()]).unwrap();
+    assert_eq!(count(&twig, r"App\Second"), 0);
+    twig.close().unwrap();
+    php.close().unwrap();
+}

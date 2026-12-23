@@ -2474,6 +2474,36 @@ Languages: twig. Domain: `twig`.
 
 - Fix: Pass the fully qualified name of an existing PHP enum; a quick fix offers close names.
 
+## `twig.include`
+
+Missing, misspelled or incompatible arguments to Twig includes and embeds with explicit types declarations.
+
+Languages: twig. Domain: `twig`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `twig.include.missing` | warning | yes |
+| `twig.include.type` | warning | yes |
+| `twig.include.typo` | warning | yes |
+
+**`twig.include.missing`**
+
+- Fix: Pass the required input in the variables map. The quick fix can forward a compatible variable of the same name.
+- Exceptions: Only isolated calls to a single template with a types tag are checked. Calls with dynamic maps and known globals are skipped.
+- Opt out: Mark an optional input with ? after its name in the types tag.
+
+**`twig.include.type`**
+
+- Fix: Pass a value compatible with the declared input type. A quick fix removes quotes from simple boolean and integer literals.
+- Exceptions: Unknown types and unions with a compatible alternative are skipped.
+- Opt out: Use a union in the types tag if the template accepts several types.
+
+**`twig.include.typo`**
+
+- Fix: Check the argument name against the target's types tag. The quick fix corrects a likely typo and preserves the value.
+- Exceptions: Only an unambiguous one-edit match is reported. Templates can accept additional inputs.
+- Opt out: Declare the additional input in the target if the spelling is intentional.
+
 ## `twig.macro`
 
 Macro calls naming macros the imported template does not define.

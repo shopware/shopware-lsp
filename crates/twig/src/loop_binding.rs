@@ -11,8 +11,8 @@ use crate::template_variable::{is_descendant_node, is_variable_reference};
 
 pub struct LoopBinding {
     pub declaration: TextRange,
-    collection: SyntaxNode,
-    is_key: bool,
+    pub(crate) collection: SyntaxNode,
+    pub(crate) is_key: bool,
 }
 
 impl LoopBinding {

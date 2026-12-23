@@ -678,6 +678,24 @@ fn twig_parameters_and_php_members_follow_partial_callers_and_scopes() {
 }
 
 #[test]
+fn twig_dynamic_include_arguments_still_highlight_as_parameters() {
+    let source =
+        "{% sw_include 'element-' ~ kind ~ '.html.twig' with {options: {title: caption}} %}";
+    let provider = TwigSymbolProvider::new(None, None, None);
+    let actual = tokens(&provider, "file:///templates/base.html.twig", source, 1);
+    assert_tokens(
+        source,
+        &actual,
+        &[
+            ("kind", VARIABLE),
+            ("options", PARAMETER),
+            ("title", PROPERTY),
+            ("caption", VARIABLE),
+        ],
+    );
+}
+
+#[test]
 fn twig_include_arguments_keep_nested_hashes_as_properties() {
     let source = "{{ include('card.html.twig', {details: {name: title}, other}) }}";
     let provider = TwigSymbolProvider::new(None, None, None);

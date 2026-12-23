@@ -19,7 +19,7 @@ use crate::template_variable::is_descendant_node;
 
 /// How deep expression typing may recurse through assignments and nested
 /// expressions before it gives up.
-const MAX_DEPTH: u32 = 48;
+pub(crate) const MAX_DEPTH: u32 = 48;
 
 thread_local! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
@@ -228,6 +228,15 @@ pub(crate) enum ScopedBinding {
 }
 
 /// A hash entry or an `only` boundary shadows an outer variable in the body.
+pub(crate) fn direct_scoped_hash(header: &SyntaxNode) -> Option<SyntaxNode> {
+    match header.kind() {
+        TWIG_WITH_STARTING_BLOCK => direct_child(header, TWIG_EXPRESSION)
+            .and_then(|expr| direct_child(&expr, TWIG_LITERAL_HASH)),
+        TWIG_EMBED_STARTING_BLOCK => crate::template_variable::direct_with_hash(header),
+        _ => None,
+    }
+}
+
 pub(crate) fn scoped_hash_binding(
     scope: &SyntaxNode,
     name_node: &SyntaxNode,
@@ -241,7 +250,7 @@ pub(crate) fn scoped_hash_binding(
     if is_descendant_node(name_node, &header) {
         return None;
     }
-    let hash = twigquery::iterate_nodes(&header, &[TWIG_LITERAL_HASH]).next();
+    let hash = direct_scoped_hash(&header);
     let value = hash.as_ref().and_then(|hash| {
         direct_child(hash, TWIG_LITERAL_HASH_ITEMS)?
             .children()
@@ -273,11 +282,11 @@ impl PhpAccessResolver<'_> {
         if let Some(parameter) = self.arrow_parameter_type(template_path, root, name_node, name) {
             return Some(parameter);
         }
-        if let Some(scoped) = self.scoped_hash_type(template_path, root, name_node, name) {
-            return Some(scoped);
-        }
         if let Some(assigned) = self.assigned_type(template_path, root, name_node, name) {
             return Some(assigned);
+        }
+        if let Some(scoped) = self.scoped_hash_type(template_path, root, name_node, name) {
+            return Some(scoped);
         }
         let macro_node = enclosing(name_node, TWIG_MACRO)?;
         macro_parameter_names(&macro_node)
@@ -324,28 +333,6 @@ impl PhpAccessResolver<'_> {
         None
     }
 
-    /// The type `name` has right after `node`, when an assignment up to and
-    /// including `node` reaches there.
-    pub(crate) fn assigned_type_after(
-        &self,
-        template_path: &str,
-        root: &SyntaxNode,
-        node: &SyntaxNode,
-        name: &str,
-    ) -> Option<Type> {
-        let sets = self
-            .prepared_sets(root)
-            .unwrap_or_else(|| std::rc::Rc::new(set_index(root)));
-        let binding = sets.get(name)?.iter().rev().find(|binding| {
-            binding.set.parent().as_ref() == node.parent().as_ref()
-                && binding.set.text_range().end() <= node.text_range().end()
-        })?;
-        Some(match &binding.value {
-            Some(value) => self.expression_type(template_path, root, Some(value)),
-            None => self.captured_type(),
-        })
-    }
-
     /// The type of a name inside `{% with {…} %}` or the blocks of
     /// `{% embed … with {…} %}`: the value the hash gives it. With `only`
     /// nothing else but the globals is visible there.
@@ -375,17 +362,11 @@ impl PhpAccessResolver<'_> {
         name_node: &SyntaxNode,
         name: &str,
     ) -> Option<Type> {
-        let prepared = self.prepared_sets(root);
-        let computed;
-        let sets = match &prepared {
-            Some(sets) => sets.as_ref(),
-            None => {
-                computed = set_index(root);
-                &computed
-            }
-        };
+        let sets = self.sets_for(root);
         let bindings = sets.get(name)?;
-        let (visible, exhaustive) = reaching_sets(bindings, name_node);
+        // A set inside a with/embed body can override the hash, while
+        // assignments outside that scope cannot override its bindings.
+        let (visible, exhaustive) = crate::locals::visible_sets(bindings, name_node, name);
         if visible.is_empty() {
             return None;
         }
@@ -398,11 +379,14 @@ impl PhpAccessResolver<'_> {
         }
         // Assigned on some paths only: elsewhere the variable keeps the
         // value it had before, which must be known as well.
-        let outer = if enclosing(name_node, TWIG_MACRO).is_some() {
-            Type::unknown()
-        } else {
-            self.root_name_type(template_path, root, name)
-        };
+        let outer =
+            if let Some(scoped) = self.scoped_hash_type(template_path, root, name_node, name) {
+                scoped
+            } else if enclosing(name_node, TWIG_MACRO).is_some() {
+                Type::unknown()
+            } else {
+                self.root_name_type(template_path, root, name)
+            };
         // Storefront templates sometimes provide their element settings
         // as a fallback only when an optional caller variable is absent.
         if outer.is_unknown() && values.iter().all(|ty| self.config_map_item(ty).is_some()) {

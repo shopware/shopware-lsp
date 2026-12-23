@@ -7,9 +7,10 @@ use swlsp_parser_twig::ast::{AstNode, TwigFilter, TwigFunctionCall, TwigLiteralS
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::rowan::NodeOrToken;
-use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
+use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange};
 
 use crate::compare_fold;
+use crate::include_completion::{IncludePosition, include_completion_at, include_target};
 use crate::macros::{collect_macro_imports, direct_child, literal_name};
 
 /// One value read from a Twig template's input context. `range` points at
@@ -38,6 +39,7 @@ pub struct TemplateVariableCatalog {
     pub file_path: String,
     pub variables: Vec<TemplateVariable>,
     pub dependencies: Vec<TemplateDependency>,
+    pub parameters: Vec<crate::TypesTagDeclaration>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -76,6 +78,20 @@ const BUILTIN_TEMPLATE_VARIABLES: [&str; 7] = [
     "this",
 ];
 
+impl TemplateVariableCatalog {
+    pub(crate) fn in_document(path: &str, root: &SyntaxNode) -> Self {
+        let parameters = crate::types_tag::template_parameters(root);
+        let variables = template_inputs_where(path, root, &parameters, |_| true);
+        Self {
+            file_path: path.to_owned(),
+            variables,
+            dependencies: template_dependencies_in_document(root),
+            parameters,
+            ..Self::default()
+        }
+    }
+}
+
 /// The external root variables read by a template. Locals declared through
 /// set, loops, macros and imports are excluded; Twig component props are
 /// retained because they form an explicit input contract.
@@ -83,8 +99,33 @@ pub fn template_input_variables_in_document(
     file_path: &str,
     root: &SyntaxNode,
 ) -> Vec<TemplateVariable> {
+    template_inputs_where(
+        file_path,
+        root,
+        &crate::types_tag::template_parameters(root),
+        |_| true,
+    )
+}
+
+/// Diagnostics need the first unguarded read, while the template contract
+/// also includes optional inputs tested with `is defined`.
+pub(crate) fn template_inputs_where(
+    file_path: &str,
+    root: &SyntaxNode,
+    parameters: &[crate::TypesTagDeclaration],
+    include: impl Fn(&SyntaxNode) -> bool,
+) -> Vec<TemplateVariable> {
     let mut variables: HashMap<String, TemplateVariable> = HashMap::new();
-    let mut prop_names: HashSet<String> = HashSet::new();
+    for parameter in parameters {
+        variables.insert(
+            parameter.name.clone(),
+            TemplateVariable {
+                name: parameter.name.clone(),
+                range: parameter.name_range,
+                file_path: file_path.to_owned(),
+            },
+        );
+    }
     for declaration in twigquery::iterate_nodes(root, &[TWIG_PROP_DECLARATION]) {
         let Some(name) = first_literal_name(&declaration) else {
             continue;
@@ -93,7 +134,6 @@ pub fn template_input_variables_in_document(
         if text.is_empty() {
             continue;
         }
-        prop_names.insert(text.clone());
         variables.insert(
             text.clone(),
             TemplateVariable {
@@ -119,16 +159,17 @@ pub fn template_input_variables_in_document(
         {
             continue;
         }
-        if prop_names.contains(&name) {
+        if variables.contains_key(&name) || !include(&name_node) {
             continue;
         }
-        variables
-            .entry(name.clone())
-            .or_insert_with(|| TemplateVariable {
+        variables.insert(
+            name.clone(),
+            TemplateVariable {
                 name,
                 file_path: file_path.to_owned(),
                 range,
-            });
+            },
+        );
     }
 
     let mut result: Vec<TemplateVariable> = variables.into_values().collect();
@@ -145,7 +186,11 @@ pub fn template_input_variables_in_document(
 /// The first read of every name in every macro body that the macro does not
 /// bind itself. A macro has its own scope: what the template around it
 /// reads does not count.
-pub(crate) fn macro_reads_in_document(file_path: &str, root: &SyntaxNode) -> Vec<TemplateVariable> {
+pub(crate) fn macro_reads_in_document(
+    file_path: &str,
+    root: &SyntaxNode,
+    include: impl Fn(&SyntaxNode) -> bool,
+) -> Vec<TemplateVariable> {
     let global_locals = collect_global_template_locals(file_path, root);
     let scoped_locals = collect_scoped_template_locals(root);
     let mut result = Vec::new();
@@ -158,10 +203,12 @@ pub(crate) fn macro_reads_in_document(file_path: &str, root: &SyntaxNode) -> Vec
                 || global_locals.contains(&name)
                 || !is_variable_reference(&name_node)
                 || is_scoped_template_local(&name, &name_node, &scoped_locals)
-                || !seen.insert(name.clone())
+                || seen.contains(&name)
+                || !include(&name_node)
             {
                 continue;
             }
+            seen.insert(name.clone());
             result.push(TemplateVariable {
                 name,
                 file_path: file_path.to_owned(),
@@ -232,51 +279,43 @@ pub fn template_dependencies_in_document(root: &SyntaxNode) -> Vec<TemplateDepen
 /// values are rejected.
 pub fn include_parameter_context_at(
     root: &SyntaxNode,
-    node: Option<&SyntaxNode>,
+    _node: Option<&SyntaxNode>,
     offset: u32,
 ) -> Option<IncludeParameterContext> {
-    let hash = hash_at_offset(root, node, offset)?;
-    let mut context = include_context_for_hash(&hash)?;
-    // At a value, completion belongs to the expression provider, even
-    // when the expression ends at an unfinished member access.
-    if let Some(items) = direct_child(&hash, TWIG_LITERAL_HASH_ITEMS)
-        && items.children().any(|pair| {
-            pair.kind() == TWIG_LITERAL_HASH_PAIR
-                && range_contains_offset(pair.text_range(), offset)
-                && first_token_offset(&pair, TK_COLON).is_some_and(|colon| offset > colon)
-        })
-    {
+    let context = include_completion_at(root, offset)?;
+    let IncludePosition::Key { .. } = context.position else {
         return None;
-    }
-    context.hash = hash.range_trimmed_trivia();
-    context.existing = direct_hash_keys(&hash);
-    Some(context)
+    };
+    Some(IncludeParameterContext {
+        template: twigquery::string_value(&context.literal)?,
+        kind: context.kind,
+        hash: context.hash.range_trimmed_trivia(),
+        existing: direct_hash_keys(&context.hash),
+    })
 }
 
 /// A parsed key under the cursor.
 pub fn include_parameter_at(
     root: &SyntaxNode,
-    node: Option<&SyntaxNode>,
+    _node: Option<&SyntaxNode>,
     offset: u32,
 ) -> Option<IncludeParameter> {
-    let context = include_parameter_context_at(root, node, offset)?;
-    let hash = hash_at_offset(root, node, offset)?;
-    for key in twigquery::iterate_nodes(&hash, &[TWIG_LITERAL_HASH_KEY]) {
-        if twigquery::hash_at(&key).as_ref() != Some(&hash) {
-            continue;
-        }
-        let (name, range) = hash_key_name(&key);
-        if name.is_empty() || !range_contains_offset(range, offset) {
-            continue;
-        }
-        return Some(IncludeParameter {
-            template: context.template,
-            name,
-            kind: context.kind,
-            range,
-        });
+    let context = include_completion_at(root, offset)?;
+    let IncludePosition::Key {
+        current: Some((name, range)),
+    } = context.position
+    else {
+        return None;
+    };
+    if name.is_empty() {
+        return None;
     }
-    None
+    Some(IncludeParameter {
+        template: twigquery::string_value(&context.literal)?,
+        name,
+        kind: context.kind,
+        range,
+    })
 }
 
 struct TemplateLocalScope {
@@ -425,71 +464,7 @@ fn is_component_invocation_name(node: &SyntaxNode) -> bool {
 
 /// Only the outer argument hash passes named parameters to the template.
 pub fn is_include_parameter_hash(hash: &SyntaxNode) -> bool {
-    include_context_for_hash(hash).is_some()
-}
-
-fn include_context_for_hash(hash: &SyntaxNode) -> Option<IncludeParameterContext> {
-    if let Some(call) = twigquery::closest_node_of_kind(hash, &[TWIG_FUNCTION_CALL])
-        && direct_function_hash(&call).as_ref() == Some(hash)
-        && twigquery::function_name(&call)
-            .is_some_and(|name| swlsp_textutil::eq_ignore_case(&name, "include"))
-        && let Some(template) = twigquery::string_argument(&call, 0)
-        && twigquery::string_is_static(&template)
-    {
-        return Some(IncludeParameterContext {
-            template: twigquery::string_value(&template).unwrap_or_default(),
-            kind: IncludeParameterKind::Function,
-            ..IncludeParameterContext::default()
-        });
-    }
-    let with = twigquery::closest_node_of_kind(hash, &[TWIG_INCLUDE_WITH])?;
-    if direct_expression_hash(&with).as_ref() != Some(hash) {
-        return None;
-    }
-    let container = twigquery::closest_node_of_kind(
-        &with,
-        &[
-            TWIG_INCLUDE,
-            SHOPWARE_TWIG_SW_INCLUDE,
-            TWIG_EMBED_STARTING_BLOCK,
-        ],
-    )?;
-    let template = direct_template_string(&container);
-    if template.is_empty() {
-        return None;
-    }
-    let kind = if container.kind() == TWIG_EMBED_STARTING_BLOCK {
-        IncludeParameterKind::Embed
-    } else {
-        IncludeParameterKind::Tag
-    };
-    Some(IncludeParameterContext {
-        template,
-        kind,
-        ..IncludeParameterContext::default()
-    })
-}
-
-fn hash_at_offset(root: &SyntaxNode, node: Option<&SyntaxNode>, offset: u32) -> Option<SyntaxNode> {
-    if let Some(node) = node
-        && let Some(hash) = twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_HASH])
-        && range_contains_offset(hash.text_range(), offset)
-    {
-        return Some(hash);
-    }
-    let mut result: Option<SyntaxNode> = None;
-    for hash in twigquery::iterate_nodes(root, &[TWIG_LITERAL_HASH]) {
-        if !range_contains_offset(hash.text_range(), offset) {
-            continue;
-        }
-        if result
-            .as_ref()
-            .is_none_or(|current| hash.text_range().len() < current.text_range().len())
-        {
-            result = Some(hash);
-        }
-    }
-    result
+    include_target(hash).is_some()
 }
 
 fn has_nesting_ancestor(node: &SyntaxNode, container: &SyntaxNode) -> bool {
@@ -532,7 +507,7 @@ pub(crate) fn direct_function_hash(call: &SyntaxNode) -> Option<SyntaxNode> {
     })
 }
 
-fn direct_hash_keys(hash: &SyntaxNode) -> Vec<String> {
+pub(crate) fn direct_hash_keys(hash: &SyntaxNode) -> Vec<String> {
     twigquery::iterate_nodes(hash, &[TWIG_LITERAL_HASH_KEY])
         .filter(|key| twigquery::hash_at(key).as_ref() == Some(hash))
         .map(|key| hash_key_name(&key).0)
@@ -540,14 +515,25 @@ fn direct_hash_keys(hash: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-fn hash_key_name(node: &SyntaxNode) -> (String, TextRange) {
+pub(crate) fn static_hash_key(key: &SyntaxNode) -> Option<(String, TextRange)> {
+    if key.child_token_of_kind(TK_WORD).is_none()
+        && !direct_child(key, TWIG_LITERAL_STRING)
+            .as_ref()
+            .is_some_and(twigquery::string_is_static)
+    {
+        return None;
+    }
+    Some(hash_key_name(key))
+}
+
+pub(crate) fn hash_key_name(node: &SyntaxNode) -> (String, TextRange) {
     if let Some(literal) = node
         .descendants()
         .skip(1)
         .find(|candidate| candidate.kind() == TWIG_LITERAL_STRING)
         && let Some(inner) = TwigLiteralString::cast(literal).and_then(|literal| literal.inner())
     {
-        let range = inner.syntax().range_trimmed_trivia();
+        let range = inner.syntax().text_range();
         return (inner.syntax().text_string(), range);
     }
     (
@@ -576,11 +562,6 @@ pub(crate) fn has_token(node: &SyntaxNode, kind: Kind) -> bool {
 
 pub(crate) fn is_descendant_node(node: &SyntaxNode, ancestor: &SyntaxNode) -> bool {
     node.ancestors().any(|current| current == *ancestor)
-}
-
-pub(crate) fn range_contains_offset(range: TextRange, offset: u32) -> bool {
-    let offset = TextSize::from(offset);
-    offset >= range.start() && offset <= range.end()
 }
 
 pub(crate) fn include_function_propagates_context(call: &SyntaxNode) -> bool {

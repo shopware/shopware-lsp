@@ -5,16 +5,18 @@
 //! non-null path makes every prefix of it non-null as well, because Twig
 //! yields null for an attribute of null.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
+use swlsp_php_types::Type;
 
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, SyntaxToken};
 
-use crate::inference::SetIndex;
+use crate::inference::{SetIndex, arrow_parameter_names, scoped_hash_binding};
 use crate::macros::direct_child;
 use crate::php_access::{direct_twig_children, first_twig_child};
 use crate::template_variable::is_descendant_node;
+use crate::{LoopBinding, PhpAccessResolver};
 
 /// The path of a name, an attribute chain or a call with literal arguments
 /// on one: `product`, `product.manufacturer`, `product.getCover()`,
@@ -71,12 +73,22 @@ pub(crate) fn expression_path(node: &SyntaxNode) -> Option<String> {
     }
 }
 
-/// The paths known to be non-null when a condition holds, and when it does
-/// not.
+/// Facts for one expression path. Keep the two outcomes separate so negation,
+/// disjunctions and earlier branches also work for negative type tests.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Fact {
+    NonNull,
+    Defined,
+    InstanceOf(String, bool),
+    Element(String, bool),
+}
+
+type Conditions = BTreeSet<Fact>;
+
 #[derive(Default)]
 struct Facts {
-    when_true: HashSet<String>,
-    when_false: HashSet<String>,
+    when_true: Conditions,
+    when_false: Conditions,
 }
 
 impl Facts {
@@ -86,18 +98,116 @@ impl Facts {
             when_false: self.when_true,
         }
     }
+
+    fn positive(fact: Fact) -> Facts {
+        Facts {
+            when_true: [fact].into(),
+            ..Self::default()
+        }
+    }
 }
 
-/// `path` and every prefix of it.
-fn with_prefixes(path: &str) -> HashSet<String> {
-    let mut result = HashSet::new();
-    let mut end = path.len();
-    loop {
-        result.insert(path[..end].to_owned());
-        match path[..end].rfind('.') {
-            Some(dot) => end = dot,
-            None => return result,
+struct Guard<'a> {
+    read: &'a SyntaxNode,
+    path: &'a str,
+    sets: &'a SetIndex,
+    snapshot: &'a swlsp_php_semantic::Snapshot,
+}
+
+/// A guard on an outer variable must not describe a loop target, scoped
+/// parameter, or newer assignment with the same spelling.
+fn scope(node: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
+    node.ancestors().skip(1).find(|scope| {
+        scope.kind() == TWIG_MACRO
+            || scoped_hash_binding(scope, node, name).is_some()
+            || (scope.kind() == TWIG_ARROW_FUNCTION
+                && arrow_parameter_names(scope)
+                    .iter()
+                    .any(|parameter| parameter == name))
+    })
+}
+
+impl Guard<'_> {
+    fn same_binding(&self, subject: &SyntaxNode) -> bool {
+        let name = self.path.split(['.', '(']).next().unwrap_or_default();
+        if let Some(bindings) = self.sets.get(name)
+            && bindings.iter().any(|binding| {
+                binding.set.text_range().end() > subject.text_range().start()
+                    && crate::inference::reach(&binding.set, self.read)
+                        != crate::inference::Reach::Never
+            })
+        {
+            return false;
         }
+        let target = |node| LoopBinding::enclosing(node, name).map(|binding| binding.declaration);
+        target(self.read) == target(subject) && scope(self.read, name) == scope(subject, name)
+    }
+
+    /// A true test on a path also rules out null for its prefixes.
+    fn truthy(&self, subject: &SyntaxNode) -> Facts {
+        if expression_path(subject).is_some_and(|path| {
+            path.strip_prefix(self.path)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('.'))
+        }) && self.same_binding(subject)
+        {
+            Facts::positive(Fact::NonNull)
+        } else {
+            Facts::default()
+        }
+    }
+
+    fn equality(&self, left: &SyntaxNode, right: &SyntaxNode) -> Facts {
+        let (subject, value) = match (unwrap(left), unwrap(right)) {
+            (a, b) if b.kind() == TWIG_LITERAL_NULL => return self.truthy(&a).swapped(),
+            (a, b) if a.kind() == TWIG_LITERAL_NULL => return self.truthy(&b).swapped(),
+            (a, b) if b.kind() == TWIG_LITERAL_STRING => (a, b),
+            (a, b) if a.kind() == TWIG_LITERAL_STRING => (b, a),
+            _ => return Facts::default(),
+        };
+        if !twigquery::string_is_static(&value)
+            || !expression_path(&subject)
+                .is_some_and(|path| path.strip_suffix(".type") == Some(self.path))
+            || !self.same_binding(&subject)
+        {
+            return Facts::default();
+        }
+        let Some(kind) = twigquery::string_value(&value).filter(|kind| !kind.is_empty()) else {
+            return Facts::default();
+        };
+        Facts {
+            when_true: [Fact::NonNull, Fact::Element(kind.clone(), true)].into(),
+            when_false: [Fact::Element(kind, false)].into(),
+        }
+    }
+
+    fn instance_of(&self, subject: &SyntaxNode, call: &SyntaxNode) -> Facts {
+        let Some(literal) = twigquery::string_argument(call, 0) else {
+            return Facts::default();
+        };
+        if !twigquery::string_is_static(&literal) || twigquery::function_argument(call, 1).is_some()
+        {
+            return Facts::default();
+        }
+        let Some(class) = twigquery::string_value(&literal) else {
+            return Facts::default();
+        };
+        let mut facts = self.truthy(subject);
+        if facts.when_true.is_empty() {
+            return facts;
+        }
+        let name = crate::enum_reference::unescape_twig_class_name(&class);
+        let classes = self.snapshot.classes(name.trim_start_matches('\\'));
+        let [class] = classes.as_slice() else {
+            return Facts::default();
+        };
+        if expression_path(subject).as_deref() == Some(self.path) {
+            let class = class.fully_qualified.to_string();
+            facts
+                .when_true
+                .insert(Fact::InstanceOf(class.clone(), true));
+            facts.when_false.insert(Fact::InstanceOf(class, false));
+        }
+        facts
     }
 }
 
@@ -114,7 +224,7 @@ pub(crate) fn binary_operands(binary: &SyntaxNode) -> Vec<SyntaxNode> {
     binary.children().collect()
 }
 
-fn unwrap(node: &SyntaxNode) -> SyntaxNode {
+pub(crate) fn unwrap(node: &SyntaxNode) -> SyntaxNode {
     let mut current = node.clone();
     while matches!(
         current.kind(),
@@ -126,10 +236,6 @@ fn unwrap(node: &SyntaxNode) -> SyntaxNode {
         }
     }
     current
-}
-
-fn is_null_literal(node: &SyntaxNode) -> bool {
-    unwrap(node).kind() == TWIG_LITERAL_NULL
 }
 
 /// The name of a test on the right of `is`: `null`, `defined`, `same as`.
@@ -148,50 +254,22 @@ fn test_name(node: &SyntaxNode) -> String {
 /// a.b is not null %}` and then `{% if guarded %}`.
 const MAX_GUARD_DEPTH: u32 = 4;
 
-/// The condition a boolean variable holds where `name_node` reads it: the
-/// value of the one `{% set %}` that always reaches the read.
-fn assigned_condition(name_node: &SyntaxNode, sets: Option<&SetIndex>) -> Option<SyntaxNode> {
-    let name = name_node.text_string();
-    let name = name.trim();
-    let computed;
-    let sets = match sets {
-        Some(sets) => sets,
-        None => {
-            computed = crate::inference::set_index(&name_node.ancestors().last()?);
-            &computed
-        }
-    };
-    let mut reaching = sets.get(name)?.iter().rev().filter(|binding| {
-        crate::inference::reach(&binding.set, name_node) != crate::inference::Reach::Never
-    });
-    let last = reaching.next()?;
-    if crate::inference::reach(&last.set, name_node) != crate::inference::Reach::Always {
-        return None;
-    }
-    last.value.clone()
-}
-
-fn facts_at(condition: &SyntaxNode, depth: u32, sets: Option<&SetIndex>) -> Facts {
+fn facts_at(condition: &SyntaxNode, depth: u32, guard: &Guard<'_>) -> Facts {
     let node = unwrap(condition);
     if node.kind() == TWIG_LITERAL_NAME
         && depth < MAX_GUARD_DEPTH
-        && let Some(value) = assigned_condition(&node, sets)
+        && let Some(value) = crate::locals::unique_assignment(guard.sets, &node)
     {
         // The variable itself is truthy, and so is what it was set from.
-        let own = facts_at(&node, MAX_GUARD_DEPTH, sets);
-        let held = facts_at(&value, depth + 1, sets);
+        let own = facts_at(&node, MAX_GUARD_DEPTH, guard);
+        let held = facts_at(&value, depth + 1, guard);
         return Facts {
             when_true: own.when_true.union(&held.when_true).cloned().collect(),
             when_false: own.when_false.union(&held.when_false).cloned().collect(),
         };
     }
-    let facts = |node: &SyntaxNode| facts_at(node, depth, sets);
-    let truthy = |subject: &SyntaxNode| Facts {
-        when_true: expression_path(subject)
-            .map(|path| with_prefixes(&path))
-            .unwrap_or_default(),
-        when_false: HashSet::new(),
-    };
+    let facts = |node: &SyntaxNode| facts_at(node, depth, guard);
+    let truthy = |subject: &SyntaxNode| guard.truthy(subject);
     match node.kind() {
         TWIG_UNARY_EXPRESSION => {
             let negation = node
@@ -238,12 +316,22 @@ fn facts_at(condition: &SyntaxNode, depth: u32, sets: Option<&SetIndex>) -> Fact
                         "same as" => match direct_child(&unwrap(right), TWIG_ARGUMENTS)
                             .and_then(|arguments| direct_child(&arguments, TWIG_EXPRESSION))
                         {
-                            Some(argument) if is_null_literal(&argument) => truthy(left).swapped(),
-                            _ => return Facts::default(),
+                            Some(argument) => guard.equality(left, &argument),
+                            None => return Facts::default(),
                         },
-                        // Used as a null guard throughout; an attribute of
-                        // null is never defined.
-                        "defined" | "iterable" => truthy(left),
+                        "instanceof" => guard.instance_of(left, &unwrap(right)),
+                        "defined" => {
+                            let mut facts = truthy(left);
+                            if !facts.when_true.is_empty() {
+                                // A defined variable can still hold null.
+                                if unwrap(left).kind() == TWIG_LITERAL_NAME {
+                                    facts.when_true.remove(&Fact::NonNull);
+                                }
+                                facts.when_true.insert(Fact::Defined);
+                            }
+                            facts
+                        }
+                        "iterable" => truthy(left),
                         _ => return Facts::default(),
                     };
                     if operator.text() == "is not" {
@@ -253,15 +341,11 @@ fn facts_at(condition: &SyntaxNode, depth: u32, sets: Option<&SetIndex>) -> Fact
                     }
                 }
                 "==" | "!=" | "===" | "!==" => {
-                    let subject = match (is_null_literal(left), is_null_literal(right)) {
-                        (false, true) => left,
-                        (true, false) => right,
-                        _ => return Facts::default(),
-                    };
+                    let result = guard.equality(left, right);
                     if operator.text().starts_with('!') {
-                        truthy(subject)
+                        result.swapped()
                     } else {
-                        truthy(subject).swapped()
+                        result
                     }
                 }
                 // A comparison with a number holds for no null value worth
@@ -280,16 +364,20 @@ fn facts_at(condition: &SyntaxNode, depth: u32, sets: Option<&SetIndex>) -> Fact
     }
 }
 
-/// The paths that are not null where `node` is evaluated, by the conditions
+/// What holds where `node` is evaluated, by the conditions
 /// around it: `if`/`elseif`/`else` branches, ternaries, and the left side
 /// of `and` and `or`.
-pub(crate) fn non_null_paths(node: &SyntaxNode, sets: Option<&SetIndex>) -> HashSet<String> {
-    let facts = |node: &SyntaxNode| facts_at(node, 0, sets);
-    let mut result = HashSet::new();
+fn conditions(guard: &Guard<'_>) -> Conditions {
+    let node = guard.read;
+    let facts = |node: &SyntaxNode| facts_at(node, 0, guard);
+    let mut result = Conditions::new();
     let mut inner = node.clone();
     for ancestor in node.ancestors().skip(1) {
         match ancestor.kind() {
-            TWIG_IF if inner.kind() == BODY => branch_facts(&ancestor, &inner, &mut result, facts),
+            TWIG_MACRO => break,
+            TWIG_IF if matches!(inner.kind(), BODY | TWIG_ELSE_IF_BLOCK) => {
+                branch_facts(&ancestor, &inner, &mut result, facts)
+            }
             TWIG_CONDITIONAL_EXPRESSION => {
                 let parts = direct_twig_children(&ancestor, TWIG_EXPRESSION);
                 // `a ?: c` has no part between `?` and `:`.
@@ -334,12 +422,16 @@ pub(crate) fn non_null_paths(node: &SyntaxNode, sets: Option<&SetIndex>) -> Hash
 fn branch_facts(
     if_node: &SyntaxNode,
     body: &SyntaxNode,
-    result: &mut HashSet<String>,
+    result: &mut Conditions,
     facts: impl Fn(&SyntaxNode) -> Facts,
 ) {
     let mut earlier: Vec<SyntaxNode> = Vec::new();
     let mut own: Option<SyntaxNode> = None;
     for child in if_node.children() {
+        if child == *body && child.kind() == TWIG_ELSE_IF_BLOCK {
+            earlier.extend(own.take());
+            break;
+        }
         match child.kind() {
             TWIG_IF_BLOCK | TWIG_ELSE_IF_BLOCK => {
                 earlier.extend(own.take());
@@ -355,6 +447,124 @@ fn branch_facts(
     }
     if let Some(condition) = own {
         result.extend(facts(&condition).when_true);
+    }
+}
+
+impl PhpAccessResolver<'_> {
+    fn conditions_at(&self, root: &SyntaxNode, read: &SyntaxNode) -> Conditions {
+        let Some(path) = expression_path(read) else {
+            return Conditions::new();
+        };
+        self.conditions_for_path(root, read, &path)
+    }
+
+    fn conditions_for_path(&self, root: &SyntaxNode, read: &SyntaxNode, path: &str) -> Conditions {
+        conditions(&Guard {
+            read,
+            path,
+            sets: &self.sets_for(root),
+            snapshot: self.snapshot(),
+        })
+    }
+
+    /// What a variable would mean at an insertion point, before its name
+    /// exists in the tree. Use the same branch and shadowing rules as a read.
+    pub(crate) fn guarded_name_at(
+        &self,
+        root: &SyntaxNode,
+        anchor: &SyntaxNode,
+        name: &str,
+        ty: Type,
+        optional: bool,
+    ) -> Option<Type> {
+        let facts = self.conditions_for_path(root, anchor, name);
+        if optional
+            && !facts.contains(&Fact::Defined)
+            && !facts.contains(&Fact::NonNull)
+            && LoopBinding::enclosing(anchor, name).is_none()
+            && scope(anchor, name).is_none()
+        {
+            // A definite local assignment replaces even an optional input.
+            let sets = self.sets_for(root);
+            if !crate::locals::visible_sets(sets.get(name)?, anchor, name).1 {
+                return None;
+            }
+        }
+        Some(self.apply_guards(facts, ty))
+    }
+
+    /// The refined type for hover, alongside the original declaration.
+    pub fn narrowed_type_at(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+        read: &SyntaxNode,
+    ) -> Option<Type> {
+        let facts = self.conditions_at(root, read);
+        if !facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::NonNull | Fact::InstanceOf(..)))
+        {
+            return None;
+        }
+        let original = self.unnarrowed_type(path, root, read);
+        let ty = self.apply_guards(facts, original.clone());
+        (ty != original
+            && !matches!(
+                ty.kind(),
+                swlsp_php_types::Kind::Unknown | swlsp_php_types::Kind::Never
+            ))
+        .then_some(ty)
+    }
+
+    pub(crate) fn guarded_type(&self, root: &SyntaxNode, read: &SyntaxNode, ty: Type) -> Type {
+        self.apply_guards(self.conditions_at(root, read), ty)
+    }
+
+    fn apply_guards(&self, facts: Conditions, mut ty: Type) -> Type {
+        let relations = self.snapshot().relations();
+        for fact in facts {
+            match fact {
+                Fact::NonNull if crate::inference::is_nullable(&ty) => {
+                    ty = crate::inference::without_null(&ty);
+                }
+                Fact::InstanceOf(name, positive) => {
+                    let constraint = Type::named(&name, vec![]);
+                    ty = if positive {
+                        relations.narrow(&ty, &constraint)
+                    } else {
+                        relations.without(&ty, &constraint)
+                    };
+                }
+                _ => {}
+            }
+        }
+        ty
+    }
+
+    pub(crate) fn guarded_defined(&self, root: &SyntaxNode, read: &SyntaxNode) -> bool {
+        self.conditions_at(root, read).contains(&Fact::Defined)
+    }
+
+    /// A comparison with the actual slot type takes precedence over the
+    /// registered default. Never fall back to a type ruled out by this arm.
+    pub(crate) fn guarded_element(
+        &self,
+        root: &SyntaxNode,
+        accessor: &SyntaxNode,
+        fallback: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
+        let receiver = direct_child(accessor, TWIG_OPERAND)?;
+        let conditions = self.conditions_at(root, &receiver);
+        let mut positive = conditions.iter().filter_map(|fact| match fact {
+            Fact::Element(name, true) => Some(name),
+            _ => None,
+        });
+        let name = positive.next().cloned().or_else(fallback)?;
+        if positive.next().is_some() || conditions.contains(&Fact::Element(name.clone(), false)) {
+            return None;
+        }
+        Some(name)
     }
 }
 
