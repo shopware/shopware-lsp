@@ -16,7 +16,7 @@ use swlsp_parser_twig::syntax::*;
 use swlsp_php_types::Type;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, TextRange};
 
-use crate::inference::{all_known, macro_parameter_names};
+use crate::inference::{SetBinding, all_known, macro_parameter_names};
 use crate::macros::{
     MacroReferenceRole, direct_child, function_name_operand, macro_references_in_document,
 };
@@ -35,7 +35,7 @@ pub(crate) type CallerTypes = std::collections::HashMap<(String, String, u32), T
 const MAX_HOPS: u32 = 3;
 /// More referencing sites than this are not followed: a template used that
 /// widely gets no single type from its users.
-const MAX_SITES: usize = 8;
+pub(crate) const MAX_SITES: usize = 8;
 /// Parsed templates kept per thread.
 const CACHED_TEMPLATES: usize = 128;
 
@@ -52,9 +52,9 @@ struct CachedTemplate {
 }
 
 /// One step into another template; dropping it steps back.
-struct Hop;
+pub(crate) struct Hop;
 
-fn hop() -> Option<Hop> {
+pub(crate) fn hop() -> Option<Hop> {
     HOPS.with(|hops| {
         if hops.get() >= MAX_HOPS {
             return None;
@@ -147,6 +147,21 @@ const INCLUDE_KINDS: &[swlsp_syntax::Kind] = &[
     TWIG_EXTENDS,
     SHOPWARE_TWIG_SW_EXTENDS,
 ];
+
+/// The value passed at a rendering site. A dynamic hash or an excluded
+/// name has no statically traceable value.
+pub(crate) enum Provided {
+    Expression(SyntaxNode),
+    Context,
+    Child,
+}
+
+pub(crate) struct ParentAssignment {
+    pub path: String,
+    pub root: SyntaxNode,
+    pub binding: SetBinding,
+    pub ty: Type,
+}
 
 impl PhpAccessResolver<'_> {
     /// The type of `name` where `anchor` stands in its template, as if the
@@ -260,9 +275,8 @@ impl PhpAccessResolver<'_> {
         name: &str,
         stop_on_first: bool,
     ) -> Type {
-        let assigned = self.parent_assigned_type(template_path, root, name);
-        if !assigned.is_unknown() {
-            return assigned;
+        if let Some(assigned) = self.parent_assignment(template_path, root, name) {
+            return assigned.ty;
         }
         let sites = self.caller_sites(twig, template_path);
         if sites.is_empty() || sites.len() > MAX_SITES {
@@ -277,10 +291,11 @@ impl PhpAccessResolver<'_> {
                 self.caller_root(twig, &site.file_path)
             };
             let value = other_root.and_then(|other_root| {
-                let tag = node_at(&other_root, site.range, INCLUDE_KINDS)?;
+                let tag = Self::caller_tag(&other_root, site)?;
+                let provided = Self::provided_value(&tag, name)?;
                 Some(
                     self.in_template(&site.file_path, &other_root)
-                        .provided_type(&site.file_path, &other_root, &tag, name),
+                        .provided_type(&site.file_path, &other_root, &tag, name, &provided),
                 )
             });
             if let Some(value) = value.filter(|ty| !ty.is_unknown()) {
@@ -295,7 +310,14 @@ impl PhpAccessResolver<'_> {
         all_known(values)
     }
 
-    fn caller_sites(
+    pub(crate) fn caller_tag(
+        root: &SyntaxNode,
+        site: &crate::TemplateReference,
+    ) -> Option<SyntaxNode> {
+        node_at(root, site.range, INCLUDE_KINDS)
+    }
+
+    pub(crate) fn caller_sites(
         &self,
         twig: &crate::TwigIndexer,
         template_path: &str,
@@ -332,26 +354,34 @@ impl PhpAccessResolver<'_> {
 
     /// What the tag or call `tag`, which renders another template, provides
     /// for `name` there.
-    fn provided_type(
+    pub(crate) fn provided_type(
         &self,
         template_path: &str,
         root: &SyntaxNode,
         tag: &SyntaxNode,
         name: &str,
+        value: &Provided,
     ) -> Type {
-        let (hash, has_with, passes_context) = match tag.kind() {
-            TWIG_EXTENDS | SHOPWARE_TWIG_SW_EXTENDS => {
-                // The child's own context, and what it assigns at the top.
+        match value {
+            Provided::Child => {
                 let assigned = self.top_level_assigned_type(template_path, root, name);
                 if !assigned.is_unknown() {
                     return assigned;
                 }
-                return self.root_name_type(template_path, root, name);
+                self.root_name_type(template_path, root, name)
             }
+            Provided::Expression(value) => self.expression_type(template_path, root, Some(value)),
+            Provided::Context => self.name_type_at(template_path, root, tag, name),
+        }
+    }
+
+    pub(crate) fn provided_value(tag: &SyntaxNode, name: &str) -> Option<Provided> {
+        let (hash, has_with, passes_context) = match tag.kind() {
+            TWIG_EXTENDS | SHOPWARE_TWIG_SW_EXTENDS => return Some(Provided::Child),
             TWIG_FUNCTION_CALL => {
                 let callee = twigquery::function_name(tag).unwrap_or_default();
                 if !matches!(callee.as_str(), "include" | "sw_include") {
-                    return Type::unknown();
+                    return None;
                 }
                 let arguments = direct_child(tag, TWIG_ARGUMENTS)
                     .map(|arguments| arguments.children().count())
@@ -360,59 +390,82 @@ impl PhpAccessResolver<'_> {
                 // A second argument that is no literal hash is not followed.
                 let has_with = arguments > 1 && hash.is_some();
                 if arguments > 1 && hash.is_none() && !has_named_second(tag) {
-                    return Type::unknown();
+                    return None;
                 }
                 (hash, has_with, include_function_propagates_context(tag))
             }
             _ => {
                 let header = match tag.kind() {
-                    TWIG_EMBED => match direct_child(tag, TWIG_EMBED_STARTING_BLOCK) {
-                        Some(header) => header,
-                        None => return Type::unknown(),
-                    },
+                    TWIG_EMBED => direct_child(tag, TWIG_EMBED_STARTING_BLOCK)?,
                     _ => tag.clone(),
                 };
                 let with = direct_child(&header, TWIG_INCLUDE_WITH);
                 let hash = direct_with_hash(&header);
                 if with.is_some() && hash.is_none() {
                     // `with variable`: not followed.
-                    return Type::unknown();
+                    return None;
                 }
                 (hash, with.is_some(), !has_token(&header, TK_ONLY))
             }
         };
         if has_with && let Some(value) = hash.as_ref().and_then(|hash| hash_value(hash, name)) {
-            return self.expression_type(template_path, root, Some(&value));
+            return Some(Provided::Expression(value));
         }
-        if !passes_context {
-            return Type::unknown();
-        }
-        self.name_type_at(template_path, root, tag, name)
+        passes_context.then_some(Provided::Context)
     }
 
     /// The type of the last assignment to `name` at the top level of the
     /// document: what a child template assigns before its parent renders.
     fn top_level_assigned_type(&self, template_path: &str, root: &SyntaxNode, name: &str) -> Type {
-        let last = root
-            .children()
-            .filter(|child| child.kind() == TWIG_SET)
-            .last();
-        match last {
-            // Read where the last assignment ends: every earlier one counts.
-            Some(last) => self
-                .assigned_type_after(template_path, root, &last, name)
-                .unwrap_or_else(Type::unknown),
-            None => Type::unknown(),
-        }
+        self.top_level_binding(root, name)
+            .map_or_else(Type::unknown, |binding| {
+                self.binding_type(template_path, root, name, &binding)
+            })
     }
 
-    /// The type a parent template assigns to `name`, followed up the
-    /// `extends` chain.
-    fn parent_assigned_type(&self, template_path: &str, root: &SyntaxNode, name: &str) -> Type {
-        let Some(twig) = self.twig else {
-            return Type::unknown();
-        };
-        let parent_path = if let Some(cached) = self.cross.parents.borrow().get(template_path) {
+    pub(crate) fn top_level_binding(&self, root: &SyntaxNode, name: &str) -> Option<SetBinding> {
+        root.children().find(|child| child.kind() == TWIG_SET)?;
+        let sets = self.sets_for(root);
+        sets.get(name)?
+            .iter()
+            .rev()
+            .find(|binding| binding.set.parent().as_ref() == Some(root))
+            .cloned()
+    }
+
+    /// Follow the same unambiguous parent assignments for types and origins.
+    pub(crate) fn parent_assignment(
+        &self,
+        template_path: &str,
+        root: &SyntaxNode,
+        name: &str,
+    ) -> Option<ParentAssignment> {
+        let twig = self.twig?;
+        let path = self.parent_path(twig, template_path, root)?;
+        let _hop = hop()?;
+        let root = self.caller_root(twig, &path)?;
+        let other = self.in_template(&path, &root);
+        if let Some(binding) = other.top_level_binding(&root, name) {
+            let ty = other.binding_type(&path, &root, name, &binding);
+            if !ty.is_unknown() {
+                return Some(ParentAssignment {
+                    path,
+                    root,
+                    binding,
+                    ty,
+                });
+            }
+        }
+        other.parent_assignment(&path, &root, name)
+    }
+
+    fn parent_path(
+        &self,
+        twig: &crate::TwigIndexer,
+        template_path: &str,
+        root: &SyntaxNode,
+    ) -> Option<String> {
+        if let Some(cached) = self.cross.parents.borrow().get(template_path) {
             cached.clone()
         } else {
             let resolved = root
@@ -438,22 +491,7 @@ impl PhpAccessResolver<'_> {
                 .borrow_mut()
                 .insert(template_path.to_owned(), resolved.clone());
             resolved
-        };
-        let Some(parent_path) = parent_path else {
-            return Type::unknown();
-        };
-        let Some(_hop) = hop() else {
-            return Type::unknown();
-        };
-        let Some(parent_root) = self.caller_root(twig, &parent_path) else {
-            return Type::unknown();
-        };
-        let other = self.in_template(&parent_path, &parent_root);
-        let assigned = other.top_level_assigned_type(&parent_path, &parent_root, name);
-        if !assigned.is_unknown() {
-            return assigned;
         }
-        other.parent_assigned_type(&parent_path, &parent_root, name)
     }
 
     /// The type of the `index`-th parameter of a macro: what its call sites
@@ -565,7 +603,11 @@ fn hash_value(hash: &SyntaxNode, key: &str) -> Option<SyntaxNode> {
 
 /// The expression a call passes for the `index`-th parameter, by position
 /// or by name.
-fn call_argument(call: &SyntaxNode, index: usize, parameter: &str) -> Option<SyntaxNode> {
+pub(crate) fn call_argument(
+    call: &SyntaxNode,
+    index: usize,
+    parameter: &str,
+) -> Option<SyntaxNode> {
     let arguments = direct_child(call, TWIG_ARGUMENTS)?;
     let mut position = 0;
     for argument in arguments.children() {

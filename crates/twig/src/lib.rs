@@ -3,18 +3,26 @@
 
 mod builtins;
 mod bundle;
+mod cms_block;
+pub use cms_block::{CmsBlock, CmsBlockSlot, CmsSlotArgument};
 mod cms_config;
 pub use cms_config::*;
 mod context;
 mod document_memo;
 mod documentation;
 mod dump_type;
+mod include_completion;
+pub use include_completion::{IncludeCompletion, IncludePosition, include_completion_at};
+mod include_call;
+pub use include_call::{IncludeArgument, IncludeCall, include_calls};
 mod includes;
-pub use includes::{computed_includes, include_matches, include_pattern_at};
+pub use includes::{IncludeSuggestions, computed_includes, include_matches, include_pattern_at};
 mod enum_reference;
 mod extension_parser;
 mod extension_usage;
+mod generate_types;
 mod global;
+pub use generate_types::{InferredInput, types_tag_insertion};
 mod guard;
 mod indexer;
 mod inference;
@@ -22,6 +30,8 @@ mod locals;
 mod loop_binding;
 mod macros;
 mod narrowing;
+mod origin;
+pub use origin::{OriginKind, OriginTrace, VariableOrigin};
 mod parser;
 mod path;
 mod php_access;
@@ -29,6 +39,7 @@ mod php_call;
 mod php_usage;
 mod reference;
 mod render_block;
+mod scope;
 mod security;
 mod see;
 mod symfony_types;
@@ -60,7 +71,7 @@ pub use parser::*;
 pub use path::{
     VERSION_COMMENT_PREFIX, convert_to_relative_path, format_version_comment,
     is_excluded_twig_path, is_storefront_dist_directory, is_storefront_template,
-    is_template_asset_path, is_upstream_template, template_names,
+    is_template_asset_path, is_upstream_template, same_path, template_names,
 };
 pub use php_access::*;
 pub use php_call::*;

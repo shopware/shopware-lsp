@@ -1,13 +1,15 @@
 //! Twig's static-analysis `{% types %}` tag.
 
-use swlsp_syntax::TextRange;
+use serde::{Deserialize, Serialize};
+use swlsp_parser_twig::syntax::{TK_CLOSE_CURLY, TWIG_TYPES};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, SyntaxToken, TextRange};
 
 use crate::documentation::normalize_documentation;
 use crate::php_usage::is_non_class_twig_type;
 use crate::token_parser::{find_bytes, is_twig_tag_space, lossy, range, twig_tag_usages};
 
 /// One variable/type pair, e.g. `{% types { product: 'App\\Product' } %}`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypesTagDeclaration {
     pub name: String,
     pub ty: String,
@@ -37,6 +39,58 @@ pub fn types_tag_declarations(content: &[u8]) -> Vec<TypesTagDeclaration> {
         .into_iter()
         .flat_map(|(start, end)| parse_types_tag_declarations(content, start, end))
         .collect()
+}
+
+/// The closing `}` immediately preceding the `%}` delimiter of a complete
+/// `{% types { ... } %}` tag. Ignores `}` tokens inside shape types or comments.
+pub(crate) fn closing_brace(tag: &SyntaxNode) -> Option<SyntaxToken> {
+    if !crate::include_call::closed_tag(tag) {
+        return None;
+    }
+    let mut prev = None;
+    let mut last = None;
+    for token in tag
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| !token.kind().is_trivia())
+    {
+        prev = last;
+        last = Some(token);
+    }
+    prev.filter(|token| token.kind() == TK_CLOSE_CURLY)
+}
+
+/// Only complete, top-level declarations describe the input of an included
+/// template. In particular, a local `@var` hint is never a required input.
+pub(crate) fn template_parameters(root: &SyntaxNode) -> Vec<TypesTagDeclaration> {
+    let mut parameters = Vec::new();
+    for tag in root.children().filter(|node| node.kind() == TWIG_TYPES) {
+        if closing_brace(&tag).is_none() {
+            continue;
+        }
+        let start = tag.text_range().start();
+        let text = tag.text_string();
+        for mut declaration in types_tag_declarations(text.as_bytes()) {
+            if !matches!(
+                text.as_bytes()
+                    .get(usize::from(declaration.type_range.end())),
+                Some(b'\'' | b'"')
+            ) {
+                continue;
+            }
+            declaration.name_range += start;
+            declaration.type_range += start;
+            if !declaration.ty.is_empty() {
+                parameters.push(declaration);
+            }
+        }
+    }
+    // Repeated keys leave the caller without an unambiguous contract.
+    let mut names = std::collections::HashSet::new();
+    if parameters.iter().any(|p| !names.insert(&p.name)) {
+        return Vec::new();
+    }
+    parameters
 }
 
 /// The PHP class-name component under `offset`.

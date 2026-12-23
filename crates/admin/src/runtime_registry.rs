@@ -54,6 +54,9 @@ pub struct AdminCMSRegistration {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AdminCMSReference {
+    /// Slot key in the block's slots object, distinct from its element type.
+    pub slot: String,
+    pub slot_range: TextRange,
     pub name: String,
     pub range: AdminSourceRange,
 }
@@ -410,6 +413,11 @@ fn parse_cms_registration_call(
         && slots.kind() == jssyntax::JS_OBJECT
     {
         for property in jsquery::properties(&slots) {
+            if !property.children().next().is_some_and(|key| {
+                matches!(key.kind(), jssyntax::JS_IDENTIFIER | jssyntax::JS_STRING)
+            }) {
+                continue;
+            }
             let mut reference = jsquery::property_value(&property);
             if let Some(value) = reference.as_ref()
                 && value.kind() == jssyntax::JS_OBJECT
@@ -423,7 +431,15 @@ fn parse_cms_registration_call(
             if name.is_empty() {
                 continue;
             }
+            let (Some(slot), Some(slot_range)) = (
+                jsquery::property_name(&property),
+                cms_config::key_range(&property),
+            ) else {
+                continue;
+            };
             registration.slots.push(AdminCMSReference {
+                slot,
+                slot_range,
                 name,
                 range: component_member_name_range(Some(&reference), line_index),
             });

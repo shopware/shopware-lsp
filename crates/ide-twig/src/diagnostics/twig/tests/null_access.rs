@@ -89,6 +89,16 @@ fn conditions_rule_null_out() {
 }
 
 #[test]
+fn a_defined_variable_can_still_be_null() {
+    check(
+        "{% set maker = product.manufacturer %}
+{% if maker is defined %}{{ maker.{|twig.member.null:name|} }}{% endif %}
+{% if maker is defined and maker is not null %}{{ maker.name }}{% endif %}
+{% if maker is null %}none{% elseif maker.name %}{{ maker.name }}{% endif %}",
+    );
+}
+
+#[test]
 fn null_tolerant_expressions_are_left_alone() {
     check(
         "{{ product.manufacturer.name ?? '' }}

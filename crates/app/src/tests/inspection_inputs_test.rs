@@ -705,3 +705,95 @@ fn twig_cms_data_follows_service_tags_and_partial_callers_only_suggest() {
     );
     client.shutdown().unwrap();
 }
+
+#[test]
+fn twig_include_arguments_follow_live_types_and_php_members() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let model = "<?php class Section { public function getTitle(): string {return 'hi';} }";
+    write_file(root, "src/Section.php", model);
+    let page = "templates/page.html.twig";
+    let source = "{# @var section Section #}\n😀{% include 'card.html.twig' with {title: section.title, count: '2'} only %}";
+    write_file(root, page, source);
+    let target = file_uri(&write_file(
+        root,
+        "templates/card.html.twig",
+        "{% types { title: 'string', count: 'int' } %}",
+    ));
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(
+        root,
+        json!({"configuration":{"diagnostics":{"rules":{
+            "twig.include.type":"error", "twig.include.missing":"off"
+        }}}}),
+    );
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, page);
+    let key = (uri.clone(), "twig.include".to_owned());
+    let uris = [uri.clone()];
+    let warnings = || {
+        let publication = client.wait_diagnostics(&[&uri]);
+        publication[&uri]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| {
+                d["code"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with("twig.include."))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let initial = warnings();
+    assert_eq!(initial.len(), 1, "{initial:?}");
+    assert_eq!(initial[0]["code"], "twig.include.type");
+    assert_eq!(initial[0]["severity"], 1);
+    let position = |needle| json!({"line":1, "character":source.lines().nth(1).unwrap().split(needle).next().unwrap().encode_utf16().count()});
+    assert_eq!(initial[0]["range"]["start"], position("'2'"));
+    let before = audit(&server, &uris);
+    client.open(
+        &target,
+        1,
+        "\n🎨{% types { title: 'string', count: 'string', extra: 'int' } %}",
+    );
+    assert!(warnings().is_empty());
+    let edited = audit(&server, &uris);
+    assert_ne!(before[&key].input_revision, edited[&key].input_revision);
+    let locations = client.call(
+        "textDocument/definition",
+        json!({"textDocument":{"uri":uri},"position":position("itle:")}),
+    );
+    assert_eq!(locations[0]["uri"], target, "{locations}");
+    assert_eq!(
+        locations[0]["range"]["start"],
+        json!({"line":1,"character":13})
+    );
+    client.change(&target, 2, "{% types { title: 'int', count: 'string' } %}");
+    let changed = warnings();
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0]["range"]["start"], position("section.title"));
+    client.close_document(&target);
+    let restored = warnings();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0]["range"], initial[0]["range"]);
+    let saved = audit(&server, &uris);
+    write_file(
+        root,
+        "src/Section.php",
+        &model.replace("string", "int").replace("'hi'", "42"),
+    );
+    let after = wait_for_index_change(&server, &uris, &saved).expect("PHP getter update");
+    assert_ne!(saved[&key].input_revision, after[&key].input_revision);
+    assert_eq!(after[&key].diagnostics.len(), 2);
+    client.shutdown().unwrap();
+}

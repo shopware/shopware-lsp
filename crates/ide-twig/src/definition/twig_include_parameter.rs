@@ -28,9 +28,12 @@ impl TwigIncludeParameterDefinitionProvider {
 impl GotoDefinitionProvider for TwigIncludeParameterDefinitionProvider {
     fn get_definition(
         &self,
-        _ctx: &Context,
+        ctx: &Context,
         request: &DefinitionRequest,
     ) -> Vec<protocol::Location> {
+        if ctx.is_cancelled() {
+            return Vec::new();
+        }
         let (Some(twig), Some(root), Some(lines)) = (
             self.twig.as_deref(),
             request.root.as_ref(),
@@ -54,7 +57,7 @@ impl GotoDefinitionProvider for TwigIncludeParameterDefinitionProvider {
             .unwrap_or_default();
         let current = uri_path(uri);
         if template_matches_twig_path(twig, &parameter.template, &current) {
-            variables.retain(|variable| variable.file_path != current);
+            variables.retain(|variable| !swlsp_twig::same_path(&variable.file_path, &current));
             variables.extend(
                 swlsp_twig::template_input_variables_in_document(&current, root)
                     .into_iter()
@@ -63,14 +66,25 @@ impl GotoDefinitionProvider for TwigIncludeParameterDefinitionProvider {
         }
         let mut locations = Vec::new();
         for variable in &variables {
-            if variable.file_path == current {
+            if ctx.is_cancelled() {
+                return Vec::new();
+            }
+            if swlsp_twig::same_path(&variable.file_path, &current) {
                 locations.push(protocol::Location {
                     uri: file_uri(&current),
                     range: protocol_range(lines, variable.range),
                 });
                 continue;
             }
-            if let Some(location) = component_file_location(&variable.file_path, variable.range) {
+            if let Some(tree) = twig.open_template(&variable.file_path) {
+                let lines = swlsp_syntax::LineIndex::new(tree.source_arc().clone());
+                locations.push(protocol::Location {
+                    uri: file_uri(&variable.file_path),
+                    range: protocol_range(&lines, variable.range),
+                });
+            } else if let Some(location) =
+                component_file_location(&variable.file_path, variable.range)
+            {
                 locations.push(location);
             }
         }
@@ -79,6 +93,9 @@ impl GotoDefinitionProvider for TwigIncludeParameterDefinitionProvider {
                 .twig_template_variable_sources(&parameter.name, &[parameter.template.as_str()])
                 .unwrap_or_default()
             {
+                if ctx.is_cancelled() {
+                    return Vec::new();
+                }
                 let range = TextRange::new(variable.range.start.into(), variable.range.end.into());
                 if let Some(location) = component_file_location(&variable.file, range) {
                     locations.push(location);

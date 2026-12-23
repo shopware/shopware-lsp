@@ -103,6 +103,51 @@ class ProductController
 }
 
 #[test]
+fn render_contexts_keep_separate_calls_across_restarts_and_replacements() {
+    use swlsp_indexer::Indexer;
+    let dir = tempfile::tempdir().unwrap();
+    let path = "/project/src/Controller.php";
+    let names = ["card.html.twig".to_owned()];
+    let php = open(dir.path());
+    index(
+        &php,
+        path,
+        r"<?php
+        class Controller {
+            function page(string $caption, int $quantity) {
+                $this->render('card.html.twig', ['title' => $caption]);
+                $this->renderView('card.html.twig', ['title' => $quantity]);
+                $this->renderStorefront('card.html.twig');
+            }
+        }",
+    );
+    let saved = php.twig_render_contexts(&names).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].0, path);
+    let calls = &saved[0].1.renders;
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0]["title"], "string");
+    assert_eq!(calls[1]["title"], "int");
+    assert!(calls[2].is_empty());
+    php.close().unwrap();
+    drop(php);
+
+    let php = open(dir.path());
+    assert_eq!(php.twig_render_contexts(&names).unwrap(), saved);
+    index(
+        &php,
+        path,
+        "<?php render('card.html.twig', ['count' => 3]);",
+    );
+    let now = php.twig_render_contexts(&names).unwrap();
+    assert!(now[0].1.renders.is_empty());
+    assert_eq!(now[0].1.variables[0].name, "count");
+    php.removed_files(&[path.to_owned()]).unwrap();
+    assert!(php.twig_render_contexts(&names).unwrap().is_empty());
+    php.close().unwrap();
+}
+
+#[test]
 fn resolves_assigned_twig_context_variable_types() {
     let config = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();

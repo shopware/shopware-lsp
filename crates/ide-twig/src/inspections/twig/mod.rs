@@ -1,5 +1,6 @@
 //! Twig template, versioning, snippet and translation inspections.
 
+mod include;
 mod snippet;
 mod strict;
 mod template;
@@ -9,6 +10,7 @@ mod versioning;
 #[cfg(test)]
 mod tests;
 
+pub use include::new_include;
 pub use strict::{new_twig_dump_type, new_twig_null_access, new_twig_undefined_variable};
 pub use template::new_template;
 pub use translation::new_translation_inspections;

@@ -275,9 +275,11 @@ pub(crate) fn clean(path: &str) -> String {
     }
 }
 
-pub(crate) fn same_path(left: &str, right: &str) -> bool {
-    let left = swlsp_uriutil::filepath::clean_cow(left);
-    let right = swlsp_uriutil::filepath::clean_cow(right);
+pub fn same_path(left: &str, right: &str) -> bool {
+    let left_cleaned = swlsp_uriutil::filepath::clean_cow(left);
+    let right_cleaned = swlsp_uriutil::filepath::clean_cow(right);
+    let left = swlsp_uriutil::filepath::to_slash_cow(&left_cleaned);
+    let right = swlsp_uriutil::filepath::to_slash_cow(&right_cleaned);
     if cfg!(windows) {
         left.eq_ignore_ascii_case(&right)
     } else {

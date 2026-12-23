@@ -21,8 +21,7 @@ use crate::path::{clean, without_bundle};
 use crate::php_access::{PhpAccessResolver, direct_twig_children, twig_type_declarations};
 use crate::reference::TemplateReferenceKind;
 use crate::template_variable::{
-    first_token_offset, is_descendant_node, macro_reads_in_document,
-    template_input_variables_in_document,
+    first_token_offset, is_descendant_node, macro_reads_in_document, template_inputs_where,
 };
 
 /// More templates than this around one template are not searched; nothing
@@ -68,24 +67,23 @@ impl PhpAccessResolver<'_> {
         let declared = twig_type_declarations(root);
         let mut family: Option<Rc<Family>> = None;
         let mut result = Vec::new();
-        let mut reads = template_input_variables_in_document(template_path, root);
-        reads.extend(macro_reads_in_document(template_path, root));
+        let unguarded =
+            |node: &SyntaxNode| !tolerates_null(node) && !self.guarded_defined(root, node);
+        let mut reads = template_inputs_where(template_path, root, &[], unguarded);
+        reads.extend(macro_reads_in_document(template_path, root, unguarded));
         let mut reported = HashSet::new();
         // A loop whose node the surrounding HTML cut short still binds its
         // variable for the rest of its body.
         let loop_names = loop_variable_names(root);
         for input in reads {
             let name = input.name.as_str();
-            if RUNTIME_NAMES.contains(&name) || declared.contains_key(name) {
+            if declared.contains_key(name) {
                 continue;
             }
             let Some(node) = node_at(root, input.range, &[TWIG_LITERAL_NAME]) else {
                 continue;
             };
-            if !is_variable_read(&node)
-                || is_bound_around(&node, name)
-                || tolerates_null(&node)
-                || loop_names.contains(name)
+            if !is_variable_read(&node) || is_bound_around(&node, name) || loop_names.contains(name)
             {
                 continue;
             }
@@ -117,9 +115,12 @@ impl PhpAccessResolver<'_> {
         result
     }
 
-    fn is_global(&self, name: &str) -> bool {
-        self.twig
-            .is_some_and(|twig| !twig.get_globals(name).unwrap_or_default().is_empty())
+    pub fn is_global(&self, name: &str) -> bool {
+        RUNTIME_NAMES.contains(&name)
+            || name == "app"
+            || self
+                .twig
+                .is_some_and(|twig| twig.global_types().contains_key(name))
     }
 
     /// [`Self::family`], computed once for the prepared document.
@@ -302,7 +303,7 @@ pub(crate) fn is_variable_read(node: &SyntaxNode) -> bool {
 
 /// Whether a construct around the read binds `name`: an arrow function
 /// parameter, the hash of `with` or `embed`, a macro parameter.
-fn is_bound_around(node: &SyntaxNode, name: &str) -> bool {
+pub(crate) fn is_bound_around(node: &SyntaxNode, name: &str) -> bool {
     for ancestor in node.ancestors().skip(1) {
         match ancestor.kind() {
             TWIG_ARROW_FUNCTION => {

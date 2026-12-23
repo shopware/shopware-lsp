@@ -1,25 +1,57 @@
 //! Caller lookup overlays the reference index with the open documents.
 use super::{DYNAMIC_INCLUDE_KEY, TwigIndexer, read, write};
-use crate::path::clean;
-use crate::{TemplateReference, computed_includes, include_matches, twig_template_references};
+use crate::path::{clean, without_bundle};
+use crate::{
+    TemplateReference, TemplateReferenceKind, TemplateVariableCatalog, computed_includes,
+    include_matches, twig_template_references,
+};
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc, RwLock,
+        Arc, OnceLock, RwLock,
         atomic::{AtomicU64, Ordering},
     },
 };
 use swlsp_syntax::{SyntaxNode, Tree};
 
 struct Live {
+    path: String,
     tree: Tree,
-    direct: Vec<TemplateReference>,
-    computed: Vec<TemplateReference>,
+    direct: OnceLock<Vec<TemplateReference>>,
+    computed: OnceLock<Vec<TemplateReference>>,
+    catalog: OnceLock<TemplateVariableCatalog>,
+}
+
+impl Live {
+    fn new(path: String, tree: Tree) -> Self {
+        Self {
+            path,
+            tree,
+            direct: OnceLock::new(),
+            computed: OnceLock::new(),
+            catalog: OnceLock::new(),
+        }
+    }
+
+    fn direct(&self) -> &[TemplateReference] {
+        self.direct
+            .get_or_init(|| twig_template_references(&self.path, &self.tree.root()))
+    }
+
+    fn computed(&self) -> &[TemplateReference] {
+        self.computed
+            .get_or_init(|| computed_includes(&self.path, &self.tree.root()))
+    }
+
+    fn catalog(&self) -> &TemplateVariableCatalog {
+        self.catalog
+            .get_or_init(|| TemplateVariableCatalog::in_document(&self.path, &self.tree.root()))
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Callers {
-    live: RwLock<BTreeMap<String, Live>>,
+    live: RwLock<BTreeMap<String, Arc<Live>>>,
     revision: AtomicU64,
     computed: RwLock<Option<(u64, Arc<Vec<TemplateReference>>)>>,
 }
@@ -34,12 +66,7 @@ impl TwigIndexer {
     pub fn set_open_template(&self, path: &str, tree: Option<&Tree>) {
         let path = clean(path);
         if let Some(tree) = tree {
-            let root = tree.root();
-            let live = Live {
-                tree: tree.clone(),
-                direct: twig_template_references(&path, &root),
-                computed: computed_includes(&path, &root),
-            };
+            let live = Arc::new(Live::new(path.clone(), tree.clone()));
             write(&self.callers.live).insert(path, live);
         } else if write(&self.callers.live).remove(&path).is_none() {
             return;
@@ -51,6 +78,42 @@ impl TwigIndexer {
         read(&self.callers.live)
             .get(&clean(path))
             .map(|doc| doc.tree.clone())
+    }
+
+    pub(super) fn open_template_catalog(&self, path: &str) -> Option<TemplateVariableCatalog> {
+        let doc = read(&self.callers.live).get(&clean(path)).cloned()?;
+        Some(doc.catalog().clone())
+    }
+
+    /// Direct open callers whose diagnostics can depend on this template.
+    /// Compare the relative name as Shopware may replace a bundle namespace.
+    pub fn open_include_callers(&self, path: &str) -> Vec<String> {
+        let path = clean(path);
+        let others: Vec<(String, Arc<Live>)> = {
+            let open = read(&self.callers.live);
+            if open.is_empty() || (open.len() == 1 && open.contains_key(&path)) {
+                return Vec::new();
+            }
+            open.iter()
+                .filter(|(caller, _)| **caller != path)
+                .map(|(caller, doc)| (caller.clone(), doc.clone()))
+                .collect()
+        };
+        let names = self.template_names(&path);
+        others
+            .into_iter()
+            .filter(|(_, doc)| {
+                doc.direct().iter().any(|r| {
+                    matches!(
+                        r.kind,
+                        TemplateReferenceKind::Include | TemplateReferenceKind::Embed
+                    ) && names
+                        .iter()
+                        .any(|name| without_bundle(name) == without_bundle(&r.template))
+                })
+            })
+            .map(|(caller, _)| caller)
+            .collect()
     }
 
     pub(super) fn open_template_paths(&self) -> Vec<String> {
@@ -105,12 +168,15 @@ impl TwigIndexer {
             references.extend(self.computed_references().iter().filter(matches).cloned());
         }
         if live {
-            let open = read(&self.callers.live);
-            references.retain(|r| !open.contains_key(&clean(&r.file_path)));
-            for doc in open.values() {
-                references.extend(doc.direct.iter().filter(matches).cloned());
+            let docs: Vec<Arc<Live>> = {
+                let open = read(&self.callers.live);
+                references.retain(|r| !open.contains_key(&clean(&r.file_path)));
+                open.values().cloned().collect()
+            };
+            for doc in docs {
+                references.extend(doc.direct().iter().filter(matches).cloned());
                 if patterns {
-                    references.extend(doc.computed.iter().filter(matches).cloned());
+                    references.extend(doc.computed().iter().filter(matches).cloned());
                 }
             }
         }

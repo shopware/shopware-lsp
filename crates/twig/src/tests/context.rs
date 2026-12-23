@@ -297,3 +297,184 @@ fn partial_callers_supply_suggestions_only_and_follow_unsaved_edits() {
     twig.close().unwrap();
     php.close().unwrap();
 }
+
+#[test]
+fn origins_follow_the_nearest_binding_and_stop_at_alternatives() {
+    let source = r"{# @var product \App\Product #}
+        {% set item = product %}
+        {% for item in collection %}
+            {% for item in item.images %}
+                {{ item }}
+            {% endfor %}
+        {% endfor %}
+        {% if active %}{% set item = first %}{% else %}{% set item = second %}{% endif %}
+        {{ item }}
+        {% with {item: product} only %}{{ item }}{{ other }}{% endwith %}
+        {% macro foo(item) %}{{ item }}{% endmacro %}";
+    let root = swlsp_parser_twig::parse(source).root();
+    let resolver = PhpAccessResolver::new(None, None).for_document(&root);
+    let expressions: Vec<Vec<_>> = twigquery::nodes(&root, &[TWIG_VAR])
+        .iter()
+        .map(|node| {
+            let expression = direct_child(node, TWIG_EXPRESSION).unwrap();
+            resolver
+                .variable_origins("local.html.twig", &root, &expression, &|| false)
+                .steps
+                .into_iter()
+                .map(|s| s.expression)
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        expressions,
+        [
+            vec!["item in item.images", "item in collection"],
+            vec!["item = first", "item = second"],
+            vec!["item: product", "product"],
+            vec![],
+            vec![],
+        ]
+    );
+}
+
+#[test]
+fn origins_handle_inheritance_cycles_cancellation_and_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = "{% extends 'base.html.twig' %}{{ title }}";
+    let base = "{% set title = 'Hello' %}";
+    let (php, twig) = project(
+        dir.path(),
+        &[("page.html.twig", page), ("base.html.twig", base)],
+    );
+    let root = swlsp_parser_twig::parse(page).root();
+    let resolver = PhpAccessResolver::for_suggestions(Some(&php), Some(&twig)).for_document(&root);
+    let path = dir.path().join("templates/page.html.twig");
+    let path = path.to_str().unwrap();
+    let value = twigquery::nodes(&root, &[TWIG_VAR]).pop().unwrap();
+    let value = direct_child(&value, TWIG_EXPRESSION).unwrap();
+    let trace = resolver.variable_origins(path, &root, &value, &|| false);
+    assert_eq!(trace.steps.len(), 1);
+    assert_eq!(trace.steps[0].expression, "title = 'Hello'");
+    assert!(trace.steps[0].path.ends_with("base.html.twig"));
+    assert!(
+        resolver
+            .variable_origins(path, &root, &value, &|| true)
+            .steps
+            .is_empty()
+    );
+
+    let cycle =
+        "{# @var title string #}{{ title }}{% include 'page.html.twig' with {title: title} %}";
+    let root = swlsp_parser_twig::parse(cycle).root();
+    twig.set_open_template(path, Some(&swlsp_parser_twig::parse(cycle).tree));
+    let resolver = PhpAccessResolver::for_suggestions(Some(&php), Some(&twig)).for_document(&root);
+    let value = twigquery::nodes(&root, &[TWIG_VAR]).pop().unwrap();
+    let trace = resolver.variable_origins(
+        path,
+        &root,
+        &direct_child(&value, TWIG_EXPRESSION).unwrap(),
+        &|| false,
+    );
+    assert_eq!(trace.steps.len(), 1);
+    assert!(matches!(trace.steps[0].kind, OriginKind::Annotation));
+
+    let source = format!("{}{{{{ title }}}}", "{% set title = title %}".repeat(40));
+    let root = swlsp_parser_twig::parse(&source).root();
+    let value = twigquery::nodes(&root, &[TWIG_VAR]).pop().unwrap();
+    let trace = resolver.variable_origins(
+        path,
+        &root,
+        &direct_child(&value, TWIG_EXPRESSION).unwrap(),
+        &|| false,
+    );
+    assert!(trace.truncated);
+    assert_eq!(trace.steps.len(), 16);
+}
+
+#[test]
+fn generated_inputs_keep_read_collection_types_and_caller_optionality() {
+    let directory = tempfile::tempdir().unwrap();
+    let (php, twig) = project(
+        directory.path(),
+        &[
+            (
+                "a.html.twig",
+                r"{# @var product \App\Product #}
+{% include 'card.html.twig' with {media: product.images, caption: 'first', flag: true, label: null} only %}",
+            ),
+            (
+                "b.html.twig",
+                r"{# @var other \App\Product #}
+{{ include('card.html.twig', {media: other.images, caption: 2, label: 'B'}, with_context: false) }}",
+            ),
+        ],
+    );
+    let path = directory.path().join("templates/card.html.twig");
+    let source =
+        "{% for image in media %}{{ image.url }}{% endfor %}{{ caption }}{{ flag }}{{ label }}";
+    let root = swlsp_parser_twig::parse(source).root();
+    let resolver = PhpAccessResolver::new(Some(&php), Some(&twig)).for_document(&root);
+    let inputs = resolver.infer_template_inputs(path.to_str().unwrap(), &root, &[], || false);
+    let facts = inputs
+        .iter()
+        .map(|input| (input.name.as_str(), input.ty.to_string(), input.optional))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        facts,
+        [
+            ("caption", "int|string".to_owned(), false),
+            ("label", "null|string".to_owned(), false),
+            ("media", r"list<App\Media>".to_owned(), false),
+            ("flag", "bool".to_owned(), true),
+        ]
+    );
+    assert!(
+        resolver
+            .infer_template_inputs(path.to_str().unwrap(), &root, &[], || true)
+            .is_empty()
+    );
+    let (_, tag) = types_tag_insertion(&root, source, &inputs).unwrap();
+    let edited = swlsp_parser_twig::parse(&(tag + source)).root();
+    let declared = twig_type_declarations(&edited);
+    for input in inputs {
+        assert_eq!(declared[&input.name].ty, input.ty);
+        assert_eq!(declared[&input.name].optional, input.optional);
+    }
+    twig.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn generated_inputs_ignore_dynamic_maps_local_hints_and_unusable_evidence() {
+    let directory = tempfile::tempdir().unwrap();
+    let (php, twig) = project(
+        directory.path(),
+        &[
+            (
+                "child.html.twig",
+                "{% extends 'base.html.twig' %}{% set caption = 'Hello' %}",
+            ),
+            (
+                "page.html.twig",
+                "{% include 'card.html.twig' with arguments %}",
+            ),
+            (
+                "other.html.twig",
+                "{% include 'card.html.twig' with {unknown: data, empty: null, hint: 3, own: 'Hi'} only %}",
+            ),
+        ],
+    );
+    let infer = |name: &str, text: &str| {
+        let path = directory.path().join("templates").join(name);
+        let root = swlsp_parser_twig::parse(text).root();
+        PhpAccessResolver::new(Some(&php), Some(&twig))
+            .for_document(&root)
+            .infer_template_inputs(path.to_str().unwrap(), &root, &[], || false)
+    };
+    let base = infer("base.html.twig", "{{ caption }}");
+    assert_eq!(base.len(), 1);
+    assert_eq!(base[0].ty.to_string(), "string");
+    assert!(infer("card.html.twig", "{# @var hint string #}{{ hint }}{{ unknown }}{{ empty }}{% with {} only %}{{ own }}{% endwith %}").is_empty());
+    twig.close().unwrap();
+    php.close().unwrap();
+}

@@ -520,3 +520,47 @@ fn cms_config_follows_named_imports_and_local_spreads_across_updates() {
     assert!(idx.cms_config("image").is_none());
     idx.close().unwrap();
 }
+
+#[test]
+fn cms_block_slots_keep_static_keys_and_ranges_across_restarts() {
+    use swlsp_indexer::Indexer;
+    use swlsp_twig::CmsConfigProvider;
+    let root = temp_dir();
+    let cache = root.path().join("cache");
+    let path = path_string(
+        &admin_src(root.path()),
+        "module/sw-cms/blocks/promo/index.ts",
+    );
+    let source = "Shopware.Service('cmsService').registerCmsBlock({
+        name: 'promo', slots: { /* 🎨 */ 'left-image': { type: 'image' }, right: 'text',
+            [dynamic]: 'other', fromVar: imported, dynamic: { type: name } }
+    });";
+    let idx = new_indexer(&cache);
+    index_source(&idx, &path, source);
+    let check = |idx: &AdminComponentIndexer| {
+        let block = idx.cms_block("promo").unwrap();
+        assert_eq!(block.path, path);
+        assert_eq!(
+            block.slots.keys().collect::<Vec<_>>(),
+            ["left-image", "right"]
+        );
+        for (key, kind) in [("left-image", "image"), ("right", "text")] {
+            let slot = &block.slots[key];
+            assert_eq!(slot.element, kind);
+            assert_eq!(
+                &source[usize::from(slot.range.start())..usize::from(slot.range.end())],
+                key
+            );
+        }
+    };
+    check(&idx);
+    idx.close().unwrap();
+    let idx = new_indexer(&cache);
+    check(&idx);
+    index_source(&idx, &path, &source.replace("right:", "'left-image':"));
+    assert!(idx.cms_block("promo").is_none());
+    index_source(&idx, &path, source);
+    idx.removed_files(&[path]).unwrap();
+    assert!(idx.cms_block("promo").is_none());
+    idx.close().unwrap();
+}

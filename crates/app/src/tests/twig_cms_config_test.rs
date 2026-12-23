@@ -297,3 +297,339 @@ fn twig_origin_php_references_use_live_open_php_ranges() {
     );
     client.shutdown().unwrap();
 }
+
+#[test]
+fn twig_hover_origin_links_use_live_php_getter_and_render_call() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let php = r"<?php
+namespace App;
+class Product {
+    public function getNumber(): string { return ''; }
+}
+class Controller {
+    public function page(Product $product) {
+        return $this->render('page.html.twig', ['product' => $product]);
+    }
+}";
+    let php_uri = file_uri(&write_file(root, "src/Product.php", php));
+    let twig = "{{ product.number }}";
+    let twig_uri = file_uri(&write_file(root, "templates/page.html.twig", twig));
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    client.open(&twig_uri, 1, twig);
+    let hover = || {
+        let result = client.call(
+            "textDocument/hover",
+            json!({
+                "textDocument": {"uri": twig_uri},
+                "position": {"line": 0, "character": 13},
+            }),
+        );
+        result["contents"]["value"]
+            .as_str()
+            .expect("hover")
+            .to_owned()
+    };
+    let disk = hover();
+    assert!(
+        disk.contains("Product.php#L4,") && disk.contains("Product.php#L8,"),
+        "{disk}"
+    );
+    let shifted = php.replace("<?php", "<?php\n\n");
+    client.open(&php_uri, 1, &shifted);
+    let live = hover();
+    assert!(
+        live.contains("Product.php#L6,") && live.contains("Product.php#L10,"),
+        "{live}"
+    );
+    client.change(
+        &php_uri,
+        2,
+        &shifted
+            .replace("getNumber", "getOther")
+            .replace("page.html.twig", "other.html.twig"),
+    );
+    let removed = hover();
+    assert!(!removed.contains("Product.php#L"), "{removed}");
+    client.close_document(&php_uri);
+    assert_eq!(disk, hover());
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn twig_cms_block_slots_use_the_current_assignment_and_live_registration() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let js = r#"Shopware.Service('cmsService').registerCmsBlock({
+        name: 'image-text', slots: { left: { type: 'image' }, 'right': 'text' }
+    });
+    Shopware.Service('cmsService').registerCmsElement({
+        name: 'image', defaultConfig: { displayMode: { source: 'static', value: 'cover' } }
+    });
+    Shopware.Service('cmsService').registerCmsElement({
+        name: 'text', defaultConfig: { content: { source: 'static', value: 'Hello' } }
+    });"#;
+    let registration = file_uri(&write_file(
+        root,
+        "custom/plugins/Promo/src/Resources/app/administration/src/cms.js",
+        js,
+    ));
+    let template = file_uri(&write_file(
+        root,
+        "templates/storefront/block/cms-block-image-text.html.twig",
+        "",
+    ));
+    let image = file_uri(&write_file(
+        root,
+        "templates/storefront/element/cms-element-image.html.twig",
+        "",
+    ));
+    let text = file_uri(&write_file(
+        root,
+        "templates/storefront/element/cms-element-text.html.twig",
+        "",
+    ));
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let source = "{% set element = block.slots.getSlot('left') %}{{ element.config.displayMode.value }}\n\
+        {% set element = block.slots.getSlot('right') %}{{ element.translated.config.content.value }}\n\
+        {% sw_include 'storefront/element/cms-element-' ~ element.type ~ '.html.twig' ignore missing %}";
+    client.open(&template, 1, source);
+    let at = |line: usize, character: usize| json!({"textDocument":{"uri": template}, "position":{"line":line,"character":character}});
+    let complete = |line, offset| {
+        let result = client.call("textDocument/completion", at(line, offset));
+        result
+            .get("items")
+            .unwrap_or(&result)
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    let slot = source.find("left").unwrap();
+    let items = complete(0, slot + 1);
+    let left = items.iter().find(|i| i["label"] == "left").unwrap();
+    assert!(left["detail"].as_str().unwrap().contains("image"));
+    assert_eq!(
+        left["textEdit"],
+        json!({"range":{"start":{"line":0,"character":slot},"end":{"line":0,"character":slot+4}},"newText":"left"})
+    );
+    assert!(items.iter().any(|i| i["label"] == "right"));
+    let hover = client.call("textDocument/hover", at(1, slot + 2));
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Default element `text`"),
+        "{hover}"
+    );
+    for (line, field, other) in [(0, "displayMode", "content"), (1, "content", "displayMode")] {
+        let line_text = source.lines().nth(line).unwrap();
+        let offset = line_text.find(field).unwrap();
+        let items = complete(line, offset);
+        assert!(
+            items.iter().any(|i| i["label"] == field),
+            "{field}: {items:?}"
+        );
+        assert!(!items.iter().any(|i| i["label"] == other));
+        let def = client.call("textDocument/definition", at(line, offset + 1));
+        assert_eq!(def[0]["uri"], registration, "{field}: {def}");
+    }
+    let target = at(
+        2,
+        source.lines().nth(2).unwrap().find("cms-element-").unwrap(),
+    );
+    let hover = client.call("textDocument/hover", target.clone());
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("cms-element-text.html.twig` (registered default)"),
+        "{hover}"
+    );
+    let def = client.call("textDocument/definition", target);
+    assert_eq!(def[0]["uri"], text, "{def}");
+    assert_eq!(def[1]["uri"], image);
+
+    let edited = js.replace("'right'", "/* 🎨 */ 'right'");
+    client.open(&registration, 1, js);
+    client.change(&registration, 2, &edited);
+    let def = client.call("textDocument/definition", at(1, slot + 1));
+    assert_eq!(def[0]["uri"], registration, "{def}");
+    let column = edited
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split_once("right")
+        .unwrap()
+        .0
+        .encode_utf16()
+        .count();
+    assert_eq!(
+        def[0]["range"],
+        json!({"start":{"line":1,"character":column},"end":{"line":1,"character":column+5}})
+    );
+    let hover = client.call(
+        "textDocument/hover",
+        at(
+            1,
+            source
+                .lines()
+                .nth(1)
+                .unwrap()
+                .find("element.translated")
+                .unwrap()
+                + 1,
+        ),
+    );
+    let info = hover["contents"]["value"].as_str().unwrap();
+    assert!(
+        info.contains("right → text") && info.contains(&format!("cms.js#L2,{}", column + 1)),
+        "{info}"
+    );
+    client.change(&registration, 3, "");
+    assert!(!complete(0, slot).iter().any(|i| i["label"] == "left"));
+    client.close_document(&registration);
+    for (version, partial) in [
+        (2, "{{ block.slots.getSlot('') }}"),
+        (3, "{{ block.slots.getSlot('le"),
+    ] {
+        client.change(&template, version, partial);
+        let offset = partial.find('\'').unwrap() + 1;
+        let items = complete(0, if version == 2 { offset } else { partial.len() });
+        assert!(
+            items.iter().any(|i| i["label"] == "left"),
+            "{partial}: {items:?}"
+        );
+    }
+    // The product listing block computes the name in a separate set tag.
+    let assigned = source
+        .replace("sw_include 'storefront/", "set template = 'storefront/")
+        .replace(
+            "ignore missing",
+            "%}\n{% sw_include template ignore missing",
+        );
+    client.change(&template, 4, &assigned);
+    let at_path = at(
+        2,
+        assigned
+            .lines()
+            .nth(2)
+            .unwrap()
+            .find("cms-element-")
+            .unwrap(),
+    );
+    let def = client.call("textDocument/definition", at_path.clone());
+    assert_eq!(def[0]["uri"], text, "{def}");
+    assert_eq!(def[1]["uri"], image);
+    let replaced = assigned.replace("{% sw_include", "{% set template = other %}{% sw_include");
+    client.change(&template, 5, &replaced);
+    let def = client.call("textDocument/definition", at_path);
+    assert!(def.is_null() || def == json!([]), "{def}");
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn twig_cms_guards_override_slot_defaults_for_completion_and_navigation() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let registration = file_uri(&write_file(root,
+        "custom/plugins/Promo/src/Resources/app/administration/src/cms.js",
+        "Shopware.Service('cmsService').registerCmsBlock({ name: 'promo', slots: { content: 'image' } });
+         Shopware.Service('cmsService').registerCmsElement({name: 'image', defaultConfig: { displayMode: { value: 'cover' } }});
+         Shopware.Service('cmsService').registerCmsElement({name: 'text', defaultConfig: { content: { value: 'Hello' } }});"));
+    let uri = file_uri(&write_file(
+        root,
+        "templates/storefront/block/cms-block-promo.html.twig",
+        "",
+    ));
+    let image = file_uri(&write_file(
+        root,
+        "templates/storefront/element/cms-element-image.html.twig",
+        "",
+    ));
+    let text = file_uri(&write_file(
+        root,
+        "templates/storefront/element/cms-element-text.html.twig",
+        "",
+    ));
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let source = "{% set element = block.slots.getSlot('content') %}
+{% if element.type == 'text' %}
+{{ element.config.content.value }}
+{% sw_include 'storefront/element/cms-element-' ~ element.type ~ '.html.twig' %}
+{% elseif element.type != 'image' %}
+{{ element.config.displayMode }}
+{% endif %}
+{{ element.config.displayMode }}";
+    client.open(&uri, 1, source);
+    let request = |method: &str, line: usize, needle: &str| {
+        let character = source.lines().nth(line).unwrap().find(needle).unwrap();
+        client.call(
+            method,
+            json!({"textDocument":{"uri":uri},"position":{"line":line, "character":character}}),
+        )
+    };
+    let fields = |line, key| {
+        let items = request("textDocument/completion", line, key);
+        items
+            .get("items")
+            .unwrap_or(&items)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["label"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields(2, "content"), ["content"]);
+    assert!(
+        !fields(5, "displayMode")
+            .iter()
+            .any(|name| name == "displayMode")
+    );
+    assert_eq!(fields(7, "displayMode"), ["displayMode"]);
+    let definition = request("textDocument/definition", 2, "ontent");
+    assert_eq!(definition[0]["uri"], registration);
+    assert_eq!(definition[0]["range"]["start"]["line"], 2);
+    let targets = request("textDocument/definition", 3, "cms-element-");
+    assert_eq!(targets[0]["uri"], text);
+    assert_eq!(targets[1]["uri"], image);
+    client.change(&uri, 2, &source.replace("== 'text'", "== 'image'"));
+    assert_eq!(fields(2, "content"), ["displayMode"]);
+    assert_eq!(
+        request("textDocument/definition", 3, "cms-element-")[0]["uri"],
+        image
+    );
+    client.shutdown().unwrap();
+}

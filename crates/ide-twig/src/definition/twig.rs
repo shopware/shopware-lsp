@@ -1,6 +1,6 @@
 //! Go-to-definition inside Twig templates and for template references in PHP.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use swlsp_extension::ExtensionIndexer;
@@ -52,7 +52,7 @@ type Locations = Option<Vec<protocol::Location>>;
 impl GotoDefinitionProvider for TwigDefinitionProvider {
     fn get_definition(
         &self,
-        _ctx: &Context,
+        ctx: &Context,
         request: &DefinitionRequest,
     ) -> Vec<protocol::Location> {
         match ext_lower(request_uri(request)).as_str() {
@@ -62,14 +62,18 @@ impl GotoDefinitionProvider for TwigDefinitionProvider {
                 }
                 self.php_definitions(request)
             }
-            ".twig" => self.twig_definitions(request),
+            ".twig" => self.twig_definitions(ctx, request),
             _ => Vec::new(),
         }
     }
 }
 
 impl TwigDefinitionProvider {
-    fn twig_definitions(&self, request: &DefinitionRequest) -> Vec<protocol::Location> {
+    fn twig_definitions(
+        &self,
+        ctx: &Context,
+        request: &DefinitionRequest,
+    ) -> Vec<protocol::Location> {
         if let Some(locations) = self.twig_see_definitions(request) {
             return locations;
         }
@@ -100,18 +104,40 @@ impl TwigDefinitionProvider {
             return Vec::new();
         };
 
-        if let Some(pattern) = swlsp_twig::include_pattern_at(node) {
-            let mut paths = std::collections::BTreeSet::new();
-            for target in twig.matching_templates(&pattern).unwrap_or_default() {
+        let literal_path = twigquery::literal_string_at(node)
+            .map(|_| swlsp_uriutil::path(request_uri(request)).unwrap_or_default());
+        if let (Some(root), Some(path)) = (request.root.as_ref(), literal_path.as_deref())
+            && let Some(arg) = twig.cms_slot_argument(path, root, node)
+            && let Some(slot) = arg.slot()
+        {
+            return cms_location(&arg.block.path, arg.block.live_source.clone(), slot.range)
+                .into_iter()
+                .collect();
+        }
+        if let Some(suggestions) = literal_path
+            .and_then(|path| twig.include_suggestions(&path, node, &|| ctx.is_cancelled()))
+        {
+            let mut defaults = BTreeSet::new();
+            let mut paths = BTreeSet::new();
+            for target in suggestions.names {
+                if ctx.is_cancelled() {
+                    return Vec::new();
+                }
                 for file in twig
                     .get_twig_files_for_reference(Some(node), &target)
                     .unwrap_or_default()
                 {
-                    paths.insert(file.path);
+                    if Some(&target) == suggestions.preferred.as_ref() {
+                        defaults.insert(file.path);
+                    } else {
+                        paths.insert(file.path);
+                    }
                 }
             }
-            return paths
+            paths.retain(|path| !defaults.contains(path));
+            return defaults
                 .into_iter()
+                .chain(paths)
                 .map(|path| zero_line_location(&path, 0))
                 .collect();
         }
@@ -239,14 +265,7 @@ impl TwigDefinitionProvider {
         if let Some(member) = resolver.cms_config_member(&resolution.receiver, &resolution.name)
             && let Some(range) = member.target
         {
-            let location = match member.live_source {
-                Some(source) => protocol::Location {
-                    uri: file_uri(&member.path),
-                    range: protocol_range(&LineIndex::new(source), range),
-                },
-                None => twig_variable_location(&member.path, range)?,
-            };
-            return Some(vec![location]);
+            return Some(vec![cms_location(&member.path, member.live_source, range)?]);
         }
         if let Some(fields) = resolver.translated_fields(&template_path, root, &accessor) {
             return non_empty(
@@ -517,6 +536,20 @@ impl TwigDefinitionProvider {
             .map(|value| (value.file_path, value.line))
             .collect();
         Some(line_locations(targets))
+    }
+}
+
+fn cms_location(
+    path: &str,
+    source: Option<Arc<str>>,
+    range: TextRange,
+) -> Option<protocol::Location> {
+    match source {
+        Some(source) => Some(protocol::Location {
+            uri: file_uri(path),
+            range: protocol_range(&LineIndex::new(source), range),
+        }),
+        None => twig_variable_location(path, range),
     }
 }
 

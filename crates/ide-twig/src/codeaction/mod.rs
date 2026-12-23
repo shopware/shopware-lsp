@@ -8,6 +8,7 @@ mod twig;
 mod twig_extension_attribute;
 mod twig_template_generator;
 mod twig_translation_extract;
+mod twig_types;
 
 pub use twig::TwigCodeActionProvider;
 pub use twig_extension_attribute::TwigExtensionAttributeCodeActionProvider;
@@ -20,3 +21,4 @@ pub use twig_translation_extract::{
     EXTRACT_TWIG_TRANSLATION_ACTION, GENERATE_TWIG_TRANSLATION_EXTRACTION_COMMAND,
     PREPARE_TWIG_TRANSLATION_EXTRACTION_COMMAND, TwigTranslationExtractProvider,
 };
+pub use twig_types::TwigTypesProvider;

@@ -442,3 +442,94 @@ fn twig_versioning_inspection_reports_outdated_comment() {
         .collect();
     assert_eq!(fixes, [TWIG_VERSION_COMMENT_FIX_ID, TWIG_BLOCK_DIFF_FIX_ID]);
 }
+
+#[test]
+fn include_argument_fixes_preserve_expressions_and_spacing() {
+    use crate::diagnostics::INCLUDE_FIX;
+    let cache = tempfile::tempdir().unwrap();
+    let twig = Arc::new(TwigIndexer::new(cache.path(), None).unwrap());
+    index_file(
+        twig.as_ref(),
+        "/project/templates/card.twig",
+        "{% types { title: 'string', count?: 'int', active?: 'bool' } %}",
+    );
+    let inspection = super::new_include(twig, None);
+    let uri = "file:///project/templates/page.twig";
+    for (before, after) in [
+        (
+            "😀{% sw_include 'card.twig' with {'{|twig.include.typo:titel|}': item.title} only %}",
+            "😀{% sw_include 'card.twig' with {'title': item.title} only %}",
+        ),
+        (
+            "{% include 'card.twig' with { {|twig.include.typo:titel|} } only %}",
+            "{% include 'card.twig' with { title: titel } only %}",
+        ),
+        (
+            "{% set title = 'hello' %}{% include {|twig.include.missing:'card.twig'|} only %}",
+            "{% set title = 'hello' %}{% include 'card.twig' with {title: title} only %}",
+        ),
+        (
+            "{% set title = 'hello' %}{% include {|twig.include.missing:'card.twig'|} with {\n    count: 2,\n} only %}",
+            "{% set title = 'hello' %}{% include 'card.twig' with {\n    title: title,\n    count: 2,\n} only %}",
+        ),
+        (
+            "{% set title = 'hello' %}{{ include({|twig.include.missing:'card.twig'|}, with_context=false) }}",
+            "{% set title = 'hello' %}{{ include('card.twig', with_context=false, variables={title: title}) }}",
+        ),
+        (
+            "{% types { title: 'string' } %}{{ include({|twig.include.missing:'card.twig'|}, {}, false) }}",
+            "{% types { title: 'string' } %}{{ include('card.twig', {title: title}, false) }}",
+        ),
+        (
+            "{{ include('card.twig', {count: {|twig.include.type:'42'|}}) }}",
+            "{{ include('card.twig', {count: 42}) }}",
+        ),
+        (
+            "{% embed 'card.twig' with {active: {|twig.include.type:'false'|}} %}{% endembed %}",
+            "{% embed 'card.twig' with {active: false} %}{% endembed %}",
+        ),
+    ] {
+        check_diagnostics(inspection.as_ref(), uri, before);
+        let presentation = check_fix(inspection.as_ref(), uri, before, INCLUDE_FIX, after);
+        assert_eq!(presentation.resolution, swlsp_lsp::FixResolution::Lazy);
+        check_diagnostics(inspection.as_ref(), uri, after);
+    }
+}
+
+#[test]
+fn include_argument_fixes_require_a_current_contract_and_safe_values() {
+    use crate::diagnostics::INCLUDE_FIX;
+    let cache = tempfile::tempdir().unwrap();
+    let twig = Arc::new(TwigIndexer::new(cache.path(), None).unwrap());
+    let target = "/project/templates/card.twig";
+    let uri = "file:///project/templates/page.twig";
+    index_file(
+        twig.as_ref(),
+        target,
+        "{% types { title: 'string', count?: 'int' } %}",
+    );
+    let inspection = super::new_include(twig.clone(), None);
+    let (_, problems) = check_diagnostics(
+        inspection.as_ref(),
+        uri,
+        r"
+{% set title = 42 %}
+{% include {|twig.include.missing:'card.twig'|} with {count: {|twig.include.type:'001'|}} only %}",
+    );
+    assert!(problems.iter().all(|problem| problem.fixes.is_empty()));
+    let (doc, problems) = check_diagnostics(
+        inspection.as_ref(),
+        uri,
+        "{% include 'card.twig' with { {|twig.include.typo:titel|}: 'hello' } only %}",
+    );
+    let fix = quick_fix_with_id(inspection.as_ref(), INCLUDE_FIX);
+    let rewrite = fix.as_rewrite().unwrap();
+    assert!(!rewrite.supports_fix_all());
+    let context = fix_context(&doc, &problems[0], &problems[0].fixes[0], None);
+    let live = swlsp_parser_twig::parse("{% types { titel: 'string' } %}");
+    twig.set_open_template(target, Some(&live.tree));
+    let error = rewrite.build(&Context::background(), &context).unwrap_err();
+    assert!(error.to_string().contains("declaration changed"));
+    twig.set_open_template(target, None);
+    rewrite.build(&Context::background(), &context).unwrap();
+}

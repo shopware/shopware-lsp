@@ -1,7 +1,9 @@
 //! Shopping Experiences defaults shared with Storefront Twig. Keep imports
 //! symbolic so changes to a constants file do not require reindexing users.
 use crate::*;
-use swlsp_twig::{CmsConfig, CmsConfigField, CmsConfigProvider, CmsValueKind};
+use swlsp_twig::{
+    CmsBlock, CmsBlockSlot, CmsConfig, CmsConfigField, CmsConfigProvider, CmsValueKind,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AdminCmsConfig {
@@ -15,7 +17,7 @@ pub(crate) struct ConfigConstant {
     pub fields: Vec<CmsConfigField>,
 }
 
-fn key_range(property: &SyntaxNode) -> Option<TextRange> {
+pub(crate) fn key_range(property: &SyntaxNode) -> Option<TextRange> {
     let key = jsquery::property_name_node(property)?;
     match key.kind() {
         jssyntax::JS_STRING => js_string_content_range(&key),
@@ -204,6 +206,52 @@ pub(crate) fn registration_config(
 }
 
 impl CmsConfigProvider for AdminComponentIndexer {
+    fn cms_block(&self, name: &str) -> Option<CmsBlock> {
+        let documents = self.live_legacy_document_snapshots();
+        let registrations = self
+            .cms_registration_with_documents(AdminCMSRegistrationKind::Block, name, &documents)
+            .ok()?;
+        let [block] = registrations.as_slice() else {
+            return None;
+        };
+        let mut slots = BTreeMap::new();
+        for slot in &block.slots {
+            // Only offer static keys and element names that can be inserted
+            // verbatim in a quoted Twig argument or an element filename.
+            if ![&slot.slot, &slot.name].into_iter().all(|s| {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+            }) {
+                continue;
+            }
+            if slots
+                .insert(
+                    slot.slot.clone(),
+                    CmsBlockSlot {
+                        element: slot.name.clone(),
+                        range: slot.slot_range,
+                    },
+                )
+                .is_some()
+            {
+                return None;
+            }
+        }
+        if slots.is_empty() {
+            return None;
+        }
+        Some(CmsBlock {
+            name: block.name.clone(),
+            path: block.file_path.clone(),
+            live_source: documents
+                .iter()
+                .find(|doc| doc.path == block.file_path)
+                .and_then(|doc| doc.document.cms_source.clone()),
+            slots,
+        })
+    }
+
     fn cms_config(&self, element: &str) -> Option<CmsConfig> {
         let documents = self.live_legacy_document_snapshots();
         let live = |path: &str| {

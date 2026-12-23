@@ -21,12 +21,13 @@ fn assignment(binding: &SetBinding) -> LocalAssignment {
     }
 }
 
-fn visible_sets<'a>(
+pub(crate) fn visible_sets<'a>(
     bindings: &'a [SetBinding],
     node: &SyntaxNode,
     name: &str,
-) -> Vec<&'a SetBinding> {
-    let mut bindings = reaching_sets(bindings, node).0;
+) -> (Vec<&'a SetBinding>, bool) {
+    let (mut bindings, complete) = reaching_sets(bindings, node);
+    let count = bindings.len();
     for scope in node.ancestors().skip(1) {
         if (scope.kind() == TWIG_ARROW_FUNCTION
             && arrow_parameter_names(&scope).iter().any(|s| s == name))
@@ -36,7 +37,8 @@ fn visible_sets<'a>(
             break;
         }
     }
-    bindings
+    let exhaustive = complete && bindings.len() == count;
+    (bindings, exhaustive)
 }
 
 fn copy_scope(node: &SyntaxNode) -> Option<SyntaxNode> {
@@ -55,16 +57,44 @@ fn visible<'a>(sets: &'a SetIndex, node: &SyntaxNode, name: &str) -> Vec<&'a Set
     if node.parent().is_some_and(|n| n.kind() == TWIG_ASSIGNMENT) {
         return bindings.iter().filter(|b| b.target == *node).collect();
     }
-    if !is_variable_reference(node)
-        || !crate::undefined::is_variable_read(node)
-        || LoopBinding::at(node).is_some()
-    {
+    if !is_variable_use(node) || LoopBinding::at(node).is_some() {
         return vec![];
     }
-    visible_sets(bindings, node, name)
+    visible_sets(bindings, node, name).0
+}
+
+/// A read in an expression, including tag headers and assignment values.
+pub fn is_variable_use(node: &SyntaxNode) -> bool {
+    node.kind() == TWIG_LITERAL_NAME
+        && is_variable_reference(node)
+        && crate::undefined::is_variable_read(node)
+}
+
+/// The single value assigned on every path to this variable read.
+pub(crate) fn unique_assignment(sets: &SetIndex, node: &SyntaxNode) -> Option<SyntaxNode> {
+    let name = literal_name(node).0;
+    let bindings = sets.get(&name)?;
+    if LoopBinding::enclosing(node, &name).is_some() {
+        return None;
+    }
+    let (visible, true) = visible_sets(bindings, node, &name) else {
+        return None;
+    };
+    let [binding] = visible.as_slice() else {
+        return None;
+    };
+    binding.value.clone()
 }
 
 impl PhpAccessResolver<'_> {
+    pub(crate) fn unique_assignment(
+        &self,
+        root: &SyntaxNode,
+        node: &SyntaxNode,
+    ) -> Option<SyntaxNode> {
+        unique_assignment(self.sets_for(root).as_ref(), node)
+    }
+
     /// Literal hash keys supplied by reaching assignments, including the
     /// fallback hash of an if/else whose other side is a PHP array.
     pub fn key_declarations(&self, root: &SyntaxNode, node: &SyntaxNode) -> Vec<TextRange> {
@@ -108,9 +138,7 @@ impl PhpAccessResolver<'_> {
 
     pub fn assignments_at(&self, root: &SyntaxNode, node: &SyntaxNode) -> Vec<LocalAssignment> {
         let name = literal_name(node).0;
-        let sets = self
-            .prepared_sets(root)
-            .unwrap_or_else(|| std::rc::Rc::new(set_index(root)));
+        let sets = self.sets_for(root);
         visible(&sets, node, &name)
             .into_iter()
             .map(assignment)
@@ -124,10 +152,7 @@ impl PhpAccessResolver<'_> {
         root: &SyntaxNode,
         node: &SyntaxNode,
     ) -> Option<Type> {
-        if !is_variable_reference(node)
-            || !crate::undefined::is_variable_read(node)
-            || node.ancestors().any(|a| a.kind() == TWIG_MACRO)
-        {
+        if !is_variable_use(node) || node.ancestors().any(|a| a.kind() == TWIG_MACRO) {
             return None;
         }
         let name = literal_name(node).0;
@@ -241,6 +266,7 @@ pub fn local_occurrences(
                 if let Some(all) = sets.get(&name) {
                     targets.extend(
                         visible_sets(all, &other, &name)
+                            .0
                             .into_iter()
                             .filter(|b| copy_scope(&b.set) == scope)
                             .map(|b| b.target.range_trimmed_trivia()),
@@ -297,6 +323,7 @@ pub fn local_occurrences(
             loop_target.is_none()
                 && sets.get(&name).is_some_and(|all| {
                     visible_sets(all, &key, &name)
+                        .0
                         .iter()
                         .any(|b| connected.contains(&b.target.range_trimmed_trivia()))
                 })

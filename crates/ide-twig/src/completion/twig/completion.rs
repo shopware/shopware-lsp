@@ -9,12 +9,14 @@ use swlsp_extension::ExtensionIndexer;
 use swlsp_lsp::{CompletionProvider, CompletionRequest, Context};
 use swlsp_lsp_protocol::{self as protocol, CompletionItemKind, InsertTextFormat};
 use swlsp_parser_twig::query as twigquery;
-use swlsp_parser_twig::syntax::{TWIG_ACCESSOR, TWIG_VAR};
+use swlsp_parser_twig::syntax::{
+    TWIG_ACCESSOR, TWIG_LITERAL_HASH, TWIG_LITERAL_HASH_ITEMS, TWIG_VAR,
+};
 use swlsp_php::PhpIndex;
 use swlsp_php_resolver::MemberResolver;
 use swlsp_php_semantic::{Flags, Snapshot, Symbol, SymbolKind, Visibility};
 use swlsp_php_types::Type;
-use swlsp_syntax::TextRange;
+use swlsp_syntax::{SyntaxNodeExt, TextRange};
 use swlsp_textutil::eq_ignore_case;
 use swlsp_theme::IconProvider;
 use swlsp_twig::{Global, PhpAccessResolver, TwigIndexer};
@@ -60,6 +62,9 @@ impl TwigCompletionProvider {
         let Some(node) = request.node.as_ref() else {
             return Vec::new();
         };
+        if let Some(items) = self.slot_completions(request, node) {
+            return items;
+        }
         if swlsp_twig::is_twig_template_string(node) {
             return self.template_file_items();
         }
@@ -152,6 +157,44 @@ impl TwigCompletionProvider {
         }
 
         Vec::new()
+    }
+
+    fn slot_completions(
+        &self,
+        request: &CompletionRequest,
+        node: &swlsp_syntax::SyntaxNode,
+    ) -> Option<Vec<protocol::CompletionItem>> {
+        twigquery::literal_string_at(node)?;
+        let path = swlsp_uriutil::path(&request.params.text_document.uri).ok()?;
+        let arg =
+            self.twig_indexer
+                .as_deref()?
+                .cms_slot_argument(&path, request.root.as_ref()?, node)?;
+        if !arg
+            .range
+            .contains_inclusive(request_offset(request)?.into())
+        {
+            return None;
+        }
+        let range = protocol_range(arg.range, request.line_index()?);
+        let documentation = markdown(format!(
+            "Slot in CMS block `{}`. The element can be replaced in Shopping Experiences.",
+            arg.block.name
+        ));
+        Some(
+            arg.block
+                .slots
+                .iter()
+                .map(|(name, slot)| protocol::CompletionItem {
+                    label: name.clone(),
+                    kind: Some(CompletionItemKind::FIELD),
+                    detail: format!("Default element · {}", slot.element),
+                    documentation: documentation.clone(),
+                    text_edit: Some(text_edit(range, name.clone())),
+                    ..Default::default()
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn template_file_items(&self) -> Vec<protocol::CompletionItem> {
@@ -321,8 +364,16 @@ impl TwigCompletionProvider {
         request: &CompletionRequest,
     ) -> Option<Vec<protocol::CompletionItem>> {
         let node = request.node.as_ref()?;
-        let accessor = twigquery::closest_node_of_kind(node, &[TWIG_ACCESSOR])?;
         let offset = request_offset(request)?;
+        // In `{title: section.}` or `{title: section., count: 1}` the cursor
+        // belongs to the closing brace or comma. The accessor being completed
+        // is immediately to its left.
+        let accessor = if matches!(node.kind(), TWIG_LITERAL_HASH | TWIG_LITERAL_HASH_ITEMS) {
+            let left = node.node_at(offset.checked_sub(1)?.into())?;
+            twigquery::closest_node_of_kind(&left, &[TWIG_ACCESSOR])?
+        } else {
+            twigquery::closest_node_of_kind(node, &[TWIG_ACCESSOR])?
+        };
         let start = u32::from(accessor.text_range().start());
         if offset < start {
             return None;
@@ -450,7 +501,7 @@ impl TwigCompletionProvider {
 impl CompletionProvider for TwigCompletionProvider {
     fn get_completions(
         &self,
-        _ctx: &Context,
+        ctx: &Context,
         request: &CompletionRequest,
     ) -> Vec<protocol::CompletionItem> {
         match lower_ext(&request.params.text_document.uri).as_str() {
@@ -461,6 +512,9 @@ impl CompletionProvider for TwigCompletionProvider {
                 self.php_completions(request)
             }
             ".twig" => {
+                if let Some(items) = self.include_expression_completions(ctx, request) {
+                    return items;
+                }
                 if let Some(items) = self.twig_types_tag_completions(request) {
                     return items;
                 }

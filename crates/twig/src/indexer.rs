@@ -52,10 +52,7 @@ use crate::reference::{
     TemplateReference, TemplateReferenceCatalog, normalize_template_reference,
     twig_template_lookup_name, twig_template_references, unique_template_references,
 };
-use crate::template_variable::{
-    TemplateVariable, TemplateVariableCatalog, template_dependencies_in_document,
-    template_input_variables_in_document,
-};
+use crate::template_variable::{TemplateVariable, TemplateVariableCatalog};
 use crate::token_parser::{TwigTag, is_twig_token_parser_candidate, parse_twig_token_parsers};
 
 mod callers;
@@ -340,6 +337,11 @@ impl TwigIndexer {
         write(&self.dependencies).cms_config = Some(provider);
     }
 
+    pub(crate) fn cms_block(&self, name: &str) -> Option<crate::CmsBlock> {
+        let provider = read(&self.dependencies).cms_config.clone()?;
+        provider.cms_block(name)
+    }
+
     pub(crate) fn cms_config(&self, element: &str) -> Option<crate::CmsConfig> {
         let provider = read(&self.dependencies).cms_config.clone()?;
         provider.cms_config(element)
@@ -489,16 +491,13 @@ impl TwigIndexer {
             }
         }
 
-        let variables = template_input_variables_in_document(path, &root);
-        let dependencies = template_dependencies_in_document(&root);
+        let catalog = TemplateVariableCatalog::in_document(path, &root);
         for template in &names {
             prepared.variables.insert(
                 normalize_macro_template(template),
                 TemplateVariableCatalog {
                     template: template.clone(),
-                    file_path: path.to_owned(),
-                    variables: variables.clone(),
-                    dependencies: dependencies.clone(),
+                    ..catalog.clone()
                 },
             );
         }
@@ -1345,6 +1344,73 @@ impl TwigIndexer {
         Ok(result)
     }
 
+    fn template_catalogs(&self, template: &str) -> Result<Vec<TemplateVariableCatalog>> {
+        let mut catalogs =
+            self.namespaces()?
+                .lookup(&self.template_variables, template, |catalog| {
+                    &catalog.file_path
+                })?;
+        for catalog in &mut catalogs {
+            if let Some(live) = self.open_template_catalog(&catalog.file_path) {
+                *catalog = TemplateVariableCatalog {
+                    template: catalog.template.clone(),
+                    ..live
+                };
+            }
+        }
+        Ok(catalogs)
+    }
+
+    /// Only a single resolved target can impose requirements on a caller.
+    /// Use Shopware's normal template finder fallback for `sw_include`.
+    pub fn include_contract(
+        &self,
+        literal: &SyntaxNode,
+        document: Option<(&str, &SyntaxNode)>,
+    ) -> Result<Option<TemplateVariableCatalog>> {
+        Ok(self
+            .include_catalog(literal, document)?
+            .filter(|catalog| !catalog.parameters.is_empty()))
+    }
+
+    /// The direct target, including undeclared template reads. A recursive
+    /// include can refer to the request document before it has been indexed.
+    pub fn include_catalog(
+        &self,
+        literal: &SyntaxNode,
+        document: Option<(&str, &SyntaxNode)>,
+    ) -> Result<Option<TemplateVariableCatalog>> {
+        let Some(name) = swlsp_parser_twig::query::string_value(literal) else {
+            return Ok(None);
+        };
+        let lookup = twig_template_lookup_name(Some(literal), &name);
+        let normalized_lookup = normalize_macro_template(&lookup);
+        let normalized_name = normalize_macro_template(&name);
+        let mut catalogs = self.template_catalogs(&normalized_lookup)?;
+        if catalogs.is_empty() && normalized_lookup != normalized_name {
+            catalogs = self.template_catalogs(&normalized_name)?;
+        }
+        if catalogs.len() > 1 {
+            return Ok(None);
+        }
+        let catalog = catalogs.pop();
+        if let Some((path, root)) = document
+            && match &catalog {
+                Some(found) => crate::path::same_path(&found.file_path, path),
+                None => self.template_names(path).iter().any(|candidate| {
+                    let candidate = normalize_macro_template(candidate);
+                    candidate == normalized_lookup || candidate == normalized_name
+                }),
+            }
+        {
+            return Ok(Some(TemplateVariableCatalog {
+                template: catalog.map_or(name, |found| found.template),
+                ..TemplateVariableCatalog::in_document(path, root)
+            }));
+        }
+        Ok(catalog)
+    }
+
     /// The effective input contract of one or more template names, followed
     /// through extends and context-preserving include/embed edges, with
     /// explicitly supplied child parameters removed.
@@ -1352,8 +1418,26 @@ impl TwigIndexer {
         &self,
         templates: &[S],
     ) -> Result<Vec<TemplateVariable>> {
+        self.template_variables_with_target(templates, None)
+    }
+
+    /// Use the same snapshot for direct inputs and all recursive edges back
+    /// to the target. This also avoids a second lookup of an open document.
+    pub fn include_variables(
+        &self,
+        target: &TemplateVariableCatalog,
+    ) -> Result<Vec<TemplateVariable>> {
+        self.template_variables_with_target(&[&target.template], Some(target))
+    }
+
+    fn template_variables_with_target<S: AsRef<str>>(
+        &self,
+        templates: &[S],
+        target: Option<&TemplateVariableCatalog>,
+    ) -> Result<Vec<TemplateVariable>> {
         struct Walk<'a> {
             index: &'a TwigIndexer,
+            target: Option<&'a TemplateVariableCatalog>,
             result: Vec<TemplateVariable>,
             seen: HashSet<(String, rowan::TextRange, String)>,
             visiting: HashSet<String>,
@@ -1392,11 +1476,11 @@ impl TwigIndexer {
                 omitted: &HashSet<String>,
                 depth: usize,
             ) -> Result<()> {
-                for catalog in self.index.namespaces()?.lookup(
-                    &self.index.template_variables,
-                    template,
-                    |catalog| &catalog.file_path,
-                )? {
+                let catalogs = match self.target {
+                    Some(target) if target.template == template => vec![target.clone()],
+                    _ => self.index.template_catalogs(template)?,
+                };
+                for catalog in catalogs {
                     for variable in catalog.variables {
                         if omitted.contains(&variable.name) {
                             continue;
@@ -1423,6 +1507,7 @@ impl TwigIndexer {
         }
         let mut walk = Walk {
             index: self,
+            target,
             result: Vec::new(),
             seen: HashSet::new(),
             visiting: HashSet::new(),

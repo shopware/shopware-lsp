@@ -68,6 +68,19 @@ fn undefined_variables_in_a_rendered_template() {
 }
 
 #[test]
+fn defined_guards_only_protect_the_paths_that_require_them() {
+    check(&[("page.html.twig", "
+{% if optional is defined and optional.name %}{{ optional }}{% endif %}
+{{ {|twig.variable.undefined:optional|} }}
+{% if other is not defined %}fallback{% else %}{{ other.name }}{% endif %}
+{% if ambiguous is defined or product %}{{ {|twig.variable.undefined:ambiguous|} }}{% endif %}
+{% set ready = guarded is defined %}
+{% if ready %}{{ guarded }}{% endif %}
+{% macro row() %}{% if local is defined %}{{ local }}{% endif %}{{ {|twig.variable.undefined:local|} }}{% endmacro %}
+")]);
+}
+
+#[test]
 fn templates_around_a_template_provide_variables() {
     check(&[
         (

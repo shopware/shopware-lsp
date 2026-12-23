@@ -1055,12 +1055,27 @@ but an editor may still move the file without updating references.
   type and Go to Definition returns to the loop declaration. Completing
   `section.` offers `backgroundColor`, which navigates to
   `CmsSectionEntity::getBackgroundColor()` when `cmsPage` is a `CmsPageEntity`
+- Hover on a variable or member to trace its **Origin**. For example,
+  `section.backgroundColor` links to its PHP getter, the loop that binds
+  `section`, the getter for `cmsPage.sections`, and the type declaration for
+  `cmsPage`. **Possible callers** lists the PHP render sites and Twig
+  arguments that can supply the value. Links follow unsaved edits in open
+  Twig files and in the PHP files that define the indexed getters and render
+  arguments. The trace follows a single chain through local assignments and
+  calling templates. At a branch it links to the alternatives so you
+  can continue in the relevant file. Each hover shows up to 16 steps.
 - Local `set` variables show their inferred type and assignment on hover.
   Go to Definition follows the reaching assignments, including both sides of
   a complete `if`/`else`. Find References and Rename distinguish nested loop
   targets and local variables within one template. Renaming a shorthand
   hash value preserves the original key. Editors requesting inlay hints
   receive short type hints for assignments and loop targets in the visible range.
+- Conditions narrow types in `if`, `elseif`, `else`, ternaries and the
+  right side of `and` and `or`. For example, `item is instanceof('App\\Product')`
+  selects the indexed PHP class and excludes it from a union in the other
+  branch. A variable can be defined and still be null. Use
+  `item is defined and item is not null` to check both. Reassigning the
+  variable or shadowing it in a nested scope ends the guard.
 - Template context follows indexed `include`, `sw_include`, `embed` and
   inheritance links, including unsaved callers, explicit `with` values and
   `only` boundaries. Inference follows up to three levels and eight callers
@@ -1090,6 +1105,21 @@ but an editor may still move the file without updating references.
   objects, local constant spreads and named imports of constant objects.
   Runtime values can differ, so these suggestions do not drive diagnostics
   or renames.
+- In `storefront/block/cms-block-<name>.html.twig`, the Administration
+  domain supplies static slot names and element types from `registerCmsBlock`. In
+  `block.slots.getSlot('left')`, complete the quoted name, hover to see the
+  default element or go to the slot key in JavaScript or TypeScript.
+  After `{% set element = block.slots.getSlot('left') %}`, hover on
+  `element` links to that registration. The default element guides
+  `element.data` and config suggestions and appears first among matching
+  `cms-element-` templates for an include using `element.type`. This also
+  works when a single `set` assigns the template path before `sw_include`.
+  Merchants can replace the element, so other matching templates remain
+  available. Dynamic slot names and ambiguous assignments stay unresolved.
+- Inside `{% if element.type == 'image' %}`, a CMS slot uses the image
+  resolver for `element.data` and image settings for `element.config`.
+  A literal type check takes precedence over the registered default.
+  The opposite branch drops that default if the condition rules it out.
 - Semantic highlighting distinguishes local `set` and loop variables from
   known template inputs and named include arguments (`parameter`). A type
   annotation alone does not establish that a name is a template input.
@@ -1122,6 +1152,41 @@ but an editor may still move the file without updating references.
 - Native `{% types { variable: 'PHP\\Type' } %}` declarations with optional
   keys, class completion/navigation, persistent PHP references, typed member
   intelligence, loop-element inference, and `if`/`for` statement suggestions
+- In the template receiving the data, choose **Generate Twig types from callers**
+  from the editor’s refactoring menu. The action adds missing declarations for
+  inputs the template reads, using indexed PHP renders and Twig callers such
+  as `sw_include`, `include()` and `embed`. It keeps existing declarations,
+  comments and `@var` annotations. Local variables and globals are excluded.
+  For example, if two callers pass a string `title` and only one also passes
+  an integer `count`, the action proposes
+  `{% types { title: 'string', count?: 'int' } %}`. Different known types form
+  a union. Passing `null` adds `null` to the type, while omitting an input
+  makes its key optional. Reads guarded everywhere by `is defined`, `??` or
+  `default` also yield an optional key. Dynamic template names supply no
+  type evidence, and opaque include maps or open PHP render contexts skip
+  inference. The action skips templates with more than eight Twig
+  call sites and appears only when it can infer new declarations.
+- Include argument checks use the target template's top-level `{% types %}`
+  declarations, including unsaved edits. For example, given
+  `{% types { title: 'string', count?: 'int' } %}`, the call
+  `{% sw_include 'card.html.twig' with {titel: name, count: '2'} only %}`
+  offers to rename `titel` to `title` and pass `2` as an integer.
+  `twig.include.typo` checks likely misspellings and `twig.include.type`
+  checks known incompatible types. `twig.include.missing` checks required
+  inputs on isolated calls (`only` or `with_context: false`) and can forward
+  a compatible variable of the same name. These checks also support
+  `include`, `embed` and `include()`. Dynamic maps and ambiguous targets
+  are skipped. Local `@var` annotations never require callers to supply an input.
+- In `include`, `sw_include`, `embed` and `include()` argument maps, completion
+  lists required inputs first, then optional inputs, then inferred names.
+  It shows declared types and documentation and skips keys already supplied.
+  After the colon of a typed input, completion suggests compatible variables
+  in scope, preferring a matching name. For example, inside
+  `{% for section in cmsPage.sections %}`, a `section` input declared with
+  the fully qualified `CmsSectionEntity` class name suggests the loop
+  variable. Typing `section.` still offers its members. If the target
+  declares `{% types { sectionBgColor: 'string|null' } %}`, completion
+  suggests a local `{% set sectionBgColor = section.backgroundColor %}` first.
 - Twig 3.29 documentation comments on output expressions, tags, blocks,
   macros, type declarations, assignments, loop targets, and macro arguments.
   `{## ... #}` / `{## ... ##}` construct documentation is available on hover;
