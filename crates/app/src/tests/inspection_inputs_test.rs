@@ -299,6 +299,12 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     client.wait_diagnostics(&uri_refs);
 
     let mut previous = audit(&server, &uris);
+    let page = file_uri(&root.join("src/Resources/views/storefront/page.html.twig"));
+    let snippets = (page.clone(), "shopware.snippet".to_owned());
+    let translations = (page, "symfony.translation".to_owned());
+    // Each missing key belongs to one inspection, even with both catalogues present.
+    assert_eq!(previous[&snippets].diagnostics.len(), 2);
+    assert!(previous[&translations].diagnostics.is_empty());
     // Every inspection declares its inputs, so refreshes can skip documents.
     let undeclared: Vec<&(String, String)> = previous
         .iter()
@@ -323,6 +329,16 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         // itself: some declared revision advances once it is committed.
         let current = wait_for_index_change(&server, &uris, &previous)
             .unwrap_or_else(|| panic!("no declared input changed after editing {path}"));
+        if path == "src/Resources/translations/messages.en.yaml" {
+            let remaining = &current[&snippets].diagnostics;
+            assert_eq!(remaining.len(), 1);
+            assert!(remaining[0].message.contains("acme.snippet"));
+            assert!(current[&translations].diagnostics.is_empty());
+        }
+        if path == "src/Resources/snippet/en_GB/messages.en-GB.json" {
+            assert!(current[&snippets].diagnostics.is_empty());
+            assert!(current[&translations].diagnostics.is_empty());
+        }
         if path == "src/composer.json" {
             let key = (file_uri(&root.join("Other.php")), "php.semantic".to_owned());
             assert_eq!(previous[&key].input_revision, current[&key].input_revision);

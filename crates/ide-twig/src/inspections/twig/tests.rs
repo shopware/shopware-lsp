@@ -23,9 +23,9 @@ use super::versioning::{
     TWIG_BLOCK_DIFF_FIX_ID, TWIG_PARENT_DELEGATION_FIX_ID, TWIG_VERSION_COMMENT_FIX_ID,
     TwigParentDelegationFix, TwigVersionCommentFix,
 };
-use super::{new_template, new_twig_versioning};
+use super::{new_template, new_translation_inspections, new_twig_versioning};
 use crate::inspections::test_support::{
-    StaticDocumentResolver, check_diagnostics, fix_context, quick_fix_with_id,
+    Combined, StaticDocumentResolver, check_diagnostics, check_fix, fix_context, quick_fix_with_id,
 };
 
 fn s(path: &Path) -> String {
@@ -255,6 +255,73 @@ fn twig_parent_delegation_fix_rejects_stale_content() {
 }
 
 #[test]
+fn one_storefront_finding_offers_snippet_and_translation_fixes() {
+    let cache = tempfile::tempdir().unwrap();
+    let translations = Arc::new(swlsp_translation::Index::new(cache.path(), None).unwrap());
+    let snippets = Arc::new(swlsp_snippet::SnippetIndexer::new(cache.path(), None).unwrap());
+    let path = s(&cache.path().join("translations/messages.en.yaml"));
+    index_file(translations.as_ref(), &path, "hello.world: Hello world\n");
+    let inspections = new_translation_inspections(translations, None, Some(snippets));
+    let shopware = inspections[0].clone();
+    let uri = "file:///project/src/Resources/views/storefront/page.html.twig";
+    let fixture = "{{ '{|frontend.snippet.missing:hello.wrold|}'|trans|striptags }}";
+    let (document, problems) = check_diagnostics(&Combined(inspections.into()), uri, fixture);
+    let problem = &problems[0];
+    assert_eq!(
+        problem
+            .fixes
+            .iter()
+            .map(|fix| fix.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "replace-with-suggestion",
+            "create-snippet",
+            "add-missing-translation"
+        ]
+    );
+    check_fix(
+        shopware.as_ref(),
+        uri,
+        fixture,
+        "replace-with-suggestion",
+        "{{ 'hello.world'|trans|striptags }}",
+    );
+    let ctx = Context::background();
+    let snippet = shopware
+        .quick_fixes()
+        .into_iter()
+        .find(|fix| fix.id().as_str() == "create-snippet")
+        .unwrap();
+    let command = snippet
+        .as_command()
+        .unwrap()
+        .build_command(
+            &ctx,
+            &fix_context(&document, problem, &problem.fixes[1], None),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.command, "shopware.createSnippet");
+    assert_eq!(
+        command.arguments,
+        [Value::from("hello.wrold"), Value::from(uri)]
+    );
+    let mut fix = fix_context(&document, problem, &problem.fixes[2], None);
+    assert_eq!(fix.fix_payload.as_ref().unwrap()["file"], path);
+    let add = quick_fix_with_id(shopware.as_ref(), "add-missing-translation");
+    let rewrite = add.as_rewrite().unwrap();
+    assert!(!rewrite.supports_fix_all());
+    fix.document = Arc::new(TextDocument::new(uri, "{{ 'hello.world'|trans }}", 2));
+    assert!(
+        rewrite
+            .build(&ctx, &fix)
+            .unwrap_err()
+            .to_string()
+            .contains("stale")
+    );
+}
+
+#[test]
 fn translation_fix_preserves_unsaved_target() {
     let cache = tempfile::tempdir().unwrap();
     let files = tempfile::tempdir().unwrap();
@@ -290,7 +357,7 @@ fn translation_fix_preserves_unsaved_target() {
         .unwrap(),
     );
     context.documents = Arc::new(StaticDocumentResolver(documents));
-    let fix = AddTranslationFix { index: Some(index) };
+    let fix = AddTranslationFix { index };
     let presentation = fix
         .present(&Context::background(), &context)
         .unwrap()

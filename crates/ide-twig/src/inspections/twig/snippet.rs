@@ -1,21 +1,12 @@
-//! Missing snippet inspection.
+//! Command fix for missing Storefront and Administration snippets.
 
-use std::sync::Arc;
-
-use crate::diagnostics::SnippetAnalyzer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use swlsp_language::LanguageId;
 use swlsp_lsp::{
-    BoxError, CommandQuickFix, Context, FixContext, FixId, FixPresentation, FixResolution,
-    Inspection, InspectionDefinition, InspectionScope, ProblemDefinition, QuickFix, bind_fix,
+    BoundFix, BoxError, CommandQuickFix, Context, FixContext, FixId, FixPresentation,
+    FixResolution, QuickFix, bind_fix,
 };
 use swlsp_lsp_protocol as protocol;
-use swlsp_snippet::SnippetIndexer;
-use swlsp_translation::Index as TranslationIndex;
-
-use super::map_string;
-use crate::inspections::BoundInspection;
 
 const CREATE_SNIPPET_FIX_ID: &str = "create-snippet";
 
@@ -27,50 +18,11 @@ struct CreateSnippetPayload {
     admin: bool,
 }
 
-pub fn new_snippet(
-    snippet_index: Option<Arc<SnippetIndexer>>,
-    translation_index: Option<Arc<TranslationIndex>>,
-) -> Arc<dyn Inspection> {
-    let problem = |id: &str| ProblemDefinition {
-        id: id.into(),
-        source: "shopware-lsp".into(),
-        default_severity: protocol::DiagnosticSeverity::WARNING,
-        disabled_by_default: false,
-    };
-    Arc::new(BoundInspection {
-        definition: InspectionDefinition {
-            id: "shopware.snippet".into(),
-            description: "Storefront and Administration snippet keys no snippet file defines.",
-            domain: "shopware.snippets",
-            scope: InspectionScope::Framework,
-            languages: vec![LanguageId::JavaScript, LanguageId::Twig],
-            problems: vec![
-                problem("admin.snippet.missing"),
-                problem("frontend.snippet.missing"),
-            ],
-        },
-        analyzers: vec![Arc::new(SnippetAnalyzer::new(
-            snippet_index,
-            translation_index,
-        ))],
-        fixes: vec![Arc::new(CreateSnippetFix)],
-        bind: Some(Arc::new(|code, payload| {
-            let key = map_string(payload, "snippetText");
-            if key.is_empty() {
-                return Vec::new();
-            }
-            vec![bind_fix(
-                CREATE_SNIPPET_FIX_ID,
-                CreateSnippetPayload {
-                    key,
-                    admin: code.as_str() == "admin.snippet.missing",
-                },
-            )]
-        })),
-    })
+pub(super) fn create_snippet(key: String, admin: bool) -> BoundFix {
+    bind_fix(CREATE_SNIPPET_FIX_ID, CreateSnippetPayload { key, admin })
 }
 
-struct CreateSnippetFix;
+pub(super) struct CreateSnippetFix;
 
 impl QuickFix for CreateSnippetFix {
     fn id(&self) -> FixId {

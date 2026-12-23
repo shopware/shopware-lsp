@@ -1572,7 +1572,7 @@ Languages: php. Domain: `shopware`.
 
 ## `shopware.snippet`
 
-Storefront and Administration snippet keys no snippet file defines.
+Missing Administration snippets and Storefront messages absent from both snippets and Symfony translations.
 
 Languages: javascript, twig. Domain: `shopware.snippets`.
 
@@ -1588,8 +1588,8 @@ Languages: javascript, twig. Domain: `shopware.snippets`.
 
 **`frontend.snippet.missing`**
 
-- Fix: Add the key to a storefront snippet file of the extension (Resources/snippet/**/*.json); the quick fix "Create snippet" does it. Or correct the key.
-- Exceptions: Keys built at runtime are not checked.
+- Fix: Correct the key, create a Storefront snippet in Resources/snippet/**/*.json, or add the key to an existing Symfony messages catalogue. The same finding offers the available quick fixes.
+- Exceptions: A key in either catalogue counts. This rule covers the messages domain in Storefront templates and other Twig templates in projects with Storefront snippets. Other translation domains use the Symfony rules. Keys built at runtime are skipped.
 
 ## `shopware.snippet_collisions`
 
@@ -2335,7 +2335,7 @@ Languages: php, twig. Domain: `symfony`.
 **`symfony.translation.key.missing`**
 
 - Fix: Add the key to a translation file of the domain; quick fixes add it to an existing catalogue or offer close keys.
-- Exceptions: Keys built at runtime are not checked. In the messages domain a Shopware storefront snippet with the key counts; in the validators domain a storefront snippet with the key or with `error.<key>` counts, as the storefront shows violations. A validator message written as a sentence (with spaces) is shown as it is and not reported.
+- Exceptions: Keys built at runtime are not checked. In the messages domain a Shopware Storefront snippet with the key counts. Missing Storefront messages in Twig are reported once by `frontend.snippet.missing`. In the validators domain a storefront snippet with the key or with `error.<key>` counts, as the storefront shows violations. A validator message written as a sentence (with spaces) is shown as it is and not reported.
 
 ## `symfony.validation`
 

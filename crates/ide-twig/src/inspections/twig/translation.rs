@@ -1,14 +1,17 @@
-//! Missing Symfony translation inspection with a fix inserting the key into a
-//! writable resource.
+//! One lookup for Twig translations, with separate configuration for Shopware and Symfony.
 
 use std::sync::Arc;
 
-use crate::diagnostics::TranslationAnalyzer;
+use crate::diagnostics::{
+    ADMIN_SNIPPET_MISSING, AdminSnippetAnalyzer, CodeGroup, FRONTEND_SNIPPET_MISSING,
+    MISSING_TRANSLATION_DOMAIN_CODE, MISSING_TRANSLATION_KEY_CODE, SharedAnalysis,
+    TranslationAnalyzer,
+};
 use serde::{Deserialize, Serialize};
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
     BoxError, Context, FixContext, FixId, FixPresentation, FixResolution, Inspection,
-    InspectionDefinition, InspectionScope, ProblemDefinition, QuickFix, RewriteQuickFix, bind_fix,
+    InspectionScope, InspectionSpec, QuickFix, RewriteQuickFix, bind_fix,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
@@ -19,7 +22,11 @@ use swlsp_translation::Index;
 use swlsp_uriutil::filepath;
 
 use super::map_string;
-use crate::inspections::{BoundInspection, SuggestionFix, resolve_anchor, suggestion_bound_fixes};
+use super::snippet::{CreateSnippetFix, create_snippet};
+use crate::inspections::{
+    BindProblems, BoundInspection, ProblemAnalyzer, SuggestionFix, resolve_anchor,
+    suggestion_bound_fixes,
+};
 
 pub(crate) const ADD_TRANSLATION_FIX_ID: &str = "add-missing-translation";
 
@@ -33,69 +40,110 @@ pub(crate) struct AddTranslationPayload {
     pub(crate) file: String,
 }
 
-pub fn new_translation(
-    index: Option<Arc<Index>>,
+const SNIPPETS: InspectionSpec = InspectionSpec {
+    id: "shopware.snippet",
+    description: "Missing Administration snippets and Storefront messages absent from both snippets and Symfony translations.",
+    domain: "shopware.snippets",
+    scope: InspectionScope::Framework,
+    languages: &[LanguageId::JavaScript, LanguageId::Twig],
+    source: "shopware",
+    codes: &[ADMIN_SNIPPET_MISSING, FRONTEND_SNIPPET_MISSING],
+};
+
+const TRANSLATIONS: InspectionSpec = InspectionSpec {
+    id: "symfony.translation",
+    description: "Translation keys and domains no translation file defines, with a fix adding the key.",
+    domain: "symfony",
+    scope: InspectionScope::Framework,
+    languages: &[LanguageId::Php, LanguageId::Twig],
+    source: "symfony",
+    codes: &[
+        MISSING_TRANSLATION_DOMAIN_CODE,
+        MISSING_TRANSLATION_KEY_CODE,
+    ],
+};
+
+/// Keep the public inspection IDs and domain switches while resolving each
+/// reference once, including the domain selected by `trans_default_domain`.
+pub fn new_translation_inspections(
+    index: Arc<Index>,
     php_index: Option<PhpIndex>,
     snippet_index: Option<Arc<SnippetIndexer>>,
-) -> Arc<dyn Inspection> {
-    let problem = |id: &str| ProblemDefinition {
-        id: id.into(),
-        source: "symfony".into(),
-        default_severity: protocol::DiagnosticSeverity::WARNING,
-        disabled_by_default: false,
-    };
-    let bind_index = index.clone();
-    Arc::new(BoundInspection {
-        definition: InspectionDefinition {
-            id: "symfony.translation".into(),
-            description: "Translation keys and domains no translation file defines, with a fix adding the key.",
-            domain: "symfony",
-            scope: InspectionScope::Framework,
-            languages: vec![LanguageId::Php, LanguageId::Twig],
-            problems: vec![
-                problem("symfony.translation.domain.missing"),
-                problem("symfony.translation.key.missing"),
+) -> [Arc<dyn Inspection>; 2] {
+    let shared = SharedAnalysis::new(TranslationAnalyzer::new(
+        Some(index.clone()),
+        php_index,
+        snippet_index.clone(),
+    ));
+    let mut snippets: Vec<Arc<dyn ProblemAnalyzer>> =
+        vec![Arc::new(CodeGroup::new(shared.clone(), SNIPPETS.codes))];
+    if let Some(index) = snippet_index {
+        snippets.push(Arc::new(AdminSnippetAnalyzer(index)));
+    }
+    let bind = bind_translations(index.clone());
+    let add: Arc<dyn QuickFix> = Arc::new(AddTranslationFix { index });
+    [
+        Arc::new(BoundInspection {
+            definition: SNIPPETS.definition(),
+            analyzers: snippets,
+            fixes: vec![
+                Arc::new(CreateSnippetFix),
+                Arc::new(SuggestionFix),
+                add.clone(),
             ],
-        },
-        analyzers: vec![Arc::new(TranslationAnalyzer::new(
-            index.clone(),
-            php_index,
-            snippet_index,
-        ))],
-        fixes: vec![
-            Arc::new(SuggestionFix),
-            Arc::new(AddTranslationFix { index }),
-        ],
-        bind: Some(Arc::new(move |code, payload| {
-            let mut bound = suggestion_bound_fixes(payload);
-            let Some(index) = &bind_index else {
-                return bound;
-            };
-            if code.as_str() != "symfony.translation.key.missing" {
-                return bound;
-            }
-            let domain = map_string(payload, "domain");
-            let key = map_string(payload, "key");
-            let Ok(insertions) = index.insertion_targets(&domain) else {
-                return bound;
-            };
-            for insertion in insertions {
-                bound.push(bind_fix(
-                    ADD_TRANSLATION_FIX_ID,
-                    AddTranslationPayload {
-                        domain: domain.clone(),
-                        key: key.clone(),
-                        file: insertion.file,
-                    },
+            bind: Some(bind.clone()),
+        }),
+        Arc::new(BoundInspection {
+            definition: TRANSLATIONS.definition(),
+            analyzers: vec![Arc::new(CodeGroup::new(shared, TRANSLATIONS.codes))],
+            fixes: vec![Arc::new(SuggestionFix), add],
+            bind: Some(bind),
+        }),
+    ]
+}
+
+fn bind_translations(index: Arc<Index>) -> BindProblems {
+    Arc::new(move |code, payload| {
+        let mut bound = suggestion_bound_fixes(payload);
+        if matches!(
+            code.as_str(),
+            ADMIN_SNIPPET_MISSING | FRONTEND_SNIPPET_MISSING
+        ) {
+            let snippet_text = map_string(payload, "snippetText");
+            if !snippet_text.is_empty() {
+                bound.push(create_snippet(
+                    snippet_text,
+                    code.as_str() == ADMIN_SNIPPET_MISSING,
                 ));
             }
-            bound
-        })),
+        }
+        if !matches!(
+            code.as_str(),
+            MISSING_TRANSLATION_KEY_CODE | FRONTEND_SNIPPET_MISSING
+        ) {
+            return bound;
+        }
+        let domain = map_string(payload, "domain");
+        let key = map_string(payload, "key");
+        let Ok(insertions) = index.insertion_targets(&domain) else {
+            return bound;
+        };
+        for insertion in insertions {
+            bound.push(bind_fix(
+                ADD_TRANSLATION_FIX_ID,
+                AddTranslationPayload {
+                    domain: domain.clone(),
+                    key: key.clone(),
+                    file: insertion.file,
+                },
+            ));
+        }
+        bound
     })
 }
 
 pub(crate) struct AddTranslationFix {
-    pub(crate) index: Option<Arc<Index>>,
+    pub(crate) index: Arc<Index>,
 }
 
 impl QuickFix for AddTranslationFix {
@@ -137,11 +185,9 @@ impl RewriteQuickFix for AddTranslationFix {
     fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let payload: AddTranslationPayload = fix.fix_payload()?;
         resolve_anchor(fix)?;
-        let Some(index) = &self.index else {
-            return Err("translation target is no longer writable".into());
-        };
         let wanted = filepath::clean(&payload.file);
-        let Some(selected) = index
+        let Some(selected) = self
+            .index
             .insertion_targets(&payload.domain)?
             .into_iter()
             .find(|insertion| filepath::clean(&insertion.file) == wanted)

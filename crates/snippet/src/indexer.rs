@@ -53,6 +53,11 @@ impl SnippetIndexer {
         self.frontend.get_all_keys_view()
     }
 
+    /// Whether the workspace defines Storefront messages, without loading the key catalogue.
+    pub fn has_frontend_snippets(&self) -> Result<bool> {
+        self.frontend.has_any_key_except_fold(&[])
+    }
+
     pub fn frontend_snippet(&self, key: &str) -> Result<Arc<[Snippet]>> {
         self.frontend.get_values_view(key)
     }

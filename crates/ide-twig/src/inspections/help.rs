@@ -245,10 +245,13 @@ pub(crate) const TWIG: &[RuleHelp] = &[
     ),
     help(
         "frontend.snippet.missing",
-        "Add the key to a storefront snippet file of the extension \
-         (Resources/snippet/**/*.json); the quick fix \"Create snippet\" does it. Or correct \
-         the key.",
-        "Keys built at runtime are not checked.",
+        "Correct the key, create a Storefront snippet in Resources/snippet/**/*.json, \
+         or add the key to an existing Symfony messages catalogue. The same finding \
+         offers the available quick fixes.",
+        "A key in either catalogue counts. This rule covers the messages domain in \
+         Storefront templates and other Twig templates in projects with Storefront \
+         snippets. Other translation domains use the Symfony rules. Keys built at \
+         runtime are skipped.",
         "",
     ),
     help(

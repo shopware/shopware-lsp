@@ -1372,11 +1372,8 @@ mod admin {
 
     fn snippet_analyzer(
         f: &RealWorldWorkspaceFixture,
-    ) -> swlsp_ide_twig::diagnostics::SnippetAnalyzer {
-        swlsp_ide_twig::diagnostics::SnippetAnalyzer::new(
-            Some(f.workspace.services().snippets.clone()),
-            None,
-        )
+    ) -> swlsp_ide_twig::diagnostics::AdminSnippetAnalyzer {
+        swlsp_ide_twig::diagnostics::AdminSnippetAnalyzer(f.workspace.services().snippets.clone())
     }
 
     fn markup_document(
