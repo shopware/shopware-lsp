@@ -1,6 +1,5 @@
 //! PHP member references in typed Twig templates.
 
-use crate::path::clean;
 use crate::{
     PhpAccessResolver, PhpUsageCatalog, PhpUsageReference, TWIG_LOOP_CONTEXT_CLASS,
     accessor_member_name_node, class_usage_references_in_document, php_usage_reference_key,
@@ -11,6 +10,7 @@ use swlsp_indexer::Result;
 use swlsp_parser_twig::{query, syntax::TWIG_ACCESSOR};
 use swlsp_php_semantic::SymbolKind;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _};
+use swlsp_uriutil::filepath;
 
 use super::{Records, TwigIndexer};
 
@@ -173,20 +173,24 @@ impl TwigIndexer {
             .class
             .trim_start_matches('\\')
             .eq_ignore_ascii_case(TWIG_LOOP_CONTEXT_CLASS);
-        let mut paths: BTreeSet<_> = self.open_template_paths().into_iter().collect();
+        let mut paths: BTreeSet<_> = self
+            .open_template_paths()
+            .into_iter()
+            .map(|path| filepath::clean(&path))
+            .collect();
         for name in &query.names {
             paths.extend(
                 self.php_usages
                     .get_values_with_paths(&access_key(name))?
                     .into_iter()
-                    .map(|(path, _)| clean(&path)),
+                    .map(|(path, _)| filepath::clean(&path)),
             );
             if include_loop {
                 paths.extend(
                     self.php_usages
                         .get_values_with_paths(&loop_access_key(name))?
                         .into_iter()
-                        .map(|(path, _)| clean(&path)),
+                        .map(|(path, _)| filepath::clean(&path)),
                 );
             }
         }

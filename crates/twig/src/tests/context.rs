@@ -217,7 +217,7 @@ fn computed_includes_pass_types_through_nested_templates_and_live_edits() {
     assert_eq!(types("card-photo.html.twig"), ["string"]);
     assert_eq!(types("card-photo.txt.twig"), ["unknown"]);
     assert_eq!(types("inner.html.twig"), ["string", "unknown"]);
-    let path = root.join("templates/index.html.twig");
+    let path = root.join("templates").join("index.html.twig");
     let path = path.to_str().unwrap();
     let edited = swlsp_parser_twig::parse("{% include 'another.html.twig' %}");
     twig.set_open_template(path, Some(&edited.tree));
@@ -263,7 +263,7 @@ fn partial_callers_supply_suggestions_only_and_follow_unsaved_edits() {
             ("card.html.twig", card),
         ],
     );
-    let path = dir.path().join("templates/card.html.twig");
+    let path = dir.path().join("templates").join("card.html.twig");
     let path = path.to_str().unwrap();
     let root = swlsp_parser_twig::parse(card).root();
     let accessor = twigquery::nodes(&root, &[swlsp_parser_twig::syntax::TWIG_ACCESSOR])
@@ -279,7 +279,7 @@ fn partial_callers_supply_suggestions_only_and_follow_unsaved_edits() {
     let strict = || receiver(PhpAccessResolver::new(Some(&php), Some(&twig)));
     assert_eq!(suggested(), r"App\Product");
     assert_eq!(strict(), "unknown");
-    let caller = dir.path().join("templates/known.html.twig");
+    let caller = dir.path().join("templates").join("known.html.twig");
     let caller = caller.to_str().unwrap();
     twig.set_open_template(
         caller,
