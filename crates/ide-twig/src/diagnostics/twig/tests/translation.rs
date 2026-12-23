@@ -4,7 +4,7 @@ use swlsp_snippet::SnippetIndexer;
 use swlsp_translation::Index;
 
 use super::*;
-use crate::diagnostics::twig::{SnippetAnalyzer, TranslationAnalyzer};
+use crate::diagnostics::twig::TranslationAnalyzer;
 
 pub(super) fn translation_index() -> (Vec<tempfile::TempDir>, Arc<Index>) {
     let cache = tempdir();
@@ -119,17 +119,69 @@ resolve_default_translation('hello.world');
     assert!(suggestions(default_key).contains(&"hello.world".to_owned()));
 }
 
+const STOREFRONT: &str = "file:///project/src/Resources/views/storefront/page.html.twig";
+
 #[test]
-fn snippet_diagnostics_accept_symfony_message_catalogue_key() {
+fn storefront_messages_use_both_catalogues_and_respect_twig_domains() {
     let (_dirs, index) = translation_index();
     let snippet_dir = tempdir();
     let snippets = Arc::new(SnippetIndexer::new(snippet_dir.path(), None).unwrap());
-    let provider = SnippetAnalyzer::new(Some(snippets), Some(index));
+    index_file(
+        snippets.as_ref(),
+        "/project/src/Resources/snippet/storefront.en-GB.json",
+        r#"{"checkout":{"title":"Checkout"}}"#,
+    );
+    let provider = TranslationAnalyzer::new(Some(index), None, Some(snippets));
     check_problems(
         &provider,
-        "file:///project/template.twig",
-        "{{ 'hello.world'|trans }}",
+        STOREFRONT,
+        r#"{{ 'hello.world'|trans }}
+{{ 'checkout.title'|trans }}
+{{ '{|frontend.snippet.missing:meta.xmlLang|}'|trans|striptags }}
+{{ '{|symfony.translation.key.missing:legacy.missing|}'|transchoice(2) }}
+{{ 'admin.dashboard'|trans({}, 'admin') }}
+{{ 'missing'|trans({}, '{|symfony.translation.domain.missing:admn|}') }}
+{% trans_default_domain 'admin' %}
+{{ 'admin.dashboard'|trans }}
+{{ '{|symfony.translation.key.missing:checkout.title|}'|trans }}
+{{ 'checkout.title'|trans({}, 'messages') }}"#,
     );
+}
+
+#[test]
+fn storefront_checks_static_keys_even_without_a_symfony_catalogue() {
+    let cache = tempdir();
+    let index = Arc::new(Index::new(cache.path(), None).unwrap());
+    let snippets = Arc::new(SnippetIndexer::new(cache.path(), None).unwrap());
+    let provider = TranslationAnalyzer::new(Some(index), None, Some(snippets));
+    check_problems(
+        &provider,
+        STOREFRONT,
+        r#"{{ ('cookie.' ~ feature ~ '.title')|trans }}
+{{ "detail.review#{point}PointRatingText"|trans }}
+{{ '{|frontend.snippet.missing:static.missing|}'|trans }}
+{{ 'other.key'|trans({}, 'other') }}"#,
+    );
+}
+
+#[test]
+fn twig_outside_storefront_follows_the_indexed_snippet_files() {
+    let (_dirs, index) = translation_index();
+    let snippet_dir = tempdir();
+    let snippets = Arc::new(SnippetIndexer::new(snippet_dir.path(), None).unwrap());
+    let provider = TranslationAnalyzer::new(Some(index), None, Some(snippets.clone()));
+    let uri = "file:///project/templates/page.twig";
+    let symfony = "{{ '{|symfony.translation.key.missing:hello.wrold|}'|trans }}";
+    check_problems(&provider, uri, symfony);
+    let path = "/project/src/Resources/snippet/storefront.en-GB.json";
+    index_file(snippets.as_ref(), path, r#"{"hello":"Hi"}"#);
+    check_problems(
+        &provider,
+        uri,
+        "{{ '{|frontend.snippet.missing:hello.wrold|}'|trans }}",
+    );
+    snippets.removed_files(&[path.to_owned()]).unwrap();
+    check_problems(&provider, uri, symfony);
 }
 
 #[test]
@@ -169,11 +221,49 @@ fn validator_messages_may_be_storefront_error_snippets() {
         r#"{"error": {"VIOLATION::ACCEPT_TERMS": "Accept the terms."}, "plain": "Plain"}"#,
     );
     let provider = TranslationAnalyzer::new(Some(index), None, Some(snippets));
-    check_problems(
+    let (_, problems) = check_problems(
         &provider,
         "file:///project/template.twig",
         "{{ 'VIOLATION::ACCEPT_TERMS'|trans({}, 'validators') }}\n\
          {{ 'plain'|trans({}, 'validators') }}\n\
-         {{ '{|symfony.translation.key.missing:VIOLATION::OTHER|}'|trans({}, 'validators') }}",
+         {{ '{|symfony.translation.key.missing:VIOLATION::ACCEPT_TERM|}'|trans({}, 'validators') }}",
     );
+    assert!(
+        suggestions(&problems[0]).contains(&"VIOLATION::ACCEPT_TERMS".to_owned()),
+        "{:?}",
+        suggestions(&problems[0])
+    );
+}
+
+#[test]
+fn storefront_snippet_typos_suggest_frontend_keys_and_fixtures_are_skipped() {
+    let (_dirs, index) = translation_index();
+    let snippet_dir = tempdir();
+    let snippets = Arc::new(SnippetIndexer::new(snippet_dir.path(), None).unwrap());
+    index_file(
+        snippets.as_ref(),
+        "/project/src/Resources/snippet/storefront.en-GB.json",
+        r#"{"checkout":{"cartHeader":"Cart"}}"#,
+    );
+    let provider = TranslationAnalyzer::new(Some(index), None, Some(snippets));
+    let (_, problems) = check_problems(
+        &provider,
+        STOREFRONT,
+        "{{ '{|frontend.snippet.missing:checkout.cartHeadr|}'|trans }}\n\
+         {{ '{|frontend.snippet.missing:price.$currency|}'|trans }}",
+    );
+    assert!(
+        suggestions(&problems[0]).contains(&"checkout.cartHeader".to_owned()),
+        "{:?}",
+        suggestions(&problems[0])
+    );
+
+    // Fixtures and Administration Vue templates must not fall through to Symfony warnings.
+    for skipped_uri in [
+        "file:///project/src/Resources/views/storefront/__fixtures__/page.html.twig",
+        "file:///project/src/Resources/views/storefront/__mocks__/page.html.twig",
+        "file:///project/src/Resources/app/administration/src/component/page.html.twig",
+    ] {
+        check_problems(&provider, skipped_uri, "{{ 'missing.key'|trans }}");
+    }
 }

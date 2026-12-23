@@ -51,13 +51,13 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         Some(s.twig_components.clone()),
     )));
     add(new_twig_versioning(Some(s.twig_versioning.clone())));
-    add(new_snippet(
-        Some(s.snippets.clone()),
-        Some(s.translations.clone()),
-    ));
-    add(new_translation(
-        Some(s.translations.clone()),
+    for inspection in new_translation_inspections(
+        s.translations.clone(),
         php(),
-        Some(s.snippets.clone()),
-    ));
+        server
+            .domain_enabled("shopware.snippets")
+            .then(|| s.snippets.clone()),
+    ) {
+        add(inspection);
+    }
 }

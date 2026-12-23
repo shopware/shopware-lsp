@@ -28,9 +28,13 @@ pub use member::{
     TwigMemberMissingAnalyzer, TwigNullAccessAnalyzer,
 };
 pub use render_block::TwigRenderBlockAnalyzer;
-pub use snippet::SnippetAnalyzer;
+pub(crate) use snippet::ADMIN_SNIPPET_MISSING;
+pub use snippet::AdminSnippetAnalyzer;
 pub use template::TemplateAnalyzer;
 pub use translation::TranslationAnalyzer;
+pub(crate) use translation::{
+    FRONTEND_SNIPPET_MISSING, MISSING_TRANSLATION_DOMAIN_CODE, MISSING_TRANSLATION_KEY_CODE,
+};
 pub use variable::{
     TWIG_TYPE_DUMPED_CODE, TWIG_VARIABLE_UNDEFINED_CODE, TwigDumpTypeAnalyzer,
     TwigUndefinedVariableAnalyzer,

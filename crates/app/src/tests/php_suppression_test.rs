@@ -79,3 +79,38 @@ fn noinspection_comments_hide_twig_diagnostics() {
         "{publication}"
     );
 }
+
+#[test]
+fn suppressing_a_storefront_key_does_not_leave_a_second_translation_warning() {
+    let cache = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(root, "translations/messages.en.yaml", "known: Known\n");
+    write_file(
+        root,
+        ".config/shopware-lsp.yaml",
+        "version: 1\ndiagnostics:\n  rules:\n    frontend.snippet.missing: warning\n",
+    );
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = file_uri(&root.join("src/Resources/views/storefront/page.html.twig"));
+    client.open(
+        &uri,
+        1,
+        "{{ 'meta.xmlLang'|trans|striptags }}\n\
+        {# @noinspection frontend.snippet.missing #}\n\
+        {{ 'meta.xmlLang'|trans }}\n",
+    );
+    let publication = client.wait_diagnostics(&[&uri]).remove(&uri).unwrap();
+    assert_eq!(codes(&publication, "frontend.snippet.missing"), [0]);
+    assert!(codes(&publication, "symfony.translation.key.missing").is_empty());
+    let finding = publication["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["code"] == "frontend.snippet.missing")
+        .unwrap();
+    assert_eq!(finding["severity"], 2);
+}

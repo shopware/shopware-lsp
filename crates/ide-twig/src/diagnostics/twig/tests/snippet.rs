@@ -5,7 +5,7 @@ use swlsp_parser_twig::syntax::TWIG_LITERAL_STRING;
 use swlsp_snippet::SnippetIndexer;
 
 use super::*;
-use crate::diagnostics::twig::SnippetAnalyzer;
+use crate::diagnostics::twig::AdminSnippetAnalyzer;
 
 fn frontend_matches(code: &str) -> Vec<swlsp_syntax::SyntaxNode> {
     let root = swlsp_parser_twig::parse(code).root();
@@ -63,7 +63,7 @@ fn admin_snippet_diagnostics_cover_vue_bound_twig_attributes() {
     let root = tempdir();
     let index = snippet_index_with_admin_known(root.path());
     check_problems(
-        &SnippetAnalyzer::new(Some(index), None),
+        &AdminSnippetAnalyzer(index),
         "file:///project/src/Resources/app/administration/view.html.twig",
         "<div\n    :title=\"$t('admin.known')\"\n    :label=\"$tc('{|admin.snippet.missing:admin.missing|}')\"\n    title=\"$t('admin.plain-attribute')\"\n/>",
     );
@@ -87,7 +87,7 @@ Module.register('demo', {
 });
 ";
     check_problems(
-        &SnippetAnalyzer::new(Some(index), None),
+        &AdminSnippetAnalyzer(index),
         "file:///project/src/Resources/app/administration/index.ts",
         fixture,
     );
@@ -98,12 +98,12 @@ fn computed_admin_keys_are_not_reported() {
     let root = tempdir();
     let index = snippet_index_with_admin_known(root.path());
     check_problems(
-        &SnippetAnalyzer::new(Some(index.clone()), None),
+        &AdminSnippetAnalyzer(index.clone()),
         "file:///project/src/Resources/app/administration/view.html.twig",
         "<div\n    :title=\"$t('global.default.' + variant)\"\n    :label=\"$tc('admin.known', 2)\"\n    :aria-label=\"$t('{|admin.snippet.missing:admin.missing|}' )\"\n/>",
     );
     check_problems(
-        &SnippetAnalyzer::new(Some(index.clone()), None),
+        &AdminSnippetAnalyzer(index.clone()),
         "file:///project/src/Resources/app/administration/index.js",
         "
 this.$t('sw-shortcut.save' + this.platformSuffix);
@@ -120,22 +120,9 @@ Module.register('demo', {
     );
     // Test input is not shipped code.
     check_problems(
-        &SnippetAnalyzer::new(Some(index), None),
+        &AdminSnippetAnalyzer(index),
         "file:///project/src/Resources/app/administration/scripts/__fixtures__/legacy/index.js",
         "this.$t('legacy.missing');",
-    );
-}
-
-#[test]
-fn computed_storefront_keys_are_not_reported() {
-    let root = tempdir();
-    let index = snippet_index_with_admin_known(root.path());
-    check_problems(
-        &SnippetAnalyzer::new(Some(index), None),
-        "file:///project/src/Resources/views/storefront/page.html.twig",
-        "{{ ('cookie.' ~ feature ~ '.title')|trans }}\n\
-         {{ \"detail.review#{point}PointRatingText\"|trans }}\n\
-         {{ {|frontend.snippet.missing:'static.missing'|}|trans }}",
     );
 }
 

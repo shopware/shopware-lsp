@@ -9,10 +9,9 @@ mod versioning;
 #[cfg(test)]
 mod tests;
 
-pub use snippet::new_snippet;
 pub use strict::{new_twig_dump_type, new_twig_null_access, new_twig_undefined_variable};
 pub use template::new_template;
-pub use translation::new_translation;
+pub use translation::new_translation_inspections;
 pub use versioning::new_twig_versioning;
 
 use serde_json::{Map, Value};
