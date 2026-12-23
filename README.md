@@ -59,7 +59,7 @@ on the command line, in CI, and inside your AI coding agent.
 
 | Editor | How |
 |---|---|
-| **VS Code** | Install the pre-release of [Shopware Language Server](https://marketplace.visualstudio.com/items?itemName=shopware.shopware-lsp) from the Marketplace, or from [Open VSX](https://open-vsx.org/extension/shopware/shopware-lsp) for VSCodium. The server is bundled. |
+| **VS Code** | Install [Shopware Language Server](https://marketplace.visualstudio.com/items?itemName=shopware.shopware-lsp) from the Marketplace, or from [Open VSX](https://open-vsx.org/extension/shopware/shopware-lsp) for VSCodium. The server is bundled. |
 | **PhpStorm** | Add the Shopware plugin's EAP repository and update the plugin. [Setup steps](docs/installation.md#phpstorm) |
 | **Zed** | Install `editors/zed` as a dev extension. [Setup steps](docs/installation.md#zed) |
 | **Neovim and others** | Point any LSP client at the standalone binary. [Setup steps](docs/installation.md#other-editors-and-standalone-use) |
@@ -68,7 +68,7 @@ Open a Shopware or Symfony project and let the first index finish. No
 configuration is needed.
 
 To try the standalone CLI with Node.js 22 or newer, run
-`npx @shopware-ag/shopware-lsp@prerelease version`.
+`npx @shopware-ag/shopware-lsp version`.
 See [standalone installation](docs/installation.md#other-editors-and-standalone-use)
 for supported platforms and global installation.
 

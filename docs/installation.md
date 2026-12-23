@@ -34,22 +34,19 @@ contract for editor integrators; it is not required for installation.
 
 ## VS Code
 
-Shopware Language Server requires VS Code 1.101 or newer and the extension's
-**pre-release version**, not the stable release.
+Shopware Language Server requires VS Code 1.101 or newer.
 
 1. Open **Shopware Language Server** on the
    [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=shopware.shopware-lsp)
    in VS Code.
-2. Select **Install Pre-Release Version**. If the extension is already installed,
-   select **Switch to Pre-Release Version** on its extension page.
+2. Select **Install**. If you previously installed a preview, select
+   **Switch to Release Version** on the extension page.
 3. Open a Shopware or Symfony workspace folder.
 4. Start editing. The platform-specific extension package includes the server
    executable and starts it automatically for supported projects.
 
-VSCodium and other Open VSX clients can install the pre-release version from
+VSCodium and other Open VSX clients can install the extension from
 [Open VSX](https://open-vsx.org/extension/shopware/shopware-lsp).
-If your client cannot select a pre-release, install a preview VSIX as described
-below.
 
 The default activation mode is conservative. The extension starts only when it
 recognizes Shopware Composer metadata, a Shopware app manifest, Symfony's
@@ -58,9 +55,8 @@ not index unrelated PHP projects.
 
 ### Preview builds
 
-The pre-release version is required for the experimental LSP. As an alternative
-to selecting it in your editor's extension marketplace, install a preview VSIX
-manually:
+To try upcoming features, select **Switch to Pre-Release Version** on the
+extension page in VS Code. You can also install a preview VSIX manually.
 
 Odd-minor tags (for example `0.3.0`) run the
 [Release workflow](https://github.com/shopware/shopware-lsp/actions/workflows/release.yml)
@@ -94,15 +90,15 @@ stdin/stdout. Running it without a subcommand starts the language server.
 
 ### npm
 
-With Node.js 22 or newer, try the preview once or install it globally.
+With Node.js 22 or newer, try the stable release once or install it globally.
 
 ```bash
-npx @shopware-ag/shopware-lsp@prerelease version
-npm install --global @shopware-ag/shopware-lsp@prerelease
+npx @shopware-ag/shopware-lsp version
+npm install --global @shopware-ag/shopware-lsp
 shopware-lsp version
 ```
 
-Keep the `@prerelease` tag until the first stable npm release. The installer
+Use `@shopware-ag/shopware-lsp@prerelease` to try a preview. The installer
 downloads the matching archive from GitHub Releases and checks its SHA-256
 digest. Allow the package's install script and access to GitHub.
 The npm package supports macOS and glibc Linux on
