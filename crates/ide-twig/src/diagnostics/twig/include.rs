@@ -3,7 +3,7 @@
 
 use std::cell::OnceCell;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 use swlsp_language::LanguageId;
@@ -14,6 +14,7 @@ use swlsp_php::PhpIndex;
 use swlsp_php_semantic::{Snapshot, SymbolKind};
 use swlsp_php_types::{Kind, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
+use swlsp_textutil::FoldAsciiMatcher;
 use swlsp_twig::{
     IncludeArgument, IncludeCall, PhpAccessResolver, TemplateVariableCatalog, TwigIndexer,
     TypesTagDeclaration, include_calls,
@@ -25,6 +26,9 @@ const MISSING: &str = "twig.include.missing";
 const TYPO: &str = "twig.include.typo";
 const TYPE: &str = "twig.include.type";
 pub(crate) const INCLUDE_FIX: &str = "twig.correct-include-argument";
+
+static INCLUDE_OR_EMBED: LazyLock<FoldAsciiMatcher> =
+    LazyLock::new(|| FoldAsciiMatcher::new(&["include", "embed"]));
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct IncludeEdit {
@@ -62,6 +66,7 @@ impl ProblemAnalyzer for IncludeAnalyzer {
     ) -> Result<Vec<Problem>, BoxError> {
         if super::lower_ext(&document.uri) != ".twig"
             || super::member::is_vue_template(&document.uri)
+            || !INCLUDE_OR_EMBED.contains_str(document.source())
         {
             return Ok(vec![]);
         }

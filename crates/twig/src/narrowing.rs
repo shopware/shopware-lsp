@@ -450,8 +450,28 @@ fn branch_facts(
     }
 }
 
+pub(crate) fn has_enclosing_condition(node: &SyntaxNode) -> bool {
+    let mut inner = node.clone();
+    for ancestor in node.ancestors().skip(1) {
+        match ancestor.kind() {
+            TWIG_MACRO => return false,
+            TWIG_IF if matches!(inner.kind(), BODY | TWIG_ELSE_IF_BLOCK) => return true,
+            TWIG_CONDITIONAL_EXPRESSION => return true,
+            TWIG_BINARY_EXPRESSION if ancestor.children().last().as_ref() == Some(&inner) => {
+                return true;
+            }
+            _ => {}
+        }
+        inner = ancestor;
+    }
+    false
+}
+
 impl PhpAccessResolver<'_> {
     fn conditions_at(&self, root: &SyntaxNode, read: &SyntaxNode) -> Conditions {
+        if !has_enclosing_condition(read) {
+            return Conditions::new();
+        }
         let Some(path) = expression_path(read) else {
             return Conditions::new();
         };
@@ -459,6 +479,9 @@ impl PhpAccessResolver<'_> {
     }
 
     fn conditions_for_path(&self, root: &SyntaxNode, read: &SyntaxNode, path: &str) -> Conditions {
+        if !has_enclosing_condition(read) {
+            return Conditions::new();
+        }
         conditions(&Guard {
             read,
             path,

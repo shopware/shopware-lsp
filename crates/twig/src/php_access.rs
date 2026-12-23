@@ -312,8 +312,12 @@ impl<'a> PhpAccessResolver<'a> {
             return true;
         };
         *facts.has_instanceof.get_or_init(|| {
-            twigquery::iterate_nodes(root, &[TWIG_FUNCTION_CALL])
-                .any(|call| twigquery::function_name(&call).as_deref() == Some("instanceof"))
+            twigquery::iterate_nodes(root, &[TWIG_FUNCTION_CALL]).any(|call| {
+                crate::macros::direct_child(&call, TWIG_OPERAND)
+                    .and_then(|operand| crate::macros::direct_child(&operand, TWIG_LITERAL_NAME))
+                    .and_then(|name| name.child_token_of_kind(TK_WORD))
+                    .is_some_and(|token| token.text() == "instanceof")
+            })
         })
     }
 
@@ -528,7 +532,8 @@ impl<'a> PhpAccessResolver<'a> {
         if matches!(
             node.kind(),
             TWIG_LITERAL_NAME | TWIG_ACCESSOR | TWIG_FUNCTION_CALL
-        ) && (crate::inference::is_nullable(&value) || self.has_instanceof(root))
+        ) && crate::narrowing::has_enclosing_condition(node)
+            && (crate::inference::is_nullable(&value) || self.has_instanceof(root))
         {
             return self.guarded_type(root, node, value);
         }
