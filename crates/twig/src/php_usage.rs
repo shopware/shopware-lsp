@@ -195,41 +195,67 @@ pub fn php_usage_references_in_document(
     unique_php_usage_references(result)
 }
 
+struct VarClass<'a> {
+    name: &'a str,
+    raw: &'a str,
+    range: TextRange,
+}
+
+// Keep navigation and indexed references aligned on annotation order and the
+// individual class spans within a compound type.
+fn var_classes(source: &str, base: usize) -> impl Iterator<Item = VarClass<'_>> {
+    TWIG_VAR_ANNOTATION
+        .captures_iter(source)
+        .filter_map(|captures| {
+            let first = captures.get(1)?;
+            let second = captures.get(2)?;
+            let type_first = second.as_str().starts_with('$')
+                || twig_var_annotation_type_first(first.as_str(), second.as_str());
+            Some(if type_first { first } else { second })
+        })
+        .flat_map(move |ty| {
+            TWIG_TYPE_CLASS
+                .find_iter(ty.as_str())
+                .filter_map(move |class| {
+                    let raw = class.as_str();
+                    let name = raw.strip_prefix('\\').unwrap_or(raw);
+                    if !twig_annotation_class_name(name) {
+                        return None;
+                    }
+                    let start = base + ty.start() + class.start();
+                    Some(VarClass {
+                        name,
+                        raw,
+                        range: range(start, start + raw.len()),
+                    })
+                })
+        })
+}
+
+/// The PHP class under the cursor in a Twig `@var` comment.
+pub fn var_annotation_class_at(node: &SyntaxNode, offset: u32) -> Option<String> {
+    let comment = twigquery::closest_node_of_kind(node, &[TWIG_COMMENT])?;
+    if comment.ancestors().any(|node| node.kind() == TWIG_VERBATIM) {
+        return None;
+    }
+    let source = comment.text_string();
+    var_classes(&source, usize::from(comment.text_range().start()))
+        .find(|class| class.range.contains_inclusive(offset.into()))
+        .map(|class| class.name.to_owned())
+}
+
 fn twig_var_class_references(template_path: &str, root: &SyntaxNode) -> Vec<PhpUsageReference> {
     let mut result = Vec::new();
     for comment in twigquery::iterate_nodes(root, &[TWIG_COMMENT]) {
         let source = comment.text_string();
-        let comment_start = u32::from(comment.text_range().start()) as usize;
-        for captures in TWIG_VAR_ANNOTATION.captures_iter(&source) {
-            let (Some(first), Some(second)) = (captures.get(1), captures.get(2)) else {
-                continue;
-            };
-            let type_match = if second.as_str().starts_with('$')
-                || twig_var_annotation_type_first(first.as_str(), second.as_str())
-            {
-                first
-            } else {
-                second
-            };
-            if type_match.end() <= type_match.start() {
-                continue;
-            }
-            let type_text = type_match.as_str();
-            for class_match in TWIG_TYPE_CLASS.find_iter(type_text) {
-                let raw = class_match.as_str();
-                let class_name = raw.strip_prefix('\\').unwrap_or(raw);
-                if !twig_annotation_class_name(class_name) {
-                    continue;
-                }
-                let start = comment_start + type_match.start() + class_match.start();
-                result.push(PhpUsageReference {
-                    class: class_name.to_owned(),
-                    access: raw.to_owned(),
-                    file_path: template_path.to_owned(),
-                    range: range(start, start + raw.len()),
-                    ..PhpUsageReference::default()
-                });
-            }
+        for class in var_classes(&source, usize::from(comment.text_range().start())) {
+            result.push(PhpUsageReference {
+                class: class.name.to_owned(),
+                access: class.raw.to_owned(),
+                file_path: template_path.to_owned(),
+                range: class.range,
+                ..PhpUsageReference::default()
+            });
         }
     }
     for reference in types_tag_class_references(root.text_string().as_bytes()) {
