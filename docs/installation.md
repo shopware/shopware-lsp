@@ -89,19 +89,38 @@ the server binary is downloaded automatically.
 
 ## Other editors and standalone use
 
-Download a server archive from
-[GitHub Releases](https://github.com/shopware/shopware-lsp/releases), place the
-`shopware-lsp` executable on your `PATH`, and configure your editor to start it
-over stdin/stdout. Running the binary without a subcommand starts the language
-server. Archives (`shopware-lsp_<version>_<os>_<arch>.zip`) exist for macOS
+Put `shopware-lsp` on your `PATH` and configure your editor to start it over
+stdin/stdout. Running it without a subcommand starts the language server.
+
+### npm
+
+With Node.js 22 or newer, try the preview once or install it globally.
+
+```bash
+npx @shopware-ag/shopware-lsp@prerelease version
+npm install --global @shopware-ag/shopware-lsp@prerelease
+shopware-lsp version
+```
+
+Keep the `@prerelease` tag until the first stable npm release. The installer
+downloads the matching archive from GitHub Releases and checks its SHA-256
+digest. Allow the package's install script and access to GitHub.
+The npm package supports macOS and glibc Linux on
+x64 and arm64, and Windows on x64. For Alpine or ARMv7, use an archive below.
+
+### Native archives and Homebrew
+
+Download the matching zip from
+[GitHub Releases](https://github.com/shopware/shopware-lsp/releases).
+Archives (`shopware-lsp_<version>_<os>_<arch>.zip`) exist for macOS
 (amd64, arm64), Linux (amd64, arm64, arm) and Windows (amd64), with
 `checksums.txt` alongside. The Linux archives need glibc 2.17 or newer; on
 Alpine or other musl systems use the fully static `*_musl` archives. On macOS
 and Linux, `brew install --cask shopware/tap/shopware-lsp` installs the
 release binary.
 
-The server is a single self-contained Rust executable: no runtime, PHP, or
-system SQLite is required.
+The native server is a self-contained Rust executable. It runs without Node.js,
+PHP or system SQLite.
 
 ### Building from source
 

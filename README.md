@@ -67,6 +67,11 @@ on the command line, in CI, and inside your AI coding agent.
 Open a Shopware or Symfony project and let the first index finish. No
 configuration is needed.
 
+To try the standalone CLI with Node.js 22 or newer, run
+`npx @shopware-ag/shopware-lsp@prerelease version`.
+See [standalone installation](docs/installation.md#other-editors-and-standalone-use)
+for supported platforms and global installation.
+
 ## Try it in five minutes
 
 1. Put the cursor on a route name in Twig `path()` or PHP `generateUrl()` and

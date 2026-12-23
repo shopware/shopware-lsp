@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema-pro.json
 version: 2
-# GoReleaser only publishes here. The server is Rust; every target is compiled
+# GoReleaser only packages here. The server is Rust; every target is compiled
 # natively by .github/workflows/build-binaries.yml, and
 # scripts/release/stage-binaries.sh lays the results out below target/prebuilt
 # before GoReleaser runs. The prebuilt builder (GoReleaser Pro) imports them
 # and fails when one is missing, so nothing is compiled in the release job.
 #
 # Linux ships two builds per architecture: `shopware-lsp` is the glibc build
-# (default archives, deb, rpm, Homebrew, linux-* VSIX), `shopware-lsp-musl`
+# (default archives, deb, rpm, Homebrew, npm, linux-* VSIX), `shopware-lsp-musl`
 # the static musl build (*_musl archives, apk, alpine-* VSIX).
 project_name: shopware-lsp
 
@@ -91,19 +91,31 @@ nfpms:
       - src: THIRD_PARTY_NOTICES.md
         dst: /usr/share/licenses/shopware-lsp/THIRD_PARTY_NOTICES.md
 
+npms:
+  - name: "@shopware-ag/shopware-lsp"
+    # The installer keys downloads by OS and CPU. Use one Linux libc per
+    # CPU and exclude ARMv7, which GoReleaser's npm wrapper doesn't support.
+    ids: [default]
+    if: '{{ ne .Arch "arm" }}'
+    format: zip
+    description: Language server and CLI for Shopware and Symfony projects
+    author: Shopware AG
+    license: MIT
+    homepage: https://github.com/shopware/shopware-lsp
+    keywords: [shopware, symfony, lsp, cli]
+    repository: https://github.com/shopware/shopware-lsp
+    bugs: https://github.com/shopware/shopware-lsp/issues
+    access: public
+    extra:
+      engines:
+        node: '>=22'
+
 checksum:
   name_template: checksums.txt
 
-changelog:
-  # GitHub's generated release notes, as before.
-  use: github-native
-
+# Used to generate the npm installer's download URLs. The workflow publishes
+# the GitHub release before publishing the package to npm.
 release:
   github:
     owner: shopware
     name: shopware-lsp
-  # A draft until the workflow has attached the VSIX packages; it then
-  # publishes the release as stable or pre-release. Both channels use plain
-  # X.Y.Z tags (minor parity decides), so GoReleaser cannot tell them apart.
-  draft: true
-  replace_existing_artifacts: true

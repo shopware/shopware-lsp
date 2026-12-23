@@ -58,7 +58,7 @@ jobs:
       version: ${{ github.ref_name }}
 
   goreleaser:
-    name: Publish binaries with GoReleaser
+    name: Package binaries and npm wrapper
     needs: [channel, validate, binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -83,17 +83,45 @@ jobs:
       - name: Stage release binaries
         run: scripts/release/stage-binaries.sh "$RUNNER_TEMP/binaries"
 
-      # Archives, deb/rpm/apk packages and checksums.txt, as a draft release
-      # until the VSIX packages are attached.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      # Generate the npm wrapper alongside the archives it downloads. Publishing
+      # here would make npm installs depend on a draft GitHub release.
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7.3.0
         with:
           distribution: goreleaser-pro
           version: '~> v2'
-          args: release --clean
+          args: release --clean --skip=publish,changelog
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+
+      - name: Pack npm wrapper
+        working-directory: dist
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          npm pack ./npm/@shopware-ag/shopware-lsp
+          sha256sum "shopware-ag-shopware-lsp-$TAG.tgz" >> checksums.txt
+
+      - name: Upload packages to draft release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"; then
+            if [ "$draft" != true ]; then
+              echo "::error::Release $TAG is already public"
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --draft --verify-tag --generate-notes --title "$TAG"
+          fi
+          gh release upload "$TAG" ./*.zip ./*.deb ./*.rpm ./*.apk ./*.tgz checksums.txt --clobber
 
       - name: Attest release artifacts
         uses: actions/attest@v4.2.2
@@ -142,6 +170,46 @@ jobs:
           else
             gh release edit "$TAG" --draft=false --prerelease --latest=false
           fi
+
+  npm:
+    name: Publish to npm
+    needs: [channel, github-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    environment: ${{ needs.channel.outputs.name == 'stable' && 'release' || 'preview' }}
+    env:
+      TAG: ${{ github.ref_name }}
+      TARBALL: shopware-ag-shopware-lsp-${{ github.ref_name }}.tgz
+      NPM_TAG: ${{ needs.channel.outputs.name == 'stable' && 'latest' || 'prerelease' }}
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Download and verify npm package
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$TAG" --pattern "$TARBALL" --pattern checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+
+      - name: Publish npm package with trusted publishing
+        run: |
+          if integrity="$(npm view "@shopware-ag/shopware-lsp@$TAG" dist.integrity --silent)"; then
+            if [ "$integrity" != "sha512-$(openssl dgst -sha512 -binary "$TARBALL" | openssl base64 -A)" ]; then
+              echo "::error::Version $TAG already exists on npm with different contents"
+              exit 1
+            fi
+            echo "Version $TAG already published with the same contents"
+            exit 0
+          fi
+          npm publish "./$TARBALL" --access public --tag "$NPM_TAG"
 
   homebrew:
     name: Update Homebrew cask

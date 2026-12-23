@@ -1,11 +1,9 @@
 # Releasing Shopware LSP
 
-This document describes how to cut a release of the Shopware Language Server:
-the Rust server binaries, the platform-specific VSIX packages, the GitHub release, the
-Homebrew cask, and the Marketplace publications.
-
-Releases are fully automated. A maintainer's only manual action is pushing a
-version tag; GitHub Actions does everything else.
+Pushing a version tag starts the release workflow for the server binaries,
+npm package, platform-specific VSIX packages, GitHub release, Homebrew cask
+and marketplaces. Configure [publishing credentials](#publishing-credentials)
+before the first release.
 
 ## Release channels
 
@@ -28,6 +26,8 @@ Rules that follow from this:
   current even minor). To ship a preview, pick the next **odd** minor.
 - The VSIX filename gains a `-pre-release` infix on the pre-release channel
   (e.g. `shopware-lsp-0.3.59-pre-release-linux-x64.vsix`).
+- npm uses the same numeric version. The workflow publishes even minors with
+  the `latest` dist-tag and odd minors with `prerelease`.
 
 ## What a release produces
 
@@ -76,6 +76,16 @@ an artifact named `server-<triple>`:
   `checksums.txt` over all of them. The prebuilt builder is a GoReleaser Pro
   feature, so the job needs the `GORELEASER_KEY` secret
 
+**npm package** (`@shopware-ag/shopware-lsp`).
+
+GoReleaser generates the `shopware-lsp` launcher in
+`dist/npm/@shopware-ag/shopware-lsp/`. Its install script downloads a zip
+from the matching GitHub release and verifies its embedded SHA-256 digest.
+It selects by OS and CPU, so the package uses the default archives for
+Linux (glibc) and macOS on x64 and arm64, and Windows on x64.
+The workflow runs `npm pack` once and adds the tarball's digest to
+`checksums.txt` before attestation.
+
 **VSIX packages** (built by `scripts/build-vsix-release.mjs`, 8 targets):
 
 | VSIX target | Rust target | Binary staged into the extension |
@@ -98,12 +108,14 @@ Plus a `SHA256SUMS` file covering all eight `.vsix` files.
 **Distribution:**
 
 - GitHub release on `shopware/shopware-lsp` with the zips, `checksums.txt`,
-  the `deb`/`rpm`/`apk` packages, all VSIX files, and `SHA256SUMS` attached.
-  GoReleaser creates it as a draft; the workflow publishes it (stable, or
+  the `deb`/`rpm`/`apk` packages, the npm tarball, all VSIX files, and
+  `SHA256SUMS` attached. The workflow uses `gh release create --draft
+  --generate-notes` and publishes the release (stable, or
   `--prerelease --latest=false`) only after the VSIX files are attached.
   `checksums.txt` gets a build provenance attestation.
   Both channels use plain `X.Y.Z` tags; minor parity decides the channel.
-- Release notes are GitHub's generated notes (`changelog.use: github-native`).
+- The `npm` job downloads and verifies the tarball after the GitHub release
+  is public so the installer's download URLs work as soon as npm lists it.
 - Stable releases only: after the release is public, the `homebrew` job
   writes `Casks/shopware-lsp.rb` in `shopware/homebrew-tap`
   (`scripts/release/update-homebrew-cask.sh`, glibc archives on Linux) and
@@ -129,8 +141,17 @@ Plus a `SHA256SUMS` file covering all eight `.vsix` files.
 |---|---|---|
 | `GITHUB_TOKEN` (automatic) | release pipeline | create/upload GitHub releases, download artifacts |
 | `GORELEASER_KEY` | `goreleaser` job | GoReleaser Pro license (prebuilt builder) |
+| GitHub Actions OIDC | `npm` job | publish the public `@shopware-ag/shopware-lsp` package |
 | GitHub Actions OIDC | `publish` job | `vsce publish --oidc` for Visual Studio Marketplace and `ovsx publish --trusted-publishing` for Open VSX |
 | `octo-sts` identity `lsp` → `shopware/homebrew-tap` | `homebrew` job (stable only) | short-lived token for the Homebrew cask update |
+
+In the [npm package settings](https://www.npmjs.com/package/@shopware-ag/shopware-lsp/access),
+[configure GitHub Actions as a trusted publisher](https://docs.npmjs.com/trusted-publishers/)
+for `shopware/shopware-lsp` and workflow `release.yml`. Allow direct
+`npm publish`. Leave the environment blank to cover both channels, or
+register `preview` and `release` separately. Each new registration needs a
+successful publish within two days or it expires. The job uses
+`id-token: write` and needs no npm token.
 
 Register `shopware/shopware-lsp` and the workflow filename `release.yml` in
 both [Visual Studio Marketplace](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)
@@ -167,28 +188,32 @@ short-lived credentials after environment approval. Leave `VSCE_PAT` and
    - Once the channel and binaries are ready, `build-vsix.yml` packages
      the extensions. It can run while tests are still in progress.
    - Once validation also passes, GoReleaser imports the same binaries
-     and creates a draft with archives, packages and `checksums.txt`.
-     VSIX packaging and GoReleaser can run concurrently.
+     and generates the archives, Linux packages and npm wrapper with
+     publishing disabled. The job packs the wrapper and uploads everything
+     to a draft. VSIX packaging and GoReleaser can run concurrently.
    - `github-release` waits for both packaging jobs, attaches the VSIX files
      and `SHA256SUMS`, then publishes the release with the channel flag.
-   - `homebrew` (stable only) and `publish` run after publication. The
-     marketplaces use the `release` environment for stable releases and
-     `preview` with `--pre-release` for pre-releases.
+   - `homebrew` (stable only), `npm` and `publish` run after publication.
+     npm and the marketplaces use the `release` environment for stable
+     releases and `preview` for pre-releases.
 
-   `SHA256SUMS` is verified (`sha256sum --check`) before every upload and
-   publish step; a checksum failure fails the job before anything is
-   published.
+   The workflow checks each VSIX against `SHA256SUMS` before upload and
+   marketplace publication. The npm job checks the tarball against
+   `checksums.txt` before publishing.
 6. **Verify the GitHub release.** Confirm the tag page lists the nine
    binary zips (six platforms plus three `_musl` archives), the three `deb`,
-   three `rpm` and three `apk` packages, `checksums.txt`, all eight `.vsix`
-   files, and `SHA256SUMS`,
+   three `rpm` and three `apk` packages, `shopware-ag-shopware-lsp-<tag>.tgz`,
+   `checksums.txt`, all eight `.vsix` files, and `SHA256SUMS`,
    and that the pre-release flag is set only for odd minors.
-7. **Verify the marketplaces.** Check the Marketplace and Open VSX pages for
+7. **Verify npm.** Check `npm view @shopware-ag/shopware-lsp dist-tags` and
+   run `npx @shopware-ag/shopware-lsp@prerelease version` (use `@latest`
+   for stable). The binary should report the tag.
+8. **Verify the marketplaces.** Check the Marketplace and Open VSX pages for
    the new version (stable channel) or the pre-release version
    (preview channel). Both publishers run with `--skip-duplicate`, so a
    re-run after a partial publish resumes without failing on already
    published packages.
-8. **Verify Homebrew (stable only).** Confirm the cask bump landed in
+9. **Verify Homebrew (stable only).** Confirm the cask bump landed in
    `shopware/homebrew-tap`. Pre-releases never touch Homebrew.
 
 ## Local reproduction and dry runs
@@ -208,9 +233,9 @@ scripts/release/stage-binaries.sh /path/to/artifacts
 mise exec npm:@vscode/vsce@3.9.1 -- node scripts/build-vsix-release.mjs --version=0.3.59 --pre-release
 mise exec -- node scripts/build-vsix-release.mjs --dry-run   # check binaries, print the plan
 
-# Archives, packages and checksums.txt from the staged binaries into dist/,
-# exactly as the release builds them, without publishing (GoReleaser Pro)
+# Generate archives, Linux packages and the npm wrapper without publishing.
 mise run release-dry-run
+mise exec -- npm pack ./dist/npm/@shopware-ag/shopware-lsp --dry-run
 ```
 
 Notes:
@@ -224,8 +249,8 @@ Notes:
 - Staged `shopware-lsp` / `shopware-lsp.exe` files inside
   `editors/vscode/` are build scratch space and are always removed in a
   `finally` block; do not commit them.
-- Only CI publishes: GoReleaser with `GITHUB_TOKEN`, and the cask push with
-  the octo-sts token for `shopware/homebrew-tap`.
+- The snapshot wrapper refers to local snapshot filenames. Inspect its
+  contents with `npm pack --dry-run`. Only CI publishes release packages.
 
 ## Troubleshooting
 
@@ -241,8 +266,12 @@ Notes:
   runs of `build-binaries.yml` on `main` populate the mbx caches. Scheduled
   runs reuse existing entries. To repopulate missing entries, start
   *Build release binaries* on `main` from *Actions* before tagging.
-- **The `goreleaser` job is re-run after it created the draft.** That is
-  safe: `replace_existing_artifacts` overwrites the draft's files.
+- **The `goreleaser` job is re-run after it created the draft.** It replaces
+  the draft's assets and stops if the release is already public. After
+  publication, re-run only the failed downstream jobs.
+- **The npm version already exists.** The job skips an identical tarball
+  and fails if the registry's integrity digest differs. Publish a new
+  version for changed contents.
 - **"Invalid VSCode extension version".** The version passed to
   `build-vsix-release.mjs` (or read from `editors/vscode/package.json`
   when no override is given) was not numeric `X.Y.Z`.
@@ -263,7 +292,7 @@ Notes:
 |---|---|
 | `.github/workflows/release.yml` | the release pipeline for both channels |
 | `.github/workflows/build-binaries.yml` | native Rust builds, one `server-<triple>` artifact per target; also runs on `main` to keep the caches warm |
-| `.goreleaser.yaml` | archives, `deb`/`rpm`/`apk` packages, `checksums.txt` and the draft release from the prebuilt binaries |
+| `.goreleaser.yaml` | archives, `deb`/`rpm`/`apk` packages, `checksums.txt` and the npm wrapper from the prebuilt binaries |
 | `.github/workflows/build-vsix.yml` | reusable VSIX build (`version` + `pre-release` inputs) from those artifacts |
 | `.github/workflows/tests.yml` | Rust (Linux/macOS/Windows), lint, notices, VS Code, Zed gates |
 | `.github/actions/setup-rust` | installs the pinned toolchain, extra targets and mbx with a separate cache per build |
