@@ -80,7 +80,7 @@ impl TwigDefinitionProvider {
         if let Some(locations) = self.twig_guard_definitions(request) {
             return locations;
         }
-        if let Some(locations) = self.twig_types_tag_definitions(request) {
+        if let Some(locations) = self.twig_type_definitions(request) {
             return locations;
         }
         if let Some(locations) = self.twig_test_definitions(request) {
@@ -512,13 +512,19 @@ impl TwigDefinitionProvider {
         Some(candidate)
     }
 
-    fn twig_types_tag_definitions(&self, request: &DefinitionRequest) -> Locations {
+    fn twig_type_definitions(&self, request: &DefinitionRequest) -> Locations {
         let php = self.php.as_ref()?;
         let offset = request_offset(request)?;
-        let reference =
-            swlsp_twig::types_tag_class_reference_at(request.source().as_bytes(), offset)?;
+        let name = request
+            .node
+            .as_ref()
+            .and_then(|node| swlsp_twig::var_annotation_class_at(node, offset))
+            .or_else(|| {
+                swlsp_twig::types_tag_class_reference_at(request.source().as_bytes(), offset)
+                    .map(|reference| reference.name)
+            })?;
         Some(
-            php.find_class(&reference.name)
+            php.find_class(&name)
                 .map(|symbol| vec![php_symbol_location(&symbol)])
                 .unwrap_or_default(),
         )

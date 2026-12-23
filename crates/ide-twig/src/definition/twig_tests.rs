@@ -331,7 +331,69 @@ class ProductController {
     }
 }
 
-// -- types tag ----------------------------------------------------------------
+// -- type declarations --------------------------------------------------------
+
+#[test]
+fn twig_var_definition_navigates_only_on_the_selected_php_class() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = p(root.path());
+    let php = php_index(&root.path().join("php"));
+    let php_path = format!("{root_path}/src/LandingPageEntity.php");
+    let source = "<?php\nnamespace Shopware\\Core\\Content\\LandingPage;\nclass LandingPageEntity {}\nclass Other {}";
+    write(&php_path, source);
+    index_php(&php, &php_path, source);
+    let provider = TwigDefinitionProvider::new(&root_path, None, None, Some(php.clone()));
+    let path = format!("{root_path}/templates/detail.html.twig");
+    for (template, line, name) in [
+        (
+            r"{# @var landingPage \Shopware\Core\Content\LandingPage\Land<caret>ingPageEntity #}",
+            2,
+            "LandingPageEntity",
+        ),
+        (
+            r"{# @var landingPage \Shopware\Core\Content\LandingPage\LandingPageEntity<caret> #}",
+            2,
+            "LandingPageEntity",
+        ),
+        (
+            r"🟢 {# @var \Shopware\Core\Cont<caret>ent\LandingPage\Other[] $pages #}",
+            3,
+            "Other",
+        ),
+        (
+            r"{# @var page \Shopware\Core\Content\LandingPage\Other<caret>|\Shopware\Core\Content\LandingPage\LandingPageEntity|null #}",
+            3,
+            "Other",
+        ),
+        (
+            r"{# @var page \Shopware\Core\Content\LandingPage\Other|<caret>\Shopware\Core\Content\LandingPage\LandingPageEntity|null #}",
+            2,
+            "LandingPageEntity",
+        ),
+    ] {
+        let locations = definitions(&provider, &caret_request(&path, template));
+        assert_eq!(locations.len(), 1, "{template}");
+        let location = &locations[0];
+        assert_eq!(location.uri, file_uri(&php_path));
+        assert_eq!(location.range.start.line, line);
+        let start = document_offset_for_position(source, location.range.start);
+        let end = document_offset_for_position(source, location.range.end);
+        assert_eq!(&source[start..end], name);
+    }
+    for template in [
+        r"{# @var pa<caret>ge \Shopware\Core\Content\LandingPage\Other #}",
+        r"{# @var page \Shopware\Core\Content\LandingPage\Other|nu<caret>ll #}",
+        r"{# @var page \Shopware\Core\Content\LandingPage\Un<caret>known #}",
+        r"{{ '@var page \Shopware\Core\Content\LandingPage\Ot<caret>her' }}",
+        r"{% verbatim %}{# @var page \Shopware\Core\Content\LandingPage\Ot<caret>her #}{% endverbatim %}",
+    ] {
+        assert!(
+            definitions(&provider, &caret_request(&path, template)).is_empty(),
+            "{template}"
+        );
+    }
+    php.close().unwrap();
+}
 
 #[test]
 fn twig_types_tag_definition_navigates_to_php_class() {

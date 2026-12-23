@@ -1192,9 +1192,11 @@ but an editor may still move the file without updating references.
   `{## ... #}` / `{## ... ##}` construct documentation is available on hover;
   `## ...` binding documentation enriches `types` completion and hover plus
   persisted block and macro completion, hover, and signature help
-- Standard semantic coloration for both Twig `{# @var variable Type #}` and
-  `{# @var Type variable #}` annotations, including unions, array types,
-  multiple declarations, and PHPDoc-style `$variable` names
+- Twig `{# @var variable Type #}` and `{# @var Type variable #}` annotations
+  support semantic highlighting and Go to Definition on PHP class names.
+  In `{# @var items \App\Product[]|\App\Category[] #}`, select either class
+  to jump to its declaration. Multiple annotations and PHPDoc-style
+  `$variable` names are supported.
 - Twig `{# @see … #}` completion/navigation for PHP classes and methods,
   controller service actions, logical templates, and safe workspace-relative
   files, including the legacy single-target comment syntax
