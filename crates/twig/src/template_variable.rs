@@ -114,11 +114,7 @@ pub fn template_input_variables_in_document(
         {
             continue;
         }
-        if is_template_declaration(&name_node)
-            || is_function_or_filter_name(&name_node)
-            || twigquery::closest_node_of_kind(&name_node, &[TWIG_LITERAL_HASH_KEY]).is_some()
-            || is_accessor_member(&name_node)
-            || is_component_invocation_name(&name_node)
+        if !is_variable_reference(&name_node)
             || is_scoped_template_local(&name, &name_node, &scoped_locals)
         {
             continue;
@@ -160,11 +156,7 @@ pub(crate) fn macro_reads_in_document(file_path: &str, root: &SyntaxNode) -> Vec
             if name.is_empty()
                 || BUILTIN_TEMPLATE_VARIABLES.contains(&name.as_str())
                 || global_locals.contains(&name)
-                || is_template_declaration(&name_node)
-                || is_function_or_filter_name(&name_node)
-                || twigquery::closest_node_of_kind(&name_node, &[TWIG_LITERAL_HASH_KEY]).is_some()
-                || is_accessor_member(&name_node)
-                || is_component_invocation_name(&name_node)
+                || !is_variable_reference(&name_node)
                 || is_scoped_template_local(&name, &name_node, &scoped_locals)
                 || !seen.insert(name.clone())
             {
@@ -245,6 +237,17 @@ pub fn include_parameter_context_at(
 ) -> Option<IncludeParameterContext> {
     let hash = hash_at_offset(root, node, offset)?;
     let mut context = include_context_for_hash(&hash)?;
+    // At a value, completion belongs to the expression provider, even
+    // when the expression ends at an unfinished member access.
+    if let Some(items) = direct_child(&hash, TWIG_LITERAL_HASH_ITEMS)
+        && items.children().any(|pair| {
+            pair.kind() == TWIG_LITERAL_HASH_PAIR
+                && range_contains_offset(pair.text_range(), offset)
+                && first_token_offset(&pair, TK_COLON).is_some_and(|colon| offset > colon)
+        })
+    {
+        return None;
+    }
     context.hash = hash.range_trimmed_trivia();
     context.existing = direct_hash_keys(&hash);
     Some(context)
@@ -355,6 +358,14 @@ fn is_scoped_template_local(name: &str, node: &SyntaxNode, scopes: &[TemplateLoc
         .any(|scope| scope.names.contains(name) && is_descendant_node(node, &scope.scope))
 }
 
+pub(crate) fn is_variable_reference(node: &SyntaxNode) -> bool {
+    !is_template_declaration(node)
+        && !is_function_or_filter_name(node)
+        && twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_HASH_KEY]).is_none()
+        && !is_accessor_member(node)
+        && !is_component_invocation_name(node)
+}
+
 fn is_template_declaration(node: &SyntaxNode) -> bool {
     let start = u32::from(node.text_range().start());
     for current in node.ancestors().skip(1) {
@@ -412,9 +423,14 @@ fn is_component_invocation_name(node: &SyntaxNode) -> bool {
         && twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_HASH]).is_none()
 }
 
+/// Only the outer argument hash passes named parameters to the template.
+pub fn is_include_parameter_hash(hash: &SyntaxNode) -> bool {
+    include_context_for_hash(hash).is_some()
+}
+
 fn include_context_for_hash(hash: &SyntaxNode) -> Option<IncludeParameterContext> {
     if let Some(call) = twigquery::closest_node_of_kind(hash, &[TWIG_FUNCTION_CALL])
-        && twigquery::function_argument_index(hash) == Some(1)
+        && direct_function_hash(&call).as_ref() == Some(hash)
         && twigquery::function_name(&call)
             .is_some_and(|name| swlsp_textutil::eq_ignore_case(&name, "include"))
         && let Some(template) = twigquery::string_argument(&call, 0)

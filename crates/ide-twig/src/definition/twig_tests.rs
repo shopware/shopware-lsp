@@ -521,6 +521,76 @@ class Bar {
 }
 
 #[test]
+fn loop_variable_definition_follows_the_innermost_active_binding() {
+    let provider = TwigDefinitionProvider::new("/project", None, None, None);
+    let path = "/project/templates/page.html.twig";
+    let template = "🟢{% for section in sections %}\n\
+        {% for id, section in section.children %}\n\
+        {% set color = section.backgroundColor %}\n\
+        {% else %}{{ section }}{% endfor %}\n\
+        {% endfor %}{{ section }}";
+    for (needle, line, character) in [
+        ("section.children", 0, 9),
+        ("section.backgroundColor", 1, 11),
+        ("section }}", 0, 9),
+    ] {
+        let request = request_at(
+            TextDocument::new(file_uri(path), template, 1),
+            offset_of(template, needle) + 1,
+        );
+        let locations = definitions(&provider, &request);
+        assert_eq!(locations.len(), 1, "{needle}");
+        let location = &locations[0];
+        assert_eq!(location.uri, file_uri(path));
+        assert_eq!(location.range.start, protocol::Position { line, character });
+        assert_eq!(location.range.end.character, character + 7);
+    }
+    let request = request_at(
+        TextDocument::new(file_uri(path), template, 1),
+        template.rfind("section").unwrap() as u32 + 1,
+    );
+    assert!(definitions(&provider, &request).is_empty());
+}
+
+#[test]
+fn loop_variable_definition_skips_non_variable_names_and_shadowed_reads() {
+    let provider = TwigDefinitionProvider::new("/project", None, None, None);
+    for body in [
+        "{{ page.sec<caret>tion }}",
+        "{{ items|sec<caret>tion }}",
+        "{{ items is sec<caret>tion }}",
+        "{{ items|map(section => sec<caret>tion.name) }}",
+        "{% with {section: other} %}{{ sec<caret>tion }}{% endwith %}",
+        "{% else %}{{ sec<caret>tion }}",
+    ] {
+        let request = caret_request(
+            "/project/templates/page.html.twig",
+            &format!("{{% for section in sections %}}{body}{{% endfor %}}"),
+        );
+        assert!(definitions(&provider, &request).is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn collection_loop_member_definition_points_to_the_php_getter() {
+    let (php_path, locations) = php_member_locations(
+        r"<?php
+namespace App;
+/** @implements \IteratorAggregate<string, Section> */
+class Sections implements \IteratorAggregate {}
+class Section {
+    public function getBackgroundColor(): ?string { return null; }
+}",
+        r"{# @var sections \App\Sections #} {% for section in sections %}{% set color = section.backgroundColor %}{% endfor %}",
+        "backgroundColor",
+    );
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].uri, file_uri(&php_path));
+    assert_eq!(locations[0].range.start.line, 5);
+    assert_eq!(locations[0].range.start.character, 20);
+}
+
+#[test]
 fn twig_php_class_constant_definition() {
     let (php_path, locations) = php_member_locations(
         "<?php
@@ -535,4 +605,59 @@ class Bar {
     assert_eq!(locations[0].uri, file_uri(&php_path));
     assert_eq!(locations[0].range.start.line, 3);
     assert_eq!(locations[0].range.start.character, 17);
+}
+
+#[test]
+fn computed_include_lists_only_matching_templates_and_resolves_constant_sets() {
+    let cache = tempfile::tempdir().unwrap();
+    let twig = twig_index(cache.path());
+    for name in [
+        "card-a.twig",
+        "card-b.twig",
+        "card-c.yaml",
+        "card-other.txt.twig",
+        "unrelated.twig",
+    ] {
+        index(&*twig, &format!("/project/templates/{name}"), "");
+    }
+    let provider = TwigDefinitionProvider::new("/project", Some(twig), None, None);
+    let targets = |source| {
+        definitions(
+            &provider,
+            &caret_request("/project/templates/page.twig", source),
+        )
+    };
+    let all = targets("{% include 'ca<caret>rd-' ~ layout ~ '.twig' %}");
+    assert_eq!(all.len(), 3);
+    assert!(
+        all.iter()
+            .all(|l| l.uri.contains("/card-") && l.uri.ends_with(".twig"))
+    );
+    let exact = targets("{% set layout='b' %}{% include 'ca<caret>rd-' ~ layout ~ '.twig' %}");
+    assert_eq!(exact.len(), 1);
+    assert!(exact[0].uri.ends_with("/card-b.twig"));
+}
+
+#[test]
+fn assignment_and_literal_hash_keys_navigate_to_their_own_declarations() {
+    let provider = TwigDefinitionProvider::new("/project", None, None, None);
+    let targets = |source| {
+        definitions(
+            &provider,
+            &caret_request("/project/templates/page.twig", source),
+        )
+    };
+    let assignments = targets(
+        "{% if test %}\n{% set colors = {primary:'red'} %}\n{% else %}\n{% set colors = item.colors %}\n{% endif %}\n{% if co<caret>lors.primary %}{% endif %}",
+    );
+    assert_eq!(
+        assignments
+            .iter()
+            .map(|l| l.range.start.line)
+            .collect::<Vec<_>>(),
+        [1, 3]
+    );
+    let keys = targets("{% set colors = {primary:'red'} %}\n{{ colors.pri<caret>mary }}");
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].range.start.character, 17);
 }

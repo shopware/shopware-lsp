@@ -344,6 +344,23 @@ impl Snapshot {
             .layer
             .reverse_references
             .get_or_init(|| self.build_reverse_references());
+        Self::lookup_reverse_references(index, id)
+    }
+
+    /// Finds references to a single symbol without materializing the full
+    /// workspace reverse-reference table. Uses the reverse-reference index if
+    /// already built on a base snapshot; otherwise scans only bloom-matching
+    /// documents and caches the result per target ID.
+    pub fn find_references_to(&self, id: &str) -> Vec<ReferenceLocation> {
+        if self.base().is_none()
+            && let Some(index) = self.layer.reverse_references.get()
+        {
+            return Self::lookup_reverse_references(index, id);
+        }
+        self.overlay_references_to(id)
+    }
+
+    fn lookup_reverse_references(index: &ReverseReferences, id: &str) -> Vec<ReferenceLocation> {
         let Some(&(start, count)) = index.spans.get(id) else {
             return Vec::new();
         };

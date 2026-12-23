@@ -104,6 +104,118 @@ fn set_assigns_the_type_of_its_value() {
 }
 
 #[test]
+fn loop_and_filter_types_follow_inherited_php_collection_bindings() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = php_index(cache.path());
+    index_php(
+        &php,
+        "/project/src/Cms.php",
+        r"<?php
+namespace App;
+/**
+ * @template TElement
+ * @template TKey of array-key = array-key
+ * @implements \IteratorAggregate<TKey, TElement>
+ */
+abstract class Collection implements \IteratorAggregate {}
+/**
+ * @template TElement
+ * @extends Collection<TElement, string>
+ */
+class EntityCollection extends Collection {}
+/** @extends EntityCollection<CmsSectionEntity> */
+class CmsSectionCollection extends EntityCollection {}
+class CmsSectionEntity {
+    public function getBackgroundColor(): ?string { return null; }
+}
+class CmsPageEntity {
+    public function getSections(): ?CmsSectionCollection { return null; }
+}",
+    );
+    let types = printed_types(
+        &php,
+        r"{# @var cmsPage \App\CmsPageEntity #}
+{% for section in cmsPage.sections %}
+    {% set sectionBgColor = section.backgroundColor %}
+    {{ section }}{{ sectionBgColor }}
+{% else %}{{ section }}{% endfor %}
+{{ section }}
+{% for id, section in cmsPage.sections %}{{ id }}{{ section }}{% endfor %}
+{{ cmsPage.sections|first }}
+{{ cmsPage.sections|map(section => section.backgroundColor) }}
+{# @var items \App\Collection<\App\CmsSectionEntity,int> #}
+{% for key, item in items %}{{ key }}{{ item }}{% endfor %}",
+    );
+    assert_eq!(
+        types,
+        [
+            r"App\CmsSectionEntity",
+            "null|string",
+            "unknown",
+            "unknown",
+            "string",
+            r"App\CmsSectionEntity",
+            r"App\CmsSectionEntity|null",
+            "array<string,null|string>",
+            "int",
+            r"App\CmsSectionEntity",
+        ]
+    );
+    php.close().unwrap();
+}
+
+#[test]
+fn inner_bindings_shadow_a_loop_variable_without_changing_its_type_afterwards() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let types = printed_types(
+        &php,
+        r"{# @var product \App\Product #}
+{% for item in product.images %}
+    {{ item.url }}
+    {{ product.makers|map(item => item.name) }}
+    {% with {item: product} %}{{ item.name }}{% endwith %}
+    {% with {} only %}{{ item }}{% endwith %}
+    {{ item.url }}
+{% endfor %}",
+    );
+    assert_eq!(
+        types,
+        [
+            "string",
+            "array<string,string>",
+            "string",
+            "unknown",
+            "string"
+        ]
+    );
+    php.close().unwrap();
+}
+
+#[test]
+fn only_traversable_objects_expose_explicit_element_types() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = php_index(cache.path());
+    index_php(
+        &php,
+        "/project/src/Items.php",
+        r"<?php
+namespace App;
+class Items implements \IteratorAggregate {}
+class Box {}",
+    );
+    let types = printed_types(
+        &php,
+        r"{# @var items \App\Items<\App\Item> #}
+{# @var box \App\Box<\App\Item> #}
+{% for key, item in items %}{{ key }}{{ item }}{% endfor %}
+{% for item in box %}{{ item }}{% endfor %}",
+    );
+    assert_eq!(types, ["array-key", r"App\Item", "unknown"]);
+    php.close().unwrap();
+}
+
+#[test]
 fn filters_and_functions_keep_the_element_type() {
     let cache = tempfile::tempdir().unwrap();
     let php = app_index(cache.path());
@@ -246,4 +358,79 @@ fn a_variable_reassigned_in_many_branches_is_typed_once_per_assignment() {
     }
     template.push_str("{{ classes }}");
     assert_eq!(printed_types(&php, &template), ["string"]);
+}
+
+#[test]
+fn shapes_survive_complete_branches_and_key_preserving_filters() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let types = printed_types(
+        &php,
+        r"
+{% if condition %}{% set options = {mobile: true} %}{% else %}{% set options = {mobile: false} %}{% endif %}
+{{ options.mobile }}
+{% set extra = options|merge({mobile: 'x', tablet: false}) %}{{ extra.mobile }}{{ extra.tablet }}
+{% set labels = options|map(v => 'label') %}{{ labels.mobile }}
+{% set enabled = options|filter(v => v) %}{{ enabled.mobile }}
+{% set defaults = options|default({mobile:true}) %}{{ defaults.mobile }}
+{% if condition %}{% set partial = {desktop:true} %}{% endif %}{{ partial.desktop }}",
+    );
+    assert_eq!(
+        types,
+        [
+            "bool",
+            "string",
+            "bool",
+            "string",
+            "bool|null",
+            "bool",
+            "unknown"
+        ]
+    );
+    php.close().unwrap();
+}
+
+#[test]
+fn prepared_guards_respect_assignment_order_and_document_boundaries() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let resolver = PhpAccessResolver::for_suggestions(Some(&php), None);
+    let mut prepared = resolver.clone();
+    for (source, expected) in [
+        (
+            r"{# @var product \App\Product #}
+        {% set ready = product.manufacturer is not null %}
+        {% set both = ready and product.cover %}
+        {% if both %}{{ product.manufacturer }}{% endif %}
+        {% set both = product.name %}
+        {% if both %}{{ product.manufacturer }}{% endif %}",
+            [false, true],
+        ),
+        (
+            r"{# @var product \App\Product #}
+        {% set both = product.name %}
+        {% if both %}{{ product.manufacturer }}{% endif %}
+        {% set both = product.manufacturer is not null %}
+        {% if both %}{{ product.manufacturer }}{% endif %}",
+            [true, false],
+        ),
+    ] {
+        let root = swlsp_parser_twig::parse(source).root();
+        prepared = prepared.for_document(&root);
+        let mut nullable = Vec::new();
+        for print in twigquery::iterate_nodes(&root, &[TWIG_VAR]) {
+            let expression = direct_child(&print, TWIG_EXPRESSION).unwrap();
+            let infer = |access: &PhpAccessResolver<'_>| {
+                access.expression_type(
+                    "/project/templates/view.html.twig",
+                    &root,
+                    Some(&expression),
+                )
+            };
+            let actual = infer(&prepared);
+            assert_eq!(actual, infer(&resolver));
+            nullable.push(crate::inference::is_nullable(&actual));
+        }
+        assert_eq!(nullable, expected);
+    }
 }

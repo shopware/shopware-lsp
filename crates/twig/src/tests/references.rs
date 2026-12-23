@@ -126,6 +126,11 @@ fn include_parameter_context_rejects_nested_hash_keys_and_values() {
     for needle in ["value", "ignored", "other"] {
         let offset = source.find(needle).unwrap() as u32 + 1;
         assert!(
+            include_parameter_context_at(&root, root.node_at(offset.into()).as_ref(), offset)
+                .is_none(),
+            "{needle}"
+        );
+        assert!(
             include_parameter_at(&root, root.node_at(offset.into()).as_ref(), offset).is_none(),
             "{needle}"
         );

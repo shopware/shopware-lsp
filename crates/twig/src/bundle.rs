@@ -569,6 +569,44 @@ impl BundleNamespaces {
             .clone())
     }
 
+    /// Filter the sorted template catalog by a literal prefix without cloning
+    /// the full template list when the namespace catalog is cached.
+    pub fn matching_catalog(
+        &self,
+        files: &DataIndexer<crate::TwigFile>,
+        prefix: &str,
+        mut predicate: impl FnMut(&str) -> bool,
+    ) -> Result<Vec<String>> {
+        if self.rules.is_empty() {
+            let mut result: Vec<_> = files
+                .get_all_keys()?
+                .into_iter()
+                .filter(|name| name.starts_with(prefix) && predicate(name))
+                .collect();
+            result.sort_unstable();
+            result.dedup();
+            return Ok(result);
+        }
+        let paths = files.get_all_file_paths_view()?;
+        let names = self.catalog.get_or_init(|| {
+            let mut names: Vec<_> = paths.iter().flat_map(|path| self.names(path)).collect();
+            names.sort_unstable();
+            names.dedup();
+            names
+        });
+        let start = names.partition_point(|name| name.as_str() < prefix);
+        let mut result = Vec::new();
+        for name in &names[start..] {
+            if !name.starts_with(prefix) {
+                break;
+            }
+            if predicate(name) {
+                result.push(name.clone());
+            }
+        }
+        Ok(result)
+    }
+
     fn owner(&self, root: &str) -> Option<&str> {
         let names = self.roots.names.get(root)?;
         if names.len() == 1 {

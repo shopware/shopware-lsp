@@ -9,13 +9,15 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{TWIG_ACCESSOR, TWIG_FILTER, TWIG_LITERAL_NAME, TWIG_VAR};
 use swlsp_php::PhpIndex;
-use swlsp_syntax::TextRange;
+use swlsp_syntax::{LineIndex, TextRange};
 use swlsp_textutil::lowercase;
 use swlsp_theme::IconProvider;
-use swlsp_twig::{GuardKind, PhpAccessResolver, TwigIndexer};
+use swlsp_twig::{GuardKind, LoopBinding, PhpAccessResolver, TwigIndexer};
 use swlsp_uriutil::{file_uri, filepath};
 
-use crate::definition::common::{ext_lower, php_symbol_location, request_offset, request_uri};
+use crate::definition::common::{
+    ext_lower, php_symbol_location, protocol_range, request_offset, request_uri,
+};
 use crate::definition::twig_common::{
     php_context, twig_variable_location, unique_component_locations, zero_line_location,
 };
@@ -86,10 +88,11 @@ impl TwigDefinitionProvider {
         let Some(node) = request.node.as_ref() else {
             return Vec::new();
         };
-        if let Some(locations) = self.twig_variable_definitions(request) {
+        let mut resolver = None;
+        if let Some(locations) = self.twig_variable_definitions(request, &mut resolver) {
             return locations;
         }
-        if let Some(locations) = self.twig_php_member_definitions(request) {
+        if let Some(locations) = self.twig_php_member_definitions(request, &mut resolver) {
             return locations;
         }
         let Some(twig) = self.twig.as_deref() else {
@@ -97,6 +100,21 @@ impl TwigDefinitionProvider {
             return Vec::new();
         };
 
+        if let Some(pattern) = swlsp_twig::include_pattern_at(node) {
+            let mut paths = std::collections::BTreeSet::new();
+            for target in twig.matching_templates(&pattern).unwrap_or_default() {
+                for file in twig
+                    .get_twig_files_for_reference(Some(node), &target)
+                    .unwrap_or_default()
+                {
+                    paths.insert(file.path);
+                }
+            }
+            return paths
+                .into_iter()
+                .map(|path| zero_line_location(&path, 0))
+                .collect();
+        }
         if swlsp_twig::is_twig_template_string(node) {
             let value = twigquery::literal_string_at(node)
                 .and_then(|literal| twigquery::string_value(&literal))
@@ -187,17 +205,58 @@ impl TwigDefinitionProvider {
         None
     }
 
-    fn twig_php_member_definitions(&self, request: &DefinitionRequest) -> Locations {
+    fn suggestion_resolver<'a, 'b>(
+        &'a self,
+        root: &swlsp_syntax::SyntaxNode,
+        slot: &'b mut Option<PhpAccessResolver<'a>>,
+    ) -> &'b PhpAccessResolver<'a> {
+        slot.get_or_insert_with(|| {
+            PhpAccessResolver::for_suggestions(self.php.as_ref(), self.twig.as_deref())
+                .for_document(root)
+        })
+    }
+
+    fn twig_php_member_definitions<'a>(
+        &'a self,
+        request: &DefinitionRequest,
+        resolver_slot: &mut Option<PhpAccessResolver<'a>>,
+    ) -> Locations {
         let node = request.node.as_ref()?;
         let root = request.root.as_ref()?;
-        let php = self.php.as_ref()?;
+        self.php.as_ref()?;
         let name_node = twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_NAME])?;
+        let is_member = name_node.ancestors().skip(1).any(|current| {
+            current.kind() == TWIG_ACCESSOR
+                && swlsp_twig::accessor_member_name_node(&current).as_ref() == Some(&name_node)
+        });
+        if !is_member {
+            return None;
+        }
         let template_path = swlsp_uriutil::path(request_uri(request)).ok()?;
-        let resolution = PhpAccessResolver::new(Some(php), self.twig.as_deref()).resolve_name(
-            &template_path,
-            root,
-            &name_node,
-        )?;
+        let resolver = self.suggestion_resolver(root, resolver_slot);
+        let (accessor, resolution) =
+            resolver.resolve_named_access(&template_path, root, &name_node)?;
+        if let Some(member) = resolver.cms_config_member(&resolution.receiver, &resolution.name)
+            && let Some(range) = member.target
+        {
+            let location = match member.live_source {
+                Some(source) => protocol::Location {
+                    uri: file_uri(&member.path),
+                    range: protocol_range(&LineIndex::new(source), range),
+                },
+                None => twig_variable_location(&member.path, range)?,
+            };
+            return Some(vec![location]);
+        }
+        if let Some(fields) = resolver.translated_fields(&template_path, root, &accessor) {
+            return non_empty(
+                fields
+                    .into_iter()
+                    .filter(|f| f.name == resolution.name)
+                    .filter_map(|f| twig_variable_location(&f.path, f.range))
+                    .collect(),
+            );
+        }
         let mut seen = HashSet::new();
         let mut locations = Vec::new();
         for member in &resolution.members {
@@ -223,9 +282,46 @@ impl TwigDefinitionProvider {
         }
     }
 
-    fn twig_variable_definitions(&self, request: &DefinitionRequest) -> Locations {
+    fn twig_variable_definitions<'a>(
+        &'a self,
+        request: &DefinitionRequest,
+        resolver_slot: &mut Option<PhpAccessResolver<'a>>,
+    ) -> Locations {
         let node = request.node.as_ref()?;
         let name_node = twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_NAME])?;
+        if let Some(binding) = LoopBinding::at(&name_node) {
+            return Some(vec![protocol::Location {
+                uri: request_uri(request).to_owned(),
+                range: protocol_range(request.line_index()?, binding.declaration),
+            }]);
+        }
+        let root = request.root.as_ref()?;
+        let resolver = self.suggestion_resolver(root, resolver_slot);
+        let keys = resolver.key_declarations(root, &name_node);
+        if !keys.is_empty() {
+            let lines = request.line_index()?;
+            return Some(
+                keys.into_iter()
+                    .map(|target| protocol::Location {
+                        uri: request_uri(request).to_owned(),
+                        range: protocol_range(lines, target),
+                    })
+                    .collect(),
+            );
+        }
+        let assignments = resolver.assignments_at(root, &name_node);
+        if !assignments.is_empty() {
+            let lines = request.line_index()?;
+            return Some(
+                assignments
+                    .into_iter()
+                    .map(|a| protocol::Location {
+                        uri: request_uri(request).to_owned(),
+                        range: protocol_range(lines, a.target),
+                    })
+                    .collect(),
+            );
+        }
         twigquery::closest_node_of_kind(&name_node, &[TWIG_VAR])?;
         if let Some(accessor) = twigquery::closest_node_of_kind(&name_node, &[TWIG_ACCESSOR]) {
             let first = twigquery::iterate_nodes(&accessor, &[TWIG_LITERAL_NAME]).next();

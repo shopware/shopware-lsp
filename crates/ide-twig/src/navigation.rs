@@ -68,10 +68,10 @@ fn references(server: &Registrar<'_>, s: &Services) {
         Some(s.twig.clone()),
         php(),
     )));
-    server.references(Arc::new(TwigPhpReferenceProvider::new(
-        Some(s.twig.clone()),
-        php(),
-    )));
+    server.references(Arc::new(
+        TwigPhpReferenceProvider::new(Some(s.twig.clone()), php())
+            .with_server(server.server.downgrade()),
+    ));
     server.references(Arc::new(TwigComponentReferenceProvider::new(
         Some(s.twig_components.clone()),
         php(),

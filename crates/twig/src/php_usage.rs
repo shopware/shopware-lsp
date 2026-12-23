@@ -148,6 +148,26 @@ pub fn php_usage_target_for_symbol(
     })
 }
 
+/// Direct PHP class-name references in a Twig template (`enum()`, `@var`, and
+/// `{% types %}`), extracted purely from the CST without PHP resolution.
+pub fn class_usage_references_in_document(
+    template_path: &str,
+    root: &SyntaxNode,
+) -> Vec<PhpUsageReference> {
+    let mut result = Vec::new();
+    for reference in enum_references(root) {
+        result.push(PhpUsageReference {
+            class: reference.name,
+            access: twigquery::string_value(&reference.node).unwrap_or_default(),
+            file_path: template_path.to_owned(),
+            range: reference.range,
+            ..PhpUsageReference::default()
+        });
+    }
+    result.extend(twig_var_class_references(template_path, root));
+    unique_php_usage_references(result)
+}
+
 /// Typed Twig member accesses and direct class-name references, resolved
 /// with the same PHP access semantics as completion, definition and hover.
 pub fn php_usage_references_in_document(
@@ -156,7 +176,7 @@ pub fn php_usage_references_in_document(
     resolver: &PhpAccessResolver<'_>,
 ) -> Vec<PhpUsageReference> {
     let resolver = resolver.clone().for_document(root);
-    let mut result = Vec::new();
+    let mut result = class_usage_references_in_document(template_path, root);
     let snapshot = resolver.snapshot().clone();
     for accessor in twigquery::iterate_nodes(root, &[TWIG_ACCESSOR]) {
         let Some(resolution) = resolver.resolve_accessor(template_path, root, &accessor) else {
@@ -172,16 +192,6 @@ pub fn php_usage_references_in_document(
             result.push(target);
         }
     }
-    for reference in enum_references(root) {
-        result.push(PhpUsageReference {
-            class: reference.name,
-            access: twigquery::string_value(&reference.node).unwrap_or_default(),
-            file_path: template_path.to_owned(),
-            range: reference.range,
-            ..PhpUsageReference::default()
-        });
-    }
-    result.extend(twig_var_class_references(template_path, root));
     unique_php_usage_references(result)
 }
 

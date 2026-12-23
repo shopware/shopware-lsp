@@ -256,12 +256,21 @@ fn misc_shapes_serialize_compactly() {
     );
     assert_eq!(
         encode(&SemanticTokensLegend::shopware()),
-        json!({"tokenTypes": ["keyword", "property", "type", "variable", "string", "number", "class", "function", "operator", "namespace", "interface", "enum", "enumMember", "method", "parameter"], "tokenModifiers": ["declaration", "readonly", "static", "abstract", "deprecated", "modification", "defaultLibrary"]})
+        json!({"tokenTypes": ["keyword", "property", "type", "variable", "string", "number", "class", "function", "operator", "namespace", "interface", "enum", "enumMember", "method", "parameter"], "tokenModifiers": ["declaration", "readonly", "static", "abstract", "deprecated", "modification", "defaultLibrary", "cmsConfig", "phpMember"]})
     );
     assert_eq!(
         SEMANTIC_TOKEN_TYPES[SEMANTIC_TOKEN_OPERATOR as usize],
         "operator"
     );
+    for (bit, name) in [
+        (SEMANTIC_MODIFIER_CMS_CONFIG, "cmsConfig"),
+        (SEMANTIC_MODIFIER_PHP_MEMBER, "phpMember"),
+    ] {
+        assert_eq!(
+            SEMANTIC_TOKEN_MODIFIERS[bit.trailing_zeros() as usize],
+            name
+        );
+    }
     let event: DidChangeWatchedFilesParams =
         serde_json::from_value(json!({"changes": [{"uri": "file:///x", "type": 3}]})).unwrap();
     assert_eq!(event.changes[0].kind, 3);

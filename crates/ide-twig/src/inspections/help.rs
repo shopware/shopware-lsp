@@ -217,7 +217,7 @@ pub(crate) const TWIG: &[RuleHelp] = &[
         "twig.member.missing",
         "Use a property or method the PHP class has (Twig also tries getX(), isX() and \
          hasX()), or correct the declared type of the variable.",
-        "Reported only for a variable with a definite object type. Arrays, values of \
+        "Checks definite object types and likely typos in indexed Shopware translated fields. Other arrays, values of \
          unknown type, ArrayAccess and Traversable objects, stdClass and classes with __get \
          or __call are not checked; neither is a member a known subclass of the type has, \
          nor any member when a known subclass has array or magic access.",

@@ -17,6 +17,7 @@ mod providers_context_test;
 mod providers_document_lifecycle_test;
 mod providers_store_compliance_test;
 mod smoke_test;
+mod twig_cms_config_test;
 mod workspace_asset_snapshot_test;
 mod workspace_diagnostics_test;
 mod workspace_test;

@@ -47,6 +47,29 @@ fn register(server: &Registrar<'_>, s: &Services) {
             swlsp_parser_twig::syntax::HTML_COMMENT,
         ]),
     );
+    let opened = s.twig.clone();
+    let closed = s.twig.clone();
+    server.document_observer(
+        "twigCallers",
+        swlsp_lsp::DocumentObserver {
+            did_open_or_change: Some(Arc::new(move |doc| {
+                if doc.language == Some(LanguageId::Twig)
+                    && let Ok(path) = swlsp_uriutil::path(&doc.uri)
+                {
+                    opened.set_open_template(&path, doc.tree());
+                }
+            })),
+            did_close: Some(Arc::new(move |uri| {
+                if uri
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("twig"))
+                    && let Ok(path) = swlsp_uriutil::path(uri)
+                {
+                    closed.set_open_template(&path, None);
+                }
+            })),
+        },
+    );
     completion(server, s);
     navigation::register(server, s);
     inspections::register(server, s);
@@ -59,11 +82,10 @@ fn register(server: &Registrar<'_>, s: &Services) {
     if !server.framework_presentation() {
         // Renaming a PHP symbol also renames its uses in templates.
         let base: Arc<dyn RenameProvider> = s.php_features.clone();
-        server.rename(Arc::new(crate::refactor::PhpTwigRenameProvider::new(
-            Some(base),
-            Some(s.twig.clone()),
-            s.php(),
-        )));
+        let mut rename =
+            crate::refactor::PhpTwigRenameProvider::new(Some(base), Some(s.twig.clone()), s.php());
+        rename.server = Some(server.server.downgrade());
+        server.rename(Arc::new(rename));
         if server.domain_enabled("twig") {
             server.semantic_tokens(Arc::new(crate::semantic::TwigSymbolProvider::new(
                 Some(s.twig.clone()),
@@ -78,6 +100,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.inlay_hint(Arc::new(
         crate::inlay::TwigVariableProvider::new(s.php()).with_twig(Some(s.twig.clone())),
     ));
+    server.inlay_hint(Arc::new(crate::inlay::LocalTypes(s.twig.clone(), s.php())));
     server.semantic_tokens(Arc::new(crate::semantic::TwigUxToolkitProvider::new()));
     server.document_link(Arc::new(crate::documentlink::RelatedProvider::new(
         Some(s.twig.clone()),

@@ -19,6 +19,7 @@ const REPO_STORE_FACTORY: u16 = 1 << 9;
 const REPO_PRIVILEGE: u16 = 1 << 10;
 const REPO_USAGE: u16 = 1 << 11;
 const REPO_TYPE: u16 = 1 << 12;
+const REPO_CMS_CONSTANT: u16 = 1 << 13;
 
 /// Indexes Administration components, registries, usages and TypeScript
 /// types into namespaced repositories of the workspace store.
@@ -28,6 +29,7 @@ pub struct AdminComponentIndexer {
     pub(crate) mixin_index: DataIndexer<AdminMixin>,
     pub(crate) directive_index: DataIndexer<AdminDirective>,
     pub(crate) filter_index: DataIndexer<AdminFilter>,
+    pub(crate) cms_constants: DataIndexer<cms_config::ConfigConstant>,
     pub(crate) cms_index: DataIndexer<AdminCMSRegistration>,
     pub(crate) module_index: DataIndexer<AdminModule>,
     pub(crate) service_index: DataIndexer<AdminService>,
@@ -136,6 +138,12 @@ impl AdminComponentIndexer {
             mixin_index: open(config_dir, store, "admin_mixin.db", "admin.mixins")?,
             directive_index: open(config_dir, store, "admin_directive.db", "admin.directives")?,
             filter_index: open(config_dir, store, "admin_filter.db", "admin.filters")?,
+            cms_constants: open(
+                config_dir,
+                store,
+                "admin_cms_constants.db",
+                "admin.cms_constants",
+            )?,
             cms_index: open(config_dir, store, "admin_cms.db", "admin.cms")?,
             module_index: open(config_dir, store, "admin_module.db", "admin.modules")?,
             service_index: open(config_dir, store, "admin_service.db", "admin.services")?,
@@ -179,6 +187,7 @@ impl AdminComponentIndexer {
         hydrate(&mut repos, &indexer.directive_index, REPO_DIRECTIVE)?;
         hydrate(&mut repos, &indexer.filter_index, REPO_FILTER)?;
         hydrate(&mut repos, &indexer.cms_index, REPO_CMS)?;
+        hydrate(&mut repos, &indexer.cms_constants, REPO_CMS_CONSTANT)?;
         hydrate(&mut repos, &indexer.module_index, REPO_MODULE)?;
         hydrate(&mut repos, &indexer.service_index, REPO_SERVICE)?;
         hydrate(&mut repos, &indexer.store_index, REPO_STORE)?;
@@ -446,6 +455,7 @@ impl AdminComponentIndexer {
             directive.name.clone()
         }));
         prepared.filters = Some(keyed(&runtime.filters, |filter| filter.name.clone()));
+        prepared.cms_constants = Some(cms_config::config_constants(&root, source));
         prepared.cms = Some(keyed(&runtime.cms_registrations, |registration| {
             admin_cms_key(registration.kind, &registration.name)
         }));
@@ -617,6 +627,8 @@ impl AdminComponentIndexer {
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.filter_index
                 .batch_delete_by_file_paths_in(mutation, paths),
+            self.cms_constants
+                .batch_delete_by_file_paths_in(mutation, paths),
             self.cms_index
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.module_index
@@ -653,6 +665,7 @@ impl AdminComponentIndexer {
             self.mixin_index.clear_in(mutation),
             self.directive_index.clear_in(mutation),
             self.filter_index.clear_in(mutation),
+            self.cms_constants.clear_in(mutation),
             self.cms_index.clear_in(mutation),
             self.module_index.clear_in(mutation),
             self.service_index.clear_in(mutation),
@@ -672,6 +685,7 @@ impl AdminComponentIndexer {
             self.mixin_index.close(),
             self.directive_index.close(),
             self.filter_index.close(),
+            self.cms_constants.close(),
             self.cms_index.close(),
             self.module_index.close(),
             self.service_index.close(),
@@ -840,6 +854,7 @@ pub(crate) struct PreparedAdminFile {
     directives: Option<HashMap<String, AdminDirective>>,
     filters: Option<HashMap<String, AdminFilter>>,
     cms: Option<HashMap<String, AdminCMSRegistration>>,
+    cms_constants: Option<HashMap<String, cms_config::ConfigConstant>>,
     modules: Option<HashMap<String, AdminModule>>,
     services: Option<HashMap<String, AdminService>>,
     stores: Option<HashMap<String, AdminStore>>,
@@ -859,6 +874,7 @@ impl PreparedAdminFile {
             && self.directives.is_none()
             && self.filters.is_none()
             && self.cms.is_none()
+            && self.cms_constants.is_none()
             && self.modules.is_none()
             && self.services.is_none()
             && self.stores.is_none()
@@ -1067,6 +1083,15 @@ impl PreparedAdminFile {
             path,
             self.filters.as_ref(),
             REPO_FILTER,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.cms_constants,
+            mutation,
+            path,
+            self.cms_constants.as_ref(),
+            REPO_CMS_CONSTANT,
             prev_mask,
             &mut next_mask,
         )?;
@@ -1311,6 +1336,7 @@ impl swlsp_indexer::Revisioned for AdminComponentIndexer {
             self.mixin_index.revision(),
             self.directive_index.revision(),
             self.filter_index.revision(),
+            self.cms_constants.revision(),
             self.cms_index.revision(),
             self.module_index.revision(),
             self.service_index.revision(),

@@ -386,6 +386,16 @@ enum Status { case ACTIVE; }
         self::index(twig.as_ref(), &path, source);
     }
     let provider = TwigPhpReferenceProvider::new(Some(twig), Some(php));
+    let path = root.path().join("templates/member.html.twig");
+    let edited = r"{# @var product \App\Product #} {{ product.number }}";
+    let locations = references(&provider, &needle_request(&path, edited, "number", true));
+    assert_eq!(locations.len(), 2);
+    assert_eq!(count_uri(&locations, &file_uri(&p(&php_path))), 1);
+    let local = "{% set color = 'red' %}{{ color }}{{ color }}";
+    assert_eq!(
+        references(&provider, &needle_request(&path, local, "color", false)).len(),
+        2
+    );
     for (needle, expected) in [("getNumber", 2), ("Status {", 2)] {
         let locations = references(
             &provider,

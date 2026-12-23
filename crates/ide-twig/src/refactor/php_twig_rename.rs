@@ -19,8 +19,9 @@ use crate::refactor::{lower_ext, protocol_range};
 
 pub struct PhpTwigRenameProvider {
     base: Option<Arc<dyn RenameProvider>>,
-    index: Option<Arc<TwigIndexer>>,
-    php_index: Option<PhpIndex>,
+    pub(super) index: Option<Arc<TwigIndexer>>,
+    pub(super) php_index: Option<PhpIndex>,
+    pub(crate) server: Option<swlsp_lsp::WeakServer>,
 }
 
 impl PhpTwigRenameProvider {
@@ -33,6 +34,7 @@ impl PhpTwigRenameProvider {
             base,
             index,
             php_index,
+            server: None,
         }
     }
 }
@@ -50,6 +52,9 @@ impl RenameProvider for PhpTwigRenameProvider {
         ctx: &Context,
         request: &RenameRequest,
     ) -> ProviderResult<Option<protocol::WorkspaceEdit>> {
+        if lower_ext(&request.params.text_document.uri) == ".twig" {
+            return self.rename_from_twig(ctx, request);
+        }
         let Some(base) = &self.base else {
             return Ok(None);
         };
@@ -95,6 +100,17 @@ impl RenameProvider for PhpTwigRenameProvider {
                        file_path: &str,
                        range: TextRange,
                        replacement: &dyn Fn(&str) -> String| {
+            if !cache.files.contains_key(file_path)
+                && let Some(tree) = index.open_template(file_path)
+            {
+                cache.files.insert(
+                    file_path.to_owned(),
+                    Some((
+                        tree.source_arc().to_string(),
+                        LineIndex::new(tree.source_arc().clone()),
+                    )),
+                );
+            }
             let Some((uri, protocol_range, source)) = cache.location(file_path, range) else {
                 return;
             };
@@ -109,7 +125,7 @@ impl RenameProvider for PhpTwigRenameProvider {
         };
 
         if let Some(target) = php_usage_target_for_symbol(&snapshot, &symbol) {
-            for reference in index.get_php_usage_references(&target)? {
+            for reference in index.current_php_usages(&target, || ctx.is_cancelled())? {
                 add(
                     &mut edit,
                     &reference.file_path,
@@ -134,7 +150,7 @@ impl RenameProvider for PhpTwigRenameProvider {
                 );
             }
         }
-        Ok(Some(edit))
+        Ok((!ctx.is_cancelled()).then_some(edit))
     }
 }
 
@@ -187,7 +203,7 @@ fn twig_constant_rename_target(snapshot: &Snapshot, symbol: &Symbol) -> Option<C
     }
 }
 
-fn renamed_twig_php_usage(current: &str, symbol: &Symbol, new_name: &str) -> String {
+pub(super) fn renamed_twig_php_usage(current: &str, symbol: &Symbol, new_name: &str) -> String {
     match symbol.kind {
         SymbolKind::Method => {
             if eq_ignore_case(current, &symbol.name) {

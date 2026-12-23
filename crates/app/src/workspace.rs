@@ -409,11 +409,17 @@ fn build(
     } else {
         None
     };
+    if let Some(admin) = &admin {
+        twig.set_cms_config_provider(admin.clone());
+    }
     let dal = partial.push(
         swlsp_shopware_dal::Index::new(cache_dir, store_ref)
             .map_err(context("create Shopware DAL index"))?,
     );
     doctrine.set_dal_index(dal.clone());
+    if configuration.domain_enabled("shopware.dal") {
+        twig.set_translated_fields_provider(Arc::new(DalTranslatedFields(dal.clone())));
+    }
     let entity_schema_sources = partial.push(
         swlsp_shopware_entityschema::SourceIndex::new(cache_dir, store_ref)
             .map_err(context("create entity schema source index"))?,
@@ -553,5 +559,39 @@ pub fn domain_for_indexer(id: &str) -> &'static str {
         "shopware.dal" | "shopware.entity_schema.sources" => "shopware.dal",
         "shopware.app_script" => "shopware.appScripts",
         _ => "shopware",
+    }
+}
+
+struct DalTranslatedFields(Arc<swlsp_shopware_dal::Index>);
+
+impl swlsp_twig::TranslatedFieldsProvider for DalTranslatedFields {
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+
+    fn translated_fields_by_entity_class(
+        &self,
+    ) -> Option<std::collections::BTreeMap<String, Vec<swlsp_twig::TranslatedField>>> {
+        let mut fields: std::collections::BTreeMap<String, Vec<swlsp_twig::TranslatedField>> =
+            std::collections::BTreeMap::new();
+        for definition in self.0.extended_definitions().ok()? {
+            if definition.entity_class.is_empty() {
+                continue;
+            }
+            for field in &definition.fields {
+                if field.type_ != "TranslatedField" {
+                    continue;
+                }
+                fields
+                    .entry(definition.entity_class.trim_start_matches('\\').to_owned())
+                    .or_default()
+                    .push(swlsp_twig::TranslatedField {
+                        name: field.name.clone(),
+                        path: definition.field_file(field).to_owned(),
+                        range: field.range,
+                    });
+            }
+        }
+        Some(fields)
     }
 }

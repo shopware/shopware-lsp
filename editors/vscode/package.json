@@ -45,6 +45,16 @@
   "pricing": "Free",
   "main": "./dist/extension.js",
   "contributes": {
+    "semanticTokenModifiers": [
+      {
+        "id": "cmsConfig",
+        "description": "Twig property from a Shopware CMS element configuration."
+      },
+      {
+        "id": "phpMember",
+        "description": "Twig property or method resolved to a PHP member."
+      }
+    ],
     "configuration": {
       "title": "Shopware Language Server",
       "properties": {

@@ -150,3 +150,52 @@ fn php_index_backed_hints_are_empty_without_php_index() {
     ));
     assert!(hints(&TwigVariableProvider::new(None), &twig_request).is_empty());
 }
+
+#[test]
+fn local_hints_use_the_visible_assignment_and_utf16_position() {
+    let cache = tempfile::tempdir().unwrap();
+    let twig = Arc::new(swlsp_twig::TwigIndexer::new(cache.path(), None).unwrap());
+    let source = "{% set hidden = 'x' %}\n🛒 {% set color = 'red' %}\n{% set dynamic = unknown %}";
+    let mut request = request(TextDocument::new(
+        "file:///project/templates/index.twig",
+        source,
+        1,
+    ));
+    request.params.range.start.line = 1;
+    let hints = hints(&LocalTypes(twig, None), &request);
+    assert_eq!(labels(&hints), [": string"]);
+    assert_eq!(hints[0].position.character, 15);
+    assert_eq!(hints[0].tooltip, "");
+}
+
+#[test]
+fn local_hints_skip_mixed_and_preserve_fqn_tooltip() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let php = php_index(
+        dir.path(),
+        &[
+            (
+                "/project/src/Product.php",
+                "<?php\nnamespace App\\Domain;\nclass Product { public mixed $meta; }\n",
+            ),
+            (
+                "/project/src/Controller.php",
+                "<?php\nnamespace App;\nuse App\\Domain\\Product;\nclass Controller {\n    public function show(Product $product): mixed {\n        return $this->render('view.html.twig', ['product' => $product]);\n    }\n}\n",
+            ),
+        ],
+    );
+    let twig = Arc::new(swlsp_twig::TwigIndexer::new(cache.path(), None).unwrap());
+    twig.set_dependencies(Some(php.clone()), None);
+    let source = "{% set p = product %}\n{% set m = product.meta %}";
+    let hints = hints(
+        &LocalTypes(twig, Some(php)),
+        &request(TextDocument::new(
+            "file:///project/templates/view.html.twig",
+            source,
+            1,
+        )),
+    );
+    assert_eq!(labels(&hints), [": Product"]);
+    assert_eq!(hints[0].tooltip, "App\\Domain\\Product");
+}

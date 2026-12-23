@@ -9,8 +9,9 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_lsp_protocol::{
     SEMANTIC_MODIFIER_ABSTRACT as ABSTRACT, SEMANTIC_MODIFIER_DECLARATION as DECL,
     SEMANTIC_MODIFIER_DEFAULT_LIBRARY as DEFAULT_LIB, SEMANTIC_MODIFIER_DEPRECATED as DEPRECATED,
-    SEMANTIC_MODIFIER_MODIFICATION as MOD, SEMANTIC_MODIFIER_READONLY as READONLY,
-    SEMANTIC_MODIFIER_STATIC as STATIC, SEMANTIC_TOKEN_CLASS as CLASS, SEMANTIC_TOKEN_ENUM as ENUM,
+    SEMANTIC_MODIFIER_MODIFICATION as MOD, SEMANTIC_MODIFIER_PHP_MEMBER as PHP,
+    SEMANTIC_MODIFIER_READONLY as READONLY, SEMANTIC_MODIFIER_STATIC as STATIC,
+    SEMANTIC_TOKEN_CLASS as CLASS, SEMANTIC_TOKEN_ENUM as ENUM,
     SEMANTIC_TOKEN_ENUM_MEMBER as ENUM_MEMBER, SEMANTIC_TOKEN_FUNCTION as FUNCTION,
     SEMANTIC_TOKEN_INTERFACE as INTERFACE, SEMANTIC_TOKEN_KEYWORD as KEYWORD,
     SEMANTIC_TOKEN_METHOD as METHOD, SEMANTIC_TOKEN_NAMESPACE as NAMESPACE,
@@ -413,21 +414,21 @@ namespace App\Twig {
             ("Domain", NAMESPACE, 0),
             ("AbstractProduct", CLASS, ABSTRACT),
             ("product", VARIABLE, 0),
-            ("sku", PROPERTY, READONLY),
+            ("sku", PROPERTY, PHP | READONLY),
             ("product", VARIABLE, 0),
-            ("legacyCode", PROPERTY, DEPRECATED),
+            ("legacyCode", PROPERTY, PHP | DEPRECATED),
             ("product", VARIABLE, 0),
-            ("TAX_RATE", PROPERTY, READONLY | STATIC),
+            ("TAX_RATE", PROPERTY, PHP | READONLY | STATIC),
             ("product", VARIABLE, 0),
-            ("name", PROPERTY, 0),
+            ("name", PROPERTY, PHP),
             ("product", VARIABLE, 0),
-            ("oldTitle", PROPERTY, DEPRECATED),
+            ("oldTitle", PROPERTY, PHP | DEPRECATED),
             ("product", VARIABLE, 0),
-            ("first", METHOD, 0),
+            ("first", METHOD, PHP),
             ("product", VARIABLE, 0),
-            ("calculate", METHOD, 0),
+            ("calculate", METHOD, PHP),
             ("status", VARIABLE, 0),
-            ("Active", ENUM_MEMBER, READONLY | STATIC),
+            ("Active", ENUM_MEMBER, PHP | READONLY | STATIC),
             ("legacy_fn", FUNCTION, DEPRECATED),
             ("legacy_filter", FUNCTION, DEPRECATED),
             ("active_fn", FUNCTION, 0),
@@ -551,15 +552,15 @@ fn twig_symbols_handle_shopware_tags_captures_and_embed_scopes() {
             ("captured", VARIABLE, DECL),
             ("outer", VARIABLE, 0),
             ("captured", VARIABLE, 0),
-            ("title", PROPERTY, 0),
+            ("title", PARAMETER, 0),
             ("a", VARIABLE, 0),
-            ("count", PROPERTY, 0),
+            ("count", PARAMETER, 0),
             ("b", VARIABLE, 0),
             ("iconName", VARIABLE, 0),
             ("size", PROPERTY, 0),
             ("media", PROPERTY, 0),
             ("cover", VARIABLE, 0),
-            ("heading", PROPERTY, 0),
+            ("heading", PARAMETER, 0),
             ("title", VARIABLE, 0),
             ("header", METHOD, DECL),
             ("heading", VARIABLE, 0),
@@ -602,4 +603,94 @@ fn twig_symbols_tolerate_incomplete_input_and_honor_cancellation() {
         )
         .unwrap_err();
     assert!(error.is::<Cancelled>(), "{error}");
+}
+
+#[test]
+fn twig_parameters_and_php_members_follow_partial_callers_and_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("indexes.db")).unwrap();
+    let php = PhpIndex::open(dir.path(), Some(&store)).unwrap();
+    let twig = Arc::new(TwigIndexer::new(dir.path(), Some(&store)).unwrap());
+    twig.set_dependencies(Some(php.clone()), None);
+    index_file(
+        &php,
+        "/project/src/Model.php",
+        r"<?php
+        namespace Demo;
+        class Product {
+            /** @deprecated */
+            public function getTitle(): string {}
+            public readonly string $sku;
+        }",
+    );
+    let templates = dir.path().join("templates");
+    std::fs::create_dir_all(&templates).unwrap();
+    let source = r#"{{ item.title }} {{ item.sku }} {{ item.SKU }}
+{% with {} only %}{{ item.title }}{% endwith %}
+{% set item = {title: 'local'} %}{{ item.title }}"#;
+    for (name, text) in [
+        (
+            "known.html.twig",
+            r"{# @var product \Demo\Product #}{% include 'card.html.twig' with { item: product } only %}",
+        ),
+        (
+            "unknown.html.twig",
+            "{% include 'card.html.twig' with { item: dynamic } only %}",
+        ),
+        ("card.html.twig", source),
+    ] {
+        let file = templates.join(name);
+        std::fs::write(&file, text).unwrap();
+        index_file(twig.as_ref(), file.to_str().unwrap(), text);
+    }
+    let provider = TwigSymbolProvider::new(Some(twig.clone()), Some(php), None);
+    let uri = swlsp_uriutil::file_uri(templates.join("card.html.twig").to_str().unwrap());
+    let actual = tokens(&provider, &uri, source, 1);
+    assert_tokens_with_modifiers(
+        source,
+        &actual,
+        &[
+            ("item", PARAMETER, 0),
+            ("title", PROPERTY, PHP | DEPRECATED),
+            ("item", PARAMETER, 0),
+            ("sku", PROPERTY, PHP | READONLY),
+            ("item", PARAMETER, 0),
+            ("SKU", PROPERTY, 0),
+            ("item", VARIABLE, 0),
+            ("title", PROPERTY, 0),
+            ("item", VARIABLE, DECL),
+            ("title", PROPERTY, 0),
+            ("item", VARIABLE, 0),
+            ("title", PROPERTY, 0),
+        ],
+    );
+    let caller = templates.join("known.html.twig");
+    twig.set_open_template(
+        caller.to_str().unwrap(),
+        Some(&swlsp_parser_twig::parse("").tree),
+    );
+    let changed = tokens(&provider, &uri, source, 1);
+    assert!(changed.iter().all(|token| token.modifiers & PHP == 0));
+    assert_eq!(changed[0].token_type, VARIABLE);
+    twig.set_open_template(caller.to_str().unwrap(), None);
+    assert_eq!(tokens(&provider, &uri, source, 1), actual);
+    store.close().unwrap();
+}
+
+#[test]
+fn twig_include_arguments_keep_nested_hashes_as_properties() {
+    let source = "{{ include('card.html.twig', {details: {name: title}, other}) }}";
+    let provider = TwigSymbolProvider::new(None, None, None);
+    let actual = tokens(&provider, "file:///templates/base.html.twig", source, 1);
+    assert_tokens(
+        source,
+        &actual,
+        &[
+            ("include", FUNCTION),
+            ("details", PARAMETER),
+            ("name", PROPERTY),
+            ("title", VARIABLE),
+            ("other", VARIABLE),
+        ],
+    );
 }

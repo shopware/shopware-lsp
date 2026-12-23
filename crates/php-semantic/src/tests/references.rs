@@ -43,6 +43,16 @@ fn resolves_cross_file_references_from_semantic_names() {
     );
     assert!(snapshot.reverse_reference_stats().is_none());
     assert_eq!(
+        snapshot.find_references_to("class"),
+        vec![ReferenceLocation {
+            path: "/consumer.php".into(),
+            range_start: 1,
+            range_end: 8
+        }]
+    );
+    assert!(snapshot.reverse_reference_stats().is_none());
+    assert_eq!(snapshot.layer.reference_queries.as_ref().unwrap().len(), 1);
+    assert_eq!(
         snapshot.references_to("class"),
         vec![ReferenceLocation {
             path: "/consumer.php".into(),
@@ -52,6 +62,7 @@ fn resolves_cross_file_references_from_semantic_names() {
     );
     assert_eq!(snapshot.references_to("method").len(), 1);
     assert_eq!(snapshot.reverse_reference_stats(), Some((2, 2)));
+    assert_eq!(snapshot.find_references_to("method").len(), 1);
     assert!(snapshot.references_to("missing").is_empty());
 }
 

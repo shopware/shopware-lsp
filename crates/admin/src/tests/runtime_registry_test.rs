@@ -419,3 +419,104 @@ fn admin_test_path_detects_unix_and_windows_test_directories() {
         r"C:\project\src\Administration\Resources\app\administration\src\store.ts"
     ));
 }
+
+#[test]
+fn cms_config_keeps_literal_defaults_and_exact_definition_ranges() {
+    use swlsp_indexer::Indexer;
+    use swlsp_twig::{CmsConfigProvider, CmsValueKind};
+    let root = temp_dir();
+    let idx = new_indexer(root.path());
+    let path = path_string(&admin_src(root.path()), "cms.js");
+    let source = r#"Shopware.Service('cmsService').registerCmsElement({
+        name: 'promo',
+        defaultConfig: {
+            'boxLayout': { source: 'static', value: 'standard' },
+            [computed]: { value: true },
+            active: { value: false },
+            count: { value: 3 },
+            ratio: { value: 1.25 },
+            items: { value: [] },
+            unknown: { value: choose() },
+            empty: { value: null },
+            unrelated: { label: 'title' }
+        },
+        defaultData: { data: { value: true } }
+    });"#;
+    index_source(&idx, &path, source);
+    let config = idx.cms_config("promo").unwrap();
+    let fields: Vec<_> = config
+        .fields
+        .iter()
+        .map(|f| (&source[f.range], f.kind, f.default_value.as_deref()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("active", CmsValueKind::Boolean, Some("false")),
+            ("boxLayout", CmsValueKind::String, Some("'standard'")),
+            ("count", CmsValueKind::Integer, Some("3")),
+            ("empty", CmsValueKind::Mixed, Some("null")),
+            ("items", CmsValueKind::Array, None),
+            ("ratio", CmsValueKind::Float, Some("1.25")),
+            ("unknown", CmsValueKind::Mixed, None),
+        ]
+    );
+    assert_eq!(&source[config.fields[1].value_range.unwrap()], "value");
+    assert_eq!(&source[config.fields[1].source_range.unwrap()], "source");
+    index_source(&idx, &path, "const unrelated = {};");
+    assert!(idx.cms_config("promo").is_none());
+    idx.close().unwrap();
+}
+
+#[test]
+fn cms_config_follows_named_imports_and_local_spreads_across_updates() {
+    use swlsp_indexer::Indexer;
+    use swlsp_twig::CmsConfigProvider;
+    let root = temp_dir();
+    let path = path_string(&admin_src(root.path()), "cms.ts");
+    let constants = path_string(&admin_src(root.path()), "config.constant.ts");
+    let idx = new_indexer(root.path());
+    index_source(
+        &idx,
+        &path,
+        r#"
+        import { IMAGE_DEFAULT_CONFIG as defaults } from './config.constant';
+        Shopware.Service('cmsService').registerCmsElement({name: 'image', defaultConfig: defaults});
+    "#,
+    );
+    let source = r#"const COMMON = { media: { value: null }, minHeight: { value: '340px' } };
+        const IMAGE_DEFAULT_CONFIG = { ...COMMON, minHeight: { value: '12px' } };
+        export { IMAGE_DEFAULT_CONFIG };"#;
+    index_source(&idx, &constants, source);
+    assert_eq!(
+        idx.cms_constants
+            .get_values_by_path_view(&constants)
+            .unwrap()
+            .len(),
+        1
+    );
+    idx.close().unwrap();
+    let idx = new_indexer(root.path());
+    let config = idx.cms_config("image").unwrap();
+    assert_eq!(config.path, constants);
+    assert_eq!(config.fields.len(), 2);
+    assert_eq!(config.fields[0].name, "media");
+    assert_eq!(config.fields[1].default_value.as_deref(), Some("'12px'"));
+    let live = "export const IMAGE_DEFAULT_CONFIG: Record<string, unknown> = { live: { value: true } } as const;";
+    idx.update_live_document(
+        &constants,
+        Some(&parse_js(live)),
+        live,
+        Some(&LineIndex::new(live)),
+    );
+    let config = idx.cms_config("image").unwrap();
+    assert_eq!(config.live_source.as_deref(), Some(live));
+    assert_eq!(config.fields[0].name, "live");
+    idx.remove_live_document(&constants);
+    assert_eq!(idx.cms_config("image").unwrap().fields.len(), 2);
+    index_source(&idx, &constants, live);
+    assert_eq!(idx.cms_config("image").unwrap().fields[0].name, "live");
+    idx.removed_files(&[constants]).unwrap();
+    assert!(idx.cms_config("image").is_none());
+    idx.close().unwrap();
+}

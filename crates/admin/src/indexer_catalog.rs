@@ -91,10 +91,19 @@ impl AdminComponentIndexer {
         kind: AdminCMSRegistrationKind,
         name: &str,
     ) -> IndexResult<Vec<AdminCMSRegistration>> {
+        self.cms_registration_with_documents(kind, name, &self.live_legacy_document_snapshots())
+    }
+
+    pub(crate) fn cms_registration_with_documents(
+        &self,
+        kind: AdminCMSRegistrationKind,
+        name: &str,
+        documents: &[LiveLegacyDocumentSnapshot],
+    ) -> IndexResult<Vec<AdminCMSRegistration>> {
         let values = self.cms_index.get_values(&admin_cms_key(kind, name))?;
         let values = overlay_live_legacy_values(
             values,
-            &self.live_legacy_document_snapshots(),
+            documents,
             |value: &AdminCMSRegistration| value.file_path.as_str(),
             |document| document.cms.as_slice(),
             Some(&|value: &AdminCMSRegistration| value.kind == kind && value.name == name),

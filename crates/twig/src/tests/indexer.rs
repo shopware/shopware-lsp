@@ -283,34 +283,41 @@ fn twig_indexer_stores_restores_and_clears_constant_references() {
 
 #[test]
 fn twig_indexer_stores_restores_and_clears_php_usages() {
+    let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let php = php_index(cache.path());
     index_php(
         &php,
-        "/project/src/Product.php",
-        "<?php\nnamespace App;\nclass Product {\n    public string $name;\n    public function getNumber(): string { return ''; }\n}\nenum Status { case ACTIVE; }\n",
+        &s(&root.path().join("src/Product.php")),
+        "<?php\nnamespace App;\nclass Product {\n    public string $name;\n    public function getNumber(): string { return ''; }\n    public function getFirst(): string { return ''; }\n}\nenum Status { case ACTIVE; }\nnamespace Twig\\Runtime;\nclass LoopContext { public function isFirst(): bool { return false; } }\n",
     );
     let index = TwigIndexer::new(cache.path(), None).unwrap();
     index.set_dependencies(Some(php.clone()), None);
-    let method_path = "/project/templates/method.html.twig";
-    index
-        .index(&file(
-            "/project/templates/property.html.twig",
+    let property_path = root.path().join("templates/property.html.twig");
+    let method_path = root.path().join("templates/method.html.twig");
+    let class_path = root.path().join("templates/class.html.twig");
+    let loop_path = root.path().join("templates/loop.html.twig");
+    for (path, source) in [
+        (
+            &property_path,
             r"{# @var product \App\Product #} {{ product.name }}",
-        ))
-        .unwrap();
-    index
-        .index(&file(
-            method_path,
+        ),
+        (
+            &method_path,
             r"{# @var product \App\Product #} {{ product.number }}",
-        ))
-        .unwrap();
-    index
-        .index(&file(
-            "/project/templates/class.html.twig",
-            r"{{ enum('App\\Status') }}",
-        ))
-        .unwrap();
+        ),
+        (
+            &class_path,
+            r"{# @var status \App\Status #} {{ enum('App\\Status') }} {{ status.ACTIVE }}",
+        ),
+        (
+            &loop_path,
+            r"{% for item in items %}{{ loop.first }}{% endfor %}",
+        ),
+    ] {
+        write(path, source);
+        index.index(&file(&s(path), source)).unwrap();
+    }
     let property = PhpUsageReference {
         class: r"App\Product".into(),
         member: "name".into(),
@@ -327,28 +334,140 @@ fn twig_indexer_stores_restores_and_clears_php_usages() {
         class: r"App\Status".into(),
         ..PhpUsageReference::default()
     };
-    for target in [&property, &method, &class] {
+    let enum_case = PhpUsageReference {
+        class: r"App\Status".into(),
+        member: "ACTIVE".into(),
+        kind: swlsp_php_semantic::SymbolKind::EnumCase,
+        ..PhpUsageReference::default()
+    };
+    let product_first = PhpUsageReference {
+        class: r"App\Product".into(),
+        member: "getFirst".into(),
+        kind: swlsp_php_semantic::SymbolKind::Method,
+        ..PhpUsageReference::default()
+    };
+    let loop_first = PhpUsageReference {
+        class: crate::TWIG_LOOP_CONTEXT_CLASS.into(),
+        member: "isFirst".into(),
+        kind: swlsp_php_semantic::SymbolKind::Method,
+        ..PhpUsageReference::default()
+    };
+    assert_eq!(index.get_php_usage_references(&class).unwrap().len(), 2);
+    assert_eq!(index.current_php_usages(&class, || false).unwrap().len(), 2);
+    for target in [&property, &method, &enum_case, &loop_first] {
         assert_eq!(
-            index.get_php_usage_references(target).unwrap().len(),
+            index.current_php_usages(target, || false).unwrap().len(),
             1,
             "{target:?}"
         );
     }
+    assert!(
+        index
+            .current_php_usages(&product_first, || false)
+            .unwrap()
+            .is_empty()
+    );
     index.close().unwrap();
     let restored = TwigIndexer::new(cache.path(), None).unwrap();
     restored.set_dependencies(Some(php.clone()), None);
-    let references = restored.get_php_usage_references(&method).unwrap();
+    let references = restored.current_php_usages(&method, || false).unwrap();
     assert_eq!(references.len(), 1);
-    assert_eq!(references[0].file_path, method_path);
-    restored.index(&file(method_path, "no PHP usage")).unwrap();
+    assert_eq!(references[0].file_path, s(&method_path));
+    write(&method_path, "no PHP usage");
+    restored
+        .index(&file(&s(&method_path), "no PHP usage"))
+        .unwrap();
     assert!(
         restored
-            .get_php_usage_references(&method)
+            .current_php_usages(&method, || false)
             .unwrap()
             .is_empty()
     );
     restored.close().unwrap();
     php.close().unwrap();
+}
+
+#[test]
+fn scanner_resolves_loop_getters_after_php_publication_and_restores_them() {
+    use swlsp_indexer::Store;
+
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let model = root.path().join("src/Products.php");
+    let view = root.path().join("templates/products.html.twig");
+    let other = root.path().join("templates/categories.html.twig");
+    write(
+        &model,
+        r"<?php
+namespace App;
+/** @implements \IteratorAggregate<string, Product> */
+class Products implements \IteratorAggregate {}
+class Product { public function getNumber(): string { return ''; } }
+class Category { public function getNumber(): string { return ''; } }",
+    );
+    let source = r"{# @var products \App\Products #}
+{% for product in products %}{% set number = product.number %}{% endfor %}";
+    write(&view, source);
+    // Identical local names in parallel templates must keep their own bindings.
+    write(
+        &other,
+        &source.replace(r"\App\Products", r"\App\Category[]"),
+    );
+    let method = PhpUsageReference {
+        class: r"App\Product".into(),
+        member: "getNumber".into(),
+        kind: swlsp_php_semantic::SymbolKind::Method,
+        ..PhpUsageReference::default()
+    };
+    for cold in [true, false] {
+        let store = Store::open(cache.path().join("indexes.db")).unwrap();
+        let php = Arc::new(PhpIndex::open(cache.path(), Some(&store)).unwrap());
+        let twig = Arc::new(TwigIndexer::new(cache.path(), Some(&store)).unwrap());
+        twig.set_dependencies(Some(php.as_ref().clone()), None);
+        let mut scanner = FileScanner::new(
+            s(root.path()),
+            cache.path().join("scanner.db"),
+            Some(store.clone()),
+        )
+        .unwrap();
+        scanner.add_indexer(php.clone());
+        scanner.add_indexer(twig.clone());
+        scanner.set_worker_count(3);
+        let cancel = CancelToken::new();
+        scanner
+            .index_files(&cancel, &[s(&view), s(&other), s(&model)])
+            .unwrap();
+        let references = twig.current_php_usages(&method, || false).unwrap();
+        assert_eq!(references.len(), 1, "cold={cold}");
+        assert_eq!(references[0].file_path, s(&view));
+        assert_eq!(&source[references[0].range], "number");
+        let category = PhpUsageReference {
+            class: r"App\Category".into(),
+            ..method.clone()
+        };
+        let references = twig.current_php_usages(&category, || false).unwrap();
+        assert_eq!(references.len(), 1);
+        assert_eq!(references[0].file_path, s(&other));
+        if !cold {
+            write(&view, "no loop");
+            scanner.index_files(&cancel, &[s(&view)]).unwrap();
+            assert!(
+                twig.current_php_usages(&method, || false)
+                    .unwrap()
+                    .is_empty()
+            );
+            twig.removed_files(&[s(&other)]).unwrap();
+            assert!(
+                twig.current_php_usages(&category, || false)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        drop(scanner);
+        twig.close().unwrap();
+        php.close().unwrap();
+        store.close().unwrap();
+    }
 }
 
 #[test]

@@ -507,3 +507,185 @@ fn admin_dataset_follows_dal_and_manifest_changes() {
     );
     client.shutdown().unwrap();
 }
+
+#[test]
+fn twig_translated_fields_follow_dal_updates() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let definition = "src/ProductDefinition.php";
+    let model = r"<?php class ProductDefinition extends EntityDefinition {
+        public function getEntityName(): string {return 'product';}
+        public function getEntityClass(): string {return ProductEntity::class;}
+        protected function defineFields(): FieldCollection {return new FieldCollection([new TranslatedField('name')]);}
+    }";
+    write_file(root, definition, model);
+    write_file(
+        root,
+        "src/ProductEntity.php",
+        "<?php class ProductEntity { public function getTranslated(): array { return []; } public function getName(): ?string {return null;} } class StoreProduct extends ProductEntity {}",
+    );
+    let page = "templates/page.html.twig";
+    write_file(
+        root,
+        page,
+        r"{# @var item \ProductEntity|\StoreProduct #}
+{{ item.translated.name }}
+{{ item.translated.namx }}",
+    );
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, page);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let key = (uri.clone(), "twig.member.missing".to_owned());
+    let uris = [uri.clone()];
+    let before = audit(&server, &uris);
+    let warnings = &before[&key].diagnostics;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].range.start.line, 2);
+    assert!(warnings[0].message.contains("namx"));
+    let request = json!({"textDocument":{"uri":uri},"position":{"line":1,"character":20}});
+    let hover = client.call("textDocument/hover", request.clone());
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("string"),
+        "{hover}"
+    );
+    let location = client.call("textDocument/definition", request);
+    assert_eq!(location.as_array().unwrap().len(), 1, "{location}");
+    assert_eq!(location[0]["uri"], file_uri(&root.join(definition)));
+    write_file(root, definition, &model.replace("'name'", "'namx'"));
+    let after = wait_for_index_change(&server, &uris, &before).expect("DAL update");
+    assert_ne!(before[&key].input_revision, after[&key].input_revision);
+    let warnings = &after[&key].diagnostics;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].range.start.line, 1);
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn twig_cms_data_follows_service_tags_and_partial_callers_only_suggest() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    write_file(
+        root,
+        "src/CmsSlotEntity.php",
+        r"<?php
+        namespace Shopware\Core\Content\Cms\Aggregate\CmsSlot;
+        class CmsSlotEntity { public function getData(): ?\App\BaseStruct {} }",
+    );
+    let model = "src/Resolver.php";
+    write_file(
+        root,
+        model,
+        r"<?php
+        namespace App;
+        use Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity;
+        class Resolver {
+            public function getType(): string { return 'promo'; }
+            public function enrich(CmsSlotEntity $slot): void {
+                $data = new PromoStruct();
+                $slot->setData($data);
+            }
+        }
+        class BaseStruct {}
+        class PromoStruct extends BaseStruct { public function getProduct(): Product {} }
+        class Product { public function getNumber(): string {} }",
+    );
+    let services = "config/services.yaml";
+    write_file(
+        root,
+        services,
+        "services:\n  App\\Resolver:\n    tags: ['shopware.cms.data_resolver']\n",
+    );
+    let element = "templates/storefront/element/cms-element-promo.html.twig";
+    write_file(
+        root,
+        element,
+        "{{ element.data.product }}\n{{ element.data.missing }}\n{% sw_include 'box.html.twig' with {product: element.data.product} %}",
+    );
+    write_file(
+        root,
+        "templates/unknown.html.twig",
+        "{% include 'box.html.twig' with {product: dynamic} only %}",
+    );
+    write_file(
+        root,
+        "templates/box.html.twig",
+        "{% include 'card.html.twig' %}",
+    );
+    let card = "templates/card.html.twig";
+    write_file(root, card, "{{ product.number }}\n{{ product.missing }}");
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let card = open(&client, root, card);
+    let element = open(&client, root, element);
+    client.wait_diagnostics(&[&card, &element]);
+    let uris = [card.clone(), element.clone()];
+    let key = |uri: &str| (uri.to_owned(), "twig.member.missing".to_owned());
+    let before = audit(&server, &uris);
+    let issues = &before[&key(&element)].diagnostics;
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(issues[0].message.contains("missing"));
+    assert!(before[&key(&card)].diagnostics.is_empty());
+    let at = |uri: &str, character: u32| json!({"textDocument":{"uri":uri},"position":{"line":0,"character":character}});
+    let slots = client.call("textDocument/completion", at(&element, 11));
+    let slots = slots.get("items").unwrap_or(&slots).as_array().unwrap();
+    let data = slots.iter().find(|item| item["label"] == "data").unwrap();
+    assert!(
+        data["detail"].as_str().unwrap().contains("PromoStruct"),
+        "{data}"
+    );
+    let data = client.call("textDocument/hover", at(&element, 12));
+    let detail = data["contents"]["value"].as_str().unwrap();
+    assert!(
+        detail.contains("PromoStruct") && detail.contains("Resolver::enrich"),
+        "{detail}"
+    );
+    let hover = client.call("textDocument/hover", at(&card, 12));
+    assert!(hover.to_string().contains("getNumber"), "{hover}");
+    let location = client.call("textDocument/definition", at(&card, 12));
+    assert_eq!(location[0]["uri"], file_uri(&root.join(model)));
+    let items = client.call("textDocument/completion", at(&card, 11));
+    let items = items.get("items").unwrap_or(&items).as_array().unwrap();
+    assert!(items.iter().any(|i| i["label"] == "number"));
+    let mut rename = at(&card, 12);
+    rename["newName"] = json!("reference");
+    let edit = client.request("textDocument/rename", rename);
+    assert!(edit["result"].is_null(), "{edit}");
+
+    write_file(root, services, "services:\n  App\\Resolver: ~\n");
+    let after = wait_for_index_change(&server, &uris, &before).expect("removed CMS service tag");
+    assert_ne!(
+        before[&key(&element)].input_revision,
+        after[&key(&element)].input_revision
+    );
+    assert!(after[&key(&element)].diagnostics.is_empty());
+    assert!(
+        client
+            .call("textDocument/definition", at(&card, 12))
+            .is_null()
+    );
+    client.shutdown().unwrap();
+}

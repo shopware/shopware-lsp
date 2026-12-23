@@ -99,7 +99,18 @@ impl PhpAccessResolver<'_> {
                 }
             }
             // The same elements, possibly fewer or in another order.
-            "filter" | "sort" | "shuffle" => self.collection(&input()),
+            "filter" => {
+                let input = input();
+                if input.kind() != TypeKind::ArrayShape {
+                    return Some(self.collection(&input));
+                }
+                let mut fields = input.fields().to_vec();
+                for field in &mut fields {
+                    field.optional = true;
+                }
+                Type::array_shape(fields, input.is_open_shape())
+            }
+            "sort" | "shuffle" => self.collection(&input()),
             "reverse" | "slice" => {
                 let input = input();
                 if is_string(&input) {
@@ -109,8 +120,16 @@ impl PhpAccessResolver<'_> {
                 }
             }
             "map" => {
-                let (key, _) = self.iterable_types(&input());
+                let input = input();
+                let (key, _) = self.iterable_types(&input);
                 let result = arrow_result(0);
+                if input.kind() == TypeKind::ArrayShape && !result.is_unknown() {
+                    let mut fields = input.fields().to_vec();
+                    for field in &mut fields {
+                        field.ty = result.clone();
+                    }
+                    return Some(Type::array_shape(fields, input.is_open_shape()));
+                }
                 if key.is_unknown() || result.is_unknown() {
                     Type::unknown()
                 } else {
@@ -120,6 +139,33 @@ impl PhpAccessResolver<'_> {
             "reduce" => all_known(vec![arrow_result(0), argument(1)]),
             "merge" => {
                 let (left, right) = (input(), argument(0));
+                if left.kind() == TypeKind::ArrayShape
+                    && right.kind() == TypeKind::ArrayShape
+                    && arguments.len() == 1
+                    && left
+                        .fields()
+                        .iter()
+                        .chain(right.fields())
+                        .all(|field| field.name.parse::<i64>().is_err())
+                {
+                    let mut fields = left.fields().to_vec();
+                    for field in right.fields() {
+                        if let Some(previous) = fields.iter_mut().find(|f| f.name == field.name) {
+                            if field.optional {
+                                previous.ty =
+                                    all_known(vec![previous.ty.clone(), field.ty.clone()]);
+                            } else {
+                                *previous = field.clone();
+                            }
+                        } else {
+                            fields.push(field.clone());
+                        }
+                    }
+                    return Some(Type::array_shape(
+                        fields,
+                        left.is_open_shape() || right.is_open_shape(),
+                    ));
+                }
                 let (left_key, left_value) = self.iterable_types(&left);
                 let (right_key, right_value) = self.iterable_types(&right);
                 let value = all_known(vec![left_value, right_value]);

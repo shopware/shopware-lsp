@@ -346,15 +346,38 @@ impl TwigCompletionProvider {
         }
         let php = self.php_index.as_ref()?;
         let root = request.root.as_ref()?;
-        let receiver = PhpAccessResolver::new(Some(php), self.twig_indexer.as_deref())
-            .accessor_receiver_type(&template_path, root, &accessor);
+        let resolver = PhpAccessResolver::for_suggestions(Some(php), self.twig_indexer.as_deref())
+            .for_document(root);
+        let receiver = resolver.accessor_receiver_type(&template_path, root, &accessor);
         if receiver.is_unknown() {
             return None;
         }
-        Some(twig_php_member_completions(
-            &php.semantic_snapshot(),
-            &receiver,
-        ))
+        let mut items = twig_php_member_completions(resolver.snapshot(), &receiver);
+        if let Some((class, data)) =
+            resolver.cms_data_for_slot(&template_path, root, &accessor, &receiver)
+            && let Some(item) = items.iter_mut().find(|item| item.label == "data")
+        {
+            item.detail = format!("{data} via {class}::enrich()");
+        }
+        if let Some(item) = items.iter_mut().find(|item| item.label == "value")
+            && let Some(member) = resolver.cms_config_member(&receiver, "value")
+        {
+            item.detail = config_detail(&member.field);
+        }
+        for (label, ty) in resolver.array_keys(&receiver) {
+            if is_twig_identifier(&label) && !items.iter().any(|item| item.label == label) {
+                items.push(protocol::CompletionItem {
+                    detail: resolver
+                        .cms_config_member(&receiver, &label)
+                        .filter(|member| !member.is_source)
+                        .map_or_else(|| ty.to_string(), |member| config_detail(&member.field)),
+                    label,
+                    kind: Some(protocol::CompletionItemKind::FIELD),
+                    ..Default::default()
+                });
+            }
+        }
+        Some(items)
     }
 
     fn global_display_path(&self, path: &str) -> String {
@@ -930,4 +953,12 @@ pub(crate) fn is_twig_identifier(value: &str) -> bool {
         }
     }
     true
+}
+
+fn config_detail(field: &swlsp_twig::CmsConfigField) -> String {
+    let ty = field.kind.ty();
+    match &field.default_value {
+        Some(value) => format!("{ty} · default {value}"),
+        None => ty.to_string(),
+    }
 }

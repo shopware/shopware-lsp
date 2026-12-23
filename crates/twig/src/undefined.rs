@@ -17,7 +17,7 @@ use crate::context::{load_template, node_at};
 use crate::inference::macro_parameter_names;
 use crate::macros::{direct_child, literal_name};
 use crate::narrowing::tolerates_null;
-use crate::path::clean;
+use crate::path::{clean, without_bundle};
 use crate::php_access::{PhpAccessResolver, direct_twig_children, twig_type_declarations};
 use crate::reference::TemplateReferenceKind;
 use crate::template_variable::{
@@ -96,6 +96,9 @@ impl PhpAccessResolver<'_> {
                 .ancestors()
                 .any(|ancestor| ancestor.kind() == TWIG_MACRO);
             if !in_macro {
+                if self.cms_slot_type(template_path, name).is_some() {
+                    continue;
+                }
                 let family = family.get_or_insert_with(|| self.family_of(template_path, root));
                 if !family.known || family.open || family.names.contains(name) {
                     continue;
@@ -249,14 +252,6 @@ fn rendered_by_tag(name: &str) -> bool {
         .any(|template| name.ends_with(template))
 }
 
-/// `name` without a leading `@Bundle/`.
-fn without_bundle(name: &str) -> &str {
-    match name.strip_prefix('@') {
-        Some(rest) => rest.split_once('/').map_or(name, |(_, path)| path),
-        None => name,
-    }
-}
-
 fn matches_prefix(name: &str, prefix: &str) -> bool {
     without_bundle(name).starts_with(without_bundle(prefix))
 }
@@ -279,7 +274,7 @@ fn loop_variable_names(root: &SyntaxNode) -> HashSet<String> {
 
 /// Whether the name is read as a variable: not the name of a test after
 /// `is`, not a filter of `{% apply %}`.
-fn is_variable_read(node: &SyntaxNode) -> bool {
+pub(crate) fn is_variable_read(node: &SyntaxNode) -> bool {
     if node
         .ancestors()
         .any(|ancestor| ancestor.kind() == TWIG_APPLY_STARTING_BLOCK)

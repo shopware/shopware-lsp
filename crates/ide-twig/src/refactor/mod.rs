@@ -2,6 +2,7 @@
 //! of renamed PHP symbols and Administration registry/contract renames.
 
 mod php_twig_rename;
+mod twig_symbol;
 mod twig_template_rename;
 
 pub use php_twig_rename::PhpTwigRenameProvider;

@@ -191,6 +191,29 @@ impl ProblemAnalyzer for TwigMemberMissingAnalyzer {
             if ctx.is_cancelled() {
                 return Ok(Vec::new());
             }
+            if let Some(fields) = resolver.translated_fields(&template_path, &root, &accessor)
+                && let Some(node) = swlsp_twig::accessor_member_name_node(&accessor)
+            {
+                let text = node.text_string();
+                let name = text.trim();
+                let candidates: Vec<_> = fields.into_iter().map(|field| field.name).collect();
+                if !name.is_empty()
+                    && !candidates.iter().any(|key| key == name)
+                    && let Some(suggestion) = swlsp_suggestion::similar(name, &candidates).first()
+                {
+                    result.push(Problem {
+                        id: MISSING_TWIG_MEMBER_CODE.into(),
+                        range: node.range_trimmed_trivia(),
+                        message: format!(
+                            "Unknown translated field '{name}'. Did you mean '{suggestion}'?"
+                        ),
+                        source: "twig".into(),
+                        severity: Some(protocol::DiagnosticSeverity::WARNING),
+                        ..Problem::default()
+                    });
+                }
+                continue;
+            }
             let Some(resolution) = resolver.inspect_accessor(&template_path, &root, &accessor)
             else {
                 continue;
