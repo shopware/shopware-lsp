@@ -1,70 +1,7 @@
 //! One field path and the same live service and PHP inputs across providers.
-use std::path::Path;
-
 use super::{TestClient, file_uri, json, write_file};
-use crate::tests::support::workspace_server;
+use crate::tests::{support::workspace_server, twig_app_script_test::repository::fixture};
 use serde_json::Value;
-
-pub(super) fn fixture(root: &Path) {
-    write_file(
-        root,
-        "composer.json",
-        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
-    );
-    write_file(
-        root,
-        "src/Collection.php",
-        r"<?php
-namespace Shopware\Core\Framework\DataAbstractionLayer;
-/**
- * @template TElement
- * @implements \IteratorAggregate<string,TElement>
- */
-class EntityCollection implements \IteratorAggregate {
-    /** @return TElement|null */
-    public function first() {}
-    /** @return array<string,TElement> */
-    public function getElements(): array {}
-}",
-    );
-    write_file(
-        root,
-        "src/Item.php",
-        r"<?php namespace App;
-use Shopware\Core\Framework\DataAbstractionLayer\EntityCollection;
-class Item { public function getProductNumber(): string {} }
-/** @extends EntityCollection<Item> */
-class ItemList extends EntityCollection { public function getNumbers(): array {} }
-class Image { public function getUrl(): string {} }",
-    );
-    write_file(
-        root,
-        "src/ProductDefinition.php",
-        r"<?php namespace App;
-class ProductDefinition extends EntityDefinition {
-    protected function defineFields(): FieldCollection {return new FieldCollection([
-        new StringField('product_number', 'productNumber'),
-        new ManyToOneAssociationField('cover', 'cover_id', MediaDefinition::class),
-    ]);}
-    public function getEntityName(): string {return 'product';}
-    public function getEntityClass(): string {return Item::class;}
-    public function getCollectionClass(): string {return ItemList::class;}
-}",
-    );
-    write_file(
-        root,
-        "src/MediaDefinition.php",
-        r"<?php namespace App;
-class MediaDefinition extends EntityDefinition {
-    protected function defineFields(): FieldCollection {return new FieldCollection([
-        new StringField('url', 'url'),
-        new ManyToOneAssociationField('parent', 'parent_id', MediaDefinition::class),
-    ]);}
-    public function getEntityName(): string {return 'media';}
-    public function getEntityClass(): string {return Image::class;}
-}",
-    );
-}
 
 const QUERY: &str = r"<?php namespace App;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;

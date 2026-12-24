@@ -12,6 +12,7 @@ mod admin_dataset;
 mod app_layout;
 mod app_manifest;
 mod app_script;
+mod app_script_criteria;
 mod dal_definition;
 mod dal_entity;
 mod dal_field;
@@ -57,6 +58,7 @@ pub(crate) use admin_dataset::{
 pub use app_layout::{AppLayoutAnalyzer, AppLocator};
 pub use app_manifest::AppManifestAnalyzer;
 pub use app_script::AppScriptAnalyzer;
+pub(crate) use app_script_criteria::AppScriptCriteria;
 pub use dal_definition::DalDefinitionAnalyzer;
 pub use dal_entity::DalEntityAnalyzer;
 pub(crate) use dal_field::DalFieldAnalyzer;

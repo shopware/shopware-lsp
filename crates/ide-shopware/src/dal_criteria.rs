@@ -5,6 +5,7 @@ pub(crate) mod php;
 mod snapshot;
 pub(crate) use snapshot::{Catalog, Snapshot};
 
+use crate::script_criteria::ScriptCriteria;
 use std::sync::Arc;
 use swlsp_admin::AdminComponentIndexer;
 use swlsp_language::LanguageId;
@@ -35,6 +36,7 @@ pub(crate) struct CriteriaEntities {
     pub(crate) catalog: Arc<Catalog>,
     pub(crate) repositories: Option<Arc<crate::php_repository::RepositoryResolver>>,
     pub(crate) admin: Option<Arc<AdminComponentIndexer>>,
+    pub(crate) scripts: Option<Arc<ScriptCriteria>>,
 }
 
 pub(crate) struct Fields<'d, 's> {
@@ -92,6 +94,7 @@ impl CriteriaEntities {
             catalog: Arc::new(Catalog::new(index, None)),
             repositories: None,
             admin: None,
+            scripts: None,
         }
     }
 

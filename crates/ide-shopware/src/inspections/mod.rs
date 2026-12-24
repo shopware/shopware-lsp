@@ -93,6 +93,9 @@ pub(crate) fn register(
         Some(s.app_scripts.clone()),
         Some(s.extensions.clone()),
     ));
+    add(analyzer(diagnostics::AppScriptCriteria(
+        criteria.scripts.clone(),
+    )));
     add(new_services_xml_migration());
     add(crate::admin_module::new_admin_module(
         crate::admin_module::Generator::new(

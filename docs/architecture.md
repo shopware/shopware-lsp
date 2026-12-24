@@ -191,6 +191,7 @@ See [`parser-architecture.md`](parser-architecture.md).
 | `projectdetect` | Is this root a Shopware or Symfony project? |
 | `phar` | Reads `.phar` archives without invoking PHP |
 | `uriutil`, `pathmatch`, `textutil` | URI conversion, glob matching, small text transforms |
+| `suggestion` | Fuzzy candidate lists and unique spelling corrections for quick fixes |
 
 See [`indexing.md`](indexing.md) and
 [`refactoring-engine.md`](refactoring-engine.md).
@@ -229,6 +230,48 @@ They are registered as `swlsp_indexer::Indexer` implementations in
 | `feature`, `systemconfig`, `extension` | Feature flags, system config, extension metadata |
 | `console`, `event`, `messenger`, `serializer`, `environment`, `symfonyconfig`, `httpclient`, `validation` | Symfony subsystems |
 | `shopware`, `shopware-dal`, `shopware-entityschema`, `appscript` | Shopware version resolution, DAL, entity schemas, app scripts |
+
+`swlsp_shopware_dal::request_criteria` describes the required and optional
+properties of each filter and aggregation type. A language provider resolves
+the surrounding object and passes its type to this shared model. Completion
+and diagnostics use the same property lists. For typo fixes, filter eligible
+candidates first and use `swlsp_suggestion::unique_closest_by` with the
+domain's case rules and edit limit. A tie leaves the diagnostic without a fix.
+
+`swlsp_shopware_dal::FieldPath` walks dotted names from a definition and
+yields the owner, optional field and source byte range for each segment.
+Twig app scripts, PHP filters and Administration Criteria use the same
+`dal_criteria::check` validator to report the first unknown segment and
+suggest a replacement. Twig handles sort syntax and duplicate hash keys.
+Administration diagnostics collect repository searches, declarations and
+returns once per file through `JsCriteriaScopes`. They skip the naming
+heuristics used by completion.
+PHP follows the Criteria to its repository within a function. The shared
+`php_repository` resolver matches PHPDoc collection types to indexed DAL
+definitions and checks explicit Symfony constructor bindings by class and
+parameter. A unique collection match preserves the exact definition even
+when a test fixture declares another entity with the same DAL name.
+The service index stores constructor bindings for PHP, XML and YAML.
+Open files replace their indexed bindings. A repository name can narrow
+completion, while diagnostics and navigation require stronger evidence.
+The DAL index keeps sales-channel properties separate from ordinary fields.
+PHP filters with unknown repository type can target either set of fields.
+The catalog derives the foreign keys and associations of a translation
+from its parent definition, including the version key on versioned parents.
+
+Completion, hover and navigation in app scripts, PHP filters and Administration
+Criteria use the segment at the cursor. When several declarations share an
+entity name, a path can still identify a unique owner or an exact field.
+Diagnostics require an unambiguous root. Each language supplies its own literal
+and scope. The providers share `ide-shopware`'s `dal_criteria::Catalog`, which
+overlays live PHP declarations on the indexed definitions before resolving
+associations. Each snapshot builds its unscoped field and association lists
+on demand. Completion computes replacement ranges from the current document.
+
+Twig providers share a bounded cache of PHP members for the current semantic
+snapshot. The receiver type includes generic arguments, and the cache keeps
+the exact member spelling. A repository call specializes its own copy of the
+member so searches for different entities cannot share a result type.
 
 Twig stores path-derived template keys. Once a scan publishes PHP declarations,
 Twig resolves classes near loader roots and updates the template names in the

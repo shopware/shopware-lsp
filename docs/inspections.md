@@ -829,6 +829,78 @@ Languages: twig. Domain: `shopware.appScripts`.
 - Fix: Use a service the hook provides, or move the script to a hook that provides it; the hook is the directory of the script below Resources/scripts.
 - Exceptions: Scripts of a hook the index does not know are not checked.
 
+## `shopware.app_script.criteria`
+
+Checks DAL fields, required properties, filters, aggregations, sorting and aggregation result names in Twig app scripts.
+
+Languages: twig. Domain: `shopware.appScripts`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `app_script.invalid-aggregation-type` | warning | yes |
+| `app_script.invalid-aggregation-value` | warning | yes |
+| `app_script.invalid-filter-operator` | warning | yes |
+| `app_script.invalid-filter-type` | warning | yes |
+| `app_script.invalid-filter-value` | warning | yes |
+| `app_script.invalid-sort-direction` | warning | yes |
+| `app_script.missing-criteria-property` | warning | yes |
+| `app_script.unknown-aggregation-result` | warning | yes |
+| `app_script.unknown-field` | warning | yes |
+
+**`app_script.invalid-aggregation-type`**
+
+- Fix: Use a case-sensitive aggregation type such as sum, avg, stats, terms or histogram. The quick fix corrects a close spelling.
+- Exceptions: Only literal types in resolved criteria are checked. A nested aggregation is checked under terms, histogram or filter.
+- Opt out: Suppress this warning if a custom parser provides another aggregation type.
+
+**`app_script.invalid-aggregation-value`**
+
+- Fix: Give each aggregation a non-empty, non-numeric name. Use a list of filters and a nested aggregation for filter. Histogram intervals are minute, hour, day, week, month, quarter and year.
+- Exceptions: The inspection skips computed values and does not validate time zones or date formats. Histogram intervals are case-insensitive.
+- Opt out: Suppress this warning if the project accepts another form of the value.
+
+**`app_script.invalid-filter-operator`**
+
+- Fix: Use AND or OR for multi, or AND, OR or XOR for not. Range keys are gt, gte, lt and lte. The operator for since and until also accepts eq and neq.
+- Exceptions: Dynamic operators are skipped. Omitted logical operators default to AND.
+- Opt out: Suppress this warning if the project extends the set of operators.
+
+**`app_script.invalid-filter-type`**
+
+- Fix: Use a supported filter type such as equals, equalsAny, range or multi. Type names are case-sensitive. The quick fix corrects a close spelling.
+- Exceptions: Only literal type names in structured filters are checked. Shorthand filters and dynamic types are skipped.
+- Opt out: Suppress this warning if a project-specific parser accepts this filter type.
+
+**`app_script.invalid-filter-value`**
+
+- Fix: Give equals a scalar or null. For multiple values, use equalsAny or equalsAll with a non-empty list of scalars or nulls. Range comparisons accept numbers, non-empty strings and null.
+- Exceptions: Only literal values in resolved criteria are checked. The inspection skips computed values and does not validate date interval syntax or field-specific types.
+- Opt out: Suppress this warning if a project-specific parser accepts the value.
+
+**`app_script.invalid-sort-direction`**
+
+- Fix: Use ASC or DESC for the order of a sort entry. An unsupported direction falls back to ascending order.
+- Exceptions: Lowercase and mixed-case directions are valid. Omitted directions, dynamic values and simple string sorts are skipped.
+- Opt out: Omit order to use ascending order, or suppress this warning for a custom parser.
+
+**`app_script.missing-criteria-property`**
+
+- Fix: Supply the properties named in the warning. For example, an equals filter needs field and value, and a sort entry needs field.
+- Exceptions: Dynamic values count as present. Incomplete hashes, computed keys and ambiguous criteria are skipped.
+- Opt out: Suppress this warning if a project-specific parser supplies the missing properties.
+
+**`app_script.unknown-aggregation-result`**
+
+- Fix: Use the exact result name from the criteria that produced this collection. For a filter, use the wrapped aggregation's name. The quick fix replaces the lookup name when one close spelling stands out.
+- Exceptions: Only literal get() names on resolved repository or store aggregation results are checked. Computed names, incomplete lists, duplicate names and ambiguous assignments are skipped.
+- Opt out: Suppress this warning on the lookup if an extension supplies the result at runtime.
+
+**`app_script.unknown-field`**
+
+- Fix: Use a DAL property name from the entity at this point in the criteria path. The quick fix replaces the misspelled segment when one close match stands out.
+- Exceptions: Only literal paths on known repository or store entities are checked. Dynamic criteria, ambiguous bindings, unresolved association targets and runtime keys are skipped.
+- Opt out: Suppress the warning on the call if an optional extension provides the field at runtime.
+
 ## `shopware.criteria`
 
 Criteria built with an ID equality filter that should pass the IDs to the Criteria constructor.

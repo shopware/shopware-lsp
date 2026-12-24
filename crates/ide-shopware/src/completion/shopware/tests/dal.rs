@@ -234,3 +234,78 @@ class UnitEntity extends EntityStruct
         }
     }
 }
+
+#[test]
+fn script_criteria_follow_extension_changes_and_only_available_facades() {
+    let cache = tempdir();
+    let index = dal_index(&cache);
+    let hooks = Arc::new(swlsp_appscript::Index::new(cache.path(), None).unwrap());
+    index_file(
+        hooks.as_ref(),
+        "/project/src/ProductHook.php",
+        r"<?php
+namespace Shopware\Core\Framework\DataAbstractionLayer\Facade;
+class EndpointHook extends InterfaceHook {
+    const HOOK_NAME = 'store-api-{hook}';
+    const FUNCTIONS = [ResponseHook::FUNCTION_NAME => ResponseHook::class];
+}
+class ResponseHook extends FunctionHook {
+    const FUNCTION_NAME = 'response';
+    public static function getServiceIds(): array { return [RepositoryFacadeHookFactory::class]; }
+}
+class RepositoryFacadeHookFactory extends HookServiceFactory {
+    public function getName(): string { return 'repository'; }
+    public function factory() { return new RepositoryFacade(); }
+}",
+    );
+    let twig = Arc::new(swlsp_twig::TwigIndexer::new(cache.path(), None).unwrap());
+    twig.set_app_scripts(hooks.clone());
+    let mut provider = DalCompletionProvider::new(index.clone());
+    provider.criteria.scripts = Some(Arc::new(crate::script_criteria::ScriptCriteria::new(
+        provider.criteria.catalog.clone(),
+        twig.clone(),
+        None,
+    )));
+    let complete = |service: &str| {
+        let source = format!(
+            "{{% block response %}}{{% block custom_content %}}
+                {{% do services.{service}.search('product', {{associations: {{}}}}) %}}
+            {{% endblock %}}{{% endblock %}}"
+        );
+        let offset = source.find("{}").unwrap() + 1;
+        let document = document(
+            "file:///project/custom/apps/Demo/Resources/scripts/store-api-products/main.twig",
+            &source,
+        );
+        provider.get_completions(&ctx(), &positioned(&document, offset))
+    };
+    assert!(complete("store").is_empty());
+    let initial = complete("repository");
+    assert_eq!(labels(&initial), ["manufacturer"]);
+    assert_eq!(
+        initial[0].text_edit.as_ref().unwrap().new_text,
+        "'manufacturer': {}"
+    );
+
+    let path = "/project/src/GalleryExtension.php";
+    let extension = r"<?php
+class GalleryExtension extends EntityExtension {
+    public function getEntityName(): string { return 'product'; }
+    public function extendFields(FieldCollection $collection): void {
+        $collection->add(new OneToManyAssociationField('gallery', MediaDefinition::class, 'product_id'));
+    }
+}";
+    index_file(index.as_ref(), path, extension);
+    assert_eq!(labels(&complete("repository")), ["manufacturer", "gallery"]);
+    index_file(
+        index.as_ref(),
+        path,
+        &extension.replace("gallery", "images"),
+    );
+    assert_eq!(labels(&complete("repository")), ["manufacturer", "images"]);
+    index.removed_files(&[path.to_owned()]).unwrap();
+    assert_eq!(labels(&complete("repository")), ["manufacturer"]);
+    index.close().unwrap();
+    hooks.close().unwrap();
+    twig.close().unwrap();
+}
