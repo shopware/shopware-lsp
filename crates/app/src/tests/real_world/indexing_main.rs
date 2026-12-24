@@ -3541,7 +3541,10 @@ mod domains {
             .expect("hover")
             .expect("DAL field hover");
         check_str!(hover.contents.value, "Shopware DAL field");
-        check_str!(hover.contents.value, "StringField");
+        // Other definitions also have a manufacturer association. Only the
+        // product manufacturer declares the translated name on this path.
+        check_str!(hover.contents.value, "ProductManufacturerDefinition");
+        check_str!(hover.contents.value, "TranslatedField");
         let scripts = f.workspace.services().app_scripts.clone();
         check!(!scripts.hooks().expect("hooks").is_empty());
         check!(!scripts.facades().expect("facades").is_empty());

@@ -824,6 +824,12 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "",
     ),
     help(
+        "shopware.dal.unknown-field",
+        "Use a DAL property or association on the entity named in the warning. The quick fix replaces only the misspelled segment when there is one close match.",
+        "Checks literal PHP filter paths with a known prefix or repository and Administration Criteria passed to a known repository. PHP uses the repository collection type and explicit constructor service bindings. Dynamic paths, ambiguous roots, runtime properties and JSON keys are skipped.",
+        "Suppress this warning for fields supplied at runtime by an extension.",
+    ),
+    help(
         "shopware.dal.entity-not-found",
         "Correct the entity name; for a close name a quick fix offers it. Otherwise \
          declare the entity, or remove the code that asks for it.",

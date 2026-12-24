@@ -1,4 +1,4 @@
-//! Shopware DAL entity and field hover in Administration JavaScript.
+//! Shopware DAL entity and field hover in Administration JavaScript, PHP and app scripts.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -6,25 +6,28 @@ use std::sync::Arc;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{Context, HoverProvider, HoverRequest, ProviderResult, effective_syntax_language};
 use swlsp_lsp_protocol as protocol;
-use swlsp_shopware_dal::{Index, JsFieldReferenceKind};
+use swlsp_shopware_dal::Index;
 
-use crate::dal_criteria::CriteriaEntities;
-use crate::hover::{lower_ext, markdown_hover, request_offset, request_uri};
+use crate::dal_criteria::{CriteriaEntities, Fields};
+use crate::hover::{
+    escape_markdown, hover_protocol_range, lower_ext, markdown_hover, request_offset, request_uri,
+};
 
 pub struct DalHoverProvider {
-    index: Option<Arc<Index>>,
-    admin: Option<Arc<swlsp_admin::AdminComponentIndexer>>,
+    pub(crate) criteria: Option<CriteriaEntities>,
 }
 
 impl DalHoverProvider {
     pub fn new(index: Option<Arc<Index>>) -> Self {
-        Self { index, admin: None }
+        Self {
+            criteria: index.map(CriteriaEntities::new),
+        }
     }
 
-    /// Resolves a Criteria inherited from an overridden component through
-    /// the Administration component index.
     pub fn with_admin(mut self, admin: Option<Arc<swlsp_admin::AdminComponentIndexer>>) -> Self {
-        self.admin = admin;
+        if let Some(criteria) = &mut self.criteria {
+            criteria.admin = admin;
+        }
         self
     }
 
@@ -67,13 +70,12 @@ impl DalHoverProvider {
 impl HoverProvider for DalHoverProvider {
     fn get_hover(
         &self,
-        _ctx: &Context,
+        ctx: &Context,
         request: &HoverRequest,
     ) -> ProviderResult<Option<protocol::Hover>> {
-        let Some(shared) = self.index.as_ref() else {
+        let Some(criteria) = self.criteria.as_ref() else {
             return Ok(None);
         };
-        let index = shared.as_ref();
         let Some(node) = request.node.as_ref() else {
             return Ok(None);
         };
@@ -81,7 +83,19 @@ impl HoverProvider for DalHoverProvider {
             return Ok(None);
         };
         let extension = lower_ext(request_uri(request));
-        if extension != ".js" && extension != ".ts" && extension != ".vue" {
+        if extension == ".twig"
+            && swlsp_uriutil::filepath::to_slash(request_uri(request))
+                .contains("/Resources/scripts/")
+        {
+            if swlsp_shopware_dal::is_twig_entity_reference(node) {
+                let name = swlsp_parser_twig::query::literal_string_at(node)
+                    .and_then(|literal| swlsp_parser_twig::query::string_value(&literal))
+                    .unwrap_or_default();
+                return self.entity_hover(criteria.index(), &name);
+            }
+            return Ok(None);
+        }
+        if !matches!(extension.as_str(), ".js" | ".ts" | ".vue" | ".php") {
             return Ok(None);
         }
         if extension == ".vue"
@@ -90,63 +104,71 @@ impl HoverProvider for DalHoverProvider {
         {
             return Ok(None);
         }
-        if let Some(reference) = swlsp_shopware_dal::js_entity_reference_at(node) {
-            return self.entity_hover(index, &reference.name);
-        }
-        let reference_kind = swlsp_shopware_dal::js_field_reference_at(node);
-        if reference_kind == JsFieldReferenceKind::None {
-            return Ok(None);
-        }
-        let (name, association_segment) =
-            swlsp_shopware_dal::js_field_reference_segment(node, offset);
-        let association =
-            reference_kind == JsFieldReferenceKind::Association || association_segment;
-        let mut fields = index.field_definitions(&name, association)?;
-        // With the searched entity known, only its field is the answer.
-        let definitions = index.extended_definitions()?;
-        if let Some(definition) = CriteriaEntities::new(shared.clone(), self.admin.clone())
-            .definition(&definitions, node, offset)
-            && fields.iter().any(|field| field.entity == definition.name)
+        if extension != ".php"
+            && let Some(reference) = swlsp_shopware_dal::js_entity_reference_at(node)
         {
-            fields.retain(|field| field.entity == definition.name);
+            return self.entity_hover(criteria.index(), &reference.name);
         }
-        if fields.is_empty() {
-            return Ok(None);
-        }
-        fields.sort_unstable_by(|left, right| {
-            (
-                &left.entity,
-                &left.field.type_,
-                &left.file,
-                left.field.line,
-                &left.class,
-            )
-                .cmp(&(
-                    &right.entity,
-                    &right.field.type_,
-                    &right.file,
-                    right.field.line,
-                    &right.class,
-                ))
-        });
-        let kind = if association { "association" } else { "field" };
-        let mut markdown = format!("**Shopware DAL {kind}** `{name}`");
-        const LIMIT: usize = 12;
-        for (position, field) in fields.iter().enumerate() {
-            if position == LIMIT {
-                let _ = write!(
-                    markdown,
-                    "\n\n- …and {} more definitions",
-                    fields.len() - LIMIT
-                );
-                break;
-            }
-            let _ = write!(
-                markdown,
-                "\n\n- `{}` — `{}` (`{}`)",
-                field.entity, field.field.type_, field.class
-            );
-        }
-        Ok(Some(markdown_hover(markdown, None)))
+        Ok(criteria
+            .with_fields(ctx, request, offset, false, |site| {
+                field_hover(ctx, request, site)
+            })
+            .flatten())
     }
+}
+
+fn field_hover(
+    ctx: &Context,
+    request: &HoverRequest,
+    site: Fields<'_, '_>,
+) -> Option<protocol::Hover> {
+    let range = Some(hover_protocol_range(
+        site.segment.range,
+        request.line_index()?,
+    ));
+    let name = escape_markdown(site.segment.name);
+    if let Some(definition) = site.entity_prefix() {
+        return Some(markdown_hover(
+            format!(
+                "**Shopware DAL entity** `{name}`\n\nPHP definition: `{}`.",
+                definition.class
+            ),
+            range,
+        ));
+    }
+    let mut fields = site.matches(ctx).collect::<Vec<_>>();
+    if fields.is_empty() {
+        return None;
+    }
+    fields.sort_unstable_by_key(|(owner, field)| {
+        (
+            &owner.name,
+            &field.type_,
+            owner.field_file(field),
+            field.line,
+            &owner.class,
+        )
+    });
+    let kind = if site.associations_only {
+        "association"
+    } else {
+        "field"
+    };
+    let mut markdown = format!("**Shopware DAL {kind}** `{name}`");
+    const LIMIT: usize = 12;
+    for (definition, field) in fields.iter().take(LIMIT) {
+        let _ = write!(
+            markdown,
+            "\n\n- `{}` — `{}` (`{}`)",
+            definition.name, field.type_, definition.class
+        );
+    }
+    if fields.len() > LIMIT {
+        let _ = write!(
+            markdown,
+            "\n\n- …and {} more definitions",
+            fields.len() - LIMIT
+        );
+    }
+    Some(markdown_hover(markdown, range))
 }
