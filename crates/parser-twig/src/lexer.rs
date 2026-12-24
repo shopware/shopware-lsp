@@ -1,4 +1,4 @@
-//! Mode-less, maximal-munch tokenizer for the combined HTML + Twig grammar.
+//! Mode-less tokenizer for the combined HTML + Twig grammar.
 //!
 //! The lexer is context free: the whole file is tokenized with one flat token
 //! set. The parser decides contextually what each token means and may re-label
@@ -150,10 +150,11 @@ fn scan_html_escape(bytes: &[u8], pos: usize) -> usize {
 }
 
 fn is_word_continue(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+    b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// `([a-zA-Z]|([@#_$][a-zA-Z])|_)[a-zA-Z0-9_\-]*`, 0 if no word starts here.
+/// Keep subtraction separate even in `price-tax`. The HTML grammar joins
+/// adjacent fragments back into tag and attribute names.
 fn scan_word(bytes: &[u8], pos: usize) -> usize {
     let c = bytes[pos];
     let mut i = pos;
@@ -176,6 +177,20 @@ fn scan_word(bytes: &[u8], pos: usize) -> usize {
 fn classify_word(source: &str, bytes: &[u8], pos: usize) -> (Kind, usize) {
     let length = scan_word(bytes, pos);
     let word = &source[pos..pos + length];
+    // Bitwise operators and formatter directives are hyphenated keywords.
+    if bytes.get(pos + length) == Some(&b'-')
+        && (word == "b" || word.eq_ignore_ascii_case("ludtwig"))
+    {
+        let suffix = pos + length + 1;
+        let mut end = suffix + scan_while(bytes, suffix, is_word_continue);
+        if word.eq_ignore_ascii_case("ludtwig") && bytes.get(end) == Some(&b'-') {
+            end += 1 + scan_while(bytes, end + 1, is_word_continue);
+        }
+        let candidate = &source[pos..end];
+        if let Some(kind) = keyword(candidate).or_else(|| case_insensitive_keyword(candidate)) {
+            return (kind, end - pos);
+        }
+    }
     if word == "twig" {
         let tail = scan_twig_component_tail(bytes, pos + length);
         if tail > 0 {
@@ -199,7 +214,10 @@ fn scan_twig_component_tail(bytes: &[u8], pos: usize) -> usize {
     let mut i = pos;
     while bytes.get(i) == Some(&b':') {
         let mut j = i + 1;
-        while bytes.get(j).is_some_and(|b| is_word_continue(*b)) {
+        while bytes
+            .get(j)
+            .is_some_and(|&b| is_word_continue(b) || b == b'-')
+        {
             j += 1;
         }
         if j == i + 1 {
@@ -260,8 +278,8 @@ fn keyword(word: &str) -> Option<Kind> {
         "endfor" => TK_ENDFOR,
         "from" => TK_FROM,
         "import" => TK_IMPORT,
-        "macro" => TK_MACRO,
-        "endmacro" => TK_ENDMACRO,
+        "macro" | "sw_macro_function" => TK_MACRO,
+        "endmacro" | "end_sw_macro_function" => TK_ENDMACRO,
         "sandbox" => TK_SANDBOX,
         "endsandbox" => TK_ENDSANDBOX,
         "set" => TK_SET,
@@ -336,85 +354,78 @@ fn case_insensitive_keyword(word: &str) -> Option<Kind> {
         .map(|(_, kind)| *kind)
 }
 
-/// Punctuation literals grouped by first byte, longest first.
+/// Match longer delimiters before their single-byte prefixes, in particular
+/// whitespace-control delimiters before a standalone subtraction operator.
 fn lookup_punctuation(bytes: &[u8], pos: usize) -> Option<(Kind, usize)> {
-    let candidates: &[(&str, Kind)] = match bytes[pos] {
-        b'.' => &[("...", TK_TRIPLE_DOT), ("..", TK_DOUBLE_DOT), (".", TK_DOT)],
-        b',' => &[(",", TK_COMMA)],
-        b':' => &[(":", TK_COLON)],
-        b';' => &[(";", TK_SEMICOLON)],
-        b'!' => &[
-            ("!==", TK_EXCLAMATION_MARK_DOUBLE_EQUALS),
-            ("!=", TK_EXCLAMATION_MARK_EQUALS),
-            ("!", TK_EXCLAMATION_MARK),
-        ],
-        b'?' => &[("??", TK_DOUBLE_QUESTION_MARK), ("?", TK_QUESTION_MARK)],
-        b'%' => &[("%}", TK_PERCENT_CURLY), ("%", TK_PERCENT)],
-        b'~' => &[
-            ("~%}", TK_TILDE_PERCENT_CURLY),
-            ("~}}", TK_TILDE_CLOSE_CURLY_CURLY),
-            ("~#}", TK_TILDE_HASHTAG_CLOSE_CURLY),
-            ("~", TK_TILDE),
-        ],
-        b'|' => &[("||", TK_DOUBLE_PIPE), ("|", TK_SINGLE_PIPE)],
-        b'&' => &[("&&", TK_DOUBLE_AMPERSAND), ("&", TK_AMPERSAND)],
-        b'/' => &[
-            ("//", TK_DOUBLE_FORWARD_SLASH),
-            ("/>", TK_SLASH_GREATER_THAN),
-            ("/", TK_FORWARD_SLASH),
-        ],
-        b'\\' => &[("\\", TK_BACKWARD_SLASH)],
-        b'(' => &[("(", TK_OPEN_PARENTHESIS)],
-        b')' => &[(")", TK_CLOSE_PARENTHESIS)],
-        b'{' => &[
-            ("{%-", TK_CURLY_PERCENT_MINUS),
-            ("{%~", TK_CURLY_PERCENT_TILDE),
-            ("{{-", TK_OPEN_CURLY_CURLY_MINUS),
-            ("{{~", TK_OPEN_CURLY_CURLY_TILDE),
-            ("{#-", TK_OPEN_CURLY_HASHTAG_MINUS),
-            ("{#~", TK_OPEN_CURLY_HASHTAG_TILDE),
-            ("{%", TK_CURLY_PERCENT),
-            ("{{", TK_OPEN_CURLY_CURLY),
-            ("{#", TK_OPEN_CURLY_HASHTAG),
-            ("{", TK_OPEN_CURLY),
-        ],
-        b'}' => &[("}}", TK_CLOSE_CURLY_CURLY), ("}", TK_CLOSE_CURLY)],
-        b'[' => &[("[", TK_OPEN_SQUARE)],
-        b']' => &[("]", TK_CLOSE_SQUARE)],
-        b'<' => &[
-            ("<!--", TK_LESS_THAN_EXCLAMATION_MARK_MINUS_MINUS),
-            ("<=>", TK_LESS_THAN_EQUAL_GREATER_THAN),
-            ("<=", TK_LESS_THAN_EQUAL),
-            ("</", TK_LESS_THAN_SLASH),
-            ("<!", TK_LESS_THAN_EXCLAMATION_MARK),
-            ("<", TK_LESS_THAN),
-        ],
-        b'>' => &[(">=", TK_GREATER_THAN_EQUAL), (">", TK_GREATER_THAN)],
-        b'=' => &[
-            ("===", TK_TRIPLE_EQUAL),
-            ("=>", TK_EQUAL_GREATER_THAN),
-            ("==", TK_DOUBLE_EQUAL),
-            ("=", TK_EQUAL),
-        ],
-        b'-' => &[
-            ("-->", TK_MINUS_MINUS_GREATER_THAN),
-            ("-%}", TK_MINUS_PERCENT_CURLY),
-            ("-}}", TK_MINUS_CLOSE_CURLY_CURLY),
-            ("-#}", TK_MINUS_HASHTAG_CLOSE_CURLY),
-            ("-", TK_MINUS),
-        ],
-        b'+' => &[("+", TK_PLUS)],
-        b'*' => &[("**", TK_DOUBLE_STAR), ("*", TK_STAR)],
-        b'"' => &[("\"", TK_DOUBLE_QUOTES)],
-        b'\'' => &[("'", TK_SINGLE_QUOTES)],
-        b'`' => &[("`", TK_GRAVE_ACCENT_QUOTES)],
-        b'#' => &[("#}", TK_HASHTAG_CLOSE_CURLY), ("#", TK_HASHTAG)],
+    Some(match &bytes[pos..] {
+        [b'.', b'.', b'.', ..] => (TK_TRIPLE_DOT, 3),
+        [b'.', b'.', ..] => (TK_DOUBLE_DOT, 2),
+        [b'.', ..] => (TK_DOT, 1),
+        [b',', ..] => (TK_COMMA, 1),
+        [b':', ..] => (TK_COLON, 1),
+        [b';', ..] => (TK_SEMICOLON, 1),
+        [b'!', b'=', b'=', ..] => (TK_EXCLAMATION_MARK_DOUBLE_EQUALS, 3),
+        [b'!', b'=', ..] => (TK_EXCLAMATION_MARK_EQUALS, 2),
+        [b'!', ..] => (TK_EXCLAMATION_MARK, 1),
+        [b'?', b'?', ..] => (TK_DOUBLE_QUESTION_MARK, 2),
+        [b'?', ..] => (TK_QUESTION_MARK, 1),
+        [b'%', b'}', ..] => (TK_PERCENT_CURLY, 2),
+        [b'%', ..] => (TK_PERCENT, 1),
+        [b'~', b'%', b'}', ..] => (TK_TILDE_PERCENT_CURLY, 3),
+        [b'~', b'}', b'}', ..] => (TK_TILDE_CLOSE_CURLY_CURLY, 3),
+        [b'~', b'#', b'}', ..] => (TK_TILDE_HASHTAG_CLOSE_CURLY, 3),
+        [b'~', ..] => (TK_TILDE, 1),
+        [b'|', b'|', ..] => (TK_DOUBLE_PIPE, 2),
+        [b'|', ..] => (TK_SINGLE_PIPE, 1),
+        [b'&', b'&', ..] => (TK_DOUBLE_AMPERSAND, 2),
+        [b'&', ..] => (TK_AMPERSAND, 1),
+        [b'/', b'/', ..] => (TK_DOUBLE_FORWARD_SLASH, 2),
+        [b'/', b'>', ..] => (TK_SLASH_GREATER_THAN, 2),
+        [b'/', ..] => (TK_FORWARD_SLASH, 1),
+        [b'\\', ..] => (TK_BACKWARD_SLASH, 1),
+        [b'(', ..] => (TK_OPEN_PARENTHESIS, 1),
+        [b')', ..] => (TK_CLOSE_PARENTHESIS, 1),
+        [b'{', b'%', b'-', ..] => (TK_CURLY_PERCENT_MINUS, 3),
+        [b'{', b'%', b'~', ..] => (TK_CURLY_PERCENT_TILDE, 3),
+        [b'{', b'{', b'-', ..] => (TK_OPEN_CURLY_CURLY_MINUS, 3),
+        [b'{', b'{', b'~', ..] => (TK_OPEN_CURLY_CURLY_TILDE, 3),
+        [b'{', b'#', b'-', ..] => (TK_OPEN_CURLY_HASHTAG_MINUS, 3),
+        [b'{', b'#', b'~', ..] => (TK_OPEN_CURLY_HASHTAG_TILDE, 3),
+        [b'{', b'%', ..] => (TK_CURLY_PERCENT, 2),
+        [b'{', b'{', ..] => (TK_OPEN_CURLY_CURLY, 2),
+        [b'{', b'#', ..] => (TK_OPEN_CURLY_HASHTAG, 2),
+        [b'{', ..] => (TK_OPEN_CURLY, 1),
+        // The parser separates nested hash closers from the output delimiter.
+        [b'}', ..] => (TK_CLOSE_CURLY, 1),
+        [b'[', ..] => (TK_OPEN_SQUARE, 1),
+        [b']', ..] => (TK_CLOSE_SQUARE, 1),
+        [b'<', b'!', b'-', b'-', ..] => (TK_LESS_THAN_EXCLAMATION_MARK_MINUS_MINUS, 4),
+        [b'<', b'=', b'>', ..] => (TK_LESS_THAN_EQUAL_GREATER_THAN, 3),
+        [b'<', b'=', ..] => (TK_LESS_THAN_EQUAL, 2),
+        [b'<', b'/', ..] => (TK_LESS_THAN_SLASH, 2),
+        [b'<', b'!', ..] => (TK_LESS_THAN_EXCLAMATION_MARK, 2),
+        [b'<', ..] => (TK_LESS_THAN, 1),
+        [b'>', b'=', ..] => (TK_GREATER_THAN_EQUAL, 2),
+        [b'>', ..] => (TK_GREATER_THAN, 1),
+        [b'=', b'=', b'=', ..] => (TK_TRIPLE_EQUAL, 3),
+        [b'=', b'>', ..] => (TK_EQUAL_GREATER_THAN, 2),
+        [b'=', b'=', ..] => (TK_DOUBLE_EQUAL, 2),
+        [b'=', ..] => (TK_EQUAL, 1),
+        [b'-', b'-', b'>', ..] => (TK_MINUS_MINUS_GREATER_THAN, 3),
+        [b'-', b'%', b'}', ..] => (TK_MINUS_PERCENT_CURLY, 3),
+        [b'-', b'}', b'}', ..] => (TK_MINUS_CLOSE_CURLY_CURLY, 3),
+        [b'-', b'#', b'}', ..] => (TK_MINUS_HASHTAG_CLOSE_CURLY, 3),
+        [b'-', ..] => (TK_MINUS, 1),
+        [b'+', ..] => (TK_PLUS, 1),
+        [b'*', b'*', ..] => (TK_DOUBLE_STAR, 2),
+        [b'*', ..] => (TK_STAR, 1),
+        [b'"', ..] => (TK_DOUBLE_QUOTES, 1),
+        [b'\'', ..] => (TK_SINGLE_QUOTES, 1),
+        [b'`', ..] => (TK_GRAVE_ACCENT_QUOTES, 1),
+        [b'#', b'}', ..] => (TK_HASHTAG_CLOSE_CURLY, 2),
+        [b'#', ..] => (TK_HASHTAG, 1),
         _ => return None,
-    };
-    candidates
-        .iter()
-        .find(|(text, _)| has_literal(bytes, pos, text))
-        .map(|(text, kind)| (*kind, text.len()))
+    })
 }
 
 fn match_punctuation(source: &str, bytes: &[u8], pos: usize) -> (Kind, usize) {

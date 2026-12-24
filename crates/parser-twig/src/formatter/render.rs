@@ -628,16 +628,29 @@ impl Renderer {
             return;
         }
 
-        if !block.body.is_empty() {
+        let body: Vec<_> = block
+            .body
+            .iter()
+            .filter(|child| {
+                !matches!(block.name.as_str(), "sw_macro_function" | "foreach")
+                    || !is_blank_raw(child)
+            })
+            .collect();
+        if !body.is_empty() {
             out.push('\n');
-            self.dump_indented_lines(out, &block.body.iter().collect::<Vec<_>>(), indent);
+            self.dump_indented_lines(out, &body, indent);
             out.push('\n');
             self.write_indent(out, indent);
         }
-        if !block.else_body.is_empty() {
+        let else_body: Vec<_> = block
+            .else_body
+            .iter()
+            .filter(|child| block.name != "foreach" || !is_blank_raw(child))
+            .collect();
+        if !else_body.is_empty() {
             statement(out, block.else_trim, &["else"]);
             out.push('\n');
-            self.dump_indented_lines(out, &block.else_body.iter().collect::<Vec<_>>(), indent);
+            self.dump_indented_lines(out, &else_body, indent);
             out.push('\n');
             self.write_indent(out, indent);
         }

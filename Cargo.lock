@@ -3713,7 +3713,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "strsim",
  "swlsp-extension",
  "swlsp-ide",
  "swlsp-ide-php",
@@ -4412,6 +4411,7 @@ dependencies = [
 name = "swlsp-suggestion"
 version = "0.1.0"
 dependencies = [
+ "strsim",
  "swlsp-textutil",
 ]
 

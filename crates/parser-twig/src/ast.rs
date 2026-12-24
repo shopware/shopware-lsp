@@ -135,6 +135,7 @@ ast_nodes! {
     ShopwareSilentFeatureCallStartingBlock => SHOPWARE_SILENT_FEATURE_CALL_STARTING_BLOCK,
     ShopwareSilentFeatureCallEndingBlock => SHOPWARE_SILENT_FEATURE_CALL_ENDING_BLOCK,
     ShopwareReturn => SHOPWARE_RETURN,
+    ShopwareLoopControl => SHOPWARE_LOOP_CONTROL,
     ShopwareIcon => SHOPWARE_ICON,
     ShopwareIconStyle => SHOPWARE_ICON_STYLE,
     ShopwareThumbnails => SHOPWARE_THUMBNAILS,

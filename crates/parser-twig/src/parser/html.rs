@@ -1,6 +1,6 @@
 //! HTML elements, attributes, comments, doctype and text.
 
-use swlsp_syntax::{CompletedMarker, ErrorBuilder, FollowingContent, Kind, Parser, TextRange};
+use swlsp_syntax::{CompletedMarker, ErrorBuilder, Kind, Parser, TextRange, Token};
 
 use super::tags::at_twig_termination_tag;
 use super::twig::{parse_any_twig, parse_twig_var_statement};
@@ -136,31 +136,57 @@ fn closes_nothing_here(source: &str, name: &str) -> bool {
     })
 }
 
-/// A closing tag that closes nothing opened in the current Twig body: kept
-/// as an error node so the body goes on.
-fn parse_stray_ending_tag(p: &mut Parser<'_>) -> CompletedMarker {
-    let m = p.start();
-    let name = p.peek_nth_token(1).map_or("", |token| token.text);
-    p.add_error(ErrorBuilder::new(format!(
-        "an element to close; </{name}> closes no element opened in this block or branch"
-    )));
-    p.bump();
-    if p.at(TK_WORD) || p.at(TK_TWIG_COMPONENT_NAME) {
-        p.bump();
+/// In markup and directive names, dashes are part of a word. Return its
+/// exact source span and token count without crossing any whitespace.
+#[inline]
+pub(super) fn markup_word<'a>(p: &Parser<'a>, offset: usize) -> Option<(Token<'a>, usize)> {
+    let mut word = p.peek_nth_token(offset)?;
+    if p.source().as_bytes().get(word.end() as usize) != Some(&b'-')
+        || !html_attribute_name_matches(word.text)
+    {
+        return Some((word, 1));
     }
-    if p.at(TK_GREATER_THAN) {
-        p.bump();
+    let mut count = 1;
+    while let Some(token) = p.peek_nth_token(offset + count) {
+        if token.kind != TK_MINUS && (count == 1 || !token.text.bytes().all(is_name_continue)) {
+            break;
+        }
+        word.text = &p.source()[word.start as usize..token.end() as usize];
+        word.kind = TK_WORD;
+        count += 1;
     }
-    p.complete(m, ERROR)
+    Some((word, count))
+}
+
+fn ending_name<'a>(p: &Parser<'a>) -> Option<(Token<'a>, usize)> {
+    if !p.at(TK_LESS_THAN_SLASH) {
+        return None;
+    }
+    let spaces = p
+        .remaining_kinds()
+        .skip(1)
+        .take_while(|kind| kind.is_trivia())
+        .count();
+    markup_word(p, 1 + spaces)
 }
 
 pub(crate) fn parse_any_html(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if p.at(TK_LESS_THAN_SLASH)
-        && let Some(name) = p.peek_nth_token(1)
-        && (name.kind == TK_WORD || name.kind == TK_TWIG_COMPONENT_NAME)
+    // Keep stray closing tags as errors so the current Twig body can continue.
+    if let Some((name, count)) = ending_name(p)
+        && matches!(name.kind, TK_WORD | TK_TWIG_COMPONENT_NAME)
         && closes_nothing_here(p.source(), name.text)
     {
-        return Some(parse_stray_ending_tag(p));
+        let m = p.start();
+        p.add_error(ErrorBuilder::new(format!(
+            "an element to close; </{}> closes no element opened in this block or branch",
+            name.text
+        )));
+        p.bump();
+        p.bump_next_n_as(count, name.kind);
+        if p.at(TK_GREATER_THAN) {
+            p.bump();
+        }
+        return Some(p.complete(m, ERROR));
     }
     if p.at(TK_LESS_THAN) {
         let next = p.peek_nth_token(1).map(|token| token.kind);
@@ -237,34 +263,6 @@ fn raw_text_child(p: &mut Parser<'_>) {
     }
 }
 
-/// Raw-text element content; returns whether the matching end tag was found.
-fn parse_html_raw_text(p: &mut Parser<'_>, tag_kind: Kind, tag_name: &str) -> bool {
-    let mut matching_end_tag = false;
-    let m = p.start();
-    parse_many(
-        p,
-        |p| {
-            if p.at_following_content(&[
-                FollowingContent {
-                    kind: TK_LESS_THAN_SLASH,
-                    text: None,
-                },
-                FollowingContent {
-                    kind: tag_kind,
-                    text: Some(tag_name),
-                },
-            ]) {
-                matching_end_tag = true;
-                return true;
-            }
-            at_twig_termination_tag(p)
-        },
-        raw_text_child,
-    );
-    p.complete(m, HTML_RAW_TEXT);
-    matching_end_tag
-}
-
 fn parse_html_comment(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump();
@@ -287,13 +285,15 @@ fn parse_html_element(p: &mut Parser<'_>) -> CompletedMarker {
     let starting_tag = p.start();
     p.bump();
 
-    let tag = p.peek_token();
-    let (tag_name, tag_kind) = tag.map_or(("", TK_WORD), |token| (token.text, token.kind));
+    let tag = markup_word(p, 0);
+    let (tag_name, tag_kind, count) = tag.map_or(("", TK_WORD, 0), |(token, count)| {
+        (token.text, token.kind, count)
+    });
 
     if tag_kind == TK_TWIG_COMPONENT_NAME {
         p.bump();
     } else if html_tag_name_matches(tag_name) {
-        p.bump_as(TK_WORD);
+        p.bump_next_n_as(count, TK_WORD);
     } else {
         p.add_error(ErrorBuilder::new("HTML Tag Name"));
         p.recover(&[
@@ -336,52 +336,43 @@ fn parse_html_element(p: &mut Parser<'_>) -> CompletedMarker {
         return p.complete(m, HTML_TAG);
     }
 
-    open_element(tag.map(|token| token.range()).unwrap_or_default());
+    open_element(tag.map(|(token, _)| token.range()).unwrap_or_default());
     let body = p.start();
-    let matching_end_tag = if HTML_RAW_TEXT_ELEMENTS
+    let raw_text = HTML_RAW_TEXT_ELEMENTS
         .iter()
         .any(|name| tag_name.eq_ignore_ascii_case(name))
-    {
-        parse_html_raw_text(p, tag_kind, tag_name)
-    } else {
-        let mut matching = false;
-        parse_many(
-            p,
-            |p| {
-                if p.at_following_content(&[
-                    FollowingContent {
-                        kind: TK_LESS_THAN_SLASH,
-                        text: None,
-                    },
-                    FollowingContent {
-                        kind: tag_kind,
-                        text: Some(tag_name),
-                    },
-                ]) {
-                    matching = true;
-                    return true;
-                }
-                at_twig_termination_tag(p)
-            },
-            |p| {
+        .then(|| p.start());
+    let mut closing = None;
+    parse_many(
+        p,
+        |p| {
+            closing = ending_name(p).filter(|(name, _)| name.text == tag_name);
+            closing.is_some() || at_twig_termination_tag(p)
+        },
+        |p| {
+            if raw_text.is_some() {
+                raw_text_child(p);
+            } else {
                 parse_any_element(p);
-            },
-        );
-        matching
-    };
+            }
+        },
+    );
+    if let Some(raw) = raw_text {
+        p.complete(raw, HTML_RAW_TEXT);
+    }
     p.complete(body, BODY);
 
     let end_tag = p.start();
-    if matching_end_tag {
-        p.expect(TK_LESS_THAN_SLASH, &[tag_kind, TK_GREATER_THAN]);
-        if p.at(TK_TWIG_COMPONENT_NAME) {
-            p.bump();
-        } else if p.at(tag_kind) {
-            p.bump_as(TK_WORD);
-        } else {
-            p.add_error(ErrorBuilder::new(format!("{tag_name} as ending tag name")));
-            p.recover(&[TK_GREATER_THAN]);
-        }
+    if let Some((name, count)) = closing {
+        p.bump();
+        p.bump_next_n_as(
+            count,
+            if name.kind == TK_TWIG_COMPONENT_NAME {
+                name.kind
+            } else {
+                TK_WORD
+            },
+        );
         p.expect(TK_GREATER_THAN, &[]);
     } else {
         p.add_error(ErrorBuilder::new(format!("</{tag_name}> ending tag")));
@@ -413,25 +404,24 @@ fn parse_html_attribute_or_twig(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 /// Validate the name one segment at a time. The parser can then emit
 /// `:name` or `v-bind:arg.modifier` directly from the original source.
 fn html_attribute_name_len(p: &Parser<'_>) -> Option<usize> {
-    let mut tokens = p.remaining_tokens();
-    let first = tokens.next()?;
-    let mut count = if first.kind == TK_COLON {
-        tokens
-            .next()
-            .filter(|word| html_attribute_name_segment_matches(word.text))?;
-        2
-    } else if html_attribute_name_matches(first.text) {
-        // Reserved words such as "style" or "for" are ordinary names here.
-        1
+    let mut count = usize::from(p.at(TK_COLON));
+    let (first, len) = markup_word(p, count)?;
+    let valid = if count == 0 {
+        html_attribute_name_matches(first.text)
     } else {
-        return None;
+        html_attribute_name_segment_matches(first.text)
     };
-    while let Some(separator) = tokens.next()
-        && matches!(separator.kind, TK_COLON | TK_DOT)
-        && let Some(word) = tokens.next()
+    if !valid {
+        return None;
+    }
+    count += len;
+    while p
+        .peek_nth_token(count)
+        .is_some_and(|separator| matches!(separator.kind, TK_COLON | TK_DOT))
+        && let Some((word, len)) = markup_word(p, count + 1)
         && html_attribute_name_segment_matches(word.text)
     {
-        count += 2;
+        count += 1 + len;
     }
     Some(count)
 }
@@ -493,8 +483,10 @@ fn inner_quote_parser(p: &mut Parser<'_>, quote: Kind, itself: ParseFn) {
 
 /// Exactly one word or one `{{ var }}`.
 fn inner_no_quote_parser(p: &mut Parser<'_>) {
-    if p.at(TK_WORD) {
-        p.bump();
+    if let Some((word, count)) = markup_word(p, 0)
+        && word.kind == TK_WORD
+    {
+        p.bump_next_n_as(count, TK_WORD);
     } else if p.at_twig_var_open() {
         parse_twig_var_statement(p);
     } else {

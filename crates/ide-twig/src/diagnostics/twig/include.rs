@@ -13,6 +13,7 @@ use swlsp_lsp::{
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::{Snapshot, SymbolKind};
 use swlsp_php_types::{Kind, Type};
+use swlsp_suggestion::{Case, unique_closest_by};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::FoldAsciiMatcher;
 use swlsp_twig::{
@@ -199,23 +200,21 @@ impl CallCheck<'_> {
         {
             return Ok(None);
         }
-        let mut candidates = self.contract.parameters.iter().filter(|p| {
+        let candidates = self.contract.parameters.iter().filter(|p| {
             !supplied.contains(p.name.as_str())
-                && p.name.len().abs_diff(name.len()) <= 1
                 && p.name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                && strsim::osa_distance(name, &p.name) == 1
         });
-        let Some(parameter) = candidates.next() else {
+        let Some(parameter) = unique_closest_by(name, candidates, Case::Sensitive, 1, |p| &p.name)
+        else {
             return Ok(None);
         };
-        if candidates.next().is_some()
-            || (self.contract.dependencies.iter().any(|dep| dep.propagate)
-                && !self
-                    .twig
-                    .find_template_variable(name, &[&self.contract.template])?
-                    .is_empty())
+        if self.contract.dependencies.iter().any(|dep| dep.propagate)
+            && !self
+                .twig
+                .find_template_variable(name, &[&self.contract.template])?
+                .is_empty()
         {
             return Ok(None);
         }

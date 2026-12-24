@@ -59,7 +59,8 @@ fn lex_simple_expression() {
             (TK_WHITESPACE, " ", 6, 7),
             (TK_WORD, "a", 7, 8),
             (TK_WHITESPACE, " ", 8, 9),
-            (TK_CLOSE_CURLY_CURLY, "}}", 9, 11),
+            (TK_CLOSE_CURLY, "}", 9, 10),
+            (TK_CLOSE_CURLY, "}", 10, 11),
         ],
     );
 }
@@ -95,7 +96,6 @@ fn lex_word() {
         "hello",
         "hello123",
         "camelCase",
-        "kebab-case",
         "snake_case",
         "#hello123",
         "@hello123",
@@ -107,6 +107,21 @@ fn lex_word() {
     ] {
         single(w, TK_WORD);
     }
+}
+
+#[test]
+fn lex_subtraction_and_trim_after_names() {
+    assert_tokens(
+        "price-tax-1-}}",
+        &[
+            (TK_WORD, "price", 0, 5),
+            (TK_MINUS, "-", 5, 6),
+            (TK_WORD, "tax", 6, 9),
+            (TK_MINUS, "-", 9, 10),
+            (TK_NUMBER, "1", 10, 11),
+            (TK_MINUS_CLOSE_CURLY_CURLY, "-}}", 11, 14),
+        ],
+    );
 }
 
 #[test]
@@ -210,7 +225,6 @@ fn lex_punctuation_and_delimiters() {
         ("{{", TK_OPEN_CURLY_CURLY),
         ("{{-", TK_OPEN_CURLY_CURLY_MINUS),
         ("{{~", TK_OPEN_CURLY_CURLY_TILDE),
-        ("}}", TK_CLOSE_CURLY_CURLY),
         ("-}}", TK_MINUS_CLOSE_CURLY_CURLY),
         ("~}}", TK_TILDE_CLOSE_CURLY_CURLY),
         ("{#", TK_OPEN_CURLY_HASHTAG),
@@ -630,7 +644,6 @@ fn lex_all_tokens_chained_together() {
         ("{{", TK_OPEN_CURLY_CURLY),
         ("{{-", TK_OPEN_CURLY_CURLY_MINUS),
         ("{{~", TK_OPEN_CURLY_CURLY_TILDE),
-        ("}}", TK_CLOSE_CURLY_CURLY),
         ("-}}", TK_MINUS_CLOSE_CURLY_CURLY),
         ("~}}", TK_TILDE_CLOSE_CURLY_CURLY),
         ("{#", TK_OPEN_CURLY_HASHTAG),

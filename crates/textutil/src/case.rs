@@ -57,6 +57,23 @@ pub fn uppercase_first(value: &str) -> String {
     }
 }
 
+/// Turn an underscore-separated identifier into a property name, preserving
+/// the initial word and capitalizing subsequent words.
+pub fn snake_to_camel(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    for part in value.split('_') {
+        if part.is_empty() {
+            continue;
+        }
+        if result.is_empty() {
+            result.push_str(part);
+        } else {
+            result.push_str(&uppercase_first(part));
+        }
+    }
+    result
+}
+
 /// Whether `left` and `right` are equal ignoring case, comparing character
 /// by character through simple case folding (`ſ` matches `s`, `K` (Kelvin)
 /// matches `k`).
@@ -111,5 +128,13 @@ mod tests {
         assert!(eq_ignore_case("\u{212a}elvin", "kelvin"));
         assert!(!eq_ignore_case("abc", "abd"));
         assert!(!eq_ignore_case("ab", "abc"));
+    }
+
+    #[test]
+    fn converts_snake_to_camel_with_leading_underscores() {
+        assert_eq!(snake_to_camel("custom_label"), "customLabel");
+        assert_eq!(snake_to_camel("_foo_bar"), "fooBar");
+        assert_eq!(snake_to_camel("__a__b"), "aB");
+        assert_eq!(snake_to_camel("___"), "");
     }
 }

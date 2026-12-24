@@ -275,3 +275,33 @@ fn store_publishes_immutable_snapshots() {
     assert!(!second.is_subtype_of("App\\Base", "App\\Child"));
     assert_eq!(second.revision, 2);
 }
+
+#[test]
+fn subtype_names_match_forward_checks_through_aliases_and_cycles() {
+    let mut alias = class_symbol("alias", SymbolKind::Class, "Old", &["Base"], &[]);
+    alias.flags = Flags::SYNTHETIC | Flags::CLASS_ALIAS;
+    let classes = vec![
+        alias,
+        class_symbol("contract", SymbolKind::Interface, "Contract", &[], &[]),
+        class_symbol("base", SymbolKind::Class, "Base", &[], &["Contract"]),
+        class_symbol("child", SymbolKind::Class, "Child", &["Old"], &[]),
+        class_symbol("leaf", SymbolKind::Class, "Leaf", &["Child"], &[]),
+        class_symbol("a", SymbolKind::Class, "A", &["B"], &[]),
+        class_symbol("b", SymbolKind::Class, "B", &["A"], &[]),
+    ];
+    let snapshot = Snapshot::new(1, &[document(PATH, classes)]);
+    for name in ["Contract", "Old", "BASE", "Leaf", "A", "Missing"] {
+        let mut expected: Vec<_> = snapshot
+            .global_class_views()
+            .into_iter()
+            .map(|view| view.fully_qualified().to_owned())
+            .filter(|candidate| {
+                !candidate.eq_ignore_ascii_case(name) && snapshot.is_subtype_of(candidate, name)
+            })
+            .collect();
+        expected.sort();
+        let mut actual = snapshot.subtype_names(name);
+        actual.sort();
+        assert_eq!(actual, expected, "{name}");
+    }
+}

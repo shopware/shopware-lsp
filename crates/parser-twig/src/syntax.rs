@@ -294,9 +294,10 @@ pub const TWIG_ASSETIC: Kind = Kind(284);
 pub const TWIG_ASSETIC_STARTING_BLOCK: Kind = Kind(285);
 pub const TWIG_ASSETIC_ENDING_BLOCK: Kind = Kind(286);
 pub const TWIG_TYPES: Kind = Kind(287);
+pub const SHOPWARE_LOOP_CONTROL: Kind = Kind(288);
 
 pub const KIND_BASE: u16 = 0;
-pub const KIND_COUNT: u16 = 288;
+pub const KIND_COUNT: u16 = 289;
 /// First composite node kind; every kind below it is a token.
 pub const FIRST_NODE: Kind = BODY;
 
@@ -589,6 +590,7 @@ static NAMES: &[&str] = &[
     "TWIG_ASSETIC_STARTING_BLOCK",
     "TWIG_ASSETIC_ENDING_BLOCK",
     "TWIG_TYPES",
+    "SHOPWARE_LOOP_CONTROL",
 ];
 
 static TEXTS: &[&str] = &[
@@ -875,6 +877,7 @@ static TEXTS: &[&str] = &[
     "",
     "",
     "error",
+    "",
     "",
     "",
     "",

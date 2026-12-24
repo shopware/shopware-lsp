@@ -36,7 +36,6 @@ swlsp-snippet = { path = "../snippet" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 thiserror.workspace = true
-strsim = "0.11"
 swlsp-indexer = { path = "../indexer" }
 swlsp-suggestion = { path = "../suggestion" }
 swlsp-theme = { path = "../theme" }
