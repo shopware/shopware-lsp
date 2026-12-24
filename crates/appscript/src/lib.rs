@@ -10,9 +10,10 @@ use swlsp_indexer::{
     TransactionalClearer, TransactionalRemover,
 };
 mod extract;
+mod registrations;
 mod resolve;
 use extract::extract_scripts;
-pub use resolve::{script_hook_name, script_path};
+pub use resolve::{script_hook_name, script_path, valid_script_relative};
 
 /// A script hook class (`*Hook`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +47,7 @@ pub struct Facade {
 pub struct Index {
     hooks: DataIndexer<Hook>,
     facades: DataIndexer<Facade>,
+    registrations: DataIndexer<Vec<String>>,
 }
 
 /// The facades available to one hook, keyed by facade name.
@@ -77,7 +79,23 @@ impl Index {
                 return Err(error);
             }
         };
-        Ok(Self { hooks, facades })
+        let registrations = match DataIndexer::repository(
+            dir.join("app_script_registrations.db"),
+            "shopware.app_script.registrations",
+            store,
+        ) {
+            Ok(registrations) => registrations,
+            Err(error) => {
+                let _ = hooks.close();
+                let _ = facades.close();
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            hooks,
+            facades,
+            registrations,
+        })
     }
 
     pub fn hooks(&self) -> Result<Arc<[Hook]>> {
@@ -105,7 +123,17 @@ impl Index {
             .iter()
             .map(|(key, facade)| (key.as_str(), facade));
         self.facades
-            .batch_save_items_in(file.mutation(), [(path, facades)])
+            .batch_save_items_in(file.mutation(), [(path, facades)])?;
+        self.registrations.batch_save_items_in(
+            file.mutation(),
+            [(
+                path,
+                extracted
+                    .registrations
+                    .iter()
+                    .map(|(key, hooks)| (key.as_str(), hooks)),
+            )],
+        )
     }
 }
 
@@ -116,6 +144,7 @@ struct PreparedScripts(Option<ExtractedScripts>);
 struct ExtractedScripts {
     hooks: Vec<(String, Hook)>,
     facades: Vec<(String, Facade)>,
+    registrations: Vec<(String, Vec<String>)>,
 }
 
 impl Indexer for Index {
@@ -128,18 +157,27 @@ impl Indexer for Index {
     }
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
-        join(
+        join([
             self.hooks.batch_delete_by_file_paths(paths),
             self.facades.batch_delete_by_file_paths(paths),
-        )
+            self.registrations.batch_delete_by_file_paths(paths),
+        ])
     }
 
     fn close(&self) -> Result<()> {
-        join(self.hooks.close(), self.facades.close())
+        join([
+            self.hooks.close(),
+            self.facades.close(),
+            self.registrations.close(),
+        ])
     }
 
     fn clear(&self) -> Result<()> {
-        join(self.hooks.clear(), self.facades.clear())
+        join([
+            self.hooks.clear(),
+            self.facades.clear(),
+            self.registrations.clear(),
+        ])
     }
 
     fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
@@ -170,35 +208,38 @@ impl PreparingIndexer for Index {
 
 impl TransactionalRemover for Index {
     fn removed_files_in(&self, paths: &[String], mutation: &Mutation) -> Result<()> {
-        join(
+        join([
             self.hooks
                 .batch_delete_by_file_paths_in(Some(mutation), paths),
             self.facades
                 .batch_delete_by_file_paths_in(Some(mutation), paths),
-        )
+            self.registrations
+                .batch_delete_by_file_paths_in(Some(mutation), paths),
+        ])
     }
 }
 
 impl TransactionalClearer for Index {
     fn clear_in(&self, mutation: &Mutation) -> Result<()> {
-        join(
+        join([
             self.hooks.clear_in(Some(mutation)),
             self.facades.clear_in(Some(mutation)),
-        )
+            self.registrations.clear_in(Some(mutation)),
+        ])
     }
 }
 
-fn join(first: Result<()>, second: Result<()>) -> Result<()> {
-    match Error::join([first.err(), second.err()].into_iter().flatten()) {
+fn join(results: [Result<()>; 3]) -> Result<()> {
+    match Error::join(results.into_iter().filter_map(Result::err)) {
         Some(error) => Err(error),
         None => Ok(()),
     }
 }
 
-/// Advanced by every committed change to the indexed hooks and facades.
+/// Advanced by every committed change to hooks, facades or script registrations.
 impl swlsp_indexer::Revisioned for Index {
     fn revision(&self) -> u64 {
-        self.hooks.revision() + self.facades.revision()
+        self.hooks.revision() + self.facades.revision() + self.registrations.revision()
     }
 }
 

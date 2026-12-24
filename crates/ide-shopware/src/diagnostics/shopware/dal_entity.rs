@@ -24,6 +24,16 @@ fn is_runtime_entity(name: &str) -> bool {
     name.starts_with("custom_entity_") || name.starts_with("ce_")
 }
 
+pub(super) fn unknown_is_actionable(name: &str, has_core: bool, suggested: bool) -> bool {
+    suggested || (has_core && !is_runtime_entity(name))
+}
+
+pub(super) fn has_core(definitions: &[dal::Definition]) -> bool {
+    definitions
+        .iter()
+        .any(|definition| definition.name == CORE_ENTITY)
+}
+
 /// Statically named DAL entities no definition declares: a close
 /// misspelling with the name it resembles, and, where Shopware's own
 /// entities are indexed, any other unknown name that is no runtime custom
@@ -105,9 +115,11 @@ impl ProblemAnalyzer for DalEntityAnalyzer {
             // Without a close name the entity may be one nothing in the
             // workspace declares: a custom entity created at runtime, or
             // any entity at all where Shopware itself is not indexed.
-            if suggestions.is_empty()
-                && (is_runtime_entity(&reference.name) || !known.contains(CORE_ENTITY))
-            {
+            if !unknown_is_actionable(
+                &reference.name,
+                known.contains(CORE_ENTITY),
+                !suggestions.is_empty(),
+            ) {
                 continue;
             }
             let mut problem = warning(

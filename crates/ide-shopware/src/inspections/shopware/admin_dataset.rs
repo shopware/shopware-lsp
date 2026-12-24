@@ -5,7 +5,7 @@ use std::sync::Arc;
 use swlsp_lsp::Inspection;
 use swlsp_lsp_protocol as protocol;
 
-use super::app_permission::{AppReadPermissionFix, permission_binding};
+use super::app_permission::{AppPermissionFix, permission_binding};
 use crate::diagnostics::{
     AdminDataset, DATASET_MISSING, DATASET_UNFILTERED, Project, ProjectAnalysis,
 };
@@ -21,7 +21,9 @@ pub(crate) fn new_admin_dataset(analyzer: AdminDataset) -> Arc<dyn Inspection> {
     Arc::new(BoundInspection {
         definition,
         analyzers: vec![Arc::new(Project::new(analyzer))],
-        fixes: vec![Arc::new(AppReadPermissionFix)],
-        bind: Some(permission_binding(DATASET_MISSING)),
+        fixes: vec![Arc::new(AppPermissionFix(
+            swlsp_extension::AppPrivilege::Read,
+        ))],
+        bind: Some(permission_binding(DATASET_MISSING, None)),
     })
 }

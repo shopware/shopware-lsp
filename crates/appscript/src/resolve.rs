@@ -12,6 +12,16 @@ pub fn script_path(path: &str) -> Option<(&str, &str)> {
     path.rsplit_once("/Resources/scripts/")
 }
 
+/// A relative name scoped to the owning app’s script directory.
+pub fn valid_script_relative(relative: &str) -> bool {
+    !relative.is_empty()
+        && !relative.contains('\\')
+        && !relative.starts_with('/')
+        && relative
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
 /// The hook directory below Resources/scripts, or the stem of a direct script.
 pub fn script_hook_name(path: &str) -> Option<String> {
     let normalized;

@@ -11,7 +11,6 @@ use swlsp_lsp_protocol::{self as protocol, InlayHintKind};
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::PHP_STRING;
 use swlsp_parser_twig::query as twigquery;
-use swlsp_parser_twig::syntax::TWIG_LITERAL_STRING;
 use swlsp_php::PhpIndex;
 use swlsp_symfony::{Route, RouteIndexer};
 use swlsp_syntax::SyntaxNodeExt;
@@ -46,7 +45,8 @@ impl InlayHintProvider for RoutePathProvider {
         if ctx.is_cancelled() || document.root().is_none() {
             return Ok(Vec::new());
         }
-        let candidates = route_path_hint_candidates(document, self.php.as_ref());
+        let candidates =
+            route_path_hint_candidates(document, self.php.as_ref(), self.routes.twig_calls);
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
@@ -97,7 +97,11 @@ impl InlayHintProvider for RoutePathProvider {
     }
 }
 
-fn route_path_hint_candidates(document: &TextDocument, php: Option<&PhpIndex>) -> Vec<Candidate> {
+fn route_path_hint_candidates(
+    document: &TextDocument,
+    php: Option<&PhpIndex>,
+    calls: swlsp_symfony::TwigRouteCalls,
+) -> Vec<Candidate> {
     let Some(root) = document.root() else {
         return Vec::new();
     };
@@ -134,12 +138,7 @@ fn route_path_hint_candidates(document: &TextDocument, php: Option<&PhpIndex>) -
             }
         }
         Some(LanguageId::Twig) => {
-            for literal in twigquery::iterate_nodes(&root, &[TWIG_LITERAL_STRING]) {
-                if !swlsp_symfony::is_twig_route_name(&literal)
-                    || !twigquery::string_is_static(&literal)
-                {
-                    continue;
-                }
+            for literal in calls.literals(&document.uri, &root) {
                 let name = twigquery::string_value(&literal).unwrap_or_default();
                 if !swlsp_symfony::is_static_route_name(&name) {
                     continue;

@@ -1,5 +1,7 @@
 //! Missing and deprecated route names in PHP and Twig.
 
+mod parameters;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -68,12 +70,14 @@ impl ProblemAnalyzer for RouteAnalyzer {
                     None => None,
                 };
                 for call in phpquery::calls(&root, &[]) {
-                    let Some(literal) = phpquery::string_argument(&call, 0) else {
+                    let Some(literal) = swlsp_symfony::php_route_argument(&call, 0)
+                        .filter(|node| node.kind() == PHP_STRING)
+                    else {
                         continue;
                     };
                     if swlsp_symfony::is_php_route_name_in_context(context.as_ref(), &literal) {
                         seen.insert(literal.text_range());
-                        literals.push(literal);
+                        literals.push((literal, true));
                     }
                 }
                 if self.php_index.is_some() {
@@ -86,19 +90,19 @@ impl ProblemAnalyzer for RouteAnalyzer {
                                 .is_some_and(|(_, tags)| !tags.is_empty())
                         });
                         if tagged {
-                            literals.push(literal);
+                            literals.push((literal, false));
                         }
                     }
                 }
-                self.missing_routes(ctx, routes, document, &literals)
+                self.check_routes(ctx, routes, document, literals)
             }
             ".twig" => {
-                let mut literals =
-                    twigquery::string_arguments_in_functions(&root, &["seoUrl", "url", "path"]);
-                for reference in swlsp_symfony::twig_route_comparison_references(&root) {
-                    literals.push(reference.node);
-                }
-                self.missing_routes(ctx, routes, document, &literals)
+                let literals = routes
+                    .twig_calls
+                    .literals(&document.uri, &root)
+                    .into_iter()
+                    .map(|literal| (literal, true));
+                self.check_routes(ctx, routes, document, literals)
             }
             _ => Ok(Vec::new()),
         }
@@ -106,17 +110,17 @@ impl ProblemAnalyzer for RouteAnalyzer {
 }
 
 impl RouteAnalyzer {
-    fn missing_routes(
+    fn check_routes(
         &self,
         ctx: &Context,
         route_index: &RouteIndexer,
         document: &TextDocument,
-        literals: &[SyntaxNode],
+        literals: impl IntoIterator<Item = (SyntaxNode, bool)>,
     ) -> Result<Vec<Problem>, BoxError> {
         let mut result = Vec::new();
         let mut candidate_names: Vec<String> = Vec::new();
         let mut candidates_loaded = false;
-        for literal in literals {
+        for (ref literal, generator) in literals {
             if ctx.is_cancelled() {
                 return Ok(Vec::new());
             }
@@ -130,6 +134,9 @@ impl RouteAnalyzer {
                     LookupError::new(format!("query Symfony route {name:?}"), error)
                 })?;
             if !routes.is_empty() {
+                if generator && let [route] = routes.as_slice() {
+                    parameters::check(document, literal, route, &mut result);
+                }
                 if self.route_controller_deprecated(&routes)? {
                     let mut problem = problem(
                         DEPRECATED_CONTROLLER_CODE,

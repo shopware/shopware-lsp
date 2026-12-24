@@ -21,7 +21,6 @@ const STORE: &str =
     r"Shopware\Core\Framework\DataAbstractionLayer\Facade\SalesChannelRepositoryFacade";
 const RESULT: &str = r"Shopware\Core\Framework\DataAbstractionLayer\Search\EntitySearchResult";
 const COLLECTION: &str = r"Shopware\Core\Framework\DataAbstractionLayer\EntityCollection";
-const MAX_ALIAS_DEPTH: usize = 8;
 
 pub struct ScriptCriteriaUse {
     pub expression: SyntaxNode,
@@ -163,7 +162,7 @@ impl PhpAccessResolver<'_> {
                 }
                 continue;
             };
-            let Some(expression) = self.criteria_hash_expression(root, argument) else {
+            let Some(expression) = criteria_hash_expression(&self.sets_for(root), argument) else {
                 continue;
             };
             if target.is_some_and(|hash| *hash != expression) {
@@ -196,24 +195,6 @@ impl PhpAccessResolver<'_> {
                 .collect(),
             unknown_aggregations,
         }
-    }
-
-    fn criteria_hash_expression(
-        &self,
-        root: &SyntaxNode,
-        mut expression: SyntaxNode,
-    ) -> Option<SyntaxNode> {
-        for _ in 0..MAX_ALIAS_DEPTH {
-            let inner = crate::literal_value::value_node(&expression)?;
-            match inner.kind() {
-                TWIG_LITERAL_HASH => return Some(expression),
-                TWIG_LITERAL_NAME => {
-                    expression = self.unique_assignment(root, &inner)?;
-                }
-                _ => return None,
-            }
-        }
-        None
     }
 
     fn script_repository_call(
@@ -253,13 +234,22 @@ impl PhpAccessResolver<'_> {
     }
 }
 
-fn literal_entity(call: &SyntaxNode) -> Option<String> {
+pub(crate) fn criteria_hash_expression(
+    sets: &crate::inference::SetIndex,
+    expression: SyntaxNode,
+) -> Option<SyntaxNode> {
+    let (owner, value) = crate::literal_value::assigned_value(sets, expression)?;
+    (value.kind() == TWIG_LITERAL_HASH).then_some(owner)
+}
+
+pub(crate) fn entity_argument(call: &SyntaxNode) -> Option<SyntaxNode> {
     let argument = query::call_argument(call, 0, "entityName")?;
     let literal = direct_child(&argument, TWIG_LITERAL_STRING)?;
-    if !query::string_is_static(&literal) {
-        return None;
-    }
-    query::string_value(&literal)
+    query::string_is_static(&literal).then_some(literal)
+}
+
+fn literal_entity(call: &SyntaxNode) -> Option<String> {
+    query::string_value(&entity_argument(call)?)
 }
 
 /// A search result is parameterized by the collection it wraps. Only project

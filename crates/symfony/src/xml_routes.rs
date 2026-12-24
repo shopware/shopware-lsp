@@ -38,15 +38,17 @@ pub fn parse_xml_routes_tree(
             continue;
         }
         let mut controller = get("controller");
-        if controller.is_empty() {
-            for default in xmlquery::child_elements(&node, &["default"]) {
-                if xml_attr(&default, "key") == "_controller" {
-                    controller = xmlquery::text_content(&default).trim().to_owned();
-                    break;
-                }
+        let mut defaults = crate::RouteDefaults::default();
+        for default in xmlquery::child_elements(&node, &["default"]) {
+            let key = xml_attr(&default, "key");
+            if key == "_controller" && controller.is_empty() {
+                controller = xmlquery::text_content(&default).trim().to_owned();
             }
+            defaults.keys.push(key);
         }
+        defaults.retain_path_keys(&path);
         routes.push(Route {
+            defaults,
             name,
             path,
             controller,

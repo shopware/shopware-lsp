@@ -439,3 +439,16 @@ fn compiled_route_catalog_prefers_modern_dev_catalog() {
     set_modified(&legacy, SystemTime::now() + Duration::from_secs(3600));
     assert_eq!(discovered_path(root), modern);
 }
+
+#[test]
+fn compiled_route_parameters_respect_defaults() {
+    let routes = parse_compiled_routes(
+        "/project/var/cache/dev/url_generating_routes.php",
+        r"<?php
+return ['catalog' => [['id', 'page'], ['page'=>1], [], [
+    ['variable', '/', '\\d+', 'page'], ['variable', '/', '\\d+', 'id'],
+], [], []]];",
+    );
+    assert_eq!(routes[0].parameters(), ["id", "page"]);
+    assert_eq!(routes[0].required_parameters(), ["id"]);
+}

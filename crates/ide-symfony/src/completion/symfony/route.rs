@@ -147,10 +147,17 @@ impl RouteCompletionProvider {
         let Some(node) = request.node.as_ref() else {
             return Vec::new();
         };
-        if swlsp_symfony::is_twig_route_name(node) {
-            return self.route_completions(ctx);
+        let uri = &request.params.text_document.uri;
+        let calls = self.routes.twig_calls;
+        if let Some(range) = calls.name_range_at(uri, node) {
+            return self.route_reference_completions(ctx, range, request.line_index());
         }
-        if let Some(route_name) = swlsp_symfony::twig_route_parameter_context(node) {
+        // The colon immediately after an unquoted key belongs to the hash pair.
+        let key = (node.kind() == swlsp_parser_twig::syntax::TWIG_LITERAL_HASH_PAIR)
+            .then(|| request_offset(request)?.checked_sub(1))
+            .flatten()
+            .and_then(|offset| node.node_at(offset.into()));
+        if let Some(route_name) = calls.parameter_context(uri, key.as_ref().unwrap_or(node)) {
             return self.route_parameter_completions(ctx, &route_name);
         }
         if let Some(reference) = swlsp_symfony::twig_html_route_reference_at(node)

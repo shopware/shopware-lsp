@@ -412,4 +412,42 @@ fn twig_app_script_context_respects_the_domain_toggle() {
     client.shutdown().unwrap();
 }
 
+mod endpoints;
 pub(super) mod repository;
+mod resources;
+pub(super) mod writer;
+
+fn completion_item<'a>(result: &'a Value, name: &str) -> Option<&'a Value> {
+    result
+        .get("items")
+        .unwrap_or(result)
+        .as_array()?
+        .iter()
+        .find(|item| item["label"] == name)
+}
+
+fn has_label(result: &Value, name: &str) -> bool {
+    completion_item(result, name).is_some()
+}
+
+fn suggestion<'a>(result: &'a Value, name: &str) -> &'a Value {
+    completion_item(result, name).unwrap_or_else(|| panic!("missing {name} in {result}"))
+}
+
+fn live_requests<'a>(
+    client: &'a TestClient,
+    script: &'a str,
+) -> impl FnMut(&str, &str) -> Value + 'a {
+    client.open(script, 1, "");
+    let mut version = 1;
+    move |method, marked| {
+        let (left, right) = marked.split_once("<caret>").unwrap();
+        version += 1;
+        client.change(script, version, &format!("{left}{right}"));
+        let last = left.rsplit('\n').next().unwrap();
+        client.call(method, json!({
+            "textDocument":{"uri":script},
+            "position":{"line":left.matches('\n').count(),"character":last.encode_utf16().count()}
+        }))
+    }
+}

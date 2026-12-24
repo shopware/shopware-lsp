@@ -10,10 +10,47 @@ use swlsp_shopware_dal as dal;
 use super::util::warning;
 use crate::dal_criteria::{
     CriteriaEntities,
-    check::{UnknownField, check_criteria_path, check_path, check_unscoped},
+    check::{PathCheck, UnknownField, check_criteria_path},
+    filter::Values,
     php,
 };
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
+
+use crate::dal_criteria::choices::{Checks, ChoiceIssue};
+use crate::inspections::{CHANGE_FILTER_CHOICE, ChoiceCorrection};
+
+const FILTER_CHOICE: &str = "shopware.dal.invalid-filter-choice";
+
+pub(super) fn choice_problem(
+    document: &TextDocument,
+    code: &str,
+    fix_id: &str,
+    issue: ChoiceIssue,
+) -> Problem {
+    let mut expected = issue.expected.join(", ");
+    if issue.truncated {
+        expected.push_str(", …");
+    }
+    let mut problem = warning(
+        code,
+        issue.range,
+        format!(
+            "Field '{}.{}' expects one of {expected}.",
+            issue.entity, issue.field
+        ),
+    );
+    problem.payload =
+        Some(json!({"entity":issue.entity,"field":issue.field,"expected":issue.expected}));
+    if let Some(replacement) = &issue.replacement
+        && let Some(raw) = document
+            .source()
+            .get(usize::from(issue.range.start())..usize::from(issue.range.end()))
+        && let Some(correction) = ChoiceCorrection::new(&issue.field, raw, replacement)
+    {
+        problem.fixes.push(swlsp_lsp::bind_fix(fix_id, correction));
+    }
+    problem
+}
 
 const UNKNOWN: &str = "shopware.dal.unknown-field";
 
@@ -45,12 +82,12 @@ pub(crate) struct DalFieldAnalyzer(pub CriteriaEntities);
 impl DeclaredAnalyzer for DalFieldAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec {
         id: "shopware.dal.field",
-        description: "Checks literal DAL field and association paths in PHP filters, PHP Criteria and Administration Criteria.",
+        description: "Checks literal DAL paths and equality filter choices in PHP filters, PHP Criteria and Administration Criteria.",
         domain: "shopware.dal",
         scope: InspectionScope::Framework,
         languages: &[LanguageId::Php, LanguageId::JavaScript, LanguageId::Vue],
         source: "shopware-lsp",
-        codes: &[UNKNOWN],
+        codes: &[UNKNOWN, FILTER_CHOICE],
     };
 }
 
@@ -70,7 +107,10 @@ impl ProblemAnalyzer for DalFieldAnalyzer {
         if !candidate(document) {
             return Some(0);
         }
-        let revision = self.0.catalog.input_revision()?;
+        let mut revision = self.0.catalog.input_revision()?;
+        if document.language == Some(LanguageId::Php) || document.source().contains("equals") {
+            revision = revision.wrapping_add(self.0.catalog.options.input_revision());
+        }
         if document.language == Some(LanguageId::Php)
             && let Some(resolver) = &self.0.repositories
         {
@@ -104,45 +144,28 @@ impl ProblemAnalyzer for DalFieldAnalyzer {
         let mut php_scopes =
             php.then(|| php::Scopes::new(&root, document, self.0.repositories.as_deref()));
         let mut js_scopes = None;
+        let mut choices = Checks::new(&self.0.catalog.options);
         let mut problems = Vec::new();
         for literal in root.descendants().filter(|node| node.kind() == kind) {
             ctx.check()?;
+            let mut filter_kind = None;
             let issue = if let Some(scopes) = php_scopes.as_mut() {
                 let Some((path, reference)) = dal::php_field_reference(source, &literal) else {
                     continue;
                 };
-                if !path.is_closed_literal(source)
-                    || !reference.accepts_filter(|class| php::is_dal_filter(&scopes.names, class))
-                {
+                if !path.is_closed_literal(source) {
                     continue;
+                }
+                if let dal::PhpFieldReference::Filter(class) = &reference {
+                    filter_kind = php::filter_kind(&scopes.names, class);
+                    if filter_kind.is_none() {
+                        continue;
+                    }
                 }
                 let Some(definitions) = definitions() else {
                     break;
                 };
-                if let Some(scope) = scopes
-                    .resolve(ctx, &literal, &reference, definitions)
-                    .filter(|scope| scope.repository.confirmed)
-                {
-                    scope
-                        .owner(definitions)
-                        .and_then(|owner| {
-                            check_path(
-                                definitions,
-                                owner,
-                                path,
-                                scope.allow_entity_prefix,
-                                reference == dal::PhpFieldReference::Association,
-                            )
-                        })
-                        .filter(|issue| {
-                            !scope.repository.sales_channel
-                                || !issue.is_sales_channel_field(definitions)
-                        })
-                } else if matches!(reference, dal::PhpFieldReference::Filter(_)) {
-                    check_unscoped(definitions, path, || ctx.is_cancelled())
-                } else {
-                    None
-                }
+                scopes.check(ctx, &literal, &reference, definitions, path)
             } else {
                 let Some((path, kind)) = dal::js_field_path(source, &literal) else {
                     continue;
@@ -164,8 +187,28 @@ impl ProblemAnalyzer for DalFieldAnalyzer {
                     kind == dal::JsFieldReferenceKind::Association,
                 )
             };
-            if let Some(issue) = issue {
-                problems.push(field_problem(UNKNOWN, issue));
+            match issue {
+                Some(PathCheck::Unknown(field)) => problems.push(field_problem(UNKNOWN, field)),
+                Some(PathCheck::Scalar(owner, field)) if field.write_options.is_some() => {
+                    let values = if php {
+                        filter_kind.and_then(|kind| Values::php(&literal, kind))
+                    } else {
+                        Values::js(&literal)
+                    };
+                    if let Some(values) = values
+                        && let Some(filter) = choices.filter(ctx, owner, field)
+                    {
+                        values.check(ctx, document, &filter, |issue| {
+                            problems.push(choice_problem(
+                                document,
+                                FILTER_CHOICE,
+                                CHANGE_FILTER_CHOICE,
+                                issue,
+                            ))
+                        });
+                    }
+                }
+                _ => {}
             }
         }
         ctx.check()?;

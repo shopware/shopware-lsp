@@ -273,7 +273,7 @@ impl TwigHoverProvider {
                     .collect::<Vec<_>>();
                 format!("**App script services**\n\n{}", names.join(", "))
             } else {
-                format!("**App script hook** `{ty}`")
+                format!("**App script {name}** `{ty}`")
             };
             return Ok(Some(markdown_hover(text, range)));
         }

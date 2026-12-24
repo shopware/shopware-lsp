@@ -427,3 +427,56 @@ class SalesChannelProductDefinition extends ProductDefinition implements SalesCh
 
 mod aggregations;
 mod results;
+
+#[test]
+fn filter_choices_in_shorthand_lists_and_nested_queries() {
+    use crate::inspections::{CHANGE_FILTER_CHOICE, filter_inspection};
+    with_indexes(|dal, twig| {
+        let cache = tempfile::tempdir().unwrap();
+        let php = swlsp_php::PhpIndex::open(cache.path(), None).unwrap();
+        super::app_script_writer::choice::index(&dal, &php);
+        let scripts = ScriptCriteria::new(
+            Arc::new(crate::dal_criteria::Catalog::with_php(
+                dal,
+                None,
+                Some(php.clone()),
+            )),
+            twig,
+            None,
+        );
+        let inspection = filter_inspection(AppScriptCriteria(Some(Arc::new(scripts))));
+        let inspection = inspection.as_ref();
+        let source = r#"🔎 {% set filters={filter: [{type:'equals',field:'listing.children.state',value:{|app_script.invalid-filter-choice:"dratf"|}}]} %}
+{% do services.repository.search('listing',filters) %}
+{% do services.repository.ids('listing',filters) %}"#;
+        let (doc, issues) = check_diagnostics(inspection, URI, source);
+        assert_eq!(issues.len(), 1);
+        let after = doc.source().replace("dratf", "draft");
+        let fix = check_fix(inspection, URI, source, CHANGE_FILTER_CHOICE, &after);
+        assert_eq!(fix.title, r#"Use "draft""#);
+        check_diagnostics(inspection, URI, &after);
+        check_diagnostics(
+            inspection,
+            URI,
+            r#"
+{% do services.repository.search('listing', {
+    filter:{state: {|app_script.invalid-filter-choice:'dratf'|}, level:'10', hint:'other'},
+    'post-filter':[
+        {type:'equalsAny',field:'state',value:['live',dynamic,{|app_script.invalid-filter-choice:'dratf'|}]},
+        {type:'equalsAll',field:'state',value:'draft|{|app_script.invalid-filter-choice:unknown|}|0|live'},
+        {type:'equals',field:'limited',value:{|app_script.invalid-filter-choice:'archived'|}},
+        {type:'equals',field:'state',value: null},
+        {type:'equals',field:'basis',value: hook.dynamic},
+        {type:'equals',field:'basis',value: 'net' ~ suffix},
+        {type:'prefix',field:'state',value:'dra'},
+        {type:'equals',field:'partial',value:'future'},
+        {type:'equals',field:'uncertain',value:'future'},
+        {type:'multi',operator:'or',queries:[{type:'equals',field:'level',value:{|app_script.invalid-filter-choice:15|}}]}
+    ],
+    associations:{children:{filter:[{type:'equals',field:'basis',value:{|app_script.invalid-filter-choice:'gorss'|}}]}}
+}) %}
+"#,
+        );
+        php.close().unwrap();
+    });
+}

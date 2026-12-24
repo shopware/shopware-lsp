@@ -211,3 +211,31 @@ fn extract_route_ignores_class_constant_for_controller_names() {
         assert_eq!(route.name_constant, "", "{}", route.name);
     }
 }
+
+#[test]
+fn route_parameters_respect_defaults_from_attributes_methods_and_configurators() {
+    let routes = parse_php_routes(
+        "Controller.php",
+        r"<?php
+use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+#[Route('/{lang}', defaults: ['lang'=>'en', PlatformRequest::ATTRIBUTE_ROUTE_SCOPE => ['storefront']])]
+class Demo {
+    #[Route('/{productId}/{slug}/{page}/{count<\d{2}>?10}', name: 'detail', defaults: ['slug'=>null, PlatformRequest::ATTRIBUTE_HTTP_CACHE=>true])]
+    function detail(int $page = 1) {}
+    #[Route('/{id}', name:'dynamic', defaults: self::DEFAULTS)]
+    function dynamic() {}
+}
+return static function (RoutingConfigurator $routes): void {
+    $routes->add('catalog', '/{id}/{page}')->defaults(['page'=>1]);
+};",
+    );
+    assert_eq!(routes.len(), 3);
+    assert_eq!(
+        routes[0].parameters(),
+        ["lang", "productId", "slug", "page", "count"]
+    );
+    assert_eq!(routes[0].required_parameters(), ["productId"]);
+    assert!(routes[1].defaults.dynamic);
+    assert!(routes[1].required_parameters().is_empty());
+    assert_eq!(routes[2].required_parameters(), ["id"]);
+}

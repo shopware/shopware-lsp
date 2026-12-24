@@ -2,7 +2,11 @@
 //! macros, globals and extension callables.
 
 mod app_script;
-pub use app_script::{ScriptContext, is_script_path, script_blocks, script_service_accesses};
+pub use app_script::{
+    InvalidWriterInput, ScriptContext, ScriptServiceAccess, ScriptServiceCall, UnusedResponse,
+    WriterInput, WriterPayloads, WriterRow, WriterTarget, is_script_path, script_blocks,
+    script_config_key_at, script_route_parameter, script_service_accesses, script_writer_payloads,
+};
 mod builtins;
 mod bundle;
 mod cms_block;
@@ -33,11 +37,14 @@ mod indexer;
 mod inference;
 mod literal_completion;
 pub use literal_completion::{
-    HashKeyCompletion, LiteralCompletion, LiteralStep, hash_key_completion_at,
-    literal_completion_at, literal_hash_entries, nested_literal_hashes,
+    HashKeyCompletion, HashValueCompletion, HashValueKind, LiteralCompletion, LiteralStep,
+    hash_key_completion_at, hash_value_completion_at, hash_value_or_item_at, literal_completion_at,
+    literal_hash_entries, nested_literal_hashes,
 };
 mod literal_value;
-pub use literal_value::{LiteralProperty, LiteralValue, literal_properties};
+pub use literal_value::{
+    LiteralProperty, LiteralResolver, LiteralValue, ResolvedLiteral, literal_properties,
+};
 mod locals;
 mod loop_binding;
 mod macro_return;
@@ -74,7 +81,7 @@ mod versioning_service;
 pub use context::{ABSTRACT_TEMPLATE_MARKER, template_file_is_abstract, template_is_abstract};
 pub use document_memo::DocumentMemo;
 pub use documentation::*;
-pub use dump_type::{DUMP_TYPE_TAG, DumpedType};
+pub use dump_type::{DUMP_TYPE_TAG, DumpedType, is_identifier as is_twig_identifier};
 pub use enum_reference::*;
 pub use extension_parser::*;
 pub use extension_usage::*;

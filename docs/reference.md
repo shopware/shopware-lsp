@@ -781,6 +781,20 @@ unrelated comments between the statements. Set
   Association methods suggest only associations. Paths are relative to the
   receiver, so `$criteria->getAssociation('manufacturer')->addFields(['name'])`
   selects the manufacturer's name. Named arguments work too.
+- Value completion in `EqualsFilter` and `EqualsAnyFilter`, including their
+  negated forms, uses the resolved field's backed enum, DAL choices or
+  boolean type. For a media repository, `new EqualsFilter('aiOrigin', '')`
+  offers `ai_generated` and `ai_modified` inside the quotes. Named arguments
+  and individual list entries work too. Documentation-only choices appear
+  as suggestions without restricting which values you can use.
+- `shopware.dal.invalid-filter-choice` checks equality filters against the
+  field's backed PHP enum or strict DAL choices. For example, in a query
+  passed to `EntityRepository<MediaCollection>`, the quick fix for
+  `new EqualsFilter('aiOrigin', 'ai_generatd')` replaces the value with
+  `'ai_generated'`. This also works in Administration `Criteria.equals`
+  and `Criteria.equalsAny`. Each literal list member is checked separately.
+  Numeric strings can match numeric choices. The check skips ambiguous
+  paths, dynamic inputs, nulls, incomplete sets and documentation-only lists.
 - `shopware.dal.unknown-field` warns about the first unknown segment of
   a literal path in a DAL filter or Criteria call. For example, in
   `new EqualsFilter('product.manufacturer.nmae', $value)`, the quick fix
@@ -1016,11 +1030,126 @@ but an editor may still move the file without updating references.
   `data.page.item` back to the product. Compact expressions such as
   `{{ {page: {item: product}}}}` keep the final `}}` as the output delimiter.
 - In Shopware app scripts, the hook folder under `Resources/scripts/`
-  determines the PHP type of `hook` and which facades appear under
+  normally determines the PHP type of `hook` and which facades appear under
   `services`. For example, in `product-page-loaded/main.twig`, completion,
   hover and Go to Definition follow `hook.page.product` and
   `services.repository.search()` into the indexed Shopware PHP classes.
   Variables assigned with `set` keep their inferred types.
+- An indexed PHP app record can register a different hook for a specific
+  script. The server matches a static `path` based on `__DIR__` and literal
+  `name` and `hook` entries in `scripts`. Conflicting registrations have no
+  single inferred hook. In Composer test roots, app scripts also participate
+  in indexed references. Both `hook.page.states` and `hook.getPage.getStates`
+  resolve to the PHP getters. The indexed Shopware `Debug` class supplies
+  completion and navigation for `debug.dump()`.
+- With `shopware.appScripts` and `symfony.routes` enabled,
+  `services.response.redirect('frontend.detail.page', {'productId': productId})`
+  uses the Symfony route catalog. Complete a route name or parameter key,
+  jump to the route from either one, or hover the route name for its path.
+  Static route names participate in Find References and the existing missing
+  route and deprecated controller checks. Dynamic names and calls on a
+  locally assigned `services` variable are skipped.
+- Route generators in PHP, Twig and App Scripts check literal parameter
+  maps against required path placeholders. An unambiguous typo gets a rename
+  fix that preserves the value. The fix for missing keys inserts same-named
+  variables for review. Extra query parameters are allowed. Dynamic keys,
+  unpacked arguments and ambiguous routes are skipped.
+- An endpoint that discards the result of `services.response.redirect()`,
+  `json()` or `render()` gets a warning. The quick fix passes the response to
+  `hook.setResponse()`. A variable read by other code can escape and is left alone.
+- `services.config.app('enabled')` completes short keys from the owning app's
+  `Resources/config/config.xml`. Hover shows field metadata and Go to Definition
+  opens the XML declaration. `app_script.unknown-config-key` skips computed
+  keys, global `config.get()` calls and apps without known fields. This lookup
+  requires `shopware.appScripts` and `shopware.systemConfig`.
+- `app_script.unknown-entity` checks literal entity names on repository and
+  store searches and on writer `upsert`, `delete` and `sync` calls. Both name checks
+  offer a replacement for a unique close match. A misspelled entity name
+  does not offer a manifest permission fix.
+- `app_script.permission-missing` checks `services.repository` reads against
+  the owning app's `manifest.xml`. For example, a filter on `manufacturer.name`
+  can require read access to `product_manufacturer` as well as `product`.
+  The quick fix adds the missing read permission. Explicit associations,
+  nested criteria and entity aggregation targets use the indexed DAL model.
+  Shopware grants access to entities the app declares in `Resources/entities.xml`.
+  Structured CRUD permissions and raw read grants also count. Store API calls,
+  writer calls and projection lists are skipped by this read check.
+  `services.config.get(key)` requires `system_config` read access even for a
+  dynamic key. Use `services.config.app('enabled')` for an app's own settings.
+- `app_script.write-permission-missing` checks literal targets of
+  `services.writer.delete()`, `upsert()` and `sync()`. A delete needs delete
+  permission. An upsert can insert a new record even when the payload has an
+  ID, so the check reports a missing grant only if the app lacks both create
+  and update. The two quick fixes are separate choices. Select the grant the
+  app needs. Apps doing both operations need both permissions. Direct writes
+  to a translation use permissions on its parent entity.
+- `app_script.invalid-sync-operation` checks each complete `writer.sync()`
+  operation for `entity`, `action` and `payload`. The action must be `upsert`
+  or `delete` and the payload must be a non-empty collection. A quick fix can
+  correct a misspelled action. Named batches and unambiguous local variables
+  are supported. Computed keys and uncertain bindings are skipped.
+- With `shopware.appScripts` and `shopware.dal` enabled, writer payload
+  keys support completion, hover and Go to Definition. For example, in
+  `{% do services.writer.upsert('product', [{manufacturer: {name: label}}]) %}`
+  the `name` key refers to the manufacturer. Completion omits keys already
+  supplied. It follows literal rows through unambiguous local assignments,
+  keyed association collections and `sync()` operations. The app's own
+  `Resources/entities.xml` contributes camelCase properties, including
+  foreign keys such as `productId`.
+- In `upsert()` rows, including those inside `sync()`, request completion
+  after a field's colon. For example, `active` offers `true` and `false`,
+  `manufacturer` inserts `{}` and `categories` inserts `[{}]`. Both
+  association snippets put the cursor inside the related row for field
+  completion. For `EnumField` and static `Choice` lists, completion uses
+  the indexed PHP backing values, including literal class constants.
+  A new string gets quotes and an existing string keeps its delimiters.
+  Integer cases stay numeric. Dynamic expressions and delete rows are skipped.
+- `app_script.unknown-writer-field` flags unknown properties in literal
+  `upsert()`, `delete()` and `sync()` rows. A quick fix replaces an unambiguous
+  typo if the corrected key is unused. Dynamic targets, free-form JSON and
+  rows shared between conflicting operations are skipped.
+- `app_script.invalid-delete-field` warns when a delete row includes a known
+  non-primary field. Only primary keys constrain the delete, including on
+  mapping entities with composite keys. Completion offers those keys when the
+  index identifies them.
+- `app_script.missing-delete-key` lists the primary keys missing from each
+  delete row. Shopware fills in version keys from the write context. The
+  check skips dynamic rows and avoids repeating a suggested key correction.
+- `app_script.invalid-writer-payload` checks that direct writes and sync
+  operations receive a list of non-empty field maps. For example, use
+  `{% do services.writer.delete('product', [{id: productId}]) %}`. When
+  the payload is a single recognized row, the quick fix wraps it in a list
+  at the call site. The outer sync batch can still use operation names.
+- `app_script.invalid-writer-value` checks literal field values in
+  `services.writer.upsert` and sync upserts, including nested associations
+  and the owning app's custom entities. For example, `{active: 'false',
+  stock: '3'}` on a product offers separate quick fixes to use `false`
+  and `3`. Float fields also accept numeric strings. String and text fields
+  expect strings. Pass a single map for a to-one association and a list or
+  keyed collection of maps for a to-many association. The check follows
+  unambiguous local assignments and leaves shared declarations unchanged.
+  It skips null fields, computed expressions and free-form JSON.
+- `app_script.invalid-writer-choice` checks PHP backed enums and strict
+  `Choice` lists in upserts, including nested associations and `sync()`.
+  For example, `media.aiOrigin: 'ai_generatd'` offers a correction to
+  `'ai_generated'`. A product visibility of `15` is flagged when its
+  indexed choices are `10`, `20` and `30`. The fix only changes a direct
+  string literal with one close match and requires manual selection.
+  Documentation-only lists such as `product.type` still offer completion.
+  The check skips incomplete sets, dynamic expressions and nulls.
+- `app_script.missing-required-field` checks top-level upserts that will
+  generate a new ID, including upserts in `services.writer.sync`. For
+  example, a new product with no `stock` gets a warning. A row with
+  `{id: productId, active: true}` can update an existing product, so
+  the check leaves it alone. A missing or literal `null` ID triggers
+  the check only for entities with a single generated primary key.
+  It respects known PHP and app XML defaults, child inheritance, owning
+  associations and translations. Nested writes, computed keys and
+  ambiguous targets are skipped. Completion puts missing inputs first,
+  marks them **Required**, and keeps fields already in the row out of
+  the list. In VS Code, choose **Insert missing required fields** on
+  the warning and press Tab to fill in each value. This interactive
+  action is excluded from Fix All and CLI automatic fixes.
 - With `shopware.appScripts` and `shopware.dal` enabled, searches such as
   `{% set result = services.repository.search('product', criteria) %}`
   keep the search result's methods. In `{% for item in result.entities %}`,
@@ -1067,7 +1196,19 @@ but an editor may still move the file without updating references.
   `equalsAny` or `equalsAll` according to the intended match. The inspection
   also checks shorthand filters and requires non-empty interval strings
   for `since` and `until`. It skips computed expressions and leaves interval
-  parsing and field-specific constraints to Shopware.
+  parsing to Shopware.
+- In repository filters, completion offers enum values, DAL choices and
+  booleans for `equals`, `equalsAny`, `equalsAll` and shorthand maps. For
+  example, inside `filter: {aiOrigin: ''}` on media, choose `ai_generated`
+  or `ai_modified`. Editing `'first|second'` replaces only the value under
+  the cursor. An empty multi-value argument starts a list.
+- `app_script.invalid-filter-choice` checks literal equality filters
+  against backed PHP enum values and strict DAL choices. It follows nested
+  associations, shorthand filters and individual values in `equalsAny`
+  and `equalsAll` lists, including pipe-separated strings. For example,
+  `filter: {aiOrigin: 'ai_generatd'}` on media offers a quick fix to
+  `'ai_generated'`. Only direct quoted values with a unique close spelling
+  offer an edit. Dynamic values, nulls and partial matches are skipped.
 - Inside `aggregations`, completion lists each type with its required
   properties. For example, selecting `terms` offers `name` and `field` as
   required and `limit`, `sort` and `aggregation` as optional. Use
@@ -2005,6 +2146,10 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
   component method returning the Criteria. Both `getAssociation('manufacturer')`
   and `getAssociationCriteria('manufacturer')?.addFields('name')` select
   the manufacturer as the owner of subsequent fields.
+- `Criteria.equals` and `Criteria.equalsAny` offer values for the resolved
+  field in JavaScript, TypeScript and Vue scripts. For example, in
+  `Criteria.equalsAny('visibility', [])` on product visibility, completion
+  inserts a number such as `10` inside the list. Existing quotes are preserved.
 - In JavaScript, TypeScript and Vue scripts, `shopware.dal.unknown-field`
   checks filters, sorting, aggregations, field lists and associations when
   a repository receives the Criteria in the same file. It checks the first

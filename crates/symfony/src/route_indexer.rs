@@ -35,6 +35,7 @@ pub fn route_by_controller<'a>(routes: &'a [Route], name: &str) -> Option<&'a Ro
 
 /// Indexes Symfony routes and routing imports.
 pub struct RouteIndexer {
+    pub twig_calls: crate::TwigRouteCalls,
     routes: DataIndexer<Route>,
     resource_imports: DataIndexer<RouteResourceImport>,
     compiled_routes: Option<Arc<CompiledRouteCatalog>>,
@@ -131,6 +132,7 @@ impl RouteIndexer {
             }
         };
         Ok(Self {
+            twig_calls: crate::TwigRouteCalls::default(),
             routes,
             resource_imports,
             compiled_routes: None,

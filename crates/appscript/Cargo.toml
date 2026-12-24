@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-syntax.workspace = true
+swlsp-uriutil = { path = "../uriutil" }
 swlsp-indexer = { path = "../indexer" }
 swlsp-parser-php = { path = "../parser-php" }
 serde = { version = "1", features = ["derive"] }

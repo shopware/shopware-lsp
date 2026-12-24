@@ -1,6 +1,9 @@
 //! Resolve literal paths against the same live DAL catalog across languages.
 pub(crate) mod check;
+pub(crate) mod choices;
+pub(crate) mod filter;
 pub(crate) mod observer;
+pub(crate) mod options;
 pub(crate) mod php;
 mod snapshot;
 pub(crate) use snapshot::{Catalog, Snapshot};
@@ -15,6 +18,27 @@ use swlsp_shopware_dal::{
     PhpFieldReference, follow_associations, is_php_filter_name, js_criteria_root_with,
     js_field_path, php_field_reference, unique_entity_definition,
 };
+use swlsp_syntax::TextRange;
+
+pub(crate) struct ScriptReference<'a> {
+    pub(crate) range: TextRange,
+    pub(crate) definition: &'a Definition,
+    pub(crate) field: Option<&'a Field>,
+    pub(crate) target: Option<&'a Definition>,
+}
+
+impl ScriptReference<'_> {
+    pub(crate) fn declaration(&self) -> (&str, TextRange, u32) {
+        match self.field {
+            Some(field) => (self.definition.field_file(field), field.range, field.line),
+            None => (
+                &self.definition.file,
+                self.definition.name_range,
+                self.definition.line,
+            ),
+        }
+    }
+}
 
 pub(crate) fn scoped_definition<'a>(
     definitions: &'a [Definition],
@@ -37,6 +61,7 @@ pub(crate) struct CriteriaEntities {
     pub(crate) repositories: Option<Arc<crate::php_repository::RepositoryResolver>>,
     pub(crate) admin: Option<Arc<AdminComponentIndexer>>,
     pub(crate) scripts: Option<Arc<ScriptCriteria>>,
+    pub(crate) writer: Option<Arc<crate::script_writer::ScriptWriter>>,
 }
 
 pub(crate) struct Fields<'d, 's> {
@@ -95,7 +120,31 @@ impl CriteriaEntities {
             repositories: None,
             admin: None,
             scripts: None,
+            writer: None,
         }
+    }
+
+    /// Share navigation and hover across criteria paths and payload keys.
+    pub(crate) fn with_script_reference<T>(
+        &self,
+        ctx: &Context,
+        syntax: &SyntaxContext,
+        offset: u32,
+        resolve: impl FnOnce(ScriptReference<'_>, Option<&swlsp_syntax::LineIndex>) -> Option<T>,
+    ) -> Option<T> {
+        if let Some(writer) = self
+            .writer
+            .as_ref()
+            .and_then(|writer| writer.at(ctx, syntax, offset))
+        {
+            let reference = writer.reference(syntax.source(), offset)?;
+            let lines = writer.snapshot.live_lines(reference.declaration().0);
+            return resolve(reference, lines);
+        }
+        let criteria = self.scripts.as_ref()?.at(ctx, syntax, offset)?;
+        let reference = criteria.reference()?;
+        let lines = criteria.live_lines(reference.declaration().0);
+        resolve(reference, lines)
     }
 
     pub(crate) fn index(&self) -> &Index {
@@ -133,8 +182,7 @@ impl CriteriaEntities {
             (path, association, None)
         } else {
             let (path, kind) = js_field_path(syntax.source(), node)?;
-            let root =
-                js_criteria_root_with(node, &|component, member| self.inherited(component, member));
+            let root = self.js_root(node);
             (path, kind == JsFieldReferenceKind::Association, root)
         };
         let segment = path.segment_at(offset)?;
@@ -178,6 +226,13 @@ impl CriteriaEntities {
             segment,
             associations_only: association || segment.has_suffix,
         }))
+    }
+
+    pub(crate) fn js_root(
+        &self,
+        node: &swlsp_syntax::SyntaxNode,
+    ) -> Option<swlsp_shopware_dal::CriteriaRoot> {
+        js_criteria_root_with(node, &|component, member| self.inherited(component, member))
     }
 
     /// The entity the member `member` of `component` is searched on, read

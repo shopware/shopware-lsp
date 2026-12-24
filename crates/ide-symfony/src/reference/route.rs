@@ -10,7 +10,7 @@ use swlsp_parser_twig::query as twigquery;
 use swlsp_php::PhpIndex;
 use swlsp_symfony::{
     Route, RouteIndexer, RouteUsage, RouteUsageIndexer, is_php_route_name,
-    is_php_route_name_in_context, is_twig_route_name, route_by_controller, route_path_matches,
+    is_php_route_name_in_context, route_by_controller, route_path_matches,
     twig_html_route_reference_at,
 };
 use swlsp_textutil::lowercase;
@@ -67,7 +67,11 @@ impl ReferencesProvider for RouteReferenceProvider {
                 self.php_references(request, node)
             }
             ".twig" => {
-                if is_twig_route_name(node) {
+                if self
+                    .routes
+                    .twig_calls
+                    .is_route_name(&request.params.text_document.uri, node)
+                {
                     let name = twigquery::literal_string_at(node)
                         .and_then(|literal| twigquery::string_value(&literal))
                         .unwrap_or_default();

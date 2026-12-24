@@ -222,6 +222,18 @@ pub(crate) const SYMFONY: &[RuleHelp] = &[
         "",
     ),
     help(
+        "symfony.route.parameter-missing",
+        "Supply the required path parameters in the Twig hash or PHP array. The quick fix inserts variables named after the missing parameters. Check their values before using the fix.",
+        "Only static keys on a single known route are checked. Defaults, dynamic maps, extra query keys and route comparisons are skipped.",
+        "Suppress the error on the call if a custom router provides the parameters at runtime.",
+    ),
+    help(
+        "symfony.route.parameter-typo",
+        "Rename the key to the missing route parameter. The quick fix keeps the current value.",
+        "A warning requires one close match to a missing required parameter. Additional query parameters are allowed.",
+        "If this is an intentional query parameter, supply the missing route parameter separately.",
+    ),
+    help(
         "symfony.controller.target.missing",
         "Point the route at an existing controller class or service \
          (App\\Controller\\Foo::action).",

@@ -296,15 +296,19 @@ fn build(
     php.register_type_extension(Arc::new(swlsp_symfony::PhpTypeExtension::new(Some(
         services.clone(),
     ))));
-    let routes = partial.push(
-        swlsp_symfony::RouteIndexer::new_project(root, cache_dir, store_ref)
-            .map_err(context("create route index"))?,
-    );
+    let mut routes = swlsp_symfony::RouteIndexer::new_project(root, cache_dir, store_ref)
+        .map_err(context("create route index"))?;
+    if configuration.domain_enabled("shopware.appScripts")
+        && configuration.domain_enabled("symfony.routes")
+    {
+        routes.twig_calls.additional = Some(swlsp_twig::script_route_parameter);
+    }
+    let routes = partial.push(routes);
     routes.set_php_index(Some(php.clone()));
-    let route_usage = partial.push(
-        swlsp_symfony::RouteUsageIndexer::new(cache_dir, store_ref)
-            .map_err(context("create route usage index"))?,
-    );
+    let mut route_usage = swlsp_symfony::RouteUsageIndexer::new(cache_dir, store_ref)
+        .map_err(context("create route usage index"))?;
+    route_usage.twig_calls = routes.twig_calls;
+    let route_usage = partial.push(route_usage);
     route_usage.set_php_index(Some(php.clone()));
     let console = partial.push(
         swlsp_console::Index::new(cache_dir, store_ref).map_err(context("create Console index"))?,

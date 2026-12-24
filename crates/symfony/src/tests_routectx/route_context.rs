@@ -386,7 +386,7 @@ fn twig_route_parameter_reference_supports_identifier_hash_keys() {
         let parse = swlsp_parser_twig::parse(source);
         let offset = source.find(marker).unwrap();
         let node = node_at(&parse.root(), offset + 1);
-        let actual = twig_route_parameter_reference_at(&node);
+        let actual = TwigRouteCalls::default().parameter_reference_at("", &node);
         assert_eq!(
             actual
                 .as_ref()
@@ -411,7 +411,7 @@ fn twig_route_comparison_references_cases() {
     for reference in &references {
         names.push(&reference.value);
         assert_eq!(slice(source, reference.range), reference.value);
-        assert!(is_twig_route_name(&reference.node));
+        assert!(TwigRouteCalls::default().is_route_name("", &reference.node));
     }
     names.sort_unstable();
     let mut expected = vec![
@@ -445,7 +445,10 @@ fn twig_route_comparison_rejects_partial_and_unrelated_strings() {
         );
         for literal in twigquery::nodes(&root, &[twigsyntax::TWIG_LITERAL_STRING]) {
             if twigquery::string_value(&literal).as_deref() == Some("product.show") {
-                assert!(!is_twig_route_name(&literal), "{source}");
+                assert!(
+                    !TwigRouteCalls::default().is_route_name("", &literal),
+                    "{source}"
+                );
             }
         }
     }

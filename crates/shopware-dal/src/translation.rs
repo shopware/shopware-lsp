@@ -24,6 +24,7 @@ pub(crate) fn apply_base_fields(definitions: &mut [Definition]) {
                 storage_name: format!("{}_version_id", target.name),
                 type_: "ReferenceVersionField".to_owned(),
                 stored: true,
+                primary: reference.primary,
                 range: reference.range,
                 line: reference.line,
                 ..Field::default()
@@ -35,7 +36,8 @@ pub(crate) fn apply_base_fields(definitions: &mut [Definition]) {
     }
 }
 
-fn unique_class_definition<'a>(
+/// The unique non-translation definition for a parent or version reference.
+pub fn unique_class_definition<'a>(
     definitions: &'a [Definition],
     class: &str,
 ) -> Option<&'a Definition> {

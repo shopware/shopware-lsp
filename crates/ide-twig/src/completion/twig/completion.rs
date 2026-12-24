@@ -985,7 +985,10 @@ fn php_member_items(
                         apply_twig_php_member_documentation(&mut item, symbol);
                         entry.insert(item);
                     }
-                    continue;
+                    // App scripts can use either hook.page or hook.getPage.
+                    if !script {
+                        continue;
+                    }
                 }
                 if items.contains_key(&lower_name) {
                     continue;

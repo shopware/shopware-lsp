@@ -235,3 +235,62 @@ fn child_hook_factory_overrides_parent_and_default_facades() {
     assert_eq!(resolved.services["acl"].implementation, r"Demo\CustomAcl");
     index.close().unwrap();
 }
+
+#[test]
+fn explicit_registrations_follow_the_exact_script_across_edits_and_restart() {
+    use swlsp_indexer::Revisioned;
+    let cache = tempfile::tempdir().unwrap();
+    let open = || Index::new(cache.path(), None).unwrap();
+    let index = open();
+    let script = "/project/fixtures/Demo/Resources/scripts/country-loaded/loaded.script.twig";
+    let source = r#"<?php
+    $data = [
+        'path' => __DIR__ . '/../fixtures/Demo',
+        'scripts' => [
+            ['name' => 'country-loaded/loaded.script.twig', 'hook' => 'country-state-data-pagelet-loaded'],
+            ['name' => 'country-loaded/other.twig', 'hook' => $dynamic],
+            ['name' => 'country-loaded/../escape.twig', 'hook' => 'unknown'],
+        ],
+    ];"#;
+    let file = "/project/tests/Registration.php";
+    let register = |index: &Index, path: &str, text: &str| {
+        index
+            .index(&ParsedFile::new(path, text.as_bytes().to_vec()))
+            .unwrap();
+    };
+    let before = index.revision();
+    register(&index, file, source);
+    assert_ne!(index.revision(), before);
+    index.close().unwrap();
+    let index = open();
+    let resolve = |path: &str| index.hook_for_script(path).unwrap();
+    assert_eq!(
+        resolve(script).as_deref(),
+        Some("country-state-data-pagelet-loaded")
+    );
+    for other in [
+        script.replace("Demo/", "Other/"),
+        script.replace("loaded.script.twig", "other.twig"),
+    ] {
+        assert_eq!(resolve(&other).as_deref(), Some("country-loaded"));
+    }
+    assert_eq!(
+        resolve("/project/fixtures/Demo/Resources/scripts/escape.twig").as_deref(),
+        Some("escape")
+    );
+    let second = "/project/tests/Second.php";
+    register(
+        &index,
+        second,
+        &source.replace("country-state-data-pagelet-loaded", "alt"),
+    );
+    assert_eq!(resolve(script), None);
+    index.removed_files(&[second.into()]).unwrap();
+    assert_eq!(
+        resolve(script).as_deref(),
+        Some("country-state-data-pagelet-loaded")
+    );
+    register(&index, file, "<?php");
+    assert_eq!(resolve(script).as_deref(), Some("country-loaded"));
+    index.close().unwrap();
+}

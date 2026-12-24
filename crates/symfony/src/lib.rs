@@ -89,15 +89,14 @@ pub use crate::route_constant_names::{
     ClassConstantLookup, resolve_constant_route_name, resolve_constant_route_names,
 };
 pub use crate::route_context::{
-    JsRouteUrlReference, PhpRoutePathReference, TwigHtmlRouteReference,
+    JsRouteUrlReference, PhpRoutePathReference, TwigHtmlRouteReference, TwigRouteCalls,
     TwigRouteComparisonReference, is_php_route_name, is_php_route_name_in_context,
-    is_static_route_name, is_twig_route_name, js_route_url_reference_at,
-    normalize_route_search_path, php_route_annotation_name_reference_at,
-    php_route_annotation_path_reference_at, php_route_name_reference_at, php_route_name_suggestion,
+    is_static_route_name, js_route_url_reference_at, normalize_route_search_path,
+    php_route_annotation_name_reference_at, php_route_annotation_path_reference_at,
+    php_route_argument, php_route_name_reference_at, php_route_name_suggestion,
     php_route_parameter_context, php_route_parameter_reference_at, php_route_path_reference_at,
     route_url_path, twig_html_route_reference_at, twig_html_route_references,
     twig_route_comparison_reference_at, twig_route_comparison_references,
-    twig_route_parameter_context, twig_route_parameter_reference_at,
 };
 pub use crate::route_indexer::{
     RouteIndexer, RoutePathSearchMatcher, route_by_controller, route_path_matches,
@@ -162,7 +161,8 @@ pub use constructor_bindings::ConstructorBindings;
 pub use container_catalog::ContainerCatalog;
 pub use model::{
     ContainerTwigComponent, ContainerTwigGlobal, Location, Parameter, PhpServiceConfig, Route,
-    Service, ServiceArgumentReference, ServiceMethodReference, ServicePrototype, TagMap,
+    RouteDefaults, Service, ServiceArgumentReference, ServiceMethodReference, ServicePrototype,
+    TagMap,
 };
 pub use reference::{normalize_service_reference, parameter_references, parse_service_reference};
 pub use service_index::ServiceIndex;

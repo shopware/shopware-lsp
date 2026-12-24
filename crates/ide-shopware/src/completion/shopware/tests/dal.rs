@@ -1,3 +1,4 @@
+mod filters;
 use crate::completion::DalCompletionProvider;
 use std::sync::Arc;
 use swlsp_indexer::{Indexer, ParsedFile};

@@ -48,8 +48,17 @@ impl DalHoverProvider {
                 Some(hover_protocol_range(lookup.range, request.line_index()?)),
             ));
         }
-        let criteria = scripts.at(ctx, request, offset)?;
-        let reference = criteria.reference()?;
+        self.criteria
+            .as_ref()?
+            .with_script_reference(ctx, request, offset, |reference, _| {
+                Self::script_reference_hover(request, reference)
+            })
+    }
+
+    fn script_reference_hover(
+        request: &HoverRequest,
+        reference: crate::dal_criteria::ScriptReference<'_>,
+    ) -> Option<protocol::Hover> {
         let definition = reference.definition;
         let entity = escape_markdown(&definition.name);
         let (path, _, line) = reference.declaration();

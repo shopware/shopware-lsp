@@ -1,10 +1,23 @@
 //! Shared field-path validation for repository criteria in every language.
 use swlsp_shopware_dal::{
-    CriteriaRoot, Definition, FieldPath, association_target, entity_definition,
+    CriteriaRoot, Definition, Field, FieldPath, association_target, entity_definition,
     follow_associations, unique_entity_definition,
 };
 use swlsp_suggestion::{Case, unique_closest_by};
 use swlsp_syntax::TextRange;
+
+/// A terminal scalar is proof of the field's owner. An incomplete path or
+/// a suffix inside JSON cannot establish a set of valid filter values.
+pub(crate) enum PathCheck<'d> {
+    Unknown(UnknownField),
+    Scalar(&'d Definition, &'d Field),
+}
+
+impl PathCheck<'_> {
+    pub fn is_sales_channel_field(&self, definitions: &[Definition]) -> bool {
+        matches!(self, Self::Unknown(issue) if issue.is_sales_channel_field(definitions))
+    }
+}
 
 pub(crate) struct UnknownField {
     pub entity: String,
@@ -36,11 +49,11 @@ fn runtime_property(name: &str) -> bool {
 
 /// A PHP filter has no repository argument. Only a literal entity prefix
 /// or a known association can establish the owner of the following segment.
-pub(crate) fn check_unscoped(
-    definitions: &[Definition],
+pub(crate) fn check_unscoped<'d>(
+    definitions: &'d [Definition],
     path: FieldPath<'_>,
     cancelled: impl Fn() -> bool,
-) -> Option<UnknownField> {
+) -> Option<PathCheck<'d>> {
     let (head, suffix) = path.split_first()?;
     if !identifier(head) || runtime_property(head) {
         return None;
@@ -74,12 +87,12 @@ pub(crate) fn check_unscoped(
 
 /// When several definitions share the repository name, only a known
 /// association can establish an unambiguous owner for the rest of the path.
-pub(crate) fn check_criteria_path(
-    definitions: &[Definition],
+pub(crate) fn check_criteria_path<'d>(
+    definitions: &'d [Definition],
     root: &CriteriaRoot,
     path: FieldPath<'_>,
     associations_only: bool,
-) -> Option<UnknownField> {
+) -> Option<PathCheck<'d>> {
     if let Some(definition) = unique_entity_definition(definitions, &root.entity) {
         let owner = follow_associations(definitions, definition, &root.associations)?;
         return check_path(
@@ -131,13 +144,13 @@ pub(crate) fn check_criteria_path(
 
 /// Stop at the first missing segment. Everything after a value field can
 /// be an arbitrary JSON key, and a missing association target proves nothing.
-pub(crate) fn check_path(
-    definitions: &[Definition],
-    definition: &Definition,
+pub(crate) fn check_path<'d>(
+    definitions: &'d [Definition],
+    definition: &'d Definition,
     path: FieldPath<'_>,
     qualified: bool,
     associations_only: bool,
-) -> Option<UnknownField> {
+) -> Option<PathCheck<'d>> {
     if !path.segments().all(|part| identifier(part.name)) {
         return None;
     }
@@ -158,7 +171,7 @@ pub(crate) fn check_path(
                 continue;
             }
             if !associations_only {
-                return None;
+                return (!step.segment.has_suffix).then_some(PathCheck::Scalar(definition, field));
             }
         }
         let candidates = definition
@@ -168,13 +181,13 @@ pub(crate) fn check_path(
             .map(|field| field.name.as_str())
             .filter(|candidate| identifier(candidate));
         let suggestion = closest(name, candidates);
-        return Some(UnknownField {
+        return Some(PathCheck::Unknown(UnknownField {
             entity: definition.name.clone(),
             name: name.to_owned(),
             range,
             association,
             suggestion: suggestion.map(str::to_owned),
-        });
+        }));
     }
     None
 }

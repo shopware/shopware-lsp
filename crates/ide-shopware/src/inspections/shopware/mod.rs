@@ -5,6 +5,8 @@ mod admin_api_contract;
 mod admin_dataset;
 mod app_permission;
 mod app_script;
+mod app_script_writer;
+mod choice;
 mod migration_step;
 pub(crate) mod routes;
 mod services_xml_migration;
@@ -18,6 +20,10 @@ pub use admin_api_contract::{ADD_API_TYPE_MEMBER_FIX_ID, new_admin_api_contract}
 pub(crate) use admin_dataset::new_admin_dataset;
 pub use app_permission::ADD_APP_READ_PERMISSION_FIX_ID;
 pub use app_script::new_app_script;
+pub(crate) use app_script_writer::{ADD_REQUIRED_FIELDS, new_app_script_writer};
+pub(crate) use choice::{
+    CHANGE_FILTER_CHOICE, CHANGE_WRITER_CHOICE, ChoiceCorrection, filter_inspection,
+};
 pub(crate) use migration_step::new_migration_timestamps;
 pub use migration_step::new_shopware_migration_step;
 pub use routes::new_shopware_routes;

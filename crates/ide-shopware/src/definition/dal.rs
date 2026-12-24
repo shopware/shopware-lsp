@@ -45,15 +45,12 @@ impl DalDefinitionProvider {
                 range: protocol_range(request.line_index()?, result.declaration),
             });
         }
-        let criteria = scripts.at(ctx, request, offset)?;
-        let reference = criteria.reference()?;
-        let (path, range, line) = reference.declaration();
-        Some(declaration_location(
-            criteria.live_lines(path),
-            path,
-            range,
-            line,
-        ))
+        self.criteria
+            .as_ref()?
+            .with_script_reference(ctx, request, offset, |reference, lines| {
+                let (path, range, line) = reference.declaration();
+                Some(declaration_location(lines, path, range, line))
+            })
     }
 }
 

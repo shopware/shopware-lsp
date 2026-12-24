@@ -811,23 +811,60 @@ Languages: yaml. Domain: `administration`.
 
 ## `shopware.app_script`
 
-App scripts using a service the hook does not provide, or one the app lacks the permission for.
+Checks app script services, config keys, DAL entities, sync operations, permissions and discarded responses.
 
 Languages: twig. Domain: `shopware.appScripts`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `app_script.invalid-sync-operation` | error | yes |
 | `app_script.permission-missing` | error | yes |
+| `app_script.response-unused` | warning | yes |
 | `app_script.service-unavailable` | error | yes |
+| `app_script.unknown-config-key` | warning | yes |
+| `app_script.unknown-entity` | warning | yes |
+| `app_script.write-permission-missing` | error | yes |
+
+**`app_script.invalid-sync-operation`**
+
+- Fix: Supply entity, action and payload in each writer.sync operation. Use upsert or delete and a non-empty payload. A quick fix corrects a close action name.
+- Exceptions: Only complete, unambiguous operation hashes are checked. Computed values and uncertain assignments are skipped.
+- Opt out: Suppress the diagnostic on a deliberately nonstandard operation.
 
 **`app_script.permission-missing`**
 
-- Fix: Add a <read> permission for the entity to the app's manifest.xml; a quick fix adds it.
+- Fix: Add a <read> permission to the app's manifest.xml with the quick fix. Use services.config.app for the app's own settings.
+- Exceptions: Checks services.config.get for system_config read access, direct repository reads, resolved associations in criteria paths and entity aggregations. The app's own custom entities and permissions that already grant read access are respected. Store API, writer calls and unresolved associations are skipped.
+- Opt out: Suppress the diagnostic if access is granted separately.
+
+**`app_script.response-unused`**
+
+- Fix: Pass the response to hook.setResponse() so Shopware sends it. The quick fix attaches the assigned response or wraps a discarded call.
+- Exceptions: Only direct json, redirect and render calls on an available response service are checked. A response passed to other code may be handled there.
+- Opt out: Suppress the warning on a deliberately discarded response.
 
 **`app_script.service-unavailable`**
 
-- Fix: Use a service the hook provides, or move the script to a hook that provides it; the hook is the directory of the script below Resources/scripts.
+- Fix: Use a service the hook provides, or move the script to a hook that provides it. Check the registered hook or the directory under Resources/scripts.
 - Exceptions: Scripts of a hook the index does not know are not checked.
+
+**`app_script.unknown-config-key`**
+
+- Fix: Use a short key declared in this app's Resources/config/config.xml. The quick fix replaces a typo when there is one close match.
+- Exceptions: Only literal services.config.app keys are checked. Dynamic keys, global config.get calls and apps without indexed fields are skipped.
+- Opt out: Suppress the warning for a key supplied at runtime.
+
+**`app_script.unknown-entity`**
+
+- Fix: Use a DAL entity name from the project in repository, store or writer calls, including sync operations. A quick fix offers a unique close name.
+- Exceptions: Only literal names are checked. Without a close match, runtime custom entities and workspaces without core entity definitions are skipped.
+- Opt out: Suppress the warning for an entity supplied by an optional extension.
+
+**`app_script.write-permission-missing`**
+
+- Fix: Choose the manifest permission your writer call needs. Delete requires delete. For upsert, choose create for inserts or update for existing records. Apps doing both need both grants.
+- Exceptions: Checks literal writer targets, including sync operations. Upserts are reported only when neither write privilege is present. The app's own custom entities are already writable.
+- Opt out: Suppress this diagnostic if access is granted separately.
 
 ## `shopware.app_script.criteria`
 
@@ -839,6 +876,7 @@ Languages: twig. Domain: `shopware.appScripts`.
 |---|---|---|
 | `app_script.invalid-aggregation-type` | warning | yes |
 | `app_script.invalid-aggregation-value` | warning | yes |
+| `app_script.invalid-filter-choice` | warning | yes |
 | `app_script.invalid-filter-operator` | warning | yes |
 | `app_script.invalid-filter-type` | warning | yes |
 | `app_script.invalid-filter-value` | warning | yes |
@@ -858,6 +896,12 @@ Languages: twig. Domain: `shopware.appScripts`.
 - Fix: Give each aggregation a non-empty, non-numeric name. Use a list of filters and a nested aggregation for filter. Histogram intervals are minute, hour, day, week, month, quarter and year.
 - Exceptions: The inspection skips computed values and does not validate time zones or date formats. Histogram intervals are case-insensitive.
 - Opt out: Suppress this warning if the project accepts another form of the value.
+
+**`app_script.invalid-filter-choice`**
+
+- Fix: Use a backed enum value or one of the strict DAL choices shown in the warning. Select the quick fix for a unique close spelling in a quoted string.
+- Exceptions: Checks Twig repository equality filters, shorthand maps and equalsAny or equalsAll lists when the field is known. Skips dynamic values, nulls, incomplete sets, documentation-only lists and partial-match filters.
+- Opt out: Suppress this warning for an intentional query for a legacy value.
 
 **`app_script.invalid-filter-operator`**
 
@@ -900,6 +944,64 @@ Languages: twig. Domain: `shopware.appScripts`.
 - Fix: Use a DAL property name from the entity at this point in the criteria path. The quick fix replaces the misspelled segment when one close match stands out.
 - Exceptions: Only literal paths on known repository or store entities are checked. Dynamic criteria, ambiguous bindings, unresolved association targets and runtime keys are skipped.
 - Opt out: Suppress the warning on the call if an optional extension provides the field at runtime.
+
+## `shopware.app_script.writer`
+
+Checks payload structure, DAL field names, value types, enum and strict choice values, required create fields and delete keys in Twig app script writer payloads.
+
+Languages: twig. Domain: `shopware.appScripts`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `app_script.invalid-delete-field` | warning | yes |
+| `app_script.invalid-writer-choice` | warning | yes |
+| `app_script.invalid-writer-payload` | warning | yes |
+| `app_script.invalid-writer-value` | warning | yes |
+| `app_script.missing-delete-key` | warning | yes |
+| `app_script.missing-required-field` | warning | yes |
+| `app_script.unknown-writer-field` | warning | yes |
+
+**`app_script.invalid-delete-field`**
+
+- Fix: Use only primary key fields in delete rows. Other fields do not constrain which records Shopware deletes.
+- Exceptions: Checks known fields on entities with indexed primary keys, including composite keys and sync deletes.
+- Opt out: Suppress the warning if the payload deliberately carries extra data.
+
+**`app_script.invalid-writer-choice`**
+
+- Fix: Use a backed enum value or one of the field's strict choices in the upsert. A quick fix corrects a unique close spelling in a direct string literal.
+- Exceptions: Checks known literals in direct and sync upserts. Skips documentation-only choices, incomplete sets, nulls, dynamic expressions and ambiguous rows. Shared values are never rewritten.
+- Opt out: Suppress the warning if a custom serializer deliberately accepts additional values.
+
+**`app_script.invalid-writer-payload`**
+
+- Fix: Pass a list of non-empty field maps to upsert, delete or a sync operation. Use the quick fix to wrap a single known row in a list.
+- Exceptions: Checks literal payloads and unambiguous local assignments. Named sync batches are supported. Dynamic values and uncertain keys are skipped.
+- Opt out: Suppress the warning if the payload is deliberately constructed for a different writer.
+
+**`app_script.invalid-writer-value`**
+
+- Fix: Use the DAL field's input type in an upsert. Pass one map for a to-one association and a collection of maps for a to-many association. Quick fixes convert simple boolean and integer literals.
+- Exceptions: Checks known literal values in direct and sync upserts. Float fields accept numeric strings. Null fields, dynamic expressions, unknown types and free-form JSON are skipped.
+- Opt out: Suppress this warning if a custom serializer accepts the supplied type.
+
+**`app_script.missing-delete-key`**
+
+- Fix: Supply each missing primary key in the delete row. For a mapping entity, include both sides of the relationship.
+- Exceptions: Checks direct deletes and sync deletes with known DAL keys. Shopware supplies version keys. Dynamic or ambiguous rows are skipped.
+- Opt out: Suppress the warning if a custom writer supplies the key.
+
+**`app_script.missing-required-field`**
+
+- Fix: Supply the listed properties when creating a record, or provide its existing ID for a partial update. An owning association can supply its foreign key. In VS Code, insert missing fields and tab through the values.
+- Exceptions: Checks top-level upserts with an omitted or literal null generated ID, including sync operations. Honors defaults and inherited values. Skips nested writes, ambiguous keys and possible updates.
+- Opt out: Suppress this warning if a custom write handler supplies the missing values.
+
+**`app_script.unknown-writer-field`**
+
+- Fix: Use a DAL property name on each writer row. A quick fix corrects a close spelling when the replacement is writable and unused.
+- Exceptions: Checks literal upsert, delete and sync rows and follows known associations. Dynamic targets, ambiguous bindings and free-form JSON keys are skipped.
+- Opt out: Suppress the warning for fields supplied outside the indexed definitions.
 
 ## `shopware.criteria`
 
@@ -970,13 +1072,20 @@ Languages: javascript, vue. Domain: `shopware`.
 
 ## `shopware.dal.field`
 
-Checks literal DAL field and association paths in PHP filters, PHP Criteria and Administration Criteria.
+Checks literal DAL paths and equality filter choices in PHP filters, PHP Criteria and Administration Criteria.
 
 Languages: php, javascript, vue. Domain: `shopware.dal`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `shopware.dal.invalid-filter-choice` | warning | yes |
 | `shopware.dal.unknown-field` | warning | yes |
+
+**`shopware.dal.invalid-filter-choice`**
+
+- Fix: Use a backed enum value or one of the strict DAL choices shown in the warning. Select the quick fix for a unique close spelling in a quoted string.
+- Exceptions: Checks PHP equality filters and Administration Criteria.equals and Criteria.equalsAny when the field is known. Skips dynamic values, nulls, incomplete sets, documentation-only lists and partial-match filters.
+- Opt out: Suppress this warning for an intentional query for a legacy value.
 
 **`shopware.dal.unknown-field`**
 
@@ -2255,7 +2364,7 @@ Languages: php, xml, yaml. Domain: `symfony`.
 
 ## `symfony.routing`
 
-Route names that do not exist, and route controllers that are missing, lack the method, or are deprecated.
+Unknown routes, missing or misspelled route parameters, and missing or deprecated controllers and actions.
 
 Languages: php, yaml, xml, twig. Domain: `symfony`.
 
@@ -2265,6 +2374,8 @@ Languages: php, yaml, xml, twig. Domain: `symfony`.
 | `symfony.controller.method.missing` | warning | yes |
 | `symfony.controller.target.missing` | warning | yes |
 | `symfony.route.missing` | error | yes |
+| `symfony.route.parameter-missing` | error | yes |
+| `symfony.route.parameter-typo` | warning | yes |
 
 **`symfony.controller.deprecated`**
 
@@ -2283,6 +2394,18 @@ Languages: php, yaml, xml, twig. Domain: `symfony`.
 
 - Fix: Use the name of an existing route; a quick fix offers close names.
 - Exceptions: Names built at runtime are not checked.
+
+**`symfony.route.parameter-missing`**
+
+- Fix: Supply the required path parameters in the Twig hash or PHP array. The quick fix inserts variables named after the missing parameters. Check their values before using the fix.
+- Exceptions: Only static keys on a single known route are checked. Defaults, dynamic maps, extra query keys and route comparisons are skipped.
+- Opt out: Suppress the error on the call if a custom router provides the parameters at runtime.
+
+**`symfony.route.parameter-typo`**
+
+- Fix: Rename the key to the missing route parameter. The quick fix keeps the current value.
+- Exceptions: A warning requires one close match to a missing required parameter. Additional query parameters are allowed.
+- Opt out: If this is an intentional query parameter, supply the missing route parameter separately.
 
 ## `symfony.serializer`
 

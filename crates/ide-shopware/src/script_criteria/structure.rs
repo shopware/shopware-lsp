@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use swlsp_shopware_dal::request_criteria::TypedObject;
 use swlsp_suggestion::{Case, unique_closest_by};
-use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
-use swlsp_twig::{LiteralProperty, literal_properties};
+use swlsp_syntax::TextRange;
+use swlsp_twig::LiteralProperty;
 
 use super::shape::{Choice, Object};
 
@@ -46,22 +46,22 @@ pub(crate) enum StructureIssue {
     },
 }
 
-pub(super) fn check(kind: Object, hash: &SyntaxNode, issues: &mut Vec<StructureIssue>) {
-    let Some(properties) = literal_properties(hash) else {
-        return;
-    };
-    // Without a type literal, the object itself is the missing property's owner.
-    let anchor = hash.range_trimmed_trivia();
+pub(super) fn check(
+    kind: &Object,
+    properties: &Properties,
+    anchor: TextRange,
+    issues: &mut Vec<StructureIssue>,
+) {
     match kind {
-        Object::Aggregation => aggregation::check(&properties, anchor, issues),
+        Object::Aggregation => aggregation::check(properties, anchor, issues),
         Object::Sorting => {
-            require(&properties, &["field"], "Sorting", anchor, issues);
-            check_value(&properties, "order", Choice::SortOrder, issues);
+            require(properties, &["field"], "Sorting", anchor, issues);
+            check_value(properties, "order", Choice::SortOrder, issues);
         }
-        Object::ScoredQuery => require(&properties, &["query"], "Scored query", anchor, issues),
-        Object::Filter => check_filter(&properties, anchor, issues),
+        Object::ScoredQuery => require(properties, &["query"], "Scored query", anchor, issues),
+        Object::Filter => check_filter(properties, anchor, issues),
         Object::SimpleFilter => {
-            for (field, property) in &properties {
+            for (field, property) in properties {
                 // PHP can interpret quoted numeric keys as a list of filters.
                 if !field.bytes().all(|byte| byte.is_ascii_digit()) {
                     value::check("shorthand", field, property, issues);

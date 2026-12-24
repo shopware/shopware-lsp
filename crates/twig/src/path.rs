@@ -20,15 +20,6 @@ fn normalized_script_app(app: &str) -> String {
     swlsp_uriutil::filepath::normalized_key(app)
 }
 
-fn valid_script_relative(relative: &str) -> bool {
-    !relative.is_empty()
-        && !relative.contains('\\')
-        && !relative.starts_with('/')
-        && relative
-            .split('/')
-            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
-}
-
 pub(crate) fn script_file_key(path: &str) -> Option<String> {
     let cleaned = clean(path);
     let (app, relative) = swlsp_appscript::script_path(&cleaned)?;
@@ -45,7 +36,7 @@ pub(crate) fn script_template_key(path: &str, template: &str) -> Option<String> 
     let cleaned = clean(path);
     let (app, current) = swlsp_appscript::script_path(&cleaned)?;
     if (!template.starts_with("include/") && template != current)
-        || !valid_script_relative(template)
+        || !swlsp_appscript::valid_script_relative(template)
     {
         return None;
     }

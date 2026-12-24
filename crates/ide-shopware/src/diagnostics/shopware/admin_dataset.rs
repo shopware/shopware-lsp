@@ -184,8 +184,7 @@ impl ProjectAnalysis for AdminDataset {
         let reads: HashSet<_> = app
             .permissions
             .iter()
-            .filter(|p| p.operation == "read")
-            .map(|p| p.entity.as_str())
+            .filter_map(|p| swlsp_extension::granted_read_entity(&p.operation, &p.entity))
             .collect();
         let has_wildcard_read = reads.contains("*");
         let manifest = filepath::join(&[&app.path, "manifest.xml"]);

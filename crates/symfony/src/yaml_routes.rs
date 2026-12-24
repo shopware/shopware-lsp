@@ -45,7 +45,20 @@ pub fn parse_yaml_routes_tree(
         if path.is_empty() {
             continue;
         }
+        let mut defaults = crate::RouteDefaults::default();
+        if let Some(map) = yamlquery::property(&definition, "defaults") {
+            defaults.dynamic = !yamlquery::is_mapping(&map);
+            for pair in yamlquery::pairs(&map) {
+                if let Some(key) = yamlquery::pair_key(&pair) {
+                    let key = yamlquery::scalar_value(&key);
+                    defaults.dynamic |= key == "<<";
+                    defaults.keys.push(key);
+                }
+            }
+            defaults.retain_path_keys(&path);
+        }
         routes.push(Route {
+            defaults,
             name,
             path,
             controller: yaml_scalar(yaml_property(Some(&definition), "controller").as_ref()),

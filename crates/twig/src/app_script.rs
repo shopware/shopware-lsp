@@ -5,12 +5,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use swlsp_appscript::script_hook_name;
 use swlsp_parser_twig::{query, syntax::*};
 use swlsp_php_semantic::Symbol;
 use swlsp_php_types::{Kind, ShapeField, Type};
-use swlsp_syntax::SyntaxNode;
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
+use crate::macros::direct_child;
 use crate::{PhpAccessResolver, inference::SetIndex, is_variable_use, macros::literal_name};
 
 pub struct ScriptContext {
@@ -48,12 +48,20 @@ impl PhpAccessResolver<'_> {
         if let Some(invocation) = &self.invocation {
             return invocation.script.clone();
         }
-        let name = script_hook_name(path)?;
-        let key = (name, script_blocks(node));
+        if !self.is_app_script(path) {
+            return None;
+        }
+        let key = (path.to_owned(), script_blocks(node));
         if let Some(context) = self.scripts.borrow().get(&key) {
             return context.clone();
         }
-        let context = self.resolve_script(&key.0, &key.1).map(Rc::new);
+        let scripts = self.twig?.app_scripts()?;
+        let context = scripts
+            .hook_for_script(path)
+            .ok()
+            .flatten()
+            .and_then(|name| self.resolve_script(&name, &key.1))
+            .map(Rc::new);
         self.scripts.borrow_mut().insert(key, context.clone());
         context
     }
@@ -85,6 +93,15 @@ impl PhpAccessResolver<'_> {
         })
     }
 
+    pub(crate) fn script_debug_type(&self, path: &str) -> Option<Type> {
+        // ScriptExecutor registers this global independently of the hook.
+        const DEBUG: &str = r"Shopware\Core\Framework\Script\Debugging\Debug";
+        if !self.is_app_script(path) || self.snapshot().classes(DEBUG).is_empty() {
+            return None;
+        }
+        Some(Type::named(DEBUG, vec![]))
+    }
+
     pub(crate) fn script_variable_type(
         &self,
         path: &str,
@@ -92,6 +109,11 @@ impl PhpAccessResolver<'_> {
         anchor: &SyntaxNode,
         name: &str,
     ) -> Option<Type> {
+        if name == "debug" {
+            return self
+                .script_debug_type(path)
+                .filter(|_| !self.declarations_for(root).contains_key(name));
+        }
         if !matches!(name, "hook" | "services") {
             return None;
         }
@@ -191,22 +213,184 @@ fn shadowed(sets: &SetIndex, node: &SyntaxNode, name: &str) -> bool {
         })
 }
 
+mod response;
+mod writer;
+pub use response::UnusedResponse;
+pub use writer::{
+    InvalidWriterInput, WriterInput, WriterPayloads, WriterRow, WriterTarget,
+    script_writer_payloads,
+};
+
+pub struct ScriptServiceAccess {
+    pub member: SyntaxNode,
+    pub unused_response: Option<UnusedResponse>,
+    pub call: Option<ScriptServiceCall>,
+}
+
+/// Only direct calls on the corresponding unshadowed service. Computed
+/// arguments stay opaque, including calls nested in unrelated arguments.
+pub enum ScriptServiceCall {
+    ConfigKey(SyntaxNode),
+    ConfigRead(SyntaxNode),
+    Entity {
+        literal: SyntaxNode,
+        criteria: Option<SyntaxNode>,
+        write: Option<String>,
+    },
+    Sync(Vec<SyntaxNode>),
+}
+
+fn method(call: &SyntaxNode) -> Option<(SyntaxNode, SyntaxNode)> {
+    let method = direct_child(call, TWIG_OPERAND)?.first_child()?;
+    let name = crate::accessor_member_name_node(&method)?;
+    let receiver = direct_child(&method, TWIG_OPERAND)?.first_child()?;
+    Some((receiver, name))
+}
+
+fn service_call(
+    sets: &SetIndex,
+    member: &SyntaxNode,
+    accessor: &SyntaxNode,
+) -> Option<ScriptServiceCall> {
+    let call = query::function_call_at(member)?;
+    let (receiver, name) = method(&call)?;
+    if receiver != *accessor {
+        return None;
+    }
+    let service = literal_name(member).0;
+    let method = literal_name(&name).0;
+    let complete =
+        || direct_child(&call, TWIG_ARGUMENTS)?.child_token_of_kind(TK_CLOSE_PARENTHESIS);
+    match (service.as_str(), method.as_str()) {
+        ("config", "app") => Some(ScriptServiceCall::ConfigKey(config_argument(&call)?)),
+        ("config", "get") => {
+            complete()?;
+            query::call_argument(&call, 0, "key")?;
+            Some(ScriptServiceCall::ConfigRead(name))
+        }
+        ("writer", "sync") => {
+            complete()?;
+            let payload = query::call_argument(&call, 0, "payload")?;
+            Some(ScriptServiceCall::Sync(collection_hashes(sets, payload)?))
+        }
+        ("repository" | "store" | "writer", _) => {
+            let literal = crate::script_repository::entity_argument(&call)?;
+            let mut criteria = None;
+            let mut write = None;
+            if service == "repository" {
+                criteria = query::call_argument(&call, 1, "criteria").and_then(|value| {
+                    crate::script_repository::criteria_hash_expression(sets, value)
+                });
+            } else if service == "writer"
+                && complete().is_some()
+                && let Some(payload) = query::call_argument(&call, 1, "payload")
+                && !crate::literal_value::assigned_value(sets, payload).is_some_and(|(_, node)| {
+                    crate::literal_value::collection_empty(&node) == Some(true)
+                })
+            {
+                write = Some(method);
+            }
+            Some(ScriptServiceCall::Entity {
+                literal,
+                criteria,
+                write,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Sync operations and writer rows can be supplied as a list or a keyed map.
+/// Only take the direct values of the collection.
+fn collection_hashes(sets: &SetIndex, expression: SyntaxNode) -> Option<Vec<SyntaxNode>> {
+    use crate::literal_value::{assigned_value, literal_properties};
+    let (_, collection) = assigned_value(sets, expression)?;
+    let values: Vec<_> = match collection.kind() {
+        TWIG_LITERAL_ARRAY => {
+            query::list_items(&direct_child(&collection, TWIG_LITERAL_ARRAY_INNER)?)
+                .filter(|node| node.kind() == TWIG_EXPRESSION)
+                .collect()
+        }
+        TWIG_LITERAL_HASH => literal_properties(&collection)?
+            .into_values()
+            .filter_map(|property| property.value)
+            .collect(),
+        _ => return None,
+    };
+    Some(
+        values
+            .into_iter()
+            .filter_map(|value| {
+                let (_, node) = assigned_value(sets, value)?;
+                (node.kind() == TWIG_LITERAL_HASH).then_some(node)
+            })
+            .collect(),
+    )
+}
+
 /// Direct reads of services.<name>, excluding lookalikes in text, string
 /// literals and scopes that bind their own services variable.
-pub fn script_service_accesses(root: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> + '_ {
+pub fn script_service_accesses(
+    root: &SyntaxNode,
+) -> impl Iterator<Item = ScriptServiceAccess> + '_ {
     let sets = crate::inference::set_index(root);
     query::iterate_nodes(root, &[TWIG_ACCESSOR]).filter_map(move |accessor| {
-        let operand = crate::macros::direct_child(&accessor, TWIG_OPERAND)?;
-        let receiver = crate::php_access::first_twig_child(&operand)?;
-        if receiver.kind() != TWIG_LITERAL_NAME
-            || literal_name(&receiver).0 != "services"
-            || receiver
-                .ancestors()
-                .any(|a| matches!(a.kind(), TWIG_VERBATIM | HTML_COMMENT))
-            || shadowed(&sets, &receiver, "services")
-        {
-            return None;
-        }
-        crate::accessor_member_name_node(&accessor)
+        let member = service_member(&accessor, &sets)?;
+        let unused_response = response::unused(root, &member, &sets);
+        let call = service_call(&sets, &member, &accessor);
+        Some(ScriptServiceAccess {
+            call,
+            member,
+            unused_response,
+        })
     })
+}
+
+fn service_member(accessor: &SyntaxNode, sets: &SetIndex) -> Option<SyntaxNode> {
+    let receiver = crate::macros::direct_child(accessor, TWIG_OPERAND)?.first_child()?;
+    if receiver.kind() != TWIG_LITERAL_NAME
+        || literal_name(&receiver).0 != "services"
+        || receiver
+            .ancestors()
+            .any(|a| matches!(a.kind(), TWIG_VERBATIM | HTML_COMMENT))
+        || shadowed(sets, &receiver, "services")
+    {
+        return None;
+    }
+    crate::accessor_member_name_node(accessor)
+}
+
+fn config_argument(call: &SyntaxNode) -> Option<SyntaxNode> {
+    let argument = query::call_argument(call, 0, "key")?;
+    let literal = crate::macros::direct_child(&argument, TWIG_LITERAL_STRING)?;
+    query::string_is_static(&literal).then_some(literal)
+}
+
+/// Only the key of services.config.app(), never the sales channel argument
+/// or a locally bound service object.
+pub fn script_config_key_at(node: &SyntaxNode) -> Option<SyntaxNode> {
+    let literal = query::literal_string_at(node)?;
+    let call = query::function_call_at(&literal)?;
+    let (receiver, method) = method(&call)?;
+    if literal_name(&method).0 != "app" || config_argument(&call)? != literal {
+        return None;
+    }
+    let root = call.ancestors().last()?;
+    let member = service_member(&receiver, &crate::inference::set_index(&root))?;
+    (literal_name(&member).0 == "config").then_some(literal)
+}
+
+/// A response redirect passes a Symfony route name, even before the hook's
+/// service factory has been resolved. Local bindings take precedence.
+pub fn script_route_parameter(path: &str, call: &SyntaxNode) -> Option<&'static str> {
+    if !path.contains("scripts") || !is_script_path(path) {
+        return None;
+    }
+    let (receiver, method) = method(call)?;
+    if literal_name(&method).0 != "redirect" {
+        return None;
+    }
+    let root = call.ancestors().last()?;
+    let member = service_member(&receiver, &crate::inference::set_index(&root))?;
+    (literal_name(&member).0 == "response").then_some("route")
 }

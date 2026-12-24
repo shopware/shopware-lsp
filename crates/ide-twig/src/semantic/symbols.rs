@@ -1410,13 +1410,15 @@ impl<'a> Collector<'a> {
             );
             return;
         }
-        if matches!(name, "hook" | "services") && self.path.contains("scripts") {
+        if matches!(name, "hook" | "services" | "debug") && self.path.contains("scripts") {
             self.prepare_access();
             if let Some(access) = &self.access
                 && let Some(node) = self.root.node_at(range.start())
-                && access.script_context(&self.path, &node).is_some()
+                && access
+                    .visible_script_variable(&self.path, self.root, &node, name)
+                    .is_some()
             {
-                if name == "services" {
+                if matches!(name, "services" | "debug") {
                     self.emit(
                         range,
                         SEMANTIC_TOKEN_VARIABLE,

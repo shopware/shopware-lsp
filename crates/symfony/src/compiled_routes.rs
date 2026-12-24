@@ -216,9 +216,13 @@ fn compiled_route_from_array(
         line_at(line_index, node.range_trimmed_trivia().start())
     });
     let defaults = compiled_array_element(Some(config), 1);
+    let path = compiled_route_path(compiled_array_element(Some(config), 3).as_ref());
+    let mut keys = crate::php_routes::php_defaults(defaults.as_ref());
+    keys.retain_path_keys(&path);
     Route {
         name: name.to_owned(),
-        path: compiled_route_path(compiled_array_element(Some(config), 3).as_ref()),
+        defaults: keys,
+        path,
         controller: normalize_php_route_controller(&compiled_array_string_value(
             defaults.as_ref(),
             "_controller",

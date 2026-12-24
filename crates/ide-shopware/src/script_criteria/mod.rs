@@ -1,5 +1,7 @@
 //! Shared resolution of Twig app script repository criteria.
 mod check;
+mod filter;
+pub(crate) use check::repository_reads;
 mod occurrences;
 mod shape;
 mod structure;
@@ -11,16 +13,14 @@ pub(crate) use structure::StructureIssue;
 use std::sync::Arc;
 use swlsp_lsp::{Context, SyntaxContext};
 use swlsp_php::PhpIndex;
-use swlsp_shopware_dal::{
-    Definition, Field, FieldPath, association_target, unique_entity_definition,
-};
+use swlsp_shopware_dal::{Definition, FieldPath, association_target, unique_entity_definition};
 use swlsp_syntax::{TextRange, TextSize};
 use swlsp_twig::{
     LiteralCompletion, LiteralStep, PhpAccessResolver, ScriptAggregationLookup, TwigIndexer,
     literal_completion_at,
 };
 
-use crate::dal_criteria::{Catalog, Snapshot, scoped_definition};
+use crate::dal_criteria::{Catalog, ScriptReference, Snapshot, scoped_definition};
 use shape::Role;
 
 pub(crate) fn valid_aggregation_name(name: &str) -> bool {
@@ -61,6 +61,21 @@ impl ScriptCriteria {
         )
     }
 
+    fn criteria_entity(
+        &self,
+        ctx: &Context,
+        syntax: &SyntaxContext,
+        expression: &swlsp_syntax::SyntaxNode,
+    ) -> Option<String> {
+        let root = syntax.root.as_ref()?;
+        let path = swlsp_uriutil::path(&syntax.document.as_ref()?.uri).ok()?;
+        let resolver =
+            PhpAccessResolver::new(self.php.as_ref(), Some(&self.twig)).for_document(root);
+        let entity =
+            resolver.script_criteria_entity(&path, root, expression, || ctx.is_cancelled())?;
+        (!ctx.is_cancelled()).then_some(entity)
+    }
+
     pub(crate) fn at<'a>(
         &self,
         ctx: &Context,
@@ -71,14 +86,7 @@ impl ScriptCriteria {
         let position = literal_completion_at(root, offset)?;
         let (associations, steps) = association_scope(&position.path);
         let role = shape::classify(steps, &position)?;
-        let path = swlsp_uriutil::path(&syntax.document.as_ref()?.uri).ok()?;
-        let resolver =
-            PhpAccessResolver::new(self.php.as_ref(), Some(&self.twig)).for_document(root);
-        let entity = resolver
-            .script_criteria_entity(&path, root, &position.expression, || ctx.is_cancelled())?;
-        if ctx.is_cancelled() {
-            return None;
-        }
+        let entity = self.criteria_entity(ctx, syntax, &position.expression)?;
         Some(Criteria {
             snapshot: self.catalog.snapshot(ctx)?,
             source: syntax.source(),
@@ -116,26 +124,6 @@ pub(crate) enum SiteKind<'a> {
         bucket_count: bool,
     },
     Names(&'static [&'static str], &'static str),
-}
-
-pub(crate) struct Reference<'a> {
-    pub(crate) range: TextRange,
-    pub(crate) definition: &'a Definition,
-    pub(crate) field: Option<&'a Field>,
-    pub(crate) target: Option<&'a Definition>,
-}
-
-impl Reference<'_> {
-    pub(crate) fn declaration(&self) -> (&str, TextRange, u32) {
-        match self.field {
-            Some(field) => (self.definition.field_file(field), field.range, field.line),
-            None => (
-                &self.definition.file,
-                self.definition.name_range,
-                self.definition.line,
-            ),
-        }
-    }
 }
 
 impl Criteria<'_> {
@@ -200,7 +188,7 @@ impl Criteria<'_> {
 
     /// Resolve the existing token, never an empty completion position or a
     /// similarly named field on another entity.
-    pub(crate) fn reference(&self) -> Option<Reference<'_>> {
+    pub(crate) fn reference(&self) -> Option<ScriptReference<'_>> {
         let Site {
             mut definition,
             range,
@@ -233,7 +221,7 @@ impl Criteria<'_> {
                 })?),
             };
         let target = field.and_then(|field| association_target(&self.snapshot.definitions, field));
-        Some(Reference {
+        Some(ScriptReference {
             range,
             definition,
             field,
