@@ -7,6 +7,7 @@
 
 mod compiled_catalog_index;
 mod compiled_route_catalog;
+mod constructor_bindings;
 mod container_catalog;
 mod model;
 mod path_match;
@@ -119,6 +120,7 @@ pub use crate::service_argument_reference::{
     xml_service_method_references, yaml_service_argument_references,
     yaml_service_method_reference_at, yaml_service_method_references,
 };
+pub use crate::service_index::is_php_service_config_candidate;
 pub use crate::service_navigation::{ServiceConfiguration, service_configuration_in_document};
 pub use crate::service_resolution::resolve_configured_service_class;
 pub use crate::service_tag_contract::{
@@ -156,6 +158,7 @@ pub use compiled_catalog_index::{CompiledCatalogIndex, CompiledCatalogRecord};
 pub use compiled_route_catalog::{
     CompiledRouteCatalog, parse_compiled_routes, parse_compiled_routes_tree,
 };
+pub use constructor_bindings::ConstructorBindings;
 pub use container_catalog::ContainerCatalog;
 pub use model::{
     ContainerTwigComponent, ContainerTwigGlobal, Location, Parameter, PhpServiceConfig, Route,

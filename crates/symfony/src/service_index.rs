@@ -2,7 +2,8 @@
 //! prototypes from XML, YAML, and PHP configuration files, merged with the
 //! compiled container.
 
-use std::collections::{HashMap, HashSet};
+use crate::ConstructorBindings;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -22,6 +23,7 @@ use crate::path_match::path_matches_config_pattern;
 use crate::util::Lowercase;
 use crate::workspace_symbols::add_service_workspace_symbols;
 
+const PATH_BINDINGS: u8 = 1 << 3;
 const PATH_SERVICES: u8 = 1;
 const PATH_PARAMETERS: u8 = 1 << 1;
 const PATH_PROTOTYPES: u8 = 1 << 2;
@@ -56,6 +58,7 @@ type PathWrites<T> = Vec<(String, Vec<(String, T)>)>;
 struct PreparedServices {
     services: Vec<Service>,
     parameters: Vec<Parameter>,
+    bindings: BTreeMap<String, ConstructorBindings>,
     service_write: PathWrites<Service>,
     parameter_write: PathWrites<Parameter>,
     prototype_write: PathWrites<ServicePrototype>,
@@ -65,6 +68,7 @@ struct PreparedServices {
 /// files.
 pub struct ServiceIndex {
     project_root: String,
+    pub(crate) bindings: DataIndexer<ConstructorBindings>,
     pub(crate) services: DataIndexer<Service>,
     pub(crate) parameters: DataIndexer<Parameter>,
     pub(crate) prototypes: DataIndexer<ServicePrototype>,
@@ -90,6 +94,7 @@ impl ServiceIndex {
     /// as an input (`ProblemAnalyzer::input_revision`).
     pub fn revision(&self) -> u64 {
         self.services.revision()
+            + self.bindings.revision()
             + self.parameters.revision()
             + self.prototypes.revision()
             + self.container.revision()
@@ -119,8 +124,14 @@ impl ServiceIndex {
             "symfony.service_prototypes",
             store,
         )?;
+        let bindings = DataIndexer::repository(
+            config_dir.join("symfony.constructor_bindings"),
+            "symfony.constructor_bindings",
+            store,
+        )?;
         let mut indexed_paths: HashMap<String, u8> = HashMap::new();
         for (repository_paths, kind) in [
+            (bindings.get_all_file_paths(), PATH_BINDINGS),
             (services.get_all_file_paths(), PATH_SERVICES),
             (parameters.get_all_file_paths(), PATH_PARAMETERS),
             (prototypes.get_all_file_paths(), PATH_PROTOTYPES),
@@ -128,6 +139,7 @@ impl ServiceIndex {
             let paths = match repository_paths {
                 Ok(paths) => paths,
                 Err(error) => {
+                    let _ = bindings.close();
                     let _ = services.close();
                     let _ = parameters.close();
                     let _ = prototypes.close();
@@ -135,11 +147,14 @@ impl ServiceIndex {
                 }
             };
             for path in paths {
-                *indexed_paths.entry(path).or_default() |= kind;
+                *indexed_paths
+                    .entry(swlsp_uriutil::filepath::normalized_key(&path))
+                    .or_default() |= kind;
             }
         }
         Ok(Self {
             project_root: project_root.to_owned(),
+            bindings,
             services,
             parameters,
             prototypes,
@@ -204,11 +219,22 @@ impl ServiceIndex {
         self.container.container_exists()
     }
 
-    fn has_indexed_path(&self, path: &str) -> bool {
+    /// Whether an unsaved change to this file may hide constructor injections.
+    pub fn has_constructor_bindings(&self, path: &str) -> bool {
+        let key = swlsp_uriutil::filepath::normalized_key(path);
         self.indexed_paths
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(path)
+            .get(&key)
+            .is_some_and(|kinds| kinds & PATH_BINDINGS != 0)
+    }
+
+    fn has_indexed_path(&self, path: &str) -> bool {
+        let key = swlsp_uriutil::filepath::normalized_key(path);
+        self.indexed_paths
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
             .is_some_and(|kinds| *kinds != 0)
     }
 
@@ -239,32 +265,41 @@ impl ServiceIndex {
         if path.contains("var/cache") {
             return None;
         }
-        let (services, parameters, prototypes) = match file.extension() {
+        let (services, parameters, prototypes, references) = match file.extension() {
             ".xml" => crate::xml_services::parse_xml_service_config_tree(
                 path,
                 file.syntax_tree(),
                 file.line_index(),
+                true,
             ),
             ".yaml" | ".yml" => crate::yaml_services::parse_yaml_service_config_tree(
                 path,
                 file.syntax_tree(),
                 file.line_index(),
+                true,
             ),
             ".php" => {
                 if !is_php_service_config_candidate(file.source()) {
                     if !self.has_indexed_path(path) {
                         return None;
                     }
-                    (Vec::new(), Vec::new(), Vec::new())
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new())
                 } else {
                     let tree = file.syntax_tree()?;
-                    let config = crate::php_service_config(path, &tree.root(), file.line_index());
-                    (config.services, config.parameters, config.prototypes)
+                    let config =
+                        crate::php_services::indexed_config(path, &tree.root(), file.line_index());
+                    (
+                        config.services,
+                        config.parameters,
+                        config.prototypes,
+                        config.references,
+                    )
                 }
             }
             _ => return None,
         };
 
+        let bindings = ConstructorBindings::collect(path, references);
         // One entry per id; a repeated id keeps the last value.
         let mut service_write: PathWrites<Service> = vec![(path.to_owned(), Vec::new())];
         for service in &services {
@@ -287,6 +322,7 @@ impl ServiceIndex {
         Some(PreparedServices {
             services,
             parameters,
+            bindings,
             service_write,
             parameter_write,
             prototype_write,
@@ -299,6 +335,7 @@ impl ServiceIndex {
         let Some(PreparedServices {
             services,
             parameters,
+            bindings,
             service_write,
             parameter_write,
             prototype_write,
@@ -310,10 +347,18 @@ impl ServiceIndex {
         // Every indexer sees every file; one without service data, now or
         // before, changes nothing and must not invalidate derived caches.
         let changed = self.has_indexed_path(file.path())
+            || !bindings.is_empty()
             || service_write.iter().any(|(_, items)| !items.is_empty())
             || parameter_write.iter().any(|(_, items)| !items.is_empty())
             || prototype_write.iter().any(|(_, items)| !items.is_empty());
         let mutation = file.mutation();
+        self.bindings.batch_save_items_in(
+            mutation,
+            [(
+                file.path(),
+                bindings.iter().map(|(class, refs)| (class.as_str(), refs)),
+            )],
+        )?;
         self.parameters.batch_save_items_in(
             mutation,
             parameter_write.iter().map(|(path, items)| {
@@ -344,12 +389,15 @@ impl ServiceIndex {
 
         let mut states: HashMap<String, PathState> = HashMap::new();
         let mut add = |path: &str, kind: u8, present: bool| {
-            let state = states.entry(path.to_owned()).or_default();
+            let state = states
+                .entry(swlsp_uriutil::filepath::normalized_key(path))
+                .or_default();
             state.touched |= kind;
             if present {
                 state.present |= kind;
             }
         };
+        add(file.path(), PATH_BINDINGS, !bindings.is_empty());
         for (path, items) in service_write {
             add(path, PATH_SERVICES, !items.is_empty());
         }
@@ -381,6 +429,7 @@ impl ServiceIndex {
     fn remove(&self, paths: &[String], mutation: Option<&Mutation>) -> Result<()> {
         let changed = paths.iter().any(|path| self.has_indexed_path(path));
         let results = [
+            self.bindings.batch_delete_by_file_paths_in(mutation, paths),
             self.services.batch_delete_by_file_paths_in(mutation, paths),
             self.parameters
                 .batch_delete_by_file_paths_in(mutation, paths),
@@ -390,10 +439,13 @@ impl ServiceIndex {
         for result in results {
             result?;
         }
-        let paths = paths.to_vec();
+        let keys: Vec<String> = paths
+            .iter()
+            .map(|path| swlsp_uriutil::filepath::normalized_key(path))
+            .collect();
         self.publish_paths(mutation, move |indexed| {
-            for path in &paths {
-                indexed.remove(path);
+            for key in &keys {
+                indexed.remove(key);
             }
         })?;
         if changed {
@@ -404,6 +456,7 @@ impl ServiceIndex {
 
     fn clear_all(&self, mutation: Option<&Mutation>) -> Result<()> {
         let results = [
+            self.bindings.clear_in(mutation),
             self.services.clear_in(mutation),
             self.parameters.clear_in(mutation),
             self.prototypes.clear_in(mutation),
@@ -898,7 +951,7 @@ fn upsert<T>(items: &mut Vec<(String, T)>, key: String, value: T) {
 }
 
 /// Cheap byte check selecting PHP files that may configure services.
-pub(crate) fn is_php_service_config_candidate(content: &str) -> bool {
+pub fn is_php_service_config_candidate(content: &str) -> bool {
     let fluent = content.contains("ContainerConfigurator")
         && (content.contains("->services") || content.contains("->parameters"));
     let array = (content.contains("'services'")
@@ -992,6 +1045,7 @@ impl Indexer for ServiceIndex {
 
     fn close(&self) -> Result<()> {
         let results = [
+            self.bindings.close(),
             self.services.close(),
             self.parameters.close(),
             self.prototypes.close(),

@@ -3,7 +3,8 @@
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 
-use crate::model::{Parameter, Service, ServicePrototype, TagMap};
+use crate::model::{Parameter, Service, ServiceArgumentReference, ServicePrototype, TagMap};
+use crate::service_argument_reference::xml_service_constructor_references;
 use crate::util::{
     configured_service_bool, deprecated_config_value, deprecation_message, node_line,
     service_config_path, xml_attr, xml_attribute_content_range, xml_element_text,
@@ -22,7 +23,7 @@ pub fn parse_xml_services_tree(
     tree: Option<&Tree>,
     line_index: &LineIndex,
 ) -> (Vec<Service>, Vec<Parameter>) {
-    let (services, parameters, _) = parse_xml_service_config_tree(path, tree, line_index);
+    let (services, parameters, _, _) = parse_xml_service_config_tree(path, tree, line_index, false);
     (services, parameters)
 }
 
@@ -30,7 +31,13 @@ pub(crate) fn parse_xml_service_config_tree(
     path: &str,
     tree: Option<&Tree>,
     line_index: &LineIndex,
-) -> (Vec<Service>, Vec<Parameter>, Vec<ServicePrototype>) {
+    collect_references: bool,
+) -> (
+    Vec<Service>,
+    Vec<Parameter>,
+    Vec<ServicePrototype>,
+    Vec<ServiceArgumentReference>,
+) {
     let Some(tree) = tree else {
         return Default::default();
     };
@@ -41,11 +48,15 @@ pub(crate) fn parse_xml_service_config_tree(
     let mut services = Vec::new();
     let mut parameters = Vec::new();
     let mut prototypes = Vec::new();
+    let mut references = Vec::new();
     for child in xmlquery::child_elements(&container, &[]) {
         match xmlquery::element_name(&child).as_deref().unwrap_or("") {
             "service" => {
                 let service = process_xml_service(&child, line_index, path, false, false);
                 if !service.id.is_empty() {
+                    if collect_references {
+                        xml_service_constructor_references(&child, &mut references);
+                    }
                     services.push(service);
                 }
             }
@@ -68,6 +79,9 @@ pub(crate) fn parse_xml_service_config_tree(
                         default_autowire_set,
                     );
                     if !service.id.is_empty() {
+                        if collect_references {
+                            xml_service_constructor_references(&node, &mut references);
+                        }
                         services.push(service);
                     }
                 }
@@ -107,7 +121,7 @@ pub(crate) fn parse_xml_service_config_tree(
             _ => {}
         }
     }
-    (services, parameters, prototypes)
+    (services, parameters, prototypes, references)
 }
 
 fn attr_range(node: &SyntaxNode, name: &str) -> TextRange {

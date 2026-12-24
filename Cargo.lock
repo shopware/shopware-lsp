@@ -4343,6 +4343,7 @@ dependencies = [
  "swlsp-php-resolver",
  "swlsp-syntax",
  "swlsp-textutil",
+ "swlsp-uriutil",
  "tempfile",
 ]
 

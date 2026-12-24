@@ -198,3 +198,42 @@ fn numeric_index_matches_atoi() {
     assert_eq!(numeric_index(""), -1);
     assert_eq!(numeric_index("x"), -1);
 }
+
+#[test]
+fn xml_and_yaml_arguments_respect_parent_index_and_typed_keys() {
+    let xml = r#"<container><services>
+  <service id="app.parented" class="App\Child" parent="app.base">
+    <argument type="service" id="app.appended"/>
+    <argument type="service" id="app.explicit" index="2"/>
+  </service>
+  <service id="app.mixed" class="App\Mixed">
+    <argument type="service" id="app.named" key="$named"/>
+    <argument type="service" id="app.after_named"/>
+  </service>
+</services></container>"#;
+    let xml_refs = xml_service_argument_references(&swlsp_parser_xml::parse(xml).root());
+    assert_eq!(xml_refs.len(), 4);
+    assert_eq!(xml_refs[0].parameter_index, -1);
+    assert_eq!(xml_refs[1].parameter_index, 2);
+    assert_eq!(xml_refs[2].parameter_name, "$named");
+    assert_eq!(xml_refs[2].parameter_index, -1);
+    assert_eq!(xml_refs[3].parameter_index, -1);
+
+    let yaml = r"services:
+  App\Typed:
+    arguments:
+      LoggerInterface: '@logger'
+      EntityRepository $productRepository: '@product.repository'
+  App\Child:
+    parent: app.base
+    arguments:
+      - '@product.repository'
+";
+    let yaml_refs = yaml_service_argument_references(&swlsp_parser_yaml::parse(yaml).root());
+    assert_eq!(yaml_refs.len(), 3);
+    assert_eq!(yaml_refs[0].parameter_name, "");
+    assert_eq!(yaml_refs[0].parameter_index, -1);
+    assert_eq!(yaml_refs[1].parameter_name, "$productRepository");
+    assert_eq!(yaml_refs[1].parameter_index, -1);
+    assert_eq!(yaml_refs[2].parameter_index, -1);
+}

@@ -61,22 +61,13 @@ pub fn php_service_argument_references(
     root: &SyntaxNode,
     line_index: &LineIndex,
 ) -> Vec<ServiceArgumentReference> {
-    let source = root.text_string();
-    let has_fluent = source.contains("->arg");
-    let has_legacy = source.contains("'arguments'") || source.contains("\"arguments\"");
-    if !has_fluent && !has_legacy {
-        return Vec::new();
-    }
-    let mut references = Vec::new();
-    if has_fluent {
-        let config = parse_php_service_config_tree_with_references(path, root, line_index, true);
-        references.extend(config.references);
-        references.extend(direct_php_service_argument_references(path, root));
-    }
-    if has_legacy {
-        references.extend(legacy_php_service_argument_references(path, root));
-    }
-    unique_service_argument_references(references)
+    let mut config = if line_index.source().contains("->arg") {
+        parse_php_service_config_tree_with_references(path, root, line_index, true)
+    } else {
+        PhpServiceConfig::default()
+    };
+    collect_other_arguments(&mut config, path, root, line_index.source());
+    unique_service_argument_references(config.references)
 }
 
 /// Statically knowable method names from Symfony's PHP configurator API and
@@ -111,7 +102,47 @@ pub(crate) fn parse_php_service_config_tree(
     root: &SyntaxNode,
     line_index: &LineIndex,
 ) -> PhpServiceConfig {
-    let config = parse_php_service_config_tree_with_references(path, root, line_index, false);
+    parse_config(path, root, line_index, false)
+}
+
+/// Collect constructor references during the same fluent evaluation as the services.
+pub(crate) fn indexed_config(
+    path: &str,
+    root: &SyntaxNode,
+    line_index: &LineIndex,
+) -> PhpServiceConfig {
+    let mut config = parse_config(path, root, line_index, true);
+    collect_other_arguments(&mut config, path, root, line_index.source());
+    config
+}
+
+// Both the indexed and unsaved views include the direct and legacy forms
+// that are not covered by evaluating the fluent configurator callback.
+fn collect_other_arguments(
+    config: &mut PhpServiceConfig,
+    path: &str,
+    root: &SyntaxNode,
+    source: &str,
+) {
+    if source.contains("->arg") {
+        config
+            .references
+            .extend(direct_php_service_argument_references(path, root));
+    }
+    if source.contains("'arguments'") || source.contains("\"arguments\"") {
+        config
+            .references
+            .extend(legacy_php_service_argument_references(path, root));
+    }
+}
+
+fn parse_config(
+    path: &str,
+    root: &SyntaxNode,
+    line_index: &LineIndex,
+    collect: bool,
+) -> PhpServiceConfig {
+    let config = parse_php_service_config_tree_with_references(path, root, line_index, collect);
     merge_php_service_configs(
         config,
         parse_php_array_service_config(path, root, line_index),
