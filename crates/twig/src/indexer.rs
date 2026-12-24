@@ -379,6 +379,16 @@ impl TwigIndexer {
         read(&self.dependencies).services.clone()
     }
 
+    /// Inputs to template path and bundle resolution. A caller's unsaved
+    /// contents can affect variable inference without changing this catalog.
+    pub fn template_catalog_revision(&self) -> u64 {
+        self.files.revision()
+            + read(&self.dependencies)
+                .php
+                .as_ref()
+                .map_or(0, PhpIndex::revision)
+    }
+
     /// Advanced after every committed change to the indexed templates,
     /// blocks, callables, references and usages, and after every change of
     /// the PHP and service indexes globals and PHP usages resolve through;
@@ -1116,6 +1126,16 @@ impl TwigIndexer {
                 .get(&php.semantic_snapshot(), &self.files, None),
             None => Ok(Arc::default()),
         }
+    }
+
+    /// Bundle name and PHP class for unambiguous Shopware roots with indexed
+    /// templates under Resources/views/components/.
+    pub fn shopware_component_bundles(&self) -> Result<Vec<(String, String)>> {
+        Ok(self
+            .namespaces()?
+            .component_bundles()
+            .map(|(name, class)| (name.to_owned(), class.to_owned()))
+            .collect())
     }
 
     /// Lookup keys including the owning app for scripts and bundle classes

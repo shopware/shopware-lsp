@@ -1042,3 +1042,86 @@ fn dal_field_paths_respect_rule_and_domain_in_php() {
 }
 
 mod php_repository;
+
+#[test]
+fn twig_component_props_follow_live_php_and_twig_inputs() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let class = r"<?php namespace App\Twig\Components;
+#[\Symfony\UX\TwigComponent\Attribute\AsTwigComponent]
+class Badge { public int $count = 0; }";
+    let php = file_uri(&write_file(root, "src/Twig/Components/Badge.php", class));
+    let target = "templates/components/Card.html.twig";
+    let template = file_uri(&write_file(root, target, "{% props label %}"));
+    let page = "templates/page.html.twig";
+    let source = "😀<twig:Badge count=\"2\" />\n{{ component('Card', {lable: text}) }}";
+    write_file(root, page, source);
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(
+        root,
+        json!({"configuration":{"diagnostics":{"rules":{
+            "twig.component.prop.type":"error", "twig.component.prop.typo":"off"
+        }}}}),
+    );
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, page);
+    let key = (uri.clone(), "twig.component.prop".to_owned());
+    let uris = [uri.clone()];
+    let warnings = || {
+        let publication = client.wait_diagnostics(&[&uri]);
+        publication[&uri]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| {
+                d["code"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with("twig.component.prop."))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let initial = warnings();
+    assert_eq!(initial.len(), 1, "{initial:?}");
+    assert_eq!(initial[0]["code"], "twig.component.prop.type");
+    assert_eq!(initial[0]["severity"], 1);
+    assert_eq!(
+        initial[0]["range"]["start"],
+        json!({"line":0, "character":"😀<twig:Badge count=".encode_utf16().count()})
+    );
+    let before = audit(&server, &uris);
+    client.open(&php, 1, &class.replace("int $count = 0", "string $count"));
+    assert!(warnings().is_empty());
+    let php_edit = audit(&server, &uris);
+    assert_ne!(before[&key].input_revision, php_edit[&key].input_revision);
+    client.open(&template, 1, "{% props text %}");
+    let changed = warnings();
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0]["code"], "twig.component.prop.missing");
+    let twig_edit = audit(&server, &uris);
+    assert_ne!(
+        php_edit[&key].input_revision,
+        twig_edit[&key].input_revision
+    );
+    client.change(&template, 2, "{% props text = '' %}");
+    assert!(warnings().is_empty());
+    client.close_document(&template);
+    assert!(warnings().is_empty());
+    client.close_document(&php);
+    assert_eq!(warnings()[0]["range"], initial[0]["range"]);
+    let saved = audit(&server, &uris);
+    write_file(root, target, "{% props text %}");
+    let after = wait_for_index_change(&server, &uris, &saved).expect("Twig prop update");
+    assert_ne!(saved[&key].input_revision, after[&key].input_revision);
+    assert_eq!(after[&key].diagnostics.len(), 2);
+    client.shutdown().unwrap();
+}

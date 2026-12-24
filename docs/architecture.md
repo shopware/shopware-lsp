@@ -280,6 +280,17 @@ snapshot. The receiver type includes generic arguments, and the cache keeps
 the exact member spelling. A repository call specializes its own copy of the
 member so searches for different entities cannot share a result type.
 
+Twig Component completion, navigation and diagnostics share a read-only
+catalog keyed by the component, PHP, template path and service index revisions.
+For completion inside a template, the index first checks explicit template
+names and configured component directories. Unrelated templates skip service
+expansion and anonymous component discovery.
+
+Prop lookups record which PHP files and templates supply each component,
+including templates that declare no props yet. An unsaved declaration change
+evicts the affected entries and refreshes diagnostics in open templates that
+call those components. Closing the declaration restores the indexed inputs.
+
 Twig stores path-derived template keys. Once a scan publishes PHP declarations,
 Twig resolves classes near loader roots and updates the template names in the
 workspace symbol catalog. Subsequent edits update the candidate classes by

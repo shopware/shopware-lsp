@@ -194,7 +194,7 @@ impl TwigComponentDefinitionProvider {
                 .collect();
             return unique_component_locations(result);
         }
-        prop_locations(&props, name, path, request_uri(request), lines)
+        prop_locations(index, &props, name, path, request_uri(request), lines)
     }
 
     fn computed_definitions(
@@ -208,7 +208,7 @@ impl TwigComponentDefinitionProvider {
         let Ok(computed) = index.computed_for_template(path) else {
             return Vec::new();
         };
-        prop_locations(&computed, name, path, uri, lines)
+        prop_locations(index, &computed, name, path, uri, lines)
     }
 
     fn prop_definitions(&self, index: &Index, usage: &PropUsage) -> Vec<protocol::Location> {
@@ -218,7 +218,7 @@ impl TwigComponentDefinitionProvider {
         let result = props
             .iter()
             .filter(|prop| eq_ignore_case(&prop.name, &usage.name))
-            .filter_map(|prop| component_file_location(&prop.file, prop.range))
+            .filter_map(|prop| prop_location(index, prop))
             .collect();
         unique_component_locations(result)
     }
@@ -245,6 +245,7 @@ impl TwigComponentDefinitionProvider {
 /// Props named `name`; props of the current template use the open
 /// document's line index.
 fn prop_locations(
+    index: &Index,
     props: &[Prop],
     name: &str,
     path: &str,
@@ -263,11 +264,21 @@ fn prop_locations(
             });
             continue;
         }
-        if let Some(location) = component_file_location(&prop.file, prop.range) {
+        if let Some(location) = prop_location(index, prop) {
             result.push(location);
         }
     }
     unique_component_locations(result)
+}
+
+fn prop_location(index: &Index, prop: &Prop) -> Option<protocol::Location> {
+    if let Some(lines) = index.open_prop_lines(&prop.file) {
+        return Some(protocol::Location {
+            uri: swlsp_uriutil::file_uri(&prop.file),
+            range: protocol_range(&lines, prop.range),
+        });
+    }
+    component_file_location(&prop.file, prop.range)
 }
 
 #[cfg(test)]

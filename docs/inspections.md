@@ -2499,6 +2499,36 @@ Languages: php, twig. Domain: `symfony.twigComponents`.
 
 - Fix: Use an argument the listener declares with #[LiveArg]; a quick fix offers close names.
 
+## `twig.component.prop`
+
+Missing, misspelled or incompatible props passed to Symfony UX Twig components.
+
+Languages: twig. Domain: `symfony.twigComponents`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `twig.component.prop.missing` | warning | yes |
+| `twig.component.prop.type` | warning | yes |
+| `twig.component.prop.typo` | warning | yes |
+
+**`twig.component.prop.missing`**
+
+- Fix: Pass the missing prop. The quick fix can forward a compatible variable of the same name.
+- Exceptions: Checks Twig props without defaults and required PHP mount parameters. Dynamic prop maps and inputs provided by the embedded template context are skipped.
+- Opt out: Give an optional prop a default value in the props tag or mount signature.
+
+**`twig.component.prop.type`**
+
+- Fix: Pass a value matching the declared type. Use a colon before a bound HTML prop or remove quotes around a boolean or integer in a prop map.
+- Exceptions: Only clearly incompatible values are reported. Unknown types and complex bound HTML expressions are skipped.
+- Opt out: If the component accepts more types, reflect them in the prop annotation or PHP declaration.
+
+**`twig.component.prop.typo`**
+
+- Fix: Check the suggested spelling and rename the prop if appropriate.
+- Exceptions: Only a unique close match to an unsupplied prop is reported. Common HTML attributes and data-* and aria-* keys are ignored.
+- Opt out: Pass an intentional extra attribute in the attributes map.
+
 ## `twig.deprecation`
 
 Deprecated Twig filters, functions, tags and tests.

@@ -533,3 +533,81 @@ fn include_argument_fixes_require_a_current_contract_and_safe_values() {
     twig.set_open_template(target, None);
     rewrite.build(&Context::background(), &context).unwrap();
 }
+
+#[test]
+fn component_prop_fixes_preserve_bindings_quotes_and_reject_stale_declarations() {
+    use crate::diagnostics::PROP_FIX;
+    use swlsp_twigcomponent::Index;
+    let cache = tempfile::tempdir().unwrap();
+    let twig = Arc::new(TwigIndexer::new(cache.path(), None).unwrap());
+    let components = Arc::new(Index::new(cache.path(), None).unwrap());
+    components.set_dependencies(None, None, Some(twig.clone()));
+    let target = "/project/templates/components/Alert.html.twig";
+    let source = "{# @prop count int #}\n{# @prop active bool #}\n{% props label, count = 0, active = false %}";
+    index_file(twig.as_ref(), target, source);
+    index_file(components.as_ref(), target, source);
+    let inspection = super::new_component_props(components.clone(), twig, None);
+    let uri = "file:///project/templates/page.html.twig";
+    for (before, after) in [
+        (
+            r#"😀<twig:Alert :{|twig.component.prop.typo:lable|}="item.title" />"#,
+            r#"😀<twig:Alert :label="item.title" />"#,
+        ),
+        (
+            "{{ component('Alert', {'{|twig.component.prop.typo:lable|}': value}) }}",
+            "{{ component('Alert', {'label': value}) }}",
+        ),
+        (
+            "{{ component('Alert', { {|twig.component.prop.typo:lable|} }) }}",
+            "{{ component('Alert', { label: lable }) }}",
+        ),
+        (
+            r#"<twig:Alert label="x" active={|twig.component.prop.type:"false"|} />"#,
+            r#"<twig:Alert label="x" :active="false" />"#,
+        ),
+        (
+            "{% component 'Alert' with {label: item, count: {|twig.component.prop.type:'42'|} } %}{% endcomponent %}",
+            "{% component 'Alert' with {label: item, count: 42 } %}{% endcomponent %}",
+        ),
+        (
+            "{% set label = 'a' %}<twig:{|twig.component.prop.missing:Alert|} />",
+            r#"{% set label = 'a' %}<twig:Alert :label="label" />"#,
+        ),
+        (
+            "{% set label = 'a' %}{% component '{|twig.component.prop.missing:Alert|}' only %}{% endcomponent %}",
+            "{% set label = 'a' %}{% component 'Alert' with {label: label} only %}{% endcomponent %}",
+        ),
+        (
+            "{% set label = 'a' %}{{ component('{|twig.component.prop.missing:Alert|}') }}",
+            "{% set label = 'a' %}{{ component('Alert', {label: label}) }}",
+        ),
+        (
+            "{% set label = 'a' %}{{ component(name: '{|twig.component.prop.missing:Alert|}') }}",
+            "{% set label = 'a' %}{{ component(name: 'Alert', props: {label: label}) }}",
+        ),
+        (
+            "{% set label = 'a' %}{{ component('{|twig.component.prop.missing:Alert|}', {\n  count: 1,\n}) }}",
+            "{% set label = 'a' %}{{ component('Alert', {\n  label: label,\n  count: 1,\n}) }}",
+        ),
+    ] {
+        let presentation = check_fix(inspection.as_ref(), uri, before, PROP_FIX, after);
+        assert!(!presentation.title.is_empty());
+    }
+    let (doc, problems) = check_diagnostics(
+        inspection.as_ref(),
+        uri,
+        "<twig:Alert {|twig.component.prop.typo:lable|}=\"value\" />",
+    );
+    let fix = quick_fix_with_id(inspection.as_ref(), PROP_FIX);
+    let rewrite = fix.as_rewrite().unwrap();
+    assert!(!rewrite.supports_fix_all());
+    let context = fix_context(&doc, &problems[0], &problems[0].fixes[0], None);
+    index_file(components.as_ref(), target, "{% props lable %}");
+    assert!(
+        rewrite
+            .build(&Context::background(), &context)
+            .unwrap_err()
+            .to_string()
+            .contains("declaration changed")
+    );
+}

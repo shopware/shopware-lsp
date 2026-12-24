@@ -8,7 +8,7 @@ use swlsp_parser_twig::ast::{AstNode, HtmlAttribute, HtmlStartingTag, HtmlString
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
-use swlsp_textutil::{eq_ignore_case, lowercase};
+use swlsp_textutil::{FoldAsciiMatcher, eq_ignore_case, lowercase};
 
 use crate::config::quoted_value_range as twig_string_value_range;
 use crate::model::*;
@@ -17,10 +17,12 @@ use swlsp_twig::DocumentMemo;
 /// Whitespace is ASCII only, hence the explicit classes.
 static PROP_DOCUMENTATION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?m)@prop[\t\n\x0C\r ]+([A-Za-z_][A-Za-z0-9_]*)[\t\n\x0C\r ]+([^\t\n\x0C\r ]+)(?:[\t\n\x0C\r ]+([^\r\n#]+))?",
+        r"(?m)@prop[\t\n\x0C\r ]+([A-Za-z_][A-Za-z0-9_]*)[\t\n\x0C\r ]+([^\t\n\x0C\r ]+)(?:[\t ]+([^\r\n#]+))?",
     )
     .expect("valid prop documentation pattern")
 });
+
+pub mod call;
 
 const TWIG_PREFIX: &str = "twig:";
 
@@ -36,6 +38,20 @@ fn function_named(call: &SyntaxNode, name: &str) -> bool {
     twigquery::function_name(call).is_some_and(|function| eq_ignore_case(&function, name))
 }
 
+fn component_name_literal(call: &SyntaxNode) -> Option<SyntaxNode> {
+    if !function_named(call, "component") {
+        return None;
+    }
+    let argument = twigquery::call_argument(call, 0, "name")?;
+    argument
+        .child_node_of_kind(TWIG_LITERAL_STRING)
+        .or_else(|| {
+            twigquery::string_argument(call, 0)
+                .filter(|literal| argument.text_range().contains_range(literal.text_range()))
+        })
+        .filter(twigquery::string_is_static)
+}
+
 /// `twig:Name` → `Name`, for a name with the `twig:` prefix (any case).
 fn strip_twig_prefix(text: &str) -> Option<&str> {
     let prefix = text.get(..TWIG_PREFIX.len())?;
@@ -44,15 +60,26 @@ fn strip_twig_prefix(text: &str) -> Option<&str> {
         .then(|| &text[TWIG_PREFIX.len()..])
 }
 
+fn html_component_name(tag: &HtmlStartingTag) -> Option<(String, TextRange)> {
+    if !tag.is_twig_component() {
+        return None;
+    }
+    let token = tag.name()?;
+    let component = normalize_component_name(strip_twig_prefix(token.text())?);
+    if component.is_empty() || eq_ignore_case(&component, "block") {
+        return None;
+    }
+    let range = token.text_range();
+    Some((
+        component,
+        TextRange::new(range.start() + TextSize::of(TWIG_PREFIX), range.end()),
+    ))
+}
+
 pub(crate) fn usages_in_twig_impl(path: &str, root: &SyntaxNode) -> Vec<Usage> {
     let mut result = Vec::new();
     for call in twigquery::iterate_nodes(root, &[TWIG_FUNCTION_CALL]) {
-        if !function_named(&call, "component") {
-            continue;
-        }
-        let Some(literal) =
-            twigquery::string_argument(&call, 0).filter(twigquery::string_is_static)
-        else {
+        let Some(literal) = component_name_literal(&call) else {
             continue;
         };
         let name = normalize_component_name(&twigquery::string_value(&literal).unwrap_or_default());
@@ -79,33 +106,16 @@ pub(crate) fn usages_in_twig_impl(path: &str, root: &SyntaxNode) -> Vec<Usage> {
         });
     }
     for node in twigquery::iterate_nodes(root, &[HTML_STARTING_TAG]) {
-        let Some(tag) = HtmlStartingTag::cast(node) else {
-            continue;
-        };
-        if !tag.is_twig_component() {
-            continue;
+        if let Some((name, range)) =
+            HtmlStartingTag::cast(node).and_then(|tag| html_component_name(&tag))
+        {
+            result.push(Usage {
+                name,
+                file: path.to_owned(),
+                range,
+                kind: UsageKind::Html,
+            });
         }
-        let Some(name) = tag.name() else {
-            continue;
-        };
-        let text = name.text();
-        let Some(rest) = strip_twig_prefix(text).filter(|rest| !rest.is_empty()) else {
-            continue;
-        };
-        let component = normalize_component_name(rest);
-        if eq_ignore_case(&component, "block") {
-            continue;
-        }
-        let token_range = name.text_range();
-        result.push(Usage {
-            name: component,
-            file: path.to_owned(),
-            range: TextRange::new(
-                token_range.start() + TextSize::of(TWIG_PREFIX),
-                token_range.end(),
-            ),
-            kind: UsageKind::Html,
-        });
     }
     unique_usages(result)
 }
@@ -627,20 +637,65 @@ pub fn enclosing_html_component(node: &SyntaxNode) -> String {
     String::new()
 }
 
+/// Cheap candidate test before scanning an open Twig document.
+pub fn has_component_calls(source: &str) -> bool {
+    static COMPONENT: LazyLock<FoldAsciiMatcher> =
+        LazyLock::new(|| FoldAsciiMatcher::new(&["<twig:", "component"]));
+    COMPONENT.contains_str(source)
+}
+
 pub fn usages_in_twig(path: &str, root: &SyntaxNode) -> Vec<Usage> {
     usages_in_twig_impl(path, root)
 }
 
-pub fn usage_at(path: &str, root: &SyntaxNode, offset: u32) -> Option<Usage> {
+/// Reuse the current tree's call sites across diagnostics, navigation and
+/// prop changes in another tab.
+pub fn usages_in_twig_view(path: &str, root: &SyntaxNode) -> std::sync::Arc<Vec<Usage>> {
     static MEMO: DocumentMemo<Vec<Usage>> = DocumentMemo::new(4);
     MEMO.get_or_compute(root, path, || usages_in_twig_impl(path, root))
+}
+
+pub fn usage_at(path: &str, root: &SyntaxNode, offset: u32) -> Option<Usage> {
+    usages_in_twig_view(path, root)
         .iter()
         .find(|usage| range_contains_cursor(usage.range, offset))
         .cloned()
 }
 
-/// The prop attribute of a `<twig:Component>` tag at `offset`.
+/// Only a direct props argument or component "with" map belongs to the
+/// component. Nested maps, dynamic names and transformed arguments do not.
+pub fn component_for_prop_map(hash: &SyntaxNode) -> Option<String> {
+    if hash.kind() != TWIG_LITERAL_HASH {
+        return None;
+    }
+    let parent = hash.parent()?;
+    let name = match parent.kind() {
+        TWIG_COMPONENT_STARTING_BLOCK => block_component_name(&parent).0,
+        TWIG_EXPRESSION => {
+            let call = twigquery::function_call_at(&parent)?;
+            let literal = component_name_literal(&call)?;
+            if twigquery::call_argument(&call, 1, "props")? != parent {
+                return None;
+            }
+            normalize_component_name(&twigquery::string_value(&literal)?)
+        }
+        _ => return None,
+    };
+    (!name.is_empty()).then_some(name)
+}
+
+/// The prop at `offset` in an HTML tag, component() call or component block.
 pub fn prop_usage_at(_root: &SyntaxNode, node: &SyntaxNode, offset: u32) -> Option<PropUsage> {
+    if let Some(key) = twigquery::hash_key_at(node) {
+        let component = component_for_prop_map(&twigquery::hash_at(&key)?)?;
+        let (name, range) = swlsp_twig::static_hash_key(&key)?;
+        return range_contains_cursor(range, offset).then_some(PropUsage {
+            component,
+            name,
+            range,
+            dynamic: true,
+        });
+    }
     let attribute = twigquery::html_attribute_at(node)?;
     let tag = HtmlStartingTag::cast(twigquery::starting_html_tag_at(&attribute)?)?;
     if !tag.is_twig_component() {
@@ -722,9 +777,12 @@ pub(crate) fn props_in_twig_impl(path: &str, root: &SyntaxNode) -> Vec<Prop> {
             prop.description = description.clone();
         }
         prop.name = name;
-        let text = declaration.text().to_string();
-        if let Some(equal) = text.find('=') {
-            prop.default_value = text[equal + 1..].trim().to_owned();
+        if declaration.child_token_of_kind(TK_EQUAL).is_some() {
+            let Some(value) = declaration.child_node_of_kind(TWIG_EXPRESSION) else {
+                // An unfinished default is not a required input.
+                continue;
+            };
+            prop.default_value = value.text().to_string().trim().to_owned();
         }
         result.push(prop);
     }
@@ -736,19 +794,15 @@ pub fn props_in_twig(path: &str, root: &SyntaxNode) -> Vec<Prop> {
 }
 
 fn block_component_name(block: &SyntaxNode) -> (String, TextRange) {
-    let literal = first_descendant(block, TWIG_LITERAL_STRING);
-    let name = first_descendant(block, TWIG_LITERAL_NAME);
-    if let Some(literal) = &literal
-        && name
-            .as_ref()
-            .is_none_or(|name| literal.text_range().start() < name.text_range().start())
+    if let Some(literal) = block.child_node_of_kind(TWIG_LITERAL_STRING)
+        && twigquery::string_is_static(&literal)
     {
         return (
-            normalize_component_name(&twigquery::string_value(literal).unwrap_or_default()),
-            twig_string_value_range(literal),
+            normalize_component_name(&twigquery::string_value(&literal).unwrap_or_default()),
+            twig_string_value_range(&literal),
         );
     }
-    match name {
+    match block.child_node_of_kind(TWIG_LITERAL_NAME) {
         Some(name) => (
             normalize_component_name(&name.text().to_string()),
             name.range_trimmed_trivia(),

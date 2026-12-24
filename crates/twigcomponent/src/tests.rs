@@ -923,6 +923,13 @@ fn index_discovers_modern_and_legacy_service_tags() {
             .unwrap();
         Some(services)
     });
+    let template = fixture.path("templates/components/Alert.html.twig");
+    let components = fixture
+        .components
+        .components_for_template(&template)
+        .unwrap();
+    assert_eq!(components.len(), 1);
+    assert_eq!(components[0].name, "Alert");
     let names = fixture.components.names().unwrap();
     assert!(names.contains(&"Alert".to_owned()));
     assert!(names.contains(&"Legacy".to_owned()));
@@ -1046,6 +1053,13 @@ final class Dynamic {}
     );
     let template = fixture.template("templates/compiled/Only.html.twig", "{{ title }}", false);
 
+    let reverse = fixture
+        .components
+        .components_for_template(&template)
+        .unwrap();
+    assert_eq!(reverse.len(), 1);
+    assert_eq!(reverse[0].name, "CompiledOnly");
+
     let compiled_only = fixture.components.find("CompiledOnly").unwrap();
     assert_eq!(compiled_only.len(), 1);
     assert_compiled(
@@ -1070,13 +1084,6 @@ final class Dynamic {}
     assert!(dynamic[0].template.is_empty());
     assert_eq!(dynamic[0].template_from_method, "getTemplate");
     assert_eq!(dynamic[0].source, SourceKind::CompiledContainer);
-
-    let reverse = fixture
-        .components
-        .components_for_template(&template)
-        .unwrap();
-    assert_eq!(reverse.len(), 1);
-    assert_eq!(reverse[0].name, "CompiledOnly");
 
     std::fs::write(
         fixture
@@ -1120,4 +1127,307 @@ final class Alert {}";
     );
     assert_eq!(symbols[0].domain, "twig.component");
     assert_eq!(symbols[0].range.start.line, 3);
+}
+
+#[test]
+fn shopware_bundle_discovers_nested_php_component_and_tracks_its_root() {
+    let fixture = Fixture::new(true);
+    fixture
+        .twig
+        .set_dependencies(Some(fixture.php.clone()), None);
+    fixture.php_file(
+        "src/Bundle.php",
+        r"<?php namespace Shopware\Core\Framework;
+        abstract class Bundle {
+            public static function getTwigComponentNamespace(): string { return static::class . '\\Resources\\views\\components\\'; }
+        }
+        abstract class Plugin extends Bundle {}",
+    );
+    let plugin = fixture.php_file(
+        "custom/plugins/OtherFolder/src/MyPlugin.php",
+        r"<?php namespace Acme\Shop;
+        class MyPlugin extends \Shopware\Core\Framework\Plugin {}",
+    );
+    let source = r"<?php
+        namespace Acme\Shop\Resources\views\components\Button;
+        #[\Symfony\UX\TwigComponent\Attribute\AsTwigComponent]
+        class Primary { public string $label = 'Buy'; }";
+    let class = fixture.php_file(
+        "custom/plugins/OtherFolder/src/Resources/views/components/Button/Primary.php",
+        source,
+    );
+    fixture.template(
+        "custom/plugins/OtherFolder/src/Resources/views/page.html.twig",
+        "<twig:MyPlugin:Button:Primary />",
+        true,
+    );
+    let components = &fixture.components;
+    let [declaration] = declarations_in_php(&class, &php(source))
+        .try_into()
+        .unwrap();
+    assert!(
+        components
+            .resolve_declaration(&declaration)
+            .unwrap()
+            .is_none()
+    );
+    let path = fixture.template(
+        "custom/plugins/OtherFolder/src/Resources/views/components/Button/Primary.html.twig",
+        "{{ label }}",
+        true,
+    );
+    let resolved = components
+        .resolve_declaration(&declaration)
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolved.name, "MyPlugin:Button:Primary");
+    assert_eq!(
+        resolved.template,
+        "@MyPlugin/components/Button/Primary.html.twig"
+    );
+    assert!(components.find(&resolved.name).unwrap().contains(&resolved));
+    assert_eq!(
+        components.template_files(&resolved).unwrap().as_slice(),
+        std::slice::from_ref(&path)
+    );
+    let props = components.props(&resolved.name).unwrap();
+    assert_eq!(props.len(), 1);
+    assert_eq!(props[0].file, class);
+    assert_eq!(props[0].name, "label");
+    assert_eq!(props[0].ty, "string");
+    assert_eq!(
+        components
+            .context_for_template(&path, Some(&twig("{{ label }}")))
+            .unwrap()
+            .1,
+        props
+    );
+
+    fixture
+        .twig
+        .removed_files(std::slice::from_ref(&path))
+        .unwrap();
+    components
+        .removed_files(std::slice::from_ref(&path))
+        .unwrap();
+    assert!(
+        components
+            .resolve_declaration(&declaration)
+            .unwrap()
+            .is_none()
+    );
+    assert!(components.props(&resolved.name).unwrap().is_empty());
+
+    fixture.template(
+        "custom/plugins/OtherFolder/src/Resources/views/components/Button/Primary.html.twig",
+        "{{ label }}",
+        true,
+    );
+    assert_eq!(components.props(&resolved.name).unwrap(), props);
+    fixture
+        .php
+        .removed_files(std::slice::from_ref(&plugin))
+        .unwrap();
+    components.removed_files(&[plugin]).unwrap();
+    assert!(components.props(&resolved.name).unwrap().is_empty());
+}
+
+#[test]
+fn shopware_component_namespace_override_and_explicit_defaults() {
+    let fixture = Fixture::new(true);
+    fixture
+        .twig
+        .set_dependencies(Some(fixture.php.clone()), None);
+    let bundle = "src/Storefront.php";
+    fixture.php_file(
+        bundle,
+        r"<?php namespace Shopware\Storefront;
+        class Storefront extends \Shopware\Core\Framework\Bundle {
+            public static function getTwigComponentNamespace(): string { return 'Custom\\Widget\\'; }
+        }",
+    );
+    fixture.php_file(
+        "src/Widget/Card.php",
+        r"<?php namespace Custom\Widget;
+        #[\Symfony\UX\TwigComponent\Attribute\AsTwigComponent] class Card {}",
+    );
+    fixture.template(
+        "src/Resources/views/components/Card.html.twig",
+        "card",
+        true,
+    );
+    let resolved = || {
+        fixture
+            .components
+            .components()
+            .unwrap()
+            .into_iter()
+            .filter(|c| !c.class.is_empty())
+            .map(|c| (c.name, c.template))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        resolved(),
+        [(
+            "Storefront:Card".into(),
+            "@Storefront/components/Card.html.twig".into()
+        )]
+    );
+    fixture.config(
+        "config/packages/twig_component.yaml",
+        r"twig_component:
+  defaults:
+    Custom\Widget\:
+      name_prefix: Override
+      template_directory: custom
+",
+    );
+    assert_eq!(
+        resolved(),
+        [("Override:Card".into(), "custom/Card.html.twig".into())]
+    );
+    fixture.config("config/packages/twig_component.yaml", "");
+    fixture.php_file(
+        bundle,
+        r"<?php namespace Shopware\Storefront;
+        class Storefront extends \Shopware\Core\Framework\Bundle {
+            public static function getTwigComponentNamespace(): string { return getenv('PREFIX'); }
+        }",
+    );
+    assert!(resolved().is_empty());
+}
+
+#[test]
+fn prop_maps_resolve_only_direct_static_keys() {
+    for source in [
+        "{{ component('Acme:Card', {title: product.name}) }}",
+        "{{ component(name: 'Acme:Card', props: {'title': product.name}) }}",
+        "{{ component(props: {title: product.name}, name: 'Acme:Card') }}",
+        "{% component 'Acme:Card' with {\"title\": product.name} %}{% endcomponent %}",
+        "{% component Alert with {title: product.name} %}{% endcomponent %}",
+    ] {
+        let root = twig(source);
+        let offset = find(source, "title") + 2;
+        let node = root.node_at(TextSize::from(offset)).unwrap();
+        let usage = prop_usage_at(&root, &node, offset).unwrap_or_else(|| panic!("{source}"));
+        let calls = usages_in_twig("example.html.twig", &root);
+        assert_eq!(calls.len(), 1, "{source}");
+        assert_eq!(calls[0].name, usage.component, "{source}");
+        assert_eq!(
+            usage.component,
+            if source.contains("Alert") {
+                "Alert"
+            } else {
+                "Acme:Card"
+            }
+        );
+        assert_eq!(usage.name, "title");
+        assert_eq!(slice(source, usage.range), "title");
+    }
+    for source in [
+        "{{ component(name, {title: 1}) }}",
+        "{{ component('Card' ~ kind, {title: 1}) }}",
+        "{{ component('Card', {child: {title: 1}}) }}",
+        "{{ component('Card', decorate({title: 1})) }}",
+        "{{ component('Card', {name: title}) }}",
+        "{{ component('Card', {(title): value}) }}",
+        "{{ component('Card', data, {title: 1}) }}",
+        "{{ other('Card', {title: 1}) }}",
+        "{% component 'Card' with {data: {title: 1}} %}{% endcomponent %}",
+    ] {
+        let root = twig(source);
+        let offset = find(source, "title") + 2;
+        let node = root.node_at(TextSize::from(offset)).unwrap();
+        assert!(prop_usage_at(&root, &node, offset).is_none(), "{source}");
+    }
+}
+
+#[test]
+fn concurrent_prop_reads_see_one_template_snapshot_and_close_restores_saved_props() {
+    let fixture = Fixture::new(false);
+    let path = fixture.template(
+        "templates/components/Alert.html.twig",
+        "{% props saved %}",
+        true,
+    );
+    let index = &fixture.components;
+    let source = "{% props edited %}";
+    let tree = swlsp_parser_twig::parse(source).tree;
+    let lines = Arc::new(swlsp_syntax::LineIndex::new(source));
+    let read_name = || {
+        let props = index.props("Alert").unwrap();
+        assert_eq!(props.len(), 1);
+        props[0].name.clone()
+    };
+    assert_eq!(read_name(), "saved");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..64 {
+                index.set_open_props(&path, Some((&tree, lines.clone())));
+                assert_eq!(read_name(), "edited");
+                index.set_open_props(&path, None);
+            }
+        });
+        for _ in 0..64 {
+            assert!(matches!(read_name().as_str(), "saved" | "edited"));
+        }
+    });
+    assert_eq!(read_name(), "saved");
+}
+
+#[test]
+fn component_prop_changes_only_evict_consumers_of_the_edited_file() {
+    let fixture = Fixture::new(false);
+    let path = fixture.template("templates/components/Alert.html.twig", "<div />", true);
+    fixture.template(
+        "templates/components/Badge.html.twig",
+        "{% props label %}",
+        true,
+    );
+    let index = &fixture.components;
+    let view = index.catalog_view().unwrap();
+    // Track an empty contract too. Its first prop can be added in another tab.
+    assert!(index.prop_inputs("Alert").unwrap().is_empty());
+    let badge = index.prop_inputs("Badge").unwrap();
+    assert_eq!(badge[0].name, "label");
+
+    let caller = swlsp_parser_twig::parse("<twig:Badge />").tree;
+    fixture
+        .twig
+        .set_open_template(&fixture.path("templates/page.html.twig"), Some(&caller));
+    assert!(Arc::ptr_eq(&view, &index.catalog_view().unwrap()));
+    assert!(Arc::ptr_eq(&badge, &index.prop_inputs("Badge").unwrap()));
+
+    // A file with no component records must not drop the reverse dependency
+    // while diagnostics for the caller can still be served from cache.
+    fixture.config("config/packages/elsewhere.yaml", "other: true");
+    let update = |source: &str| {
+        let tree = swlsp_parser_twig::parse(source).tree;
+        let lines = Arc::new(swlsp_syntax::LineIndex::new(source));
+        index.set_open_props(&path, Some((&tree, lines)))
+    };
+    let affected = std::collections::HashSet::from(["Alert".to_owned()]);
+    assert_eq!(update("{% props title %}"), affected);
+    let alert = index.prop_inputs("Alert").unwrap();
+    assert_eq!(alert[0].name, "title");
+    assert!(update("{% props title %}<strong />").is_empty());
+    assert!(Arc::ptr_eq(&alert, &index.prop_inputs("Alert").unwrap()));
+    assert_eq!(index.set_open_props(&path, None), affected);
+    assert!(index.prop_inputs("Alert").unwrap().is_empty());
+    assert!(Arc::ptr_eq(&view, &index.catalog_view().unwrap()));
+    assert!(Arc::ptr_eq(&badge, &index.prop_inputs("Badge").unwrap()));
+}
+
+#[test]
+fn component_catalog_tracks_template_index_without_a_component_record() {
+    let fixture = Fixture::new(false);
+    let index = &fixture.components;
+    let empty = index.catalog_view().unwrap();
+    let path = fixture.template("templates/components/Badge.html.twig", "<span />", false);
+    let added = index.catalog_view().unwrap();
+    assert!(!empty.contains("Badge"));
+    assert_eq!(added.find("Badge").count(), 1);
+    fixture.twig.removed_files(&[path]).unwrap();
+    assert!(!index.catalog_view().unwrap().contains("Badge"));
+    assert!(added.contains("Badge"));
 }

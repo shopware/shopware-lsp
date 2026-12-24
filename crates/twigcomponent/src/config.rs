@@ -13,6 +13,50 @@ use crate::model::{Namespace, normalize_class, normalize_component_name, normali
 
 const TWIG_COMPONENT_EXTENSION_NAME: &str = "twig_component";
 
+/// Shopware derives the namespace from the bundle class, unless the plugin
+/// overrides getTwigComponentNamespace(). Leave dynamic overrides to the
+/// compiled container.
+pub(crate) fn shopware_namespace(
+    php: &swlsp_php::PhpIndex,
+    name: String,
+    class: &str,
+) -> Option<Namespace> {
+    let methods = php.find_methods(class, "getTwigComponentNamespace");
+    let default_prefix = || {
+        let namespace = class
+            .rsplit_once('\\')
+            .map_or("", |(namespace, _)| namespace);
+        normalize_class(&format!(r"{namespace}\Resources\views\components"))
+    };
+    let class_prefix = match methods.as_slice() {
+        [] => default_prefix(),
+        [method] => {
+            let owner = php.semantic_snapshot().symbol(&method.container)?;
+            if swlsp_textutil::eq_ignore_case(
+                &owner.fully_qualified,
+                r"Shopware\Core\Framework\Bundle",
+            ) {
+                default_prefix()
+            } else {
+                let ([value], []) = (method.literal_returns(), method.constant_returns()) else {
+                    return None;
+                };
+                if value.ty.kind() != swlsp_php_types::Kind::LiteralString {
+                    return None;
+                }
+                normalize_class(&value.value.replace("\\\\", "\\"))
+            }
+        }
+        _ => return None,
+    };
+    (!class_prefix.is_empty()).then(|| Namespace {
+        class_prefix,
+        template_directory: format!("@{name}/components/"),
+        name_prefix: name,
+        ..Namespace::default()
+    })
+}
+
 pub(crate) fn configuration_in_yaml(
     path: &str,
     root: &SyntaxNode,

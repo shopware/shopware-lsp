@@ -63,6 +63,55 @@ fn twig_component_definition_navigates_to_anonymous_template() {
 }
 
 #[test]
+fn twig_component_prop_navigation_uses_the_shopware_bundle_for_all_syntaxes() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = fixture(&root.path().join(".cache"), true);
+    fixture
+        .twig
+        .set_dependencies(Some(fixture.php.clone()), None);
+    let src = p(&root.path().join("custom/plugins/Example/src"));
+    let bundle = format!("{src}/Example.php");
+    let plugin = r"<?php namespace Acme; class Example extends \Shopware\Core\Framework\Plugin {}";
+    write(&bundle, plugin);
+    index_php(&fixture.php, &bundle, plugin);
+    let path = format!("{src}/Resources/views/components/Card");
+    let class = format!("{path}.php");
+    let php = r"<?php namespace Acme\Resources\views\components;
+#[\Symfony\UX\TwigComponent\Attribute\AsTwigComponent]
+class Card {
+    public string $title;
+}";
+    write(&class, php);
+    index_php(&fixture.php, &class, php);
+    index(&*fixture.components, &class, php);
+    let template = format!("{path}.html.twig");
+    write(&template, "{{ title }}");
+    index(&*fixture.twig, &template, "{{ title }}");
+    let provider =
+        TwigComponentDefinitionProvider::new(Some(fixture.components), Some(fixture.php));
+    let page = format!("{src}/Resources/views/page.html.twig");
+    for (file, source) in [
+        (&page, r#"<twig:Example:Card :title="text" />"#),
+        (&page, "{{ component('Example:Card', {title: text}) }}"),
+        (
+            &page,
+            "{{ component(name: 'Example:Card', props: {'title': text}) }}",
+        ),
+        (
+            &page,
+            "{% component 'Example:Card' with {title: text} %}{% endcomponent %}",
+        ),
+        (&template, "{{ title }}"),
+    ] {
+        let locations = definitions_at(&provider, file, source, offset_of(source, "title") + 2);
+        assert_eq!(locations.len(), 1, "{source}");
+        assert_eq!(locations[0].uri, file_uri(&class));
+        assert_eq!(locations[0].range.start.line, 3);
+        assert_eq!(locations[0].range.start.character, 18);
+    }
+}
+
+#[test]
 fn twig_component_definition_navigates_computed_getter() {
     let root = tempfile::tempdir().unwrap();
     let root_path = p(root.path());

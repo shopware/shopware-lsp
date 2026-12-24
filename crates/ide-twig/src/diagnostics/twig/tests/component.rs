@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use swlsp_lsp::Context;
@@ -142,8 +141,6 @@ fn twig_component_live_arguments_preserve_case_and_unknown_action_behavior() {
         index: &index,
         root: &root,
         path: "/project/template.twig".into(),
-        names: Vec::new(),
-        available: HashSet::new(),
         problems: Vec::new(),
     };
     let actions = vec![

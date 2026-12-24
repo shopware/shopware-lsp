@@ -233,14 +233,49 @@ fn component_block_accepts_quoted_name() {
 }
 
 #[test]
+fn component_only_belongs_to_the_starting_block() {
+    for source in [
+        "{% component 'Alert' only %}{% endcomponent %}",
+        "{% component 'Alert' with {message: value} only %}{% endcomponent %}",
+    ] {
+        let root = parse_clean(source);
+        let header = find_nodes(&root, TWIG_COMPONENT_STARTING_BLOCK)
+            .pop()
+            .unwrap();
+        assert!(header.child_token_of_kind(TK_ONLY).is_some());
+    }
+    let source = "{% component 'Alert' only";
+    let root = parse(source).root();
+    assert_eq!(root.text().to_string(), source);
+    assert_eq!(find_nodes(&root, TWIG_COMPONENT_STARTING_BLOCK).len(), 1);
+}
+
+#[test]
 fn function_call_accepts_modern_colon_named_arguments() {
     for source in [
         "{{ include('card.html.twig', with_context: false) }}",
         "{{ include('card.html.twig', with_context = false) }}",
+        "{{ component('Alert', props: {title: message}) }}",
+        "{{ component('Alert', props = {title: message}) }}",
     ] {
         let root = parse_clean(source);
         assert_eq!(find_nodes(&root, TWIG_NAMED_ARGUMENT).len(), 1, "{source}");
     }
+}
+
+#[test]
+fn incomplete_named_component_props_keep_the_hash_key() {
+    let source = "{{ component('Alert', props: { tit";
+    let root = parse(source).root();
+    assert_eq!(root.text().to_string(), source);
+    assert_eq!(
+        first_word(&find_nodes(&root, TWIG_NAMED_ARGUMENT)[0]),
+        "props"
+    );
+    assert_eq!(
+        first_word(&find_nodes(&root, TWIG_LITERAL_HASH_KEY)[0]),
+        "tit"
+    );
 }
 
 // -- regressions ---------------------------------------------------------------

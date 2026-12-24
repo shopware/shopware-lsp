@@ -16,7 +16,10 @@ mod dump_type;
 mod include_completion;
 pub use include_completion::{IncludeCompletion, IncludePosition, include_completion_at};
 mod include_call;
-pub use include_call::{IncludeArgument, IncludeCall, include_calls};
+pub use include_call::{
+    HashArgument, HashArgument as IncludeArgument, IncludeCall, closed_tag, hash_arguments,
+    hash_insertion, include_calls,
+};
 mod includes;
 pub use includes::{IncludeSuggestions, computed_includes, include_matches, include_pattern_at};
 mod enum_reference;
@@ -30,8 +33,8 @@ mod indexer;
 mod inference;
 mod literal_completion;
 pub use literal_completion::{
-    LiteralCompletion, LiteralStep, literal_completion_at, literal_hash_entries,
-    nested_literal_hashes,
+    HashKeyCompletion, LiteralCompletion, LiteralStep, hash_key_completion_at,
+    literal_completion_at, literal_hash_entries, nested_literal_hashes,
 };
 mod literal_value;
 pub use literal_value::{LiteralProperty, LiteralValue, literal_properties};

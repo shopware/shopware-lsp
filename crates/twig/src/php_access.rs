@@ -559,7 +559,7 @@ impl<'a> PhpAccessResolver<'a> {
             .collect()
     }
 
-    pub(crate) fn expression_type(
+    pub fn expression_type(
         &self,
         template_path: &str,
         root: &SyntaxNode,
@@ -1339,7 +1339,7 @@ pub fn twig_type_annotations(root: &SyntaxNode) -> HashMap<String, Type> {
 
 /// Twig tooling treats the postfix `T[]` annotation spelling as a list,
 /// while PHPDoc models it as an array with an array-key.
-pub(crate) fn parse_twig_annotation_type(source: &str) -> Option<Type> {
+pub fn parse_twig_annotation_type(source: &str) -> Option<Type> {
     let mut source = source.trim();
     let mut list_depth = 0;
     while let Some(stripped) = source.strip_suffix("[]") {

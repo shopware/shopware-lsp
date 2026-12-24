@@ -46,6 +46,48 @@ pub(crate) fn supplied_keys(hash: &SyntaxNode, edited: Option<TextRange>) -> Has
         .collect()
 }
 
+/// A direct key under the cursor, including an empty slot after '{' or ','.
+/// The caller decides which expression or tag owns the map.
+pub struct HashKeyCompletion {
+    pub hash: SyntaxNode,
+    pub range: TextRange,
+    pub insert_value: bool,
+}
+
+impl HashKeyCompletion {
+    pub fn supplied_keys(&self) -> HashSet<String> {
+        supplied_keys(&self.hash, Some(self.range))
+    }
+}
+
+pub fn hash_key_completion_at(root: &SyntaxNode, offset: u32) -> Option<HashKeyCompletion> {
+    let cursor = TextSize::from(offset);
+    let token = completion_token(root, cursor)?;
+    let node = token.parent()?;
+    let hash = query::hash_at(&node)?;
+    let (range, insert_value) = match (token.kind(), node.kind()) {
+        (TK_OPEN_CURLY, TWIG_LITERAL_HASH) | (TK_COMMA, TWIG_LITERAL_HASH_ITEMS) => {
+            (TextRange::empty(cursor), true)
+        }
+        _ => {
+            let key = query::hash_key_at(&node)?;
+            let (_, range) = static_hash_key(&key)?;
+            if !range.contains_inclusive(cursor) {
+                return None;
+            }
+            // Preserve quotes and any existing ':' expression.
+            let insert_value = key.child_token_of_kind(TK_WORD).is_some()
+                && key.parent()?.child_token_of_kind(TK_COLON).is_none();
+            (range, insert_value)
+        }
+    };
+    Some(HashKeyCompletion {
+        hash,
+        range,
+        insert_value,
+    })
+}
+
 pub enum LiteralStep {
     Key(String),
     Element,

@@ -7,6 +7,7 @@ pub mod codeaction;
 pub mod codelens;
 pub mod commands;
 pub mod completion;
+mod component_props;
 pub mod definition;
 pub mod diagnostics;
 pub mod documentlink;
@@ -41,6 +42,9 @@ pub(crate) fn versioning(server: &Registrar<'_>, s: &Services) -> Option<Arc<Ver
 }
 
 fn register(server: &Registrar<'_>, s: &Services) {
+    if server.domain_enabled("symfony.twigComponents") {
+        component_props::register(server, &s.twig_components);
+    }
     server.suppressions(
         LanguageId::Twig,
         comment_suppression_reader(&[

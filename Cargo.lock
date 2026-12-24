@@ -4565,6 +4565,7 @@ dependencies = [
  "swlsp-parser-twig",
  "swlsp-parser-yaml",
  "swlsp-php",
+ "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-symfony",

@@ -170,3 +170,59 @@ final class Cart {
     assert_eq!(item_id.insert_text, "itemId: $0");
     require_completion(&items, "note");
 }
+
+#[test]
+fn component_prop_maps_complete_incomplete_keys_and_preserve_values() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join(".cache");
+    let twig = Arc::new(TwigIndexer::new(&cache, None).unwrap());
+    let components = Arc::new(Index::new(&cache, None).unwrap());
+    components.set_dependencies(None, None, Some(twig.clone()));
+    let path = root.path().join("templates/components/Alert.html.twig");
+    let template =
+        b"{# @prop variant string Visual style #}\n{% props message, variant = 'info' %}";
+    index_file(twig.as_ref(), &path, template);
+    index_file(components.as_ref(), &path, template);
+    let provider = TwigComponentCompletionProvider::new(Some(components));
+    for source in [
+        "{{ component('Alert', { message: text, va",
+        "{{ component('Alert', { 'message': text, ",
+        "{% component 'Alert' with {message: text, va",
+        "{% component Alert with {message: {variant: 1}, ",
+    ] {
+        let items = completions(&provider, source);
+        let item = require_completion(&items, "variant");
+        assert!(item.detail.contains("string"));
+        assert_eq!(edit(&item).new_text, "variant: $0");
+        assert_eq!(
+            edit(&item).range.start.character,
+            source.trim_end_matches("va").len() as u32
+        );
+        assert!(items.iter().all(|item| item.label != "message"));
+    }
+
+    for source in [
+        "{{ component('Alert', {'vriant': 'warning', message: text}) }}",
+        "{% component 'Alert' with {vriant: 'warning', message: text} %}{% endcomponent %}",
+    ] {
+        let start = source.find("vriant").unwrap() as u32;
+        let document = Arc::new(TextDocument::new("file:///test.html.twig", source, 1));
+        let node = node_at(&document, start + 2);
+        let request =
+            crate::completion::test_support::completion_request(document, node, start + 2);
+        let items = provider.get_completions(&Context::background(), &request);
+        let change = edit(&require_completion(&items, "variant"));
+        assert_eq!(change.new_text, "variant");
+        assert_eq!(change.range.start.character, start);
+        assert_eq!(change.range.end.character, start + 6);
+        assert!(items.iter().all(|item| item.label != "message"));
+    }
+    for source in [
+        "{{ component(target, { ",
+        "{{ component('Alert', {message: ",
+        "{{ component('Alert', {message: { ",
+        "{{ unrelated('Alert', { ",
+    ] {
+        assert!(completions(&provider, source).is_empty(), "{source}");
+    }
+}

@@ -362,9 +362,13 @@ pub(crate) fn parse_twig_arrow_function(
 
 /// A named argument (`name = value` / `name: value`) or a plain expression.
 pub(crate) fn parse_twig_function_argument(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if p.at_following(&[TK_WORD, TK_EQUAL]) || p.at_following(&[TK_WORD, TK_COLON]) {
+    // A tag keyword such as "props" is an ordinary name in an argument list.
+    if matches!(p.peek_next_non_trivia_kind(), Some(TK_EQUAL | TK_COLON))
+        && p.peek_token()
+            .is_some_and(|token| twig_name_matches(token.text))
+    {
         let m = p.start();
-        p.bump();
+        p.bump_as(TK_WORD);
         p.expect_any(&[TK_EQUAL, TK_COLON], TWIG_EXPRESSION_RECOVERY_SET);
         parse_twig_expression(p);
         return Some(p.complete(m, TWIG_NAMED_ARGUMENT));
