@@ -737,6 +737,23 @@ return static function (ContainerConfigurator $container): void {
         .unwrap()
         .unwrap();
     assert!(!other.tags.contains_key("app.filter_handler"));
+    assert_eq!(index.get_all_tags().unwrap(), ["app.filter_handler"]);
+
+    // The configuration did not change, only the class hierarchy did.
+    php.index(&ParsedFile::new(
+        "src/Listing.php",
+        br"<?php namespace App\Listing;
+interface FilterHandler {}
+final class ProductHandler {}
+final class OtherHandler implements FilterHandler {}
+"
+        .to_vec(),
+    ))
+    .unwrap();
+    assert_eq!(
+        index.get_services_by_tag("app.filter_handler").unwrap(),
+        [r"App\Listing\OtherHandler"]
+    );
     index.close().unwrap();
     php.close().unwrap();
 }
@@ -813,11 +830,24 @@ return static function (ContainerConfigurator $container): void {
         vec![r"App\Included"]
     );
 
+    assert_eq!(
+        index.get_all_tags().unwrap(),
+        ["app.marker", "app.prototype"]
+    );
+
     // Prototype expansion follows the PHP index revision.
     index_php("src/Added.php", "<?php namespace App; final class Added {}");
     assert_eq!(
         index.get_all_services().unwrap(),
         vec![r"App\Added", r"App\Explicit", r"App\Included"]
+    );
+    assert_eq!(
+        index.get_services_by_tag("app.prototype").unwrap(),
+        [r"App\Added", r"App\Included"]
+    );
+    assert_eq!(
+        index.get_services_by_tag("app.marker").unwrap(),
+        [r"App\Included"]
     );
     php.removed_files(&[format!("{project_root}/src/Added.php")])
         .unwrap();
@@ -826,9 +856,20 @@ return static function (ContainerConfigurator $container): void {
         vec![r"App\Explicit", r"App\Included"]
     );
 
+    assert_eq!(
+        index.get_services_by_tag("app.prototype").unwrap(),
+        [r"App\Included"]
+    );
     index
         .index(&ParsedFile::new(config_path, b"<?php return 1;".to_vec()))
         .unwrap();
+    assert!(index.get_all_tags().unwrap().is_empty());
+    assert!(
+        index
+            .get_services_by_tag("app.prototype")
+            .unwrap()
+            .is_empty()
+    );
     assert!(index.get_all_services().unwrap().is_empty());
     index.close().unwrap();
     php.close().unwrap();

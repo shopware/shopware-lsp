@@ -45,6 +45,11 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         php(),
     )));
     add(analyzer(diagnostics::TwigMacroAnalyzer::new(twig())));
+    add(new_component_props(
+        s.twig_components.clone(),
+        s.twig.clone(),
+        php(),
+    ));
     add(analyzer(diagnostics::TwigComponentAnalyzer::new(Some(
         s.twig_components.clone(),
     ))));

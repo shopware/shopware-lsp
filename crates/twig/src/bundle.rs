@@ -16,8 +16,8 @@ use crate::path::{
 };
 
 const ABSTRACT: &str = r"Symfony\Component\HttpKernel\Bundle\AbstractBundle";
-const BASES: [&str; 3] = [
-    r"Symfony\Component\HttpKernel\Bundle\Bundle",
+const BUNDLE: &str = r"Symfony\Component\HttpKernel\Bundle\Bundle";
+const SHOPWARE_BASES: [&str; 2] = [
     r"Shopware\Core\Framework\Bundle",
     r"Shopware\Core\Framework\Plugin",
 ];
@@ -31,6 +31,7 @@ struct Generation {
     paths: Arc<[String]>,
     directories: HashSet<String>,
     view_roots: HashSet<String>,
+    component_roots: HashSet<String>,
     candidates: BTreeMap<String, Vec<String>>,
     namespaces: Arc<BundleNamespaces>,
 }
@@ -43,6 +44,7 @@ impl Default for Generation {
             paths: Arc::from([]),
             directories: HashSet::new(),
             view_roots: HashSet::new(),
+            component_roots: HashSet::new(),
             candidates: BTreeMap::new(),
             namespaces: Arc::default(),
         }
@@ -104,9 +106,11 @@ impl BundleCache {
                 || state.paths.as_ref() == paths.as_ref());
         let mut same_directories = state.snapshot.is_some();
         let mut same_view_roots = state.snapshot.is_some();
+        let mut same_component_roots = state.snapshot.is_some();
         if !same_paths {
             let mut directories = HashSet::new();
             let mut view_roots = HashSet::new();
+            let mut component_roots = HashSet::new();
             for path in paths.iter() {
                 let normalized = to_slash(path);
                 let Some((root, kind)) = loader(&normalized) else {
@@ -114,19 +118,29 @@ impl BundleCache {
                 };
                 if kind == Loader::Views {
                     view_roots.insert(root.to_owned());
+                    if normalized
+                        .get(root.len()..)
+                        .is_some_and(|path| path.starts_with("/Resources/views/components/"))
+                    {
+                        component_roots.insert(root.to_owned());
+                    }
                 }
                 directories.insert(root.to_owned());
             }
             same_directories &= state.directories == directories;
             same_view_roots &= state.view_roots == view_roots;
+            same_component_roots &= state.component_roots == component_roots;
             state.directories = directories;
             state.view_roots = view_roots;
+            state.component_roots = component_roots;
             state.paths = paths;
         }
 
         if same_snapshot && same_directories {
-            if !same_view_roots {
-                let roots = state.namespaces.roots.clone();
+            if !same_view_roots || !same_component_roots {
+                // The first or last component template may have changed without
+                // a PHP edit. The existing bundle candidates are still current.
+                let roots = state.roots(snapshot);
                 state.namespaces = Arc::new(BundleNamespaces::new(roots, &state.view_roots));
             } else if !same_paths {
                 // Path set changed without altering any root or view-root set:
@@ -201,12 +215,18 @@ fn is_relevant_path(directories: &HashSet<String>, path: &str) -> bool {
             .is_some_and(|(root, _)| directories.contains(root))
 }
 
-/// Classifies a candidate class in a single `extends`-only walk:
-/// `Some(true)` for `AbstractBundle`, `Some(false)` for other bundle bases.
-fn bundle_kind(snapshot: &Snapshot, class: &str) -> Option<bool> {
+#[derive(PartialEq)]
+enum BundleKind {
+    Symfony,
+    Abstract,
+    Shopware,
+}
+
+/// Classify a loader root and its Shopware conventions in one extends walk.
+fn bundle_kind(snapshot: &Snapshot, class: &str) -> Option<BundleKind> {
     let mut stack = vec![class.trim_start_matches('\\').to_owned()];
     let mut visited: Vec<String> = Vec::with_capacity(8);
-    let mut found_base = false;
+    let mut kind = None;
     while let Some(current) = stack.pop() {
         let lower = current.to_ascii_lowercase();
         if visited.contains(&lower) {
@@ -214,10 +234,15 @@ fn bundle_kind(snapshot: &Snapshot, class: &str) -> Option<bool> {
         }
         visited.push(lower);
         if current.eq_ignore_ascii_case(ABSTRACT) {
-            return Some(true);
+            return Some(BundleKind::Abstract);
         }
-        if BASES.iter().any(|base| current.eq_ignore_ascii_case(base)) {
-            found_base = true;
+        if SHOPWARE_BASES
+            .iter()
+            .any(|base| current.eq_ignore_ascii_case(base))
+        {
+            kind = Some(BundleKind::Shopware);
+        } else if current.eq_ignore_ascii_case(BUNDLE) {
+            kind.get_or_insert(BundleKind::Symfony);
         }
         snapshot.visit_class_views(&current, |view| {
             let (_, extends, _) = view.hierarchy_names();
@@ -230,7 +255,7 @@ fn bundle_kind(snapshot: &Snapshot, class: &str) -> Option<bool> {
             true
         });
     }
-    found_base.then_some(false)
+    kind
 }
 
 impl Generation {
@@ -242,17 +267,24 @@ impl Generation {
         let mut roots = Roots::default();
         for (path, classes) in &self.candidates {
             for class in classes {
-                let Some(is_abstract) = bundle_kind(snapshot, class) else {
+                let Some(kind) = bundle_kind(snapshot, class) else {
                     continue;
                 };
                 let folder = dir(path);
-                let root = if is_abstract {
+                let root = if kind == BundleKind::Abstract {
                     roots.excluded.insert(folder.clone());
                     dir(&folder)
                 } else {
                     folder
                 };
                 let name = class.rsplit('\\').next().unwrap_or(class);
+                if kind == BundleKind::Shopware && self.component_roots.contains(&root) {
+                    roots
+                        .component_bundles
+                        .entry(root.clone())
+                        .or_default()
+                        .insert(class.clone());
+                }
                 roots.names.entry(root).or_default().insert(name.to_owned());
             }
         }
@@ -263,6 +295,7 @@ impl Generation {
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Roots {
     names: BTreeMap<String, BTreeSet<String>>,
+    component_bundles: BTreeMap<String, BTreeSet<String>>,
     excluded: HashSet<String>,
 }
 
@@ -614,6 +647,18 @@ impl BundleNamespaces {
         } else {
             None
         }
+    }
+
+    pub fn component_bundles(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.roots
+            .component_bundles
+            .iter()
+            .filter_map(|(root, classes)| {
+                if classes.len() != 1 {
+                    return None;
+                }
+                Some((self.owner(root)?, classes.first()?.as_str()))
+            })
     }
 
     pub fn namespace(&self, path: &str) -> Option<&str> {

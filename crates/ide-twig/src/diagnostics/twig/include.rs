@@ -5,15 +5,12 @@ use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
-use serde::{Deserialize, Serialize};
+use super::argument::{ArgumentEdit, incompatible, typo_candidate, unquote_literal};
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
     BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument, bind_fix,
 };
 use swlsp_php::PhpIndex;
-use swlsp_php_semantic::{Snapshot, SymbolKind};
-use swlsp_php_types::{Kind, Type};
-use swlsp_suggestion::{Case, unique_closest_by};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::FoldAsciiMatcher;
 use swlsp_twig::{
@@ -30,13 +27,6 @@ pub(crate) const INCLUDE_FIX: &str = "twig.correct-include-argument";
 
 static INCLUDE_OR_EMBED: LazyLock<FoldAsciiMatcher> =
     LazyLock::new(|| FoldAsciiMatcher::new(&["include", "embed"]));
-
-#[derive(Default, Serialize, Deserialize)]
-pub(crate) struct IncludeEdit {
-    pub title: String,
-    pub range: TextRange,
-    pub replacement: String,
-}
 
 pub(crate) struct IncludeAnalyzer {
     pub twig: Arc<TwigIndexer>,
@@ -142,7 +132,7 @@ impl CallCheck<'_> {
                         "Unknown argument '{}' for '{}'. Did you mean '{name}'?",
                         arg.name, self.contract.template
                     ),
-                    Some(IncludeEdit {
+                    Some(ArgumentEdit {
                         title: format!("Rename argument '{}' to '{name}'", arg.name),
                         range: arg.range,
                         replacement,
@@ -163,11 +153,16 @@ impl CallCheck<'_> {
                 let edit = parameter
                     .parsed_type()
                     .filter(|ty| {
-                        self.resolver
-                            .can_forward_input(self.path, self.root, self.call, name, ty)
+                        self.resolver.can_forward_input(
+                            self.path,
+                            self.root,
+                            &self.call.literal,
+                            name,
+                            ty,
+                        )
                     })
                     .and_then(|_| self.call.insertion(self.source, name))
-                    .map(|(offset, replacement)| IncludeEdit {
+                    .map(|(offset, replacement)| ArgumentEdit {
                         title: format!("Pass '{name}' to '{}'", self.contract.template),
                         range: TextRange::empty(offset),
                         replacement,
@@ -193,20 +188,11 @@ impl CallCheck<'_> {
         supplied: &HashSet<&str>,
     ) -> Result<Option<&TypesTagDeclaration>, BoxError> {
         let name = &arg.name;
-        // A single edit (including a transposition), with exactly one possible
-        // correction. Bound the distance computation for arbitrary hash keys.
-        if !(3..=100).contains(&name.len())
-            || self.contract.variables.iter().any(|v| v.name == *name)
-        {
+        if self.contract.variables.iter().any(|v| v.name == *name) {
             return Ok(None);
         }
-        let candidates = self.contract.parameters.iter().filter(|p| {
-            !supplied.contains(p.name.as_str())
-                && p.name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        });
-        let Some(parameter) = unique_closest_by(name, candidates, Case::Sensitive, 1, |p| &p.name)
+        let Some(parameter) =
+            typo_candidate(name, &self.contract.parameters, supplied, |p| &p.name)
         else {
             return Ok(None);
         };
@@ -242,7 +228,7 @@ impl CallCheck<'_> {
                 .get(usize::from(range.start())..usize::from(range.end()))?,
             &expected,
         )
-        .map(|literal| IncludeEdit {
+        .map(|literal| ArgumentEdit {
             title: format!("Pass {literal} as {expected}"),
             range,
             replacement: literal.to_owned(),
@@ -265,7 +251,7 @@ impl CallCheck<'_> {
         range: TextRange,
         parameter: &TypesTagDeclaration,
         message: String,
-        edit: Option<IncludeEdit>,
+        edit: Option<ArgumentEdit>,
     ) -> Problem {
         Problem {
             id: id.into(),
@@ -281,88 +267,5 @@ impl CallCheck<'_> {
                 .collect(),
             ..Problem::default()
         }
-    }
-}
-
-/// Report only disjoint known types. For example, a nullable object may still
-/// be the requested class, and two interfaces can share implementations.
-fn incompatible(snapshot: &Snapshot, actual: &Type, expected: &Type) -> bool {
-    use Kind::*;
-    if actual.kind() == Union {
-        return actual
-            .arguments()
-            .iter()
-            .all(|part| incompatible(snapshot, part, expected));
-    }
-    if expected.kind() == Union {
-        return expected
-            .arguments()
-            .iter()
-            .all(|part| incompatible(snapshot, actual, part));
-    }
-    let uncertain = |ty: &Type| {
-        matches!(
-            ty.kind(),
-            Unknown
-                | Error
-                | Never
-                | Mixed
-                | Template
-                | Conditional
-                | Intersection
-                | SelfType
-                | Static
-                | Parent
-        )
-    };
-    let relations = snapshot.relations();
-    if uncertain(actual)
-        || uncertain(expected)
-        || relations.is_assignable_to(actual, expected)
-        || relations.is_subtype(expected, actual)
-    {
-        return false;
-    }
-    let concrete = |ty: &Type| matches!(snapshot.class_views(ty.name()).as_slice(), [class] if class.kind() == SymbolKind::Class);
-    let array = |kind| {
-        matches!(
-            kind,
-            Array | NonEmptyArray | ArrayShape | List | NonEmptyList | Iterable
-        )
-    };
-    match (actual.kind(), expected.kind()) {
-        (Object, Object) => concrete(actual) && concrete(expected),
-        (left, right) if array(left) && array(right) => false,
-        (Object, Iterable) | (Iterable, Object) => false,
-        _ => true,
-    }
-}
-
-fn unquote_literal<'a>(text: &'a str, expected: &Type) -> Option<&'a str> {
-    let value = text
-        .strip_prefix('\'')
-        .and_then(|s| s.strip_suffix('\''))
-        .or_else(|| text.strip_prefix('"')?.strip_suffix('"'))?;
-    if expected.kind() == Kind::Union {
-        return expected
-            .arguments()
-            .iter()
-            .find_map(|part| unquote_for_kind(value, part.kind()));
-    }
-    unquote_for_kind(value, expected.kind())
-}
-
-fn unquote_for_kind(value: &str, kind: Kind) -> Option<&str> {
-    match kind {
-        Kind::Bool if matches!(value, "true" | "false") => Some(value),
-        Kind::Int
-            if value
-                .parse::<u64>()
-                .ok()
-                .is_some_and(|n| n <= i64::MAX as u64 && n.to_string() == value) =>
-        {
-            Some(value)
-        }
-        _ => None,
     }
 }

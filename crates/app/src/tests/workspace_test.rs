@@ -336,6 +336,20 @@ final class Alert {
                 "templates/page.html.twig",
                 "\n{{ component('Alert') }}\n<twig:Alert><twig:block name=\"content\">Hi</twig:block></twig:Alert>\n",
             ),
+            (
+                "custom/plugins/Example/src/Example.php",
+                r"<?php namespace Vendor\Shop; class Example extends \Shopware\Core\Framework\Plugin {}",
+            ),
+            (
+                "custom/plugins/Example/src/Resources/views/components/Badge.php",
+                r"<?php namespace Vendor\Shop\Resources\views\components;
+                #[\Symfony\UX\TwigComponent\Attribute\AsTwigComponent]
+                final class Badge { public string $label; }",
+            ),
+            (
+                "custom/plugins/Example/src/Resources/views/components/Badge.html.twig",
+                "<b>{{ label }}</b>",
+            ),
         ],
     );
 
@@ -356,10 +370,14 @@ final class Alert {
     let blocks = components.blocks("Alert").unwrap();
     assert_eq!(1, blocks.len());
     assert_eq!("content", blocks[0].name);
+    let badge_props = components.props("Example:Badge").unwrap();
+    assert_eq!(badge_props.len(), 1);
+    assert_eq!(badge_props[0].name, "label");
     workspace.close_workspace().unwrap();
 
     let reopened = open_workspace(root, cache.path());
     let restored = &reopened.services().twig_components;
+    assert_eq!(badge_props, restored.props("Example:Badge").unwrap());
     assert!(restored.names().unwrap().contains(&"Alert".to_owned()));
     assert_eq!(usages, restored.usages("Alert").unwrap());
     let restored_props = restored.props("Alert").unwrap();

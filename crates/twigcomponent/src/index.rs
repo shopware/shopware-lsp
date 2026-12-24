@@ -3,13 +3,13 @@
 //! Extraction happens in [`PreparingIndexer::prepare`], ahead of
 //! the workspace write transaction; `index_prepared` only persists.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
 use swlsp_indexer::{
-    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
-    TransactionalClearer, TransactionalRemover, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
+    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Revisioned,
+    Store, TransactionalClearer, TransactionalRemover, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
     WorkspaceSymbol, WorkspaceSymbolKind, WorkspaceSymbolRange,
 };
 use swlsp_php::PhpIndex;
@@ -20,7 +20,8 @@ use swlsp_textutil::{eq_ignore_case, lowercase};
 use swlsp_twig::{TwigIndexer, template_names};
 
 use crate::config::{
-    configuration_in_php, configuration_in_yaml, unique_namespaces, unique_strings,
+    configuration_in_php, configuration_in_yaml, shopware_namespace, unique_namespaces,
+    unique_strings,
 };
 use crate::model::*;
 use crate::php::{
@@ -32,6 +33,11 @@ use crate::twig::{
     live_action_argument_references_in_twig, live_action_references_in_twig_impl,
     live_event_references_in_twig_impl, props_in_twig_impl, usages_in_twig_impl,
 };
+
+mod catalog;
+mod props;
+pub use catalog::ComponentCatalog;
+pub use props::PropInput;
 
 const MODERN_SERVICE_TAG: &str = "ux.twig_component";
 const LEGACY_SERVICE_TAG: &str = "twig.component";
@@ -47,22 +53,29 @@ struct Dependencies {
 
 #[derive(Default)]
 struct Catalog {
-    valid: bool,
     epoch: u64,
-    compiled_revision: u64,
-    components: Vec<Component>,
-    props: HashMap<String, Vec<Prop>>,
-    /// `live_listeners` keyed by the PHP index identity and revision.
-    live_listeners: Option<(usize, u64, Arc<Vec<LiveListener>>)>,
+    revision: u64,
+    view: Option<Arc<ComponentCatalog>>,
+    templates: Option<(u64, Arc<catalog::TemplateCandidates>)>,
+    props: HashMap<String, Arc<props::ResolvedProps>>,
+    // Source paths used by prop queries, including files with no props yet.
+    prop_sources: HashMap<String, HashSet<String>>,
+    open: BTreeMap<String, Arc<props::OpenProps>>,
+    open_revision: u64,
+    live_listeners: Option<Arc<Vec<LiveListener>>>,
 }
 
 impl Catalog {
+    fn is_current(&self, view: &Arc<ComponentCatalog>) -> bool {
+        self.view.as_ref().is_some_and(|v| Arc::ptr_eq(view, v))
+    }
+
     fn invalidate(&mut self) {
-        self.valid = false;
+        self.view = None;
+        self.templates = None;
         self.epoch += 1;
-        self.compiled_revision = 0;
-        self.components.clear();
         self.props.clear();
+        self.prop_sources.clear();
         self.live_listeners = None;
     }
 }
@@ -72,7 +85,7 @@ pub struct Index {
     records: DataIndexer<Record>,
     paths: Arc<RwLock<HashSet<String>>>,
     dependencies: RwLock<Dependencies>,
-    catalog: Arc<Mutex<Catalog>>,
+    catalog: Mutex<Catalog>,
 }
 
 impl std::fmt::Debug for Index {
@@ -142,7 +155,7 @@ impl Index {
             records,
             paths: Arc::new(RwLock::new(paths.into_iter().collect())),
             dependencies: RwLock::default(),
-            catalog: Arc::default(),
+            catalog: Mutex::default(),
         })
     }
 
@@ -157,7 +170,7 @@ impl Index {
             services,
             twig,
         };
-        self.invalidate_catalog();
+        lock(&self.catalog).invalidate();
     }
 
     fn php(&self) -> Option<PhpIndex> {
@@ -241,7 +254,7 @@ impl Index {
         let path = file.path();
         let mutation = file.mutation();
         if !prepared.candidate && !self.has_indexed_path(path) {
-            return self.invalidate_after(mutation);
+            return Ok(());
         }
         let present = !prepared.record.is_empty();
         let items: Vec<(&str, &Record)> = if present {
@@ -262,45 +275,31 @@ impl Index {
             }
         })?;
         file.add_workspace_symbols(component_workspace_symbols(file, &prepared.record));
-        self.invalidate_after(mutation)
+        Ok(())
     }
 
     fn has_indexed_path(&self, path: &str) -> bool {
         read(&self.paths).contains(path)
     }
 
-    fn invalidate_after(&self, mutation: Option<&Mutation>) -> Result<()> {
-        let catalog = self.catalog.clone();
-        after_commit(mutation, move || lock(&catalog).invalidate())
-    }
-
-    fn invalidate_catalog(&self) {
-        lock(&self.catalog).invalidate();
-    }
-
     fn remove(&self, paths: &[String], mutation: Option<&Mutation>) -> Result<()> {
         self.records
             .batch_delete_by_file_paths_in(mutation, paths)?;
         let indexed = self.paths.clone();
-        let catalog = self.catalog.clone();
         let removed = paths.to_vec();
         after_commit(mutation, move || {
             let mut indexed = write(&indexed);
             for path in &removed {
                 indexed.remove(path);
             }
-            drop(indexed);
-            lock(&catalog).invalidate();
         })
     }
 
     fn clear_all(&self, mutation: Option<&Mutation>) -> Result<()> {
         self.records.clear_in(mutation)?;
         let indexed = self.paths.clone();
-        let catalog = self.catalog.clone();
         after_commit(mutation, move || {
             write(&indexed).clear();
-            lock(&catalog).invalidate();
         })
     }
 
@@ -308,34 +307,12 @@ impl Index {
 
     /// Every resolved component, sorted by name.
     pub fn components(&self) -> Result<Vec<Component>> {
-        let (compiled, compiled_revision) = self.compiled_components();
-        let epoch = {
-            let mut catalog = lock(&self.catalog);
-            if catalog.valid && catalog.compiled_revision == compiled_revision {
-                return Ok(catalog.components.clone());
-            }
-            if catalog.valid {
-                // The compiled container changed since the catalog was built.
-                catalog.invalidate();
-            }
-            catalog.epoch
-        };
-        let result = self.build_components(compiled)?;
-        let mut catalog = lock(&self.catalog);
-        if catalog.epoch == epoch && !catalog.valid {
-            catalog.components = result.clone();
-            catalog.valid = true;
-            catalog.compiled_revision = compiled_revision;
-        }
-        if catalog.valid && catalog.compiled_revision == compiled_revision {
-            return Ok(catalog.components.clone());
-        }
-        Ok(result)
+        Ok(self.catalog_view()?.components().to_vec())
     }
 
-    fn build_components(&self, compiled: Vec<Declaration>) -> Result<Vec<Component>> {
+    fn build_components(&self) -> Result<Vec<Component>> {
         let records = self.records.get_all_values_view()?;
-        let namespaces = configured_namespaces(&records);
+        let namespaces = self.namespaces(&records)?;
         let mut result: Vec<Component> = records
             .iter()
             .flat_map(|record| &record.declarations)
@@ -344,7 +321,7 @@ impl Index {
         for declaration in self.service_declarations()? {
             result.extend(resolve_declaration(&declaration, &namespaces));
         }
-        for declaration in &compiled {
+        for declaration in &self.compiled_components() {
             if let Some(component) = resolve_declaration(declaration, &namespaces) {
                 merge_compiled_component(&mut result, component);
             }
@@ -356,11 +333,7 @@ impl Index {
     }
 
     pub fn find(&self, name: &str) -> Result<Vec<Component>> {
-        Ok(self
-            .components()?
-            .into_iter()
-            .filter(|component| component.name == name)
-            .collect())
+        Ok(self.catalog_view()?.find(name).cloned().collect())
     }
 
     /// Resolves one declaration against the configured namespaces.
@@ -368,20 +341,25 @@ impl Index {
         let records = self.records.get_all_values_view()?;
         Ok(resolve_declaration(
             declaration,
-            &configured_namespaces(&records),
+            &self.namespaces(&records)?,
         ))
     }
 
+    fn namespaces(&self, records: &[Record]) -> Result<Vec<Namespace>> {
+        let mut namespaces = configured_namespaces(records);
+        if let (Some(twig), Some(php)) = (self.twig(), self.php()) {
+            for (name, class) in twig.shopware_component_bundles()? {
+                // Explicit Symfony defaults take precedence, as in TwigComponentBundlePass.
+                if let Some(namespace) = shopware_namespace(&php, name, &class) {
+                    namespaces.push(namespace);
+                }
+            }
+        }
+        Ok(namespaces)
+    }
+
     pub fn names(&self) -> Result<Vec<String>> {
-        let mut seen = HashSet::new();
-        let mut result: Vec<String> = self
-            .components()?
-            .into_iter()
-            .map(|component| component.name)
-            .filter(|name| !name.is_empty() && seen.insert(name.clone()))
-            .collect();
-        sort_by_name_fold(&mut result, String::as_str);
-        Ok(result)
+        Ok(self.catalog_view()?.names().to_vec())
     }
 
     pub fn usages(&self, name: &str) -> Result<Vec<Usage>> {
@@ -446,74 +424,6 @@ impl Index {
                 .cmp(&right.name)
                 .then_with(|| left.file.cmp(&right.file))
         });
-        Ok(result)
-    }
-
-    /// Template and PHP props of the named component.
-    pub fn props(&self, name: &str) -> Result<Vec<Prop>> {
-        let epoch = {
-            let catalog = lock(&self.catalog);
-            if let Some(cached) = catalog.props.get(name) {
-                return Ok(cached.clone());
-            }
-            catalog.epoch
-        };
-        let components = self.find(name)?;
-        let records = self.records.get_all_values_view()?;
-        let mut template_paths = HashSet::new();
-        let mut component_classes = HashSet::new();
-        for component in &components {
-            if !component.class.is_empty() {
-                component_classes.insert(lowercase(&normalize_class(&component.class)));
-            }
-            template_paths.extend(self.template_files(component)?);
-        }
-        let mut indexed = Vec::new();
-        for record in records.iter() {
-            if template_paths.contains(&record.file) {
-                indexed.extend(
-                    record
-                        .props
-                        .iter()
-                        .filter(|prop| prop.class.is_empty())
-                        .cloned(),
-                );
-            }
-            indexed.extend(
-                record
-                    .props
-                    .iter()
-                    .filter(|prop| {
-                        !prop.class.is_empty()
-                            && component_classes.contains(&lowercase(&normalize_class(&prop.class)))
-                    })
-                    .cloned(),
-            );
-        }
-        let mut result = self.php_props(&components);
-        for semantic in &mut result {
-            let matched = indexed.iter().find(|prop| {
-                !prop.class.is_empty()
-                    && !prop.member.is_empty()
-                    && eq_ignore_case(
-                        &normalize_class(&prop.class),
-                        &normalize_class(&semantic.class),
-                    )
-                    && eq_ignore_case(&prop.member, &semantic.member)
-            });
-            if let Some(prop) = matched {
-                semantic.name = prop.name.clone();
-                semantic.live |= prop.live;
-                semantic.writable |= prop.writable;
-            }
-        }
-        result.extend(indexed);
-        let mut result = merge_props(result);
-        sort_by_name_fold(&mut result, |prop| &prop.name);
-        let mut catalog = lock(&self.catalog);
-        if catalog.epoch == epoch {
-            catalog.props.insert(name.to_owned(), result.clone());
-        }
         Ok(result)
     }
 
@@ -677,35 +587,28 @@ impl Index {
         let Some(php) = self.php() else {
             return Ok(Arc::new(Vec::new()));
         };
-        let (_, compiled_revision) = self.compiled_components();
-        let identity = php.identity();
-        let revision = php.revision();
-        let epoch = {
+        let view = self.catalog_view()?;
+        {
             let catalog = lock(&self.catalog);
-            if catalog.valid
-                && catalog.compiled_revision == compiled_revision
-                && let Some((cached_identity, cached_revision, listeners)) = &catalog.live_listeners
-                && *cached_identity == identity
-                && *cached_revision == revision
+            if catalog.is_current(&view)
+                && let Some(listeners) = &catalog.live_listeners
             {
                 return Ok(listeners.clone());
             }
-            catalog.epoch
-        };
-        let result = Arc::new(self.build_live_listeners(&php)?);
+        }
+        let result = Arc::new(self.build_live_listeners(&php, &view)?);
         let mut catalog = lock(&self.catalog);
-        if catalog.valid
-            && catalog.epoch == epoch
-            && catalog.compiled_revision == compiled_revision
-            && php.revision() == revision
-        {
-            catalog.live_listeners = Some((identity, revision, result.clone()));
+        if catalog.is_current(&view) {
+            catalog.live_listeners = Some(result.clone());
         }
         Ok(result)
     }
 
-    fn build_live_listeners(&self, php: &PhpIndex) -> Result<Vec<LiveListener>> {
-        let components = self.components()?;
+    fn build_live_listeners(
+        &self,
+        php: &PhpIndex,
+        catalog: &ComponentCatalog,
+    ) -> Result<Vec<LiveListener>> {
         let snapshot = php.semantic_snapshot();
         let records = self.records.get_all_values_view()?;
         let mut indexed: HashMap<String, Vec<&LiveListener>> = HashMap::new();
@@ -717,7 +620,7 @@ impl Index {
         }
         let mut seen = HashSet::new();
         let mut result = Vec::new();
-        for component in &components {
+        for component in catalog.components() {
             if !component.live || component.class.is_empty() {
                 continue;
             }
@@ -802,19 +705,24 @@ impl Index {
 
     /// Components implemented by the template at `path`.
     pub fn components_for_template(&self, path: &str) -> Result<Vec<Component>> {
-        let components = self.components()?;
-        let twig = read(&self.dependencies).twig.clone();
+        let twig = self.twig();
         let names: HashSet<String> = twig
             .as_deref()
             .map_or_else(|| template_names(path), |twig| twig.template_names(path))
             .into_iter()
             .collect();
-        Ok(components
-            .into_iter()
+        if !self.may_implement_component(&names)? {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .catalog_view()?
+            .components()
+            .iter()
             .filter(|component| {
                 (component.file == path && component.source == SourceKind::AnonymousTemplate)
                     || names.contains(&component.template)
             })
+            .cloned()
             .collect())
     }
 
@@ -845,12 +753,12 @@ impl Index {
         Ok((components, props))
     }
 
-    fn compiled_components(&self) -> (Vec<Declaration>, u64) {
+    fn compiled_components(&self) -> Vec<Declaration> {
         let Some(services) = self.services() else {
-            return (Vec::new(), 0);
+            return Vec::new();
         };
-        let (components, revision) = services.get_compiled_twig_components_state();
-        let result = components
+        services
+            .get_compiled_twig_components()
             .into_iter()
             .filter(|component| !component.name.is_empty())
             .map(|component| Declaration {
@@ -866,8 +774,7 @@ impl Index {
                 expose_public_props: true,
                 live: false,
             })
-            .collect();
-        (result, revision)
+            .collect()
     }
 
     fn service_declarations(&self) -> Result<Vec<Declaration>> {
@@ -923,59 +830,6 @@ impl Index {
             }
         }
         Ok(result)
-    }
-
-    fn php_props(&self, components: &[Component]) -> Vec<Prop> {
-        let Some(php) = self.php() else {
-            return Vec::new();
-        };
-        let mut seen_classes = HashSet::new();
-        let mut result = Vec::new();
-        for component in components {
-            let class = normalize_class(&component.class);
-            if class.is_empty() || !seen_classes.insert(lowercase(&class)) {
-                continue;
-            }
-            for property in php.properties(&class) {
-                let exposed = (component.expose_public_props
-                    && property.visibility == Visibility::Public)
-                    || has_attribute(&property, EXPOSE_IN_TEMPLATE);
-                if !exposed {
-                    continue;
-                }
-                let name = property
-                    .name
-                    .strip_prefix('$')
-                    .unwrap_or(&property.name)
-                    .to_owned();
-                result.push(Prop {
-                    member: name.clone(),
-                    name,
-                    ty: property.ty.to_string(),
-                    file: property.path.to_string(),
-                    class: class.clone(),
-                    range: property.selection_range,
-                    ..Prop::default()
-                });
-            }
-            for method in php.methods(&class) {
-                if method.visibility != Visibility::Public
-                    || !has_attribute(&method, EXPOSE_IN_TEMPLATE)
-                {
-                    continue;
-                }
-                result.push(Prop {
-                    name: exposed_method_name(&method.name),
-                    ty: method.return_type.to_string(),
-                    file: method.path.to_string(),
-                    class: class.clone(),
-                    member: method.name.to_string(),
-                    range: method.selection_range,
-                    ..Prop::default()
-                });
-            }
-        }
-        result
     }
 }
 
@@ -1362,14 +1216,13 @@ impl TransactionalClearer for Index {
     }
 }
 
-/// Advanced by every committed change to the component records and by the
-/// PHP, service and Twig indexes components resolve through.
-impl swlsp_indexer::Revisioned for Index {
+impl Revisioned for Index {
     fn revision(&self) -> u64 {
         let dependencies = read(&self.dependencies);
         self.records.revision()
             + dependencies.php.revision()
             + dependencies.services.revision()
             + dependencies.twig.revision()
+            + lock(&self.catalog).open_revision
     }
 }

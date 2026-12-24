@@ -16,12 +16,13 @@ use crate::{PhpAccessResolver, TypesTagDeclaration};
 pub struct IncludeCall {
     pub literal: SyntaxNode,
     pub isolated: bool,
-    pub arguments: Vec<IncludeArgument>,
+    pub arguments: Vec<HashArgument>,
     header: SyntaxNode,
     hash: Option<SyntaxNode>,
 }
 
-pub struct IncludeArgument {
+/// A named value shared by include and component argument maps.
+pub struct HashArgument {
     pub name: String,
     pub range: TextRange,
     pub value: Option<SyntaxNode>,
@@ -42,7 +43,7 @@ pub fn include_calls(root: &SyntaxNode) -> impl Iterator<Item = IncludeCall> + '
     .filter(|call| call.isolated || call.hash.is_some())
 }
 
-pub(crate) fn closed_tag(node: &SyntaxNode) -> bool {
+pub fn closed_tag(node: &SyntaxNode) -> bool {
     node.last_token().is_some_and(|token| {
         matches!(
             token.kind(),
@@ -89,33 +90,13 @@ impl IncludeCall {
         {
             return None;
         }
-        let mut arguments = Vec::new();
-        let hash = if let Some(variables) = variables {
-            let hash = direct_child(&variables, TWIG_LITERAL_HASH)?;
-            hash.child_token_of_kind(TK_CLOSE_CURLY)?;
-            let items = direct_child(&hash, TWIG_LITERAL_HASH_ITEMS)?;
-            let mut names = HashSet::new();
-            for pair in twigquery::list_items(&items) {
-                let key = direct_child(&pair, TWIG_LITERAL_HASH_KEY)?;
-                let (name, range) = static_hash_key(&key)?;
-                let value = direct_child(&pair, TWIG_EXPRESSION);
-                if !names.insert(name.clone())
-                    || (value.is_none()
-                        && (pair.child_token_of_kind(TK_COLON).is_some()
-                            || key.child_token_of_kind(TK_WORD).is_none()))
-                {
-                    return None;
-                }
-                arguments.push(IncludeArgument {
-                    name,
-                    range,
-                    key,
-                    value,
-                });
-            }
-            Some(hash)
-        } else {
-            None
+        let hash = match variables {
+            Some(variables) => Some(direct_child(&variables, TWIG_LITERAL_HASH)?),
+            None => None,
+        };
+        let arguments = match &hash {
+            Some(hash) => hash_arguments(hash)?,
+            None => Vec::new(),
         };
         Some(Self {
             literal,
@@ -130,18 +111,7 @@ impl IncludeCall {
     pub fn insertion(&self, source: &str, name: &str) -> Option<(TextSize, String)> {
         let pair = format!("{name}: {name}");
         if let Some(hash) = &self.hash {
-            let start = hash.child_token_of_kind(TK_OPEN_CURLY)?.text_range().end();
-            if let Some(first) = self.arguments.first() {
-                let at = first.key.range_trimmed_trivia().start();
-                let padding = source.get(usize::from(start)..usize::from(at))?;
-                let separator = if padding.contains('\n') && padding.trim().is_empty() {
-                    padding
-                } else {
-                    " "
-                };
-                return Some((at, format!("{pair},{separator}")));
-            }
-            return Some((start, pair));
+            return hash_insertion(hash, source, name);
         }
         if self.header.kind() == TWIG_FUNCTION_CALL {
             let args = direct_child(&self.header, TWIG_ARGUMENTS)?;
@@ -161,6 +131,51 @@ impl IncludeCall {
     }
 }
 
+/// Static, unambiguous named arguments, including Twig's shorthand keys.
+/// Spreads, dynamic keys and incomplete or duplicate pairs invalidate the map.
+pub fn hash_arguments(hash: &SyntaxNode) -> Option<Vec<HashArgument>> {
+    let mut arguments = Vec::new();
+    hash.child_token_of_kind(TK_CLOSE_CURLY)?;
+    let items = direct_child(hash, TWIG_LITERAL_HASH_ITEMS)?;
+    let mut names = HashSet::new();
+    for pair in twigquery::list_items(&items) {
+        let key = direct_child(&pair, TWIG_LITERAL_HASH_KEY)?;
+        let (name, range) = static_hash_key(&key)?;
+        let value = direct_child(&pair, TWIG_EXPRESSION);
+        if !names.insert(name.clone())
+            || (value.is_none()
+                && (pair.child_token_of_kind(TK_COLON).is_some()
+                    || key.child_token_of_kind(TK_WORD).is_none()))
+        {
+            return None;
+        }
+        arguments.push(HashArgument {
+            name,
+            range,
+            key,
+            value,
+        });
+    }
+    Some(arguments)
+}
+
+pub fn hash_insertion(hash: &SyntaxNode, source: &str, name: &str) -> Option<(TextSize, String)> {
+    let pair = format!("{name}: {name}");
+    let items = direct_child(hash, TWIG_LITERAL_HASH_ITEMS)?;
+    let start = hash.child_token_of_kind(TK_OPEN_CURLY)?.text_range().end();
+    if let Some(first) = twigquery::list_items(&items).next() {
+        let at = first.range_trimmed_trivia().start();
+        let padding = source.get(usize::from(start)..usize::from(at))?;
+        let separator = if padding.contains('\n') && padding.trim().is_empty() {
+            padding
+        } else {
+            " "
+        };
+        return Some((at, format!("{pair},{separator}")));
+    }
+    Some((start, pair))
+}
+
 impl TypesTagDeclaration {
     pub fn parsed_type(&self) -> Option<Type> {
         crate::php_access::parse_twig_annotation_type(&self.ty)
@@ -172,7 +187,7 @@ impl PhpAccessResolver<'_> {
         &self,
         path: &str,
         root: &SyntaxNode,
-        argument: &IncludeArgument,
+        argument: &HashArgument,
     ) -> Type {
         match &argument.value {
             Some(value) => self.expression_type(path, root, Some(value)),
@@ -184,21 +199,20 @@ impl PhpAccessResolver<'_> {
         &self,
         path: &str,
         root: &SyntaxNode,
-        call: &IncludeCall,
+        anchor: &SyntaxNode,
         name: &str,
         expected: &Type,
     ) -> bool {
-        if call
-            .literal
+        if anchor
             .ancestors()
             .any(|ancestor| ancestor.kind() == TWIG_MACRO)
             && !self
-                .visible_variable_names(path, root, &call.literal)
+                .visible_variable_names(path, root, anchor)
                 .contains(name)
         {
             return false;
         }
-        self.compatible_include_value(path, root, &call.literal, name, expected)
+        self.compatible_include_value(path, root, anchor, name, expected)
             .is_some()
     }
 

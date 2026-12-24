@@ -1,6 +1,6 @@
 //! Twig component names, props, blocks and Live actions.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
@@ -47,7 +47,7 @@ impl TwigComponentCompletionProvider {
 impl CompletionProvider for TwigComponentCompletionProvider {
     fn get_completions(
         &self,
-        _ctx: &Context,
+        ctx: &Context,
         request: &CompletionRequest,
     ) -> Vec<protocol::CompletionItem> {
         let Some(index) = self.index.as_deref() else {
@@ -90,27 +90,27 @@ impl CompletionProvider for TwigComponentCompletionProvider {
                 return block_completions(index, &component);
             }
         }
-        if let Some(context) = html_prop_completion_context(before) {
-            return prop_completions(index, &context);
+        if let Some(context) = request
+            .root
+            .as_ref()
+            .and_then(|root| swlsp_twig::hash_key_completion_at(root, offset))
+            .and_then(map_prop_completion_context)
+            .or_else(|| html_prop_completion_context(before))
+        {
+            return prop_completions(ctx, index, &context, line_index);
         }
         if !component_name_completion_context(before) {
             return Vec::new();
         }
-        let Ok(components) = index.components() else {
+        let Ok(catalog) = index.catalog_view() else {
             return Vec::new();
         };
-        let mut by_name: BTreeMap<String, swlsp_twigcomponent::Component> = BTreeMap::new();
-        for component in components {
-            match by_name.get(&component.name) {
-                Some(existing) if !(existing.class.is_empty() && !component.class.is_empty()) => {}
-                _ => {
-                    by_name.insert(component.name.clone(), component);
-                }
-            }
-        }
-        let mut items: Vec<protocol::CompletionItem> = by_name
-            .into_iter()
-            .map(|(name, component)| {
+        let mut items: Vec<protocol::CompletionItem> = catalog
+            .names()
+            .iter()
+            .take_while(|_| !ctx.is_cancelled())
+            .filter_map(|name| {
+                let component = catalog.find(name).min_by_key(|c| c.class.is_empty())?;
                 let mut detail = if component.class.is_empty() {
                     "anonymous Twig component".to_string()
                 } else {
@@ -119,12 +119,12 @@ impl CompletionProvider for TwigComponentCompletionProvider {
                 if component.live {
                     detail.push_str(" • live component");
                 }
-                protocol::CompletionItem {
-                    label: name,
+                Some(protocol::CompletionItem {
+                    label: name.clone(),
                     kind: kind(protocol::CompletionItemKind::CLASS),
                     detail,
                     ..Default::default()
-                }
+                })
             })
             .collect();
         sort_completion_items(&mut items);
@@ -132,7 +132,7 @@ impl CompletionProvider for TwigComponentCompletionProvider {
     }
 
     fn trigger_characters(&self) -> Vec<String> {
-        [":", "'", "\"", " "].map(String::from).to_vec()
+        [":", "'", "\"", " ", "{", ","].map(String::from).to_vec()
     }
 }
 
@@ -377,13 +377,39 @@ fn block_completions(index: &Index, component: &str) -> Vec<protocol::Completion
     items
 }
 
-struct HtmlPropContext {
+enum PropSyntax {
+    Html {
+        dynamic: bool,
+    },
+    Map {
+        range: TextRange,
+        insert_value: bool,
+    },
+}
+
+struct PropContext {
     component: String,
-    dynamic: bool,
+    syntax: PropSyntax,
     present: HashSet<String>,
 }
 
-fn html_prop_completion_context(before: &str) -> Option<HtmlPropContext> {
+fn map_prop_completion_context(key: swlsp_twig::HashKeyCompletion) -> Option<PropContext> {
+    let component = swlsp_twigcomponent::component_for_prop_map(&key.hash)?;
+    Some(PropContext {
+        component,
+        syntax: PropSyntax::Map {
+            range: key.range,
+            insert_value: key.insert_value,
+        },
+        present: key
+            .supplied_keys()
+            .into_iter()
+            .map(|name| lowercase(&name))
+            .collect(),
+    })
+}
+
+fn html_prop_completion_context(before: &str) -> Option<PropContext> {
     let captures = COMPONENT_HTML_PROPS.captures(before)?;
     let attributes = captures.get(2)?.as_str();
     let mut current = attributes;
@@ -395,9 +421,11 @@ fn html_prop_completion_context(before: &str) -> Option<HtmlPropContext> {
         .filter_map(|attribute| attribute.get(1))
         .map(|name| lowercase(name.as_str()))
         .collect();
-    Some(HtmlPropContext {
+    Some(PropContext {
         component: captures.get(1)?.as_str().to_string(),
-        dynamic: current.starts_with(':'),
+        syntax: PropSyntax::Html {
+            dynamic: current.starts_with(':'),
+        },
         present,
     })
 }
@@ -408,16 +436,24 @@ fn component_name_completion_context(before: &str) -> bool {
         || COMPONENT_HTML.is_match(before)
 }
 
-fn prop_completions(index: &Index, context: &HtmlPropContext) -> Vec<protocol::CompletionItem> {
+fn prop_completions(
+    ctx: &Context,
+    index: &Index,
+    context: &PropContext,
+    lines: &LineIndex,
+) -> Vec<protocol::CompletionItem> {
     let Ok(props) = index.props(&context.component) else {
         return Vec::new();
     };
     let mut items = Vec::new();
     for prop in &props {
+        if ctx.is_cancelled() {
+            return Vec::new();
+        }
         if context.present.contains(&lowercase(&prop.name)) {
             continue;
         }
-        let label = if context.dynamic {
+        let label = if matches!(context.syntax, PropSyntax::Html { dynamic: true }) {
             format!(":{}", prop.name)
         } else {
             prop.name.clone()
@@ -426,14 +462,31 @@ fn prop_completions(index: &Index, context: &HtmlPropContext) -> Vec<protocol::C
         if detail.is_empty() {
             detail = "Twig component prop".to_string();
         }
-        items.push(protocol::CompletionItem {
-            insert_text: format!("{label}=\"$0\""),
+        let mut item = protocol::CompletionItem {
             label,
             kind: kind(protocol::CompletionItemKind::PROPERTY),
             detail,
-            insert_text_format: snippet(),
             ..Default::default()
-        });
+        };
+        match context.syntax {
+            PropSyntax::Html { .. } => {
+                item.insert_text = format!("{}=\"$0\"", item.label);
+                item.insert_text_format = snippet();
+            }
+            PropSyntax::Map {
+                range,
+                insert_value,
+            } => {
+                let text = if insert_value {
+                    item.insert_text_format = snippet();
+                    format!("{}: $0", item.label)
+                } else {
+                    item.label.clone()
+                };
+                item.text_edit = Some(text_edit(protocol_range(range, lines), &text));
+            }
+        }
+        items.push(item);
     }
     sort_completion_items(&mut items);
     items

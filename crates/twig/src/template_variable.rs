@@ -513,7 +513,7 @@ pub(crate) fn direct_hash_keys(hash: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn static_hash_key(key: &SyntaxNode) -> Option<(String, TextRange)> {
+pub fn static_hash_key(key: &SyntaxNode) -> Option<(String, TextRange)> {
     if key.child_token_of_kind(TK_WORD).is_none()
         && !direct_child(key, TWIG_LITERAL_STRING)
             .as_ref()

@@ -1,7 +1,7 @@
 //! Twig component and live component diagnostics.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use serde_json::{Map, Value};
 use swlsp_language::LanguageId;
@@ -11,8 +11,8 @@ use swlsp_parser_twig::ast::{AstNode, HtmlTag, TwigBlock};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{TWIG_BLOCK, TWIG_COMPONENT, TWIG_FROM, TWIG_LITERAL_NAME};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
-use swlsp_textutil::{eq_ignore_case, lowercase};
-use swlsp_twigcomponent::{Index, LiveAction};
+use swlsp_textutil::{FoldAsciiMatcher, eq_ignore_case, lowercase};
+use swlsp_twigcomponent::{ComponentCatalog, Index, LiveAction, UsageKind};
 
 use super::{contains_fold, live_argument_attribute_segment, strings_value, uri_path};
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
@@ -23,6 +23,9 @@ const MISSING_LIVE_ACTION_CODE: &str = "twig.component.live_action.missing";
 const MISSING_LIVE_ARGUMENT_CODE: &str = "twig.component.live_argument.missing";
 const MIXED_COMPONENT_SYNTAX_CODE: &str = "twig.component.mixed_syntax";
 const COMPONENT_SELF_IMPORT_CODE: &str = "twig.component.self_macro_import";
+
+static LIVE_ACTION: LazyLock<FoldAsciiMatcher> =
+    LazyLock::new(|| FoldAsciiMatcher::new(&["live_action", "data-live-action-param"]));
 
 pub struct TwigComponentAnalyzer {
     index: Option<Arc<Index>>,
@@ -75,33 +78,34 @@ impl ProblemAnalyzer for TwigComponentAnalyzer {
         if !lowercase(&document.uri).ends_with(".twig") {
             return Ok(Vec::new());
         }
-        let names = index.names()?;
-        let available: HashSet<String> = names.iter().cloned().collect();
+        let calls = swlsp_twigcomponent::has_component_calls(document.source());
+        let live_actions = LIVE_ACTION.contains_str(document.source());
+        if !calls && !live_actions {
+            return Ok(Vec::new());
+        }
         let mut run = Run {
             ctx,
             index,
             root: &root,
             path: uri_path(&document.uri),
-            names,
-            available,
             problems: Vec::new(),
         };
-        run.collect_missing_components();
+        if calls {
+            run.collect_component_diagnostics()?;
+        }
+        if live_actions && !ctx.is_cancelled() {
+            run.collect_live_diagnostics()?;
+        }
         if ctx.is_cancelled() {
             return Ok(Vec::new());
         }
-        run.collect_missing_blocks()?;
-        if ctx.is_cancelled() {
-            return Ok(Vec::new());
+        if calls {
+            run.problems
+                .extend(mixed_component_syntax_diagnostics(&root));
+            run.problems
+                .extend(component_self_import_diagnostics(&root));
         }
-        run.collect_live_diagnostics()?;
-        if ctx.is_cancelled() {
-            return Ok(Vec::new());
-        }
-        let mut problems = run.problems;
-        problems.extend(mixed_component_syntax_diagnostics(&root));
-        problems.extend(component_self_import_diagnostics(&root));
-        Ok(problems)
+        Ok(run.problems)
     }
 }
 
@@ -110,18 +114,25 @@ pub(super) struct Run<'a> {
     pub(super) index: &'a Index,
     pub(super) root: &'a SyntaxNode,
     pub(super) path: String,
-    pub(super) names: Vec<String>,
-    pub(super) available: HashSet<String>,
     pub(super) problems: Vec<Problem>,
 }
 
 impl Run<'_> {
-    fn collect_missing_components(&mut self) {
-        for usage in swlsp_twigcomponent::usages_in_twig(&self.path, self.root) {
+    fn collect_component_diagnostics(&mut self) -> Result<(), BoxError> {
+        // Storefront includes often contain "/component/" in their path.
+        // Resolve the catalog only for actual calls in this snapshot.
+        let usages = swlsp_twigcomponent::usages_in_twig_view(&self.path, self.root);
+        if usages.is_empty() || self.ctx.is_cancelled() {
+            return Ok(());
+        }
+        let catalog = self.index.catalog_view()?;
+        let mut html = false;
+        for usage in usages.iter() {
             if self.ctx.is_cancelled() {
-                return;
+                return Ok(());
             }
-            if self.available.contains(&usage.name) {
+            html |= usage.kind == UsageKind::Html;
+            if catalog.contains(&usage.name) {
                 continue;
             }
             self.problems.push(Problem {
@@ -130,13 +141,20 @@ impl Run<'_> {
                 message: format!("Twig component '{}' not found", usage.name),
                 severity: Some(protocol::DiagnosticSeverity::WARNING),
                 source: "twig".into(),
-                payload: suggestions_payload(swlsp_suggestion::similar(&usage.name, &self.names)),
+                payload: suggestions_payload(swlsp_suggestion::similar(
+                    &usage.name,
+                    catalog.names(),
+                )),
                 ..Problem::default()
             });
         }
+        if html {
+            self.collect_missing_blocks(&catalog)?;
+        }
+        Ok(())
     }
 
-    fn collect_missing_blocks(&mut self) -> Result<(), BoxError> {
+    fn collect_missing_blocks(&mut self, catalog: &ComponentCatalog) -> Result<(), BoxError> {
         // Repeated uses of a component share a catalog lookup within this
         // analysis; the cache stays local so the next run sees updates.
         let mut block_names: HashMap<String, Vec<String>> = HashMap::new();
@@ -144,7 +162,7 @@ impl Run<'_> {
             if self.ctx.is_cancelled() {
                 return Ok(());
             }
-            if !self.available.contains(&usage.component) {
+            if !catalog.contains(&usage.component) {
                 continue;
             }
             if !block_names.contains_key(&usage.component) {

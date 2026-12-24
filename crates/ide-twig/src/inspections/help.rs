@@ -115,6 +115,24 @@ pub(crate) const TWIG: &[RuleHelp] = &[
         "",
     ),
     help(
+        "twig.component.prop.missing",
+        "Pass the missing prop. The quick fix can forward a compatible variable of the same name.",
+        "Checks Twig props without defaults and required PHP mount parameters. Dynamic prop maps and inputs provided by the embedded template context are skipped.",
+        "Give an optional prop a default value in the props tag or mount signature.",
+    ),
+    help(
+        "twig.component.prop.type",
+        "Pass a value matching the declared type. Use a colon before a bound HTML prop or remove quotes around a boolean or integer in a prop map.",
+        "Only clearly incompatible values are reported. Unknown types and complex bound HTML expressions are skipped.",
+        "If the component accepts more types, reflect them in the prop annotation or PHP declaration.",
+    ),
+    help(
+        "twig.component.prop.typo",
+        "Check the suggested spelling and rename the prop if appropriate.",
+        "Only a unique close match to an unsupplied prop is reported. Common HTML attributes and data-* and aria-* keys are ignored.",
+        "Pass an intentional extra attribute in the attributes map.",
+    ),
+    help(
         "twig.component.block.missing",
         "Use a block the component's template defines; a quick fix offers close names.",
         "",

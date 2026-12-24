@@ -1061,6 +1061,9 @@ fn parse_twig_component(
             p.add_error(ErrorBuilder::new("twig hash/object"));
         }
     }
+    if p.at(TK_ONLY) {
+        p.bump();
+    }
     p.expect_any(TWIG_BLOCK_CLOSE_SET, &[TK_ENDCOMPONENT, PC, MPC, TPC, LTS]);
     let starting = p.complete(outer, TWIG_COMPONENT_STARTING_BLOCK);
     let wrapper = p.precede(starting);

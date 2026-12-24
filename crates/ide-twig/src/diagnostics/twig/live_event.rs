@@ -1,12 +1,12 @@
 //! Live component event diagnostics.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use swlsp_language::LanguageId;
 use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
 use swlsp_lsp_protocol as protocol;
-use swlsp_textutil::{eq_ignore_case, lowercase};
+use swlsp_textutil::{FoldAsciiMatcher, eq_ignore_case, lowercase};
 use swlsp_twigcomponent::{Index, LiveListener};
 
 use super::component::suggestions_payload;
@@ -57,12 +57,10 @@ impl ProblemAnalyzer for LiveComponentEventAnalyzer {
             return Ok(Vec::new());
         }
         let php = extension == ".php";
-        let mut listeners = index.live_listeners()?;
-        if php {
-            listeners = merge_live_event_listeners(
-                listeners,
-                swlsp_twigcomponent::live_listeners_in_php(&path, &root),
-            );
+        static EMIT: LazyLock<FoldAsciiMatcher> =
+            LazyLock::new(|| FoldAsciiMatcher::new(&["emit"]));
+        if !EMIT.contains_str(document.source()) {
+            return Ok(Vec::new());
         }
         let (references, arguments) = if php {
             (
@@ -75,6 +73,18 @@ impl ProblemAnalyzer for LiveComponentEventAnalyzer {
                 swlsp_twigcomponent::live_event_argument_references_in_twig(&path, &root),
             )
         };
+        if references.is_empty() && arguments.is_empty() || ctx.is_cancelled() {
+            return Ok(Vec::new());
+        }
+        // Reading all PHP listeners is only necessary for emitters. Share
+        // the indexed view unless this document contributes live listeners.
+        let mut listeners = index.live_listeners_view()?;
+        if php {
+            let current = swlsp_twigcomponent::live_listeners_in_php(&path, &root);
+            if !current.is_empty() {
+                merge_live_event_listeners(Arc::make_mut(&mut listeners), current);
+            }
+        }
         let source = extension.trim_start_matches('.').to_owned();
         let event_names = unique_fold(listeners.iter().map(|listener| listener.name.as_str()));
         let mut result = Vec::new();
@@ -133,11 +143,7 @@ impl ProblemAnalyzer for LiveComponentEventAnalyzer {
     }
 }
 
-fn merge_live_event_listeners(
-    indexed: Vec<LiveListener>,
-    current: Vec<LiveListener>,
-) -> Vec<LiveListener> {
-    let mut result = indexed;
+fn merge_live_event_listeners(result: &mut Vec<LiveListener>, current: Vec<LiveListener>) {
     for listener in current {
         match result
             .iter_mut()
@@ -147,7 +153,6 @@ fn merge_live_event_listeners(
             None => result.push(listener),
         }
     }
-    result
 }
 
 /// Distinct values ignoring case, in first-seen order.

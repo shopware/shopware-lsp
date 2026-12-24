@@ -1,6 +1,7 @@
 //! Tests for the Twig analyzer group.
 
 mod component;
+mod component_prop;
 mod deprecation;
 mod enums_macros;
 mod include;

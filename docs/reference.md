@@ -1424,6 +1424,31 @@ but an editor may still move the file without updating references.
 - Symfony UX Twig Component completion/navigation and prop/block intelligence,
   including semantic coloration for `{# @prop … #}` / `{# @block … #}`
   annotations plus mixed-syntax and invalid `_self` macro-import diagnostics
+- Shopware plugin and bundle component discovery from indexed templates under
+  `Resources/views/components/` and PHP classes with `#[AsTwigComponent]`.
+  For example, `<twig:Example:Button:Primary />` resolves to the Example
+  plugin's `Button/Primary.html.twig` and its matching PHP class without a
+  warmed container. Explicit Symfony defaults take precedence. Literal
+  `getTwigComponentNamespace()` overrides work directly, while dynamic
+  overrides need compiled container metadata.
+- Component prop completion, hover and go-to-definition on HTML attributes
+  and direct keys in `component('Example:Card', {title: text})` and
+  `{% component 'Example:Card' with {title: text} %}`. Completion skips
+  keys already supplied and preserves existing values. Edits to props in
+  open component classes and templates are visible in callers before saving.
+  Dynamic component names and nested data maps are left alone.
+- Component prop checks cover all three call syntaxes. Twig props without
+  defaults and PHP `mount()` parameters without defaults are required.
+  For example, `{% props label, active = false %}` requires `label`. An
+  `@prop active bool` annotation lets the server suggest changing
+  `active="false"` to `:active="false"`. Writable PHP properties also supply
+  types. Embedded templates can inherit a prop from the surrounding
+  context unless the component block uses `only`. A quick fix can forward
+  a compatible variable or correct a unique
+  typo such as `lable`. Other attributes may pass through to HTML. The checks
+  skip dynamic maps, ambiguous targets and PHP components with a `PreMount`
+  hook. Configure `twig.component.prop.missing`, `twig.component.prop.type`
+  and `twig.component.prop.typo` individually under `diagnostics.rules`.
 - Twig Component namespace, name-prefix, template-directory, and anonymous
   directory discovery from YAML and PHP root-array, `App::config()`, and
   `ContainerConfigurator::extension()` configuration; compiled-container
