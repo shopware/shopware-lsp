@@ -144,7 +144,7 @@ fn tags_survive_restart_and_follow_the_last_definition_in_each_file() {
 }
 
 #[test]
-fn tag_removal_is_visible_to_readers_only_after_commit() {
+fn service_removal_is_visible_to_readers_only_after_commit() {
     let cache = tempfile::tempdir().unwrap();
     let store = Store::open(cache.path().join("indexes.db")).unwrap();
     let index = ServiceIndex::new("/project", cache.path(), Some(&store)).unwrap();
@@ -152,10 +152,12 @@ fn tag_removal_is_visible_to_readers_only_after_commit() {
     index
         .index(&ParsedFile::new(
             path.clone(),
-            b"services:\n  app.example:\n    tags: [app.tag]\n".to_vec(),
+            b"services:\n  app.example:\n    class: App\\Example\n    tags: [app.tag]\n".to_vec(),
         ))
         .unwrap();
     let members = || index.get_services_by_tag("app.tag").unwrap();
+    let by_type = || index.get_services_by_type(r"App\Example").unwrap();
+    let revision = index.revision();
     for commit in [false, true] {
         let mutation = store.begin_mutation(&CancelToken::new()).unwrap();
         index
@@ -165,15 +167,22 @@ fn tag_removal_is_visible_to_readers_only_after_commit() {
             scope.spawn(|| {
                 assert_eq!(members(), ["app.example"]);
                 assert_eq!(index.get_all_tags().unwrap(), ["app.tag"]);
+                // A lookup while the writer is active must not cache the old
+                // definitions under the next committed revision.
+                assert_eq!(by_type()[0].id, "app.example");
+                assert_eq!(index.revision(), revision);
             });
         });
         if commit {
             mutation.commit().unwrap();
         } else {
             mutation.rollback().unwrap();
+            assert_eq!(index.revision(), revision);
             assert_eq!(members(), ["app.example"]);
         }
     }
+    assert_ne!(index.revision(), revision);
+    assert!(by_type().is_empty());
     assert!(members().is_empty());
     assert!(index.get_all_tags().unwrap().is_empty());
     index.close().unwrap();

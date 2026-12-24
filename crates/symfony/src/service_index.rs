@@ -78,7 +78,7 @@ pub struct ServiceIndex {
     pub(crate) prototypes: DataIndexer<ServicePrototype>,
     container: Arc<ContainerCatalog>,
     php_index: RwLock<Option<PhpIndex>>,
-    prototype_revision: AtomicU64,
+    php_index_generation: AtomicU64,
     prototype_cache: Mutex<PrototypeCache>,
     services_by_type: Mutex<ServicesByTypeCache>,
     indexed_paths: PathKinds,
@@ -93,7 +93,7 @@ impl std::fmt::Debug for ServiceIndex {
 }
 
 impl ServiceIndex {
-    /// Advanced after every change to the indexed services, parameters,
+    /// Advanced after every committed change to the indexed services, parameters,
     /// prototypes or the compiled container catalog; inspections declare it
     /// as an input (`ProblemAnalyzer::input_revision`).
     pub fn revision(&self) -> u64 {
@@ -101,9 +101,14 @@ impl ServiceIndex {
             + self.tags.revision()
             + self.bindings.revision()
             + self.parameters.revision()
-            + self.prototypes.revision()
+            + self.prototype_revision()
             + self.container.revision()
-            + self.prototype_revision.load(Ordering::SeqCst)
+    }
+
+    // Repository revisions advance on commit. Only replacing the PHP index
+    // needs a separate counter, as two indexes can have the same PHP revision.
+    fn prototype_revision(&self) -> u64 {
+        self.prototypes.revision() + self.php_index_generation.load(Ordering::SeqCst)
     }
 
     /// Opens the service repositories in `store`, or in owned databases
@@ -172,7 +177,7 @@ impl ServiceIndex {
             prototypes,
             container: Arc::new(ContainerCatalog::new(project_root)),
             php_index: RwLock::new(None),
-            prototype_revision: AtomicU64::new(0),
+            php_index_generation: AtomicU64::new(0),
             prototype_cache: Mutex::new(PrototypeCache::default()),
             services_by_type: Mutex::new(ServicesByTypeCache::default()),
             indexed_paths: Arc::new(RwLock::new(indexed_paths)),
@@ -195,7 +200,7 @@ impl ServiceIndex {
             .php_index
             .write()
             .unwrap_or_else(PoisonError::into_inner) = php_index;
-        self.prototype_revision.fetch_add(1, Ordering::SeqCst);
+        self.php_index_generation.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn php_index(&self) -> Option<PhpIndex> {
@@ -248,10 +253,6 @@ impl ServiceIndex {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&key)
             .is_some_and(|kinds| *kinds != 0)
-    }
-
-    fn bump(&self) {
-        self.prototype_revision.fetch_add(1, Ordering::SeqCst);
     }
 
     fn publish_paths(
@@ -359,13 +360,6 @@ impl ServiceIndex {
             return Ok(());
         };
 
-        // Every indexer sees every file; one without service data, now or
-        // before, changes nothing and must not invalidate derived caches.
-        let changed = self.has_indexed_path(file.path())
-            || !bindings.is_empty()
-            || service_write.iter().any(|(_, items)| !items.is_empty())
-            || parameter_write.iter().any(|(_, items)| !items.is_empty())
-            || prototype_write.iter().any(|(_, items)| !items.is_empty());
         let mutation = file.mutation();
         self.bindings.batch_save_items_in(
             mutation,
@@ -437,14 +431,10 @@ impl ServiceIndex {
             }
         })?;
         add_service_workspace_symbols(file, services, parameters);
-        if changed {
-            self.bump();
-        }
         Ok(())
     }
 
     fn remove(&self, paths: &[String], mutation: Option<&Mutation>) -> Result<()> {
-        let changed = paths.iter().any(|path| self.has_indexed_path(path));
         let results = [
             self.bindings.batch_delete_by_file_paths_in(mutation, paths),
             self.services.batch_delete_by_file_paths_in(mutation, paths),
@@ -465,11 +455,7 @@ impl ServiceIndex {
             for key in &keys {
                 indexed.remove(key);
             }
-        })?;
-        if changed {
-            self.bump();
-        }
-        Ok(())
+        })
     }
 
     fn clear_all(&self, mutation: Option<&Mutation>) -> Result<()> {
@@ -483,9 +469,7 @@ impl ServiceIndex {
         for result in results {
             result?;
         }
-        self.publish_paths(mutation, |indexed| indexed.clear())?;
-        self.bump();
-        Ok(())
+        self.publish_paths(mutation, |indexed| indexed.clear())
     }
 
     /// All indexed service IDs, sorted.
@@ -563,7 +547,7 @@ impl ServiceIndex {
         }
         let php = self.php_index();
         let php_revision = php.as_ref().map_or(0, PhpIndex::revision);
-        let own_revision = self.prototype_revision.load(Ordering::SeqCst);
+        let own_revision = self.services.revision() + self.prototype_revision();
         let container_revision = self.container.revision();
         let key = target_name.lowercase();
         {
@@ -666,8 +650,7 @@ impl ServiceIndex {
             return Ok(Arc::default());
         };
         let php_revision = php.revision();
-        let own_revision =
-            self.prototypes.revision() + self.prototype_revision.load(Ordering::SeqCst);
+        let own_revision = self.prototype_revision();
         let mut cache = self
             .prototype_cache
             .lock()
