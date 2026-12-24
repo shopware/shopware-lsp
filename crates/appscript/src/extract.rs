@@ -14,7 +14,9 @@ pub(super) fn extract_scripts(file: &ParsedFile) -> PreparedScripts {
         return PreparedScripts(None);
     }
     let source = file.source();
-    if !source.contains("Hook") && !source.contains("Facade") {
+    let registrations =
+        source.contains("scripts") && source.contains(".twig") && source.contains("hook");
+    if !registrations && !source.contains("Hook") && !source.contains("Facade") {
         return PreparedScripts(Some(ExtractedScripts::default()));
     }
     let Some(tree) = file.syntax_tree() else {
@@ -80,6 +82,11 @@ pub(super) fn extract_scripts(file: &ParsedFile) -> PreparedScripts {
         }
     }
     PreparedScripts(Some(ExtractedScripts {
+        registrations: if registrations {
+            super::registrations::extract(file.path(), &root)
+        } else {
+            Vec::new()
+        },
         hooks: hooks.into_iter().collect(),
         facades: facades.into_iter().collect(),
     }))

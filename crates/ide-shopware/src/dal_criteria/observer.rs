@@ -1,7 +1,7 @@
 //! A change in the repository binding or definition invalidates the cached
 //! diagnostics of the query even when its own text has not changed.
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use swlsp_ide::Registrar;
 use swlsp_language::LanguageId;
@@ -14,12 +14,14 @@ use crate::php_repository::RepositoryResolver;
 #[derive(Default)]
 struct Tracked {
     definition: bool,
+    options: Option<bool>,
     bindings: Option<Arc<BTreeMap<String, ConstructorBindings>>>,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Dependency {
     bindings: bool,
+    options: bool,
     definition: bool,
 }
 
@@ -28,15 +30,21 @@ impl Dependency {
         let source = doc.source();
         match doc.language {
             Some(LanguageId::Php) => {
-                (self.definition && source.contains("Filter"))
-                    || ((self.bindings || self.definition)
+                ((self.definition || self.options) && source.contains("Filter"))
+                    || ((self.bindings || self.definition || self.options)
                         && super::php::has_criteria_calls(source))
             }
             Some(LanguageId::JavaScript | LanguageId::Vue) => {
-                self.definition && source.contains("repositoryFactory")
+                (self.definition || (self.options && source.contains("equals")))
+                    && source.contains("repositoryFactory")
             }
             Some(LanguageId::Twig) => {
-                self.definition
+                (self.definition
+                    || (self.options
+                        && (source.contains("writer")
+                            || source.contains("filter")
+                            || source.contains("query")
+                            || source.contains("queries"))))
                     && doc.uri.contains("scripts")
                     && swlsp_uriutil::path(&doc.uri)
                         .is_ok_and(|path| swlsp_twig::is_script_path(&path))
@@ -67,6 +75,19 @@ pub(crate) fn register(
             };
             current.definition =
                 doc.language == Some(LanguageId::Php) && catalog.overlays_definition(&path, doc);
+            if doc.language == Some(LanguageId::Php) {
+                // Opening a buffer can hide an indexed declaration. Track
+                // removals as well as edits to enum cases and class constants.
+                // Keep the observer cheap on ordinary PHP edits. This is
+                // just an invalidation hint, binding resolves the values.
+                static CANDIDATE: LazyLock<swlsp_textutil::FoldAsciiMatcher> =
+                    LazyLock::new(|| {
+                        swlsp_textutil::FoldAsciiMatcher::new(&[
+                            "enum", "const ", "const\t", "const\n", "const\r", "const/",
+                        ])
+                    });
+                current.options = Some(CANDIDATE.contains_str(doc.source()));
+            }
             if let Some(index) = &services {
                 let candidate = index.has_constructor_bindings(&path)
                     || match doc.language {
@@ -94,31 +115,41 @@ pub(crate) fn register(
         let Ok(mut active) = active.lock() else {
             return;
         };
-        let previous = if current.definition || current.bindings.is_some() {
-            active.insert(
-                uri.to_owned(),
-                Tracked {
-                    definition: current.definition,
-                    bindings: current.bindings.clone(),
-                },
-            )
-        } else {
-            active.remove(uri)
-        };
+        let previous =
+            if current.definition || current.bindings.is_some() || current.options.is_some() {
+                active.insert(
+                    uri.to_owned(),
+                    Tracked {
+                        definition: current.definition,
+                        options: current.options,
+                        bindings: current.bindings.clone(),
+                    },
+                )
+            } else {
+                active.remove(uri)
+            };
         drop(active);
 
         let def_changed = current.definition || previous.as_ref().is_some_and(|old| old.definition);
         let bindings_changed =
             current.bindings != previous.as_ref().and_then(|old| old.bindings.clone());
+        let old_options = previous.as_ref().and_then(|old| old.options);
+        let options_changed = current.options != old_options || current.options == Some(true);
+        if options_changed {
+            catalog.options.bump_live();
+        }
         if def_changed {
             catalog.bump_live();
         }
         if bindings_changed {
             repositories.bump_live();
         }
-        if !lsp.initialization_options().cli_mode && (def_changed || bindings_changed) {
+        if !lsp.initialization_options().cli_mode
+            && (def_changed || bindings_changed || options_changed)
+        {
             let dependency = Dependency {
                 bindings: bindings_changed,
+                options: options_changed,
                 definition: def_changed,
             };
             lsp.refresh_open_document_diagnostics(|other| {

@@ -12,6 +12,8 @@ swlsp-indexer = { path = "../indexer" }
 swlsp-parser-js = { path = "../parser-js" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-php-literal = { path = "../php-literal" }
+swlsp-php-types = { path = "../php-types" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }

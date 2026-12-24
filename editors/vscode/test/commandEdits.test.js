@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {applyCommandEdit} = require('../dist/commandEdits.js');
+const {applyCommandEdit, insertCommandSnippet} = require('../dist/commandEdits.js');
 
 function fixture(convert = async edit => edit) {
   const applied = [];
@@ -34,4 +34,21 @@ test('reports application failure rather than claiming the command succeeded', a
   const {client, workspace} = fixture();
   workspace.applyEdit = async () => false;
   await assert.rejects(applyCommandEdit(client, workspace, {edit: {changes: {}}}), /could not be applied/);
+});
+
+test('snippet commands validate the current version and accept legacy arguments', async () => {
+  const inserted = [];
+  const editor = {
+    document: {version: 7},
+    insertSnippet: async (snippet, position) => {inserted.push([snippet, position]); return true;},
+  };
+  const position = {line: 2, character: 18};
+  const snippet = {value: ', stock: ${1:stock}$0'};
+  await assert.rejects(insertCommandSnippet(editor, position, snippet, 6), /document changed/);
+  assert.deepEqual(inserted, []);
+  await insertCommandSnippet(editor, position, snippet, 7);
+  await insertCommandSnippet(editor, position, snippet);
+  assert.deepEqual(inserted, [[snippet, position], [snippet, position]]);
+  editor.insertSnippet = async () => false;
+  await assert.rejects(insertCommandSnippet(editor, position, snippet, 7), /could not be inserted/);
 });

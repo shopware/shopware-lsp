@@ -57,7 +57,7 @@ pub(super) fn check(
         filter: filter.to_owned(),
         property: key.to_owned(),
         expected,
-        actual: describe(&value),
+        actual: value.description(),
         range,
     });
 }
@@ -84,22 +84,8 @@ pub(super) fn parameters(
         } else {
             "a hash with an 'operator' key"
         },
-        actual: describe(&value),
+        actual: value.description(),
         range,
     });
     None
-}
-
-fn describe(value: &LiteralValue) -> &'static str {
-    match value {
-        LiteralValue::Null => "null",
-        LiteralValue::Boolean => "a boolean",
-        LiteralValue::Number => "a number",
-        LiteralValue::String(text) if text.is_empty() => "an empty string",
-        LiteralValue::String(_) => "a string",
-        LiteralValue::Array { empty: true } => "an empty array",
-        LiteralValue::Array { .. } => "an array",
-        LiteralValue::Hash { empty: true } => "an empty hash",
-        LiteralValue::Hash { .. } => "a hash",
-    }
 }

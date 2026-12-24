@@ -271,7 +271,7 @@ pub fn is_twig_entity_reference(node: &SyntaxNode) -> bool {
         Some((
             "services.repository" | "services.store",
             "search" | "ids" | "aggregate" | "searchIds"
-        ))
+        )) | Some(("services.writer", "upsert" | "delete"))
     )
 }
 

@@ -23,3 +23,19 @@ export async function applyCommandEdit(
   }
   if (!await workspace.applyEdit(edit)) throw new Error('The workspace edit could not be applied');
 }
+
+// Opening the editor can yield to a document change. Older servers and
+// existing snippet commands omit the version.
+export async function insertCommandSnippet(
+  editor: Pick<vscode.TextEditor, 'document' | 'insertSnippet'>,
+  position: vscode.Position,
+  snippet: vscode.SnippetString,
+  version?: number,
+): Promise<void> {
+  if (version !== undefined && editor.document.version !== version) {
+    throw new Error('The target document changed. Request the quick fix again.');
+  }
+  if (!await editor.insertSnippet(snippet, position)) {
+    throw new Error('The snippet could not be inserted.');
+  }
+}

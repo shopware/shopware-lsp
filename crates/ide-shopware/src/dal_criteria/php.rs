@@ -95,6 +95,42 @@ impl<'a, 'd> Scopes<'a, 'd> {
         completion && receiver.kind() == PHP_VARIABLE && php::variable_name(&receiver) == "criteria"
     }
 
+    /// Resolve exactly the same terminal field for diagnostics and value
+    /// completion. A repository name hint alone cannot prove the owner.
+    pub fn check(
+        &mut self,
+        ctx: &Context,
+        literal: &SyntaxNode,
+        reference: &PhpFieldReference,
+        definitions: &'d [Definition],
+        path: swlsp_shopware_dal::FieldPath<'_>,
+    ) -> Option<super::check::PathCheck<'d>> {
+        use super::check::{check_path, check_unscoped};
+        if let Some(scope) = self
+            .resolve(ctx, literal, reference, definitions)
+            .filter(|scope| scope.repository.confirmed)
+        {
+            scope
+                .owner(definitions)
+                .and_then(|owner| {
+                    check_path(
+                        definitions,
+                        owner,
+                        path,
+                        scope.allow_entity_prefix,
+                        *reference == PhpFieldReference::Association,
+                    )
+                })
+                .filter(|issue| {
+                    !scope.repository.sales_channel || !issue.is_sales_channel_field(definitions)
+                })
+        } else if matches!(reference, PhpFieldReference::Filter(_)) {
+            check_unscoped(definitions, path, || ctx.is_cancelled())
+        } else {
+            None
+        }
+    }
+
     pub fn resolve(
         &mut self,
         ctx: &Context,
@@ -312,20 +348,25 @@ fn criteria_base(mut node: SyntaxNode, names: &NameContext) -> Option<(Source, V
     }
 }
 
-pub(crate) fn is_dal_filter(names: &NameContext, class: &str) -> bool {
+pub(crate) enum FilterKind {
+    Equals,
+    EqualsAny,
+    Other,
+}
+
+pub(crate) fn filter_kind(names: &NameContext, class: &str) -> Option<FilterKind> {
     const PREFIX: &str = r"Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\";
     let resolved = names.resolve_class(class);
-    let name = resolved.strip_prefix(PREFIX).unwrap_or(&resolved);
-    matches!(
-        name,
-        "EqualsFilter"
-            | "EqualsAnyFilter"
-            | "EqualsAllFilter"
-            | "NotEqualsFilter"
-            | "NotEqualsAnyFilter"
-            | "ContainsFilter"
-            | "RangeFilter"
-            | "PrefixFilter"
-            | "SuffixFilter"
-    )
+    match resolved.strip_prefix(PREFIX).unwrap_or(&resolved) {
+        "EqualsFilter" | "NotEqualsFilter" => Some(FilterKind::Equals),
+        "EqualsAnyFilter" | "NotEqualsAnyFilter" | "EqualsAllFilter" => Some(FilterKind::EqualsAny),
+        "ContainsFilter" | "RangeFilter" | "PrefixFilter" | "SuffixFilter" => {
+            Some(FilterKind::Other)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn is_dal_filter(names: &NameContext, class: &str) -> bool {
+    filter_kind(names, class).is_some()
 }

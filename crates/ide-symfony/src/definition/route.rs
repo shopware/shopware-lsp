@@ -83,15 +83,17 @@ impl RouteDefinitionProvider {
         let Some(node) = request.node.as_ref() else {
             return Vec::new();
         };
-        if swlsp_symfony::is_twig_route_name(node) {
+        let Some(routes) = self.routes.as_ref() else {
+            return Vec::new();
+        };
+        let uri = request_uri(request);
+        if routes.twig_calls.is_route_name(uri, node) {
             let name = twigquery::literal_string_at(node)
                 .and_then(|literal| twigquery::string_value(&literal))
                 .unwrap_or_default();
             return route_locations(&self.get_route(&name));
         }
-        if let Some((route_name, parameter)) =
-            swlsp_symfony::twig_route_parameter_reference_at(node)
-        {
+        if let Some((route_name, parameter)) = routes.twig_calls.parameter_reference_at(uri, node) {
             return route_parameter_locations(&self.get_route(&route_name), &parameter);
         }
         if let Some(reference) = swlsp_symfony::twig_html_route_reference_at(node) {

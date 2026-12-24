@@ -23,6 +23,8 @@ pub(crate) fn register(
     server: &Registrar<'_>,
     s: &Services,
     criteria: &crate::dal_criteria::CriteriaEntities,
+    config: Option<Arc<crate::script_config::ScriptConfig>>,
+    xml: Arc<crate::script_xml::ScriptXml>,
 ) {
     let php = || s.php();
     let add = |inspection| server.inspection(inspection);
@@ -48,7 +50,9 @@ pub(crate) fn register(
     add(analyzer(diagnostics::DalEntityAnalyzer::new(Some(
         s.dal.clone(),
     ))));
-    add(analyzer(diagnostics::DalFieldAnalyzer(criteria.clone())));
+    add(filter_inspection(diagnostics::DalFieldAnalyzer(
+        criteria.clone(),
+    )));
     add(analyzer(diagnostics::DalDefinitionAnalyzer::new(
         php(),
         Some(s.dal.clone()),
@@ -90,10 +94,20 @@ pub(crate) fn register(
         extensions: s.extensions.clone(),
     }));
     add(new_app_script(
-        Some(s.app_scripts.clone()),
-        Some(s.extensions.clone()),
+        diagnostics::AppScriptAnalyzer::new(
+            Some(s.app_scripts.clone()),
+            Some(s.extensions.clone()),
+        )
+        .with_resources(
+            criteria.scripts.as_ref().map(|_| criteria.catalog.clone()),
+            config,
+            xml,
+        ),
     ));
-    add(analyzer(diagnostics::AppScriptCriteria(
+    add(new_app_script_writer(diagnostics::AppScriptWriter(
+        criteria.writer.clone(),
+    )));
+    add(filter_inspection(diagnostics::AppScriptCriteria(
         criteria.scripts.clone(),
     )));
     add(new_services_xml_migration());

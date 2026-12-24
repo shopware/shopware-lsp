@@ -11,6 +11,7 @@ use swlsp_uriutil::filepath::normalized_key;
 
 pub(crate) struct Catalog {
     pub(super) index: Arc<Index>,
+    pub(crate) options: super::options::OptionResolver,
     server: Option<WeakServer>,
     cached: Mutex<Option<Arc<Snapshot>>>,
     live_revision: AtomicU64,
@@ -114,8 +115,17 @@ fn collect_suggestions(
 
 impl Catalog {
     pub(crate) fn new(index: Arc<Index>, server: Option<WeakServer>) -> Self {
+        Self::with_php(index, server, None)
+    }
+
+    pub(crate) fn with_php(
+        index: Arc<Index>,
+        server: Option<WeakServer>,
+        php: Option<swlsp_php::PhpIndex>,
+    ) -> Self {
         Self {
             index,
+            options: super::options::OptionResolver::new(php, server.clone()),
             server,
             cached: Mutex::default(),
             live_revision: AtomicU64::new(0),

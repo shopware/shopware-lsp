@@ -7,7 +7,7 @@ use swlsp_parser_php::syntax::*;
 use swlsp_php::NameResolver;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, Tree};
 
-use crate::model::Route;
+use crate::model::{Route, RouteDefaults};
 use crate::util::line_at;
 
 const ROUTING_CONFIGURATOR_CLASS: &str =
@@ -45,8 +45,10 @@ pub fn parse_php_routes_tree(
     for class in phpquery::classes(&root) {
         let class_name = phpquery::class_name(&class);
         let mut base_path = String::new();
+        let mut defaults = RouteDefaults::default();
         for attribute in route_attributes(&class) {
             let class_route = extract_route_from_attribute(&attribute, line_index, &resolver);
+            defaults.extend(&class_route.defaults);
             if base_path.is_empty() {
                 base_path = class_route.path;
             }
@@ -61,6 +63,19 @@ pub fn parse_php_routes_tree(
                 if !base_path.is_empty() && !route.path.is_empty() {
                     route.path = join_route_path(&base_path, &route.path);
                 }
+                route.defaults.extend(&defaults);
+                if route.path.contains('{') {
+                    for param in phpquery::parameters(&method) {
+                        if phpquery::parameter_default(&param).is_some() {
+                            let name = phpquery::parameter_name(&param);
+                            route
+                                .defaults
+                                .keys
+                                .push(name.trim_start_matches('$').to_owned());
+                        }
+                    }
+                }
+                route.defaults.retain_path_keys(&route.path);
                 let mut controller = format!("{class_name}::{method_name}");
                 if !namespace.is_empty() {
                     controller = format!("{namespace}\\{controller}");
@@ -128,8 +143,12 @@ fn extract_route_from_attribute(
         ..Route::default()
     };
     let mut positional = 0;
-    for argument in phpquery::arguments(node) {
+    for (index, argument) in phpquery::arguments(node).enumerate() {
         let argument_name = phpquery::argument_name(&argument);
+        if argument_name == "defaults" || (argument_name.is_empty() && index == 4) {
+            route.defaults = php_defaults(phpquery::argument_expression(node, index).as_ref());
+            continue;
+        }
         if argument_name == "methods" {
             route.methods = php_route_method_values(Some(&argument));
             continue;
@@ -212,6 +231,31 @@ fn collapse_route_expression(text: &str) -> String {
     text.split_whitespace().collect()
 }
 
+pub(crate) fn php_defaults(value: Option<&SyntaxNode>) -> RouteDefaults {
+    let mut defaults = RouteDefaults::default();
+    let Some(array) = value.filter(|value| value.kind() == PHP_ARRAY) else {
+        defaults.dynamic = true;
+        return defaults;
+    };
+    for item in phpquery::array_items(array) {
+        let Some(key) = phpquery::array_item_key(&item) else {
+            defaults.dynamic |= item.child_token_of_kind(TK_ELLIPSIS).is_some();
+            continue;
+        };
+        if key.kind() == PHP_STRING {
+            let value = phpquery::string_value(&key);
+            defaults.dynamic |= value.contains(['$', '\\']);
+            defaults.keys.push(value);
+        } else if !matches!(key.kind(), PHP_SCOPED_ACCESS | PHP_MEMBER_ACCESS)
+            || !key.text_string().contains("PlatformRequest::ATTRIBUTE_")
+        {
+            // Shopware's PlatformRequest attributes are request metadata.
+            defaults.dynamic = true;
+        }
+    }
+    defaults
+}
+
 fn first_string_value(node: &SyntaxNode) -> String {
     for string in phpquery::nodes(node, &[PHP_STRING]) {
         let value = phpquery::string_value(&string);
@@ -234,6 +278,7 @@ fn join_route_path(base_path: &str, path: &str) -> String {
 struct ConfiguratorState {
     name_prefix: String,
     path_prefix: String,
+    defaults: RouteDefaults,
     route_index: Option<usize>,
     is_route: bool,
 }
@@ -397,11 +442,17 @@ impl ConfiguratorEvaluator<'_> {
                 }
             }
             "defaults" => {
+                let defaults = php_defaults(phpquery::argument_expression(expression, 0).as_ref());
                 if let (true, Some(index)) = (state.is_route, state.route_index) {
+                    let route = &mut self.routes[index];
+                    route.defaults.extend(&defaults);
+                    route.defaults.retain_path_keys(&route.path);
                     let controller = self.defaults_controller(expression);
                     if !controller.is_empty() {
                         self.routes[index].controller = controller;
                     }
+                } else {
+                    state.defaults.extend(&defaults);
                 }
             }
             "methods" => {
@@ -438,7 +489,10 @@ impl ConfiguratorEvaluator<'_> {
         let path = php_route_literal_argument(call, 1).unwrap_or_default();
         let path = merge_php_route_paths(&configurator.path_prefix, &path);
         let line_node = phpquery::argument_expression(call, 0).unwrap_or_else(|| call.clone());
+        let mut defaults = configurator.defaults.clone();
+        defaults.retain_path_keys(&path);
         self.routes.push(Route {
+            defaults,
             name: format!("{}{name}", configurator.name_prefix),
             path,
             file_path: self.file_path.to_owned(),

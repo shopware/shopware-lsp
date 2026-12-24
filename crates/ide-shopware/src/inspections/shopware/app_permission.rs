@@ -1,8 +1,9 @@
-//! Shared quick fix that adds a `<read>` permission entry to an app's `manifest.xml`.
+//! Manifest permission edits shared by app scripts and Admin SDK inspections.
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use swlsp_extension::AppPrivilege;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
     BoxError, Context, FixContext, FixId, FixPresentation, FixResolution, QuickFix,
@@ -25,36 +26,69 @@ pub(crate) struct AppPermissionPayload {
     pub entity: String,
     #[serde(default)]
     pub manifest: String,
+    #[serde(default)]
+    pub upsert: bool,
 }
 
-pub(crate) fn permission_binding(missing: &'static str) -> BindProblems {
+pub(crate) fn permission_binding(
+    read_code: &'static str,
+    write_code: Option<&'static str>,
+) -> BindProblems {
     Arc::new(move |code, payload| {
-        if code.as_str() != missing {
+        use AppPrivilege::*;
+        let privileges: &[AppPrivilege] = if code.as_str() == read_code {
+            &[Read]
+        } else if Some(code.as_str()) == write_code {
+            match payload.get("operation").and_then(serde_json::Value::as_str) {
+                Some("delete") => &[Delete],
+                Some("update") => &[Update],
+                Some("upsert") => &[Create, Update],
+                _ => return Vec::new(),
+            }
+        } else {
             return Vec::new();
-        }
-        let string = |key: &str| {
+        };
+        let field = |name: &str| {
             payload
-                .get(key)
+                .get(name)
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
+                .filter(|s| !s.is_empty())
         };
-        let value = AppPermissionPayload {
-            entity: string("entity"),
-            manifest: string("manifest"),
-        };
-        if value.entity.is_empty() || value.manifest.is_empty() {
+        let (Some(entity), Some(manifest)) = (field("entity"), field("manifest")) else {
             return Vec::new();
-        }
-        vec![bind_fix(ADD_APP_READ_PERMISSION_FIX_ID, value)]
+        };
+        privileges
+            .iter()
+            .map(|privilege| {
+                bind_fix(
+                    AppPermissionFix(*privilege).key(),
+                    AppPermissionPayload {
+                        entity: entity.to_owned(),
+                        manifest: manifest.to_owned(),
+                        upsert: privileges.len() > 1,
+                    },
+                )
+            })
+            .collect()
     })
 }
 
-pub(crate) struct AppReadPermissionFix;
+pub(crate) struct AppPermissionFix(pub AppPrivilege);
 
-impl QuickFix for AppReadPermissionFix {
+impl AppPermissionFix {
+    fn key(&self) -> &'static str {
+        match self.0 {
+            AppPrivilege::Read => ADD_APP_READ_PERMISSION_FIX_ID,
+            AppPrivilege::Create => "add-app-create-permission",
+            AppPrivilege::Update => "add-app-update-permission",
+            AppPrivilege::Delete => "add-app-delete-permission",
+        }
+    }
+}
+
+impl QuickFix for AppPermissionFix {
     fn id(&self) -> FixId {
-        FixId::from(ADD_APP_READ_PERMISSION_FIX_ID)
+        FixId::from(self.key())
     }
 
     fn present(
@@ -67,9 +101,9 @@ impl QuickFix for AppReadPermissionFix {
             return Ok(None);
         }
         Ok(Some(FixPresentation {
-            title: format!("Add read permission for '{}'", payload.entity),
+            title: format!("Add {} permission for '{}'", self.0.name(), payload.entity),
             kind: Some(protocol::CodeActionKind::QUICKFIX),
-            preferred: true,
+            preferred: self.0 == AppPrivilege::Read,
             resolution: FixResolution::Lazy,
         }))
     }
@@ -79,7 +113,7 @@ impl QuickFix for AppReadPermissionFix {
     }
 }
 
-impl RewriteQuickFix for AppReadPermissionFix {
+impl RewriteQuickFix for AppPermissionFix {
     fn supports_fix_all(&self) -> bool {
         false
     }
@@ -99,11 +133,20 @@ impl RewriteQuickFix for AppReadPermissionFix {
         };
         let permissions = xmlquery::child_element(&manifest, &["permissions"]);
         if let Some(permissions) = &permissions {
-            for read in xmlquery::child_elements(permissions, &["read"]) {
-                let value = xmlquery::text_content(&read);
-                if value.trim() == payload.entity || value.trim() == "*" {
+            for grant in xmlquery::child_elements(permissions, &[]) {
+                let operation = xmlquery::element_name(&grant).unwrap_or_default();
+                let value = xmlquery::text_content(&grant);
+                let covers = |privilege: AppPrivilege| {
+                    privilege
+                        .granted_entity(&operation, value.trim())
+                        .is_some_and(|name| name == payload.entity || name == "*")
+                };
+                if covers(self.0)
+                    || (payload.upsert
+                        && (covers(AppPrivilege::Create) || covers(AppPrivilege::Update)))
+                {
                     return Err(
-                        format!("read permission for {:?} already exists", payload.entity).into(),
+                        format!("permission for {:?} already exists", payload.entity).into(),
                     );
                 }
             }
@@ -111,20 +154,21 @@ impl RewriteQuickFix for AppReadPermissionFix {
         let entity = html_escape(&payload.entity);
         let source = document.source();
         let mut builder = Builder::new(source);
-        let read = format!("<read>{entity}</read>");
+        let tag = self.0.name();
+        let grant = format!("<{tag}>{entity}</{tag}>");
         if let Some(permissions) = &permissions {
             let range = permissions.range_trimmed_trivia();
             let text = &source[usize::from(range.start())..usize::from(range.end())];
             if let Some(open) = text.strip_suffix("/>") {
                 builder
-                    .replace_range(range, format!("{}>{read}</permissions>", open.trim_end()))?;
+                    .replace_range(range, format!("{}>{grant}</permissions>", open.trim_end()))?;
             } else {
                 let (offset, insertion) = xml_child_insertion(
                     source,
                     range.start().into(),
                     range.end().into(),
                     "permissions",
-                    &read,
+                    &grant,
                 )?;
                 builder.insert(offset, insertion)?;
             }
@@ -135,7 +179,7 @@ impl RewriteQuickFix for AppReadPermissionFix {
                 range.start().into(),
                 range.end().into(),
                 "manifest",
-                &format!("<permissions>\n        {read}\n    </permissions>"),
+                &format!("<permissions>\n        {grant}\n    </permissions>"),
             )?;
             builder.insert(offset, insertion)?;
         }

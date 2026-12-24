@@ -3,6 +3,45 @@ use swlsp_syntax::{LineIndex, SyntaxNodeExt, Tree};
 
 use crate::types::AppPermission;
 
+/// One DAL privilege. Keep structured manifest dependencies separate from
+/// verbatim tokens like <permission>product:update</permission>.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppPrivilege {
+    Read,
+    Create,
+    Update,
+    Delete,
+}
+
+impl AppPrivilege {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Create => "create",
+            Self::Update => "update",
+            Self::Delete => "delete",
+        }
+    }
+
+    pub fn granted_entity<'a>(self, operation: &str, value: &'a str) -> Option<&'a str> {
+        let entity = match operation {
+            "permission" => {
+                let (entity, privilege) = value.rsplit_once(':')?;
+                (privilege == self.name()).then_some(entity)?
+            }
+            "crud" => value,
+            "create" | "update" | "delete" if self == Self::Read => value,
+            other if other == self.name() => value,
+            _ => return None,
+        };
+        (!entity.is_empty()).then_some(entity)
+    }
+}
+
+pub fn granted_read_entity<'a>(operation: &str, value: &'a str) -> Option<&'a str> {
+    AppPrivilege::Read.granted_entity(operation, value)
+}
+
 /// Metadata of a Shopware app `manifest.xml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ManifestMeta {
@@ -74,6 +113,37 @@ mod tests {
 
     const SCHEMA: &str = r#"<manifest xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/shopware/shopware/trunk/src/Core/Framework/App/Manifest/Schema/manifest-3.0.xsd">"#;
+
+    #[test]
+    fn structured_and_raw_grants_follow_shopware_read_dependencies() {
+        for privilege in [
+            AppPrivilege::Create,
+            AppPrivilege::Update,
+            AppPrivilege::Delete,
+        ] {
+            assert_eq!(privilege.granted_entity("crud", "media"), Some("media"));
+            assert_eq!(
+                privilege.granted_entity(privilege.name(), "media"),
+                Some("media")
+            );
+            assert_eq!(
+                privilege.granted_entity("permission", &format!("media:{}", privilege.name())),
+                Some("media")
+            );
+            assert_eq!(privilege.granted_entity("read", "media"), None);
+        }
+        assert_eq!(AppPrivilege::Delete.granted_entity("update", "media"), None);
+        for tag in ["read", "create", "update", "delete", "crud"] {
+            assert_eq!(granted_read_entity(tag, "media"), Some("media"));
+        }
+        assert_eq!(
+            granted_read_entity("permission", "media:read"),
+            Some("media")
+        );
+        assert_eq!(granted_read_entity("permission", "media:update"), None);
+        assert_eq!(granted_read_entity("permission", "media"), None);
+        assert_eq!(granted_read_entity("other", "media"), None);
+    }
 
     #[test]
     fn parse_manifest_xml_cases() {

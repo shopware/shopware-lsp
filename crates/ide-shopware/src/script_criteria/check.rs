@@ -1,7 +1,9 @@
 //! Validate only references whose criteria and entity are unambiguous.
-use crate::dal_criteria::check::{UnknownField, check_path, closest};
+use crate::dal_criteria::check::{PathCheck, UnknownField, check_path, closest};
+use crate::dal_criteria::choices::{Checks, ChoiceIssue};
 use swlsp_lsp::{BoxError, Context, TextDocument};
-use swlsp_shopware_dal::{Definition, unique_entity_definition};
+use swlsp_shopware_dal::{Definition, association_target, unique_entity_definition};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_twig::{
     LiteralCompletion, PhpAccessResolver, literal_hash_entries, nested_literal_hashes,
 };
@@ -12,6 +14,7 @@ use super::{Role, ScriptCriteria, association_scope, field_paths, scoped_definit
 pub(crate) struct CriteriaIssues {
     pub fields: Vec<UnknownField>,
     pub structure: Vec<super::StructureIssue>,
+    pub choices: Vec<ChoiceIssue>,
 }
 
 impl ScriptCriteria {
@@ -19,6 +22,7 @@ impl ScriptCriteria {
         Some(
             self.catalog
                 .input_revision()?
+                .wrapping_add(self.catalog.options.input_revision())
                 .wrapping_add(self.twig.revision())
                 .wrapping_add(crate::diagnostics::inputs(&self.php)),
         )
@@ -66,6 +70,7 @@ impl ScriptCriteria {
             ctx.check()?;
             return Ok(result);
         };
+        let mut checks = Checks::new(&self.catalog.options);
         for usage in uses.hashes {
             let hash = usage.expression;
             let entity = usage.entity;
@@ -87,15 +92,34 @@ impl ScriptCriteria {
                 let Some(kind) = shape::object(steps, &object) else {
                     continue;
                 };
-                if scoped_definition(&snapshot.definitions, &entity, &associations).is_none()
-                    || document
-                        .parse_errors()
-                        .iter()
-                        .any(|error| object.text_range().contains(error.range.start()))
+                let Some(owner) = scoped_definition(&snapshot.definitions, &entity, &associations)
+                else {
+                    continue;
+                };
+                if document
+                    .parse_errors()
+                    .iter()
+                    .any(|error| object.text_range().contains(error.range.start()))
                 {
                     continue;
                 }
-                super::structure::check(kind, &object, &mut result.structure);
+                let Some(properties) = swlsp_twig::literal_properties(&object) else {
+                    continue;
+                };
+                super::structure::check(
+                    &kind,
+                    &properties,
+                    object.range_trimmed_trivia(),
+                    &mut result.structure,
+                );
+                let mut filter = super::filter::Filters {
+                    ctx,
+                    source: document.source(),
+                    definitions: &snapshot.definitions,
+                    checks: &mut checks,
+                    issues: &mut result.choices,
+                };
+                filter.check(owner, kind, &properties);
             }
         }
         Ok(result)
@@ -110,40 +134,18 @@ fn check_entry(
     entry: &LiteralCompletion,
     result: &mut Vec<UnknownField>,
 ) {
-    let (associations, steps) = association_scope(&entry.path);
-    // Only field values in an aggregation can refer to DAL properties.
-    // Avoid resolving its parent buckets for every key, range and label.
-    if let [swlsp_twig::LiteralStep::Key(root), ..] = steps
-        && root == "aggregations"
-        && (entry.key_hash.is_some()
-            || !matches!(steps.last(), Some(swlsp_twig::LiteralStep::Key(name)) if name == "field"))
-    {
-        return;
-    }
-    let Some(role) = shape::classify(steps, entry) else {
+    let Some((definition, role)) = resolve_entry(definitions, entity, entry) else {
         return;
     };
-    if matches!(
-        role,
-        Role::Names(..) | Role::Typed(_) | Role::Entity | Role::EntityDefinition
-    ) {
+    if matches!(role, Role::EntityDefinition) {
         return;
-    }
-    let Some(mut definition) = scoped_definition(definitions, entity, &associations) else {
-        return;
-    };
-    if let Role::Selection(name) = &role {
-        let Some(selected) = unique_entity_definition(definitions, name) else {
-            return;
-        };
-        definition = selected;
     }
     let qualified = matches!(role, Role::Fields | Role::SimpleSort | Role::BucketSort);
     for path in field_paths(source, entry.range, matches!(role, Role::SimpleSort)) {
         if matches!(role, Role::BucketSort) && path.value == "_count" {
             continue;
         }
-        let Some(mut field) = check_path(
+        let Some(PathCheck::Unknown(mut field)) = check_path(
             definitions,
             definition,
             path,
@@ -168,4 +170,74 @@ fn check_entry(
         }
         result.push(field);
     }
+}
+
+fn resolve_entry<'d>(
+    definitions: &'d [Definition],
+    entity: &str,
+    entry: &LiteralCompletion,
+) -> Option<(&'d Definition, Role)> {
+    let (associations, steps) = association_scope(&entry.path);
+    // Only field values and entity definitions in an aggregation can refer to DAL properties.
+    // Avoid resolving its parent buckets for every key, range and label.
+    if let [swlsp_twig::LiteralStep::Key(root), ..] = steps
+        && root == "aggregations"
+        && (entry.key_hash.is_some()
+            || !matches!(steps.last(), Some(swlsp_twig::LiteralStep::Key(name)) if matches!(name.as_str(), "field" | "definition")))
+    {
+        return None;
+    }
+    let role = shape::classify(steps, entry)?;
+    if matches!(role, Role::Names(..) | Role::Typed(_) | Role::Entity) {
+        return None;
+    }
+    let mut definition = scoped_definition(definitions, entity, &associations)?;
+    if let Role::Selection(name) = &role {
+        definition = unique_entity_definition(definitions, name)?;
+    }
+    Some((definition, role))
+}
+
+/// AclCriteriaValidator follows associations, fields referenced by filters,
+/// sorting, grouping and aggregations, and the targets of entity aggregations.
+/// Projection lists (fields, includes and excludes) do not trigger reads.
+pub(crate) fn repository_reads<'d>(
+    ctx: &Context,
+    definitions: &'d [Definition],
+    entity: &str,
+    source: &str,
+    criteria: &SyntaxNode,
+    mut visit: impl FnMut(&'d str, TextRange),
+) -> Result<(), BoxError> {
+    use swlsp_twig::LiteralStep::Key;
+    for entry in literal_hash_entries(criteria) {
+        ctx.check()?;
+        let Some((definition, role)) = resolve_entry(definitions, entity, &entry) else {
+            continue;
+        };
+        if matches!(role, Role::Selection(_))
+            || matches!(role, Role::Fields)
+                && matches!(association_scope(&entry.path).1, [Key(key), ..] if key == "fields")
+        {
+            continue;
+        }
+        let qualified = matches!(role, Role::Fields | Role::SimpleSort | Role::BucketSort);
+        for path in field_paths(source, entry.range, matches!(role, Role::SimpleSort)) {
+            if matches!(role, Role::EntityDefinition) {
+                if let Some(target) = unique_entity_definition(definitions, path.value) {
+                    visit(&target.name, entry.range);
+                }
+                continue;
+            }
+            for step in path.walk(definitions, definition, qualified) {
+                if let Some(target) = step
+                    .field
+                    .and_then(|field| association_target(definitions, field))
+                {
+                    visit(&target.name, step.segment.range);
+                }
+            }
+        }
+    }
+    Ok(())
 }

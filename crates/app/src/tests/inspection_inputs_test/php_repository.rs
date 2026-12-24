@@ -580,3 +580,43 @@ class FixtureDefinition extends EntityDefinition {
         assert_eq!(problems(client, uri).len(), 1);
     });
 }
+
+#[test]
+fn php_filter_choices_require_a_confirmed_unqualified_field_owner() {
+    with_reader("", |client, uri, _| {
+        let definition = uri.replace("Reader.php", "ProductDefinition.php");
+        client.open(
+            &definition,
+            1,
+            r"<?php namespace App;
+class ProductDefinition extends EntityDefinition {
+    protected function defineFields(): FieldCollection {return new FieldCollection([
+        (new StringField('basis','basis'))->addFlags(new Choice(['gross','net'], true)),
+    ]);}
+    public function getEntityName(): string {return 'product';}
+    public function getEntityClass(): string {return Item::class;}
+    public function getCollectionClass(): string {return ItemList::class;}
+}",
+        );
+        let query = QUERY.replace("'productNuber', true", "'basis', 'gorss'");
+        for (version, source, expected) in [
+            (2, query.clone(), 1),
+            (3, query.replace(GENERIC_DOC, ""), 0),
+        ] {
+            client.change(uri, version, &source);
+            let result = client.call(
+                "textDocument/diagnostic",
+                json!({"textDocument":{"uri":uri}}),
+            );
+            let count = result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["code"] == "shopware.dal.invalid-filter-choice")
+                .count();
+            assert_eq!(count, expected, "{result}");
+            let items = request(client, uri, "textDocument/completion", &source, "gorss");
+            assert_eq!(has_label(&items, "gross"), expected == 1, "{source}");
+        }
+    });
+}

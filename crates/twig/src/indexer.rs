@@ -2003,16 +2003,23 @@ impl PreparingIndexer for TwigIndexer {
 }
 
 impl SupplementalPathIndexer for TwigIndexer {
-    /// Reopens only storefront dist roots; every other template root is
-    /// part of a normal scan.
+    /// Only storefront dist roots need additional directory traversal.
     fn should_enter_directory(&self, path: &str) -> bool {
         is_storefront_dist_directory(path)
     }
 
-    /// Template files the language registry does not claim (such as the
-    /// `.svg` views Symfony's profiler includes), plus Twig templates below
-    /// a dist root, which the scanner skips.
+    /// Include scripts in test roots already opened by Composer mappings,
+    /// storefront dist templates and template assets such as profiler SVGs.
     fn should_index_path(&self, path: &str) -> bool {
+        if path.ends_with(".twig")
+            && path.contains("scripts")
+            && Path::new(path)
+                .components()
+                .any(|part| part.as_os_str() == "tests")
+            && self.is_app_script(path)
+        {
+            return true;
+        }
         if storefront_dist_relative(&to_slash(path)).is_some()
             && ext(path).eq_ignore_ascii_case(".twig")
         {

@@ -57,7 +57,10 @@ impl HoverProvider for RouteHoverProvider {
                 routes = route_index.get_route_with_php(&route_name, self.php.as_ref())?;
             }
             ".twig" => {
-                if swlsp_symfony::is_twig_route_name(node) {
+                if route_index
+                    .twig_calls
+                    .is_route_name(request_uri(request), node)
+                {
                     literal = twigquery::literal_string_at(node);
                     route_name = literal
                         .as_ref()

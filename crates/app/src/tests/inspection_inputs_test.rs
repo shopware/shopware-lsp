@@ -525,7 +525,7 @@ fn admin_dataset_follows_dal_and_manifest_changes() {
 }
 
 #[test]
-fn twig_app_script_inputs_follow_hook_and_factory_updates() {
+fn twig_app_script_inputs_follow_hook_factory_and_registration_updates() {
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let root = project.path();
@@ -540,6 +540,7 @@ fn twig_app_script_inputs_follow_hook_and_factory_updates() {
         public function getFirst(): string {}
         public static function getServiceIds(): array {return [CartFacadeHookFactory::class];}
     }
+    class OtherHook { const HOOK_NAME = 'other'; }
     class CartFacadeHookFactory extends HookServiceFactory {
         public function getName(): string {return 'cart';}
         public function factory(): Cart {}
@@ -584,6 +585,23 @@ fn twig_app_script_inputs_follow_hook_and_factory_updates() {
     let warnings = &after[&service].diagnostics;
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].range.start.line, 2);
+    // Only the registration changes. The open script and hook classes stay put.
+    write_file(
+        root,
+        "src/Install.php",
+        r"<?php $app = [
+            'path' => __DIR__ . '/../custom/apps/Demo',
+            'scripts' => [['name' => 'sample/main.twig', 'hook' => 'other']],
+        ];",
+    );
+    let mapped = wait_for_index_change(&server, &uris, &after).expect("registration update");
+    for key in [&member, &service] {
+        assert_ne!(after[key].input_revision, mapped[key].input_revision);
+    }
+    assert_eq!(mapped[&member].diagnostics.len(), 2);
+    let warnings = &mapped[&service].diagnostics;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].message.contains("hook 'other'"), "{warnings:?}");
     client.shutdown().unwrap();
 }
 
@@ -652,6 +670,109 @@ fn check_live_url_field(
     assert_ne!(restored[key].input_revision, current[key].input_revision);
     assert_eq!(restored[key].diagnostics.len(), 1);
     restored
+}
+
+#[test]
+fn script_writer_fields_follow_live_and_indexed_php_changes() {
+    use super::twig_app_script_test::repository::{SCRIPT, fixture};
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fixture(root);
+    let source = "🔎 {% do services.writer.upsert('product', [{cover: {'ulr': link}}]) %}";
+    write_file(root, SCRIPT, source);
+    let server = super::support::workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, SCRIPT);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let uris = [uri.clone()];
+    let key = (uri.clone(), "shopware.app_script.writer".to_owned());
+    check_url_fix(&client, &uri, source, &audit(&server, &uris)[&key]);
+    let media = "src/MediaDefinition.php";
+    let target = file_uri(&root.join(media));
+    let original = std::fs::read_to_string(root.join(media)).unwrap();
+    let changed = original.replace("'url', 'url'", "'url', 'ulr'");
+    let previous = check_live_url_field(&server, &client, &key, &target, &changed);
+    write_file(root, media, &changed);
+    let current = wait_for_index_change(&server, &uris, &previous).expect("index change");
+    assert_ne!(previous[&key].input_revision, current[&key].input_revision);
+    assert!(current[&key].diagnostics.is_empty());
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn script_writer_inputs_track_live_and_saved_app_entity_fields() {
+    use super::twig_app_script_test::{
+        repository::SCRIPT,
+        writer::{ENTITIES, SCHEMA, custom_fixture},
+    };
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    custom_fixture(root);
+    let source = "{% do services.writer.upsert('ce_badge', [{badgeLabl: value, enabled: true, preferences: {anything: 1}}]) %}";
+    write_file(root, SCRIPT, source);
+    let server = super::support::workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, SCRIPT);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let key = (uri.clone(), "shopware.app_script.writer".to_owned());
+    let uris = [uri.clone()];
+    let before = audit(&server, &uris);
+    assert_eq!(
+        before[&key].diagnostics.len(),
+        1,
+        "{:?}",
+        before[&key].diagnostics
+    );
+    let xml = file_uri(&root.join(ENTITIES));
+    let changed = SCHEMA.replace("badge_label", "badge_labl");
+    let retyped = changed.replace("<bool ", "<int ");
+    let required = changed.replace("<many-to-one ", r#"<many-to-one required="true" "#);
+    let reported = |code: &str| {
+        let report = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == code)
+    };
+    client.open(&xml, 1, &changed);
+    assert!(!reported("app_script.unknown-writer-field"));
+    let live = audit(&server, &uris);
+    assert_ne!(before[&key].input_revision, live[&key].input_revision);
+    assert!(!reported("app_script.invalid-writer-value"));
+    client.change(&xml, 2, &retyped);
+    assert!(reported("app_script.invalid-writer-value"));
+    client.change(&xml, 3, &required);
+    assert!(reported("app_script.missing-required-field"));
+    client.close_document(&xml);
+    assert!(!reported("app_script.missing-required-field"));
+    assert!(reported("app_script.unknown-writer-field"));
+    assert!(!reported("app_script.invalid-writer-value"));
+    let mut previous = audit(&server, &uris);
+    for (file, source, expected) in [
+        (ENTITIES, changed.as_str(), 0),
+        (ENTITIES, required.as_str(), 1),
+        (ENTITIES, changed.as_str(), 0),
+        (ENTITIES, retyped.as_str(), 1),
+        (ENTITIES, SCHEMA, 1),
+        ("custom/apps/Demo/manifest.xml", "<manifest/>", 0),
+    ] {
+        write_file(root, file, source);
+        let current = wait_for_index_change(&server, &uris, &previous).expect("index change");
+        assert_ne!(previous[&key].input_revision, current[&key].input_revision);
+        assert_eq!(current[&key].diagnostics.len(), expected, "{file}");
+        previous = current;
+    }
+    client.shutdown().unwrap();
 }
 
 #[test]
@@ -1011,32 +1132,66 @@ fn dal_field_paths_respect_rule_and_domain_in_php() {
     let cache = tempfile::tempdir().unwrap();
     let root = project.path();
     super::twig_app_script_test::repository::fixture(root);
+    let definition = "src/MediaDefinition.php";
+    let source = std::fs::read_to_string(root.join(definition))
+        .unwrap()
+        .replace(
+            "new StringField('url', 'url')",
+            "(new StringField('url','url'))->addFlags(new Choice(['one','two'], true))",
+        );
+    write_file(root, definition, &source);
     let uri = file_uri(&root.join("src/Filter.php"));
-    let code = "shopware.dal.unknown-field";
-    for (configuration, severity) in [
-        (json!({"diagnostics":{"rules":{(code):"error"}}}), Some(1)),
-        (json!({"diagnostics":{"rules":{(code):"off"}}}), None),
-        (json!({"domains":{"shopware.dal":false}}), None),
+    let script = file_uri(&root.join(super::twig_app_script_test::repository::SCRIPT));
+    let unknown = "shopware.dal.unknown-field";
+    let choice = "shopware.dal.invalid-filter-choice";
+    let twig_choice = "app_script.invalid-filter-choice";
+    for (configuration, severity, twig_severity) in [
+        (
+            json!({"diagnostics":{"rules":{(unknown):"error",(choice):"error",(twig_choice):"error"}}}),
+            Some(1),
+            Some(1),
+        ),
+        (
+            json!({"diagnostics":{"rules":{(unknown):"off",(choice):"off",(twig_choice):"off"}}}),
+            None,
+            None,
+        ),
+        (json!({"domains":{"shopware.dal":false}}), None, None),
+        (
+            json!({"domains":{"shopware.appScripts":false}}),
+            Some(2),
+            None,
+        ),
     ] {
         let server = super::support::workspace_server(root, cache.path());
         let client = TestClient::start(&server);
         client.initialize(root, json!({"configuration":configuration}));
         client.wait_notification("shopware/indexingCompleted");
-        client.open(&uri, 1, "<?php new EqualsFilter('product.cover.ulr', 1);");
-        let result = client.call(
-            "textDocument/diagnostic",
-            json!({"textDocument":{"uri":uri}}),
+        client.open(&uri, 1, "<?php new EqualsFilter('product.cover.ulr', 1); new EqualsFilter('product.cover.url','other');");
+        client.open(
+            &script,
+            1,
+            "{% do services.repository.search('media',{filter:{url:'other'}}) %}",
         );
-        let diagnostic = result["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["code"] == code);
-        assert_eq!(
-            diagnostic.map(|d| d["severity"].as_u64().unwrap()),
-            severity,
-            "{configuration}: {result}"
-        );
+        let verify = |uri: &str, code: &str, severity: Option<u64>| {
+            let result = client.call(
+                "textDocument/diagnostic",
+                json!({"textDocument":{"uri":uri}}),
+            );
+            let diagnostic = result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["code"] == code);
+            assert_eq!(
+                diagnostic.map(|d| d["severity"].as_u64().unwrap()),
+                severity,
+                "{configuration} {code} {result}"
+            );
+        };
+        verify(&uri, unknown, severity);
+        verify(&uri, choice, severity);
+        verify(&script, twig_choice, twig_severity);
         client.shutdown().unwrap();
     }
 }
@@ -1123,5 +1278,282 @@ class Badge { public int $count = 0; }";
     let after = wait_for_index_change(&server, &uris, &saved).expect("Twig prop update");
     assert_ne!(saved[&key].input_revision, after[&key].input_revision);
     assert_eq!(after[&key].diagnostics.len(), 2);
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn app_script_inputs_follow_config_manifest_and_dal_changes() {
+    use super::twig_app_script_test::repository::{SCRIPT, fixture};
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fixture(root);
+    let script = SCRIPT.replace("/sample/", "/example/");
+    let config = "custom/apps/Demo/Resources/config/config.xml";
+    let manifest = "custom/apps/Demo/manifest.xml";
+    let entities = "custom/apps/Demo/Resources/entities.xml";
+    let owned = r#"<entities><entity name="ce_example"/></entities>"#;
+    write_file(root, entities, owned);
+    let schema = r#"<config schema="SystemConfig/Schema/config.xsd"><card><input-field type="bool"><name>active</name></input-field></card></config>"#;
+    let permissions = "<manifest><meta><name>Demo</name></meta><permissions><read>product</read></permissions></manifest>";
+    let changed = schema.replace("active", "enabled");
+    let allowed = permissions.replace("</permissions>", "<update>media</update></permissions>");
+    write_file(root, config, schema);
+    write_file(root, manifest, permissions);
+    write_file(
+        root,
+        &script,
+        "{{ services.config.app('enabled') }}\n{% do services.repository.search('product', {associations:{cover:{}}}) %}\n{% do services.store.search('photo', {}) %}\n{% do services.repository.search('ce_example', {}) %}",
+    );
+    let server = super::support::workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, &script);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let key = (uri.clone(), "shopware.app_script".to_owned());
+    let uris = [uri.clone()];
+    let mut before = audit(&server, &uris);
+    assert!(before[&key].input_revision.is_some());
+    assert_eq!(
+        before[&key].diagnostics.len(),
+        3,
+        "{:?}",
+        before[&key].diagnostics
+    );
+    let reported = |code: &str| {
+        let report = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["code"] == code)
+    };
+    for (path, source, code) in [
+        (config, &changed, "app_script.unknown-config-key"),
+        (manifest, &allowed, "app_script.permission-missing"),
+    ] {
+        let target = file_uri(&root.join(path));
+        assert!(reported(code));
+        client.open(&target, 1, source);
+        assert!(!reported(code), "{code} still reported with live XML");
+        client.close_document(&target);
+        assert!(reported(code), "{code} must return after close");
+    }
+    let entities_uri = file_uri(&root.join(entities));
+    client.open(&entities_uri, 1, "<entities/>");
+    assert!(reported("app_script.unknown-config-key"));
+    let live = audit(&server, &uris);
+    assert_eq!(live[&key].diagnostics.len(), 4);
+    client.close_document(&entities_uri);
+    assert!(reported("app_script.unknown-config-key"));
+    before = audit(&server, &uris);
+    assert_eq!(before[&key].diagnostics.len(), 3);
+    let photo = r"<?php namespace App;
+        class PhotoDefinition extends EntityDefinition {
+            protected function defineFields(): FieldCollection {return new FieldCollection([new StringField('url', 'url')]);}
+            public function getEntityName(): string {return 'photo';}
+        }";
+    for (file, source, count) in [
+        (config, changed, 2),
+        (manifest, allowed, 1),
+        ("src/PhotoDefinition.php", photo.to_owned(), 0),
+        (entities, "<entities/>".to_owned(), 1),
+        (entities, owned.to_owned(), 0),
+        (config, schema.to_owned(), 1),
+    ] {
+        write_file(root, file, &source);
+        let after = wait_for_index_change(&server, &uris, &before).expect("index change");
+        assert_ne!(
+            after[&key].input_revision, before[&key].input_revision,
+            "{file}"
+        );
+        assert_eq!(
+            after[&key].diagnostics.len(),
+            count,
+            "{file} {:?}",
+            after[&key].diagnostics
+        );
+        before = after;
+    }
+    std::fs::remove_file(root.join(config)).unwrap();
+    let after = wait_for_index_change(&server, &uris, &before).expect("config removed");
+    assert!(after[&key].diagnostics.is_empty());
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn script_writer_choices_invalidate_on_php_backing_changes_and_recheck_lazy_fixes() {
+    let script = "🔎 {% do services.writer.upsert('product', [{cover: {origin: 'ai_generatd', status: 'onn'}}]) %}";
+    check_live_choices(
+        super::twig_app_script_test::repository::SCRIPT,
+        script,
+        "shopware.app_script.writer",
+        "app_script.invalid-writer-choice",
+    );
+}
+
+#[test]
+fn repository_filter_choices_track_live_and_saved_php_in_all_languages() {
+    check_live_choices(
+        super::twig_app_script_test::repository::SCRIPT,
+        "🔎 {% do services.repository.search('product',{filter:[{type:'equals',field:'cover.origin',value:'ai_generatd'}, {type:'equals',field:'cover.status',value:'onn'}]}) %}",
+        "shopware.app_script.criteria",
+        "app_script.invalid-filter-choice",
+    );
+    check_live_choices(
+        "src/Example.php",
+        "<?php /* 🔎 */ new EqualsFilter('product.cover.origin','ai_generatd'); new EqualsAnyFilter('product.cover.status',['onn']);",
+        "shopware.dal.field",
+        "shopware.dal.invalid-filter-choice",
+    );
+    check_live_choices(
+        "Resources/app/administration/src/view.ts",
+        "const c=new Criteria(); /* 🔎 */ c.addFilter(Criteria.equals('cover.origin','ai_generatd')); c.addFilter(Criteria.equalsAny('cover.status',['onn'])); this.repositoryFactory.create('product').search(c);",
+        "shopware.dal.field",
+        "shopware.dal.invalid-filter-choice",
+    );
+}
+
+fn check_live_choices(path: &str, script: &str, inspection: &str, code: &str) {
+    use super::twig_app_script_test::repository::fixture;
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fixture(root);
+    let definition = "src/MediaDefinition.php";
+    let source = std::fs::read_to_string(root.join(definition))
+        .unwrap()
+        .replace(
+            "new StringField",
+            r"
+        new EnumField('origin','origin', Origin::Generated),
+        (new StringField('status','status'))->addFlags(new Choice([Kinds::ACTIVE], strict:true)),
+        new StringField",
+        );
+    write_file(root, definition, &source);
+    let backing = "src/Origin.php";
+    let initial = r"<?php namespace App;
+enum Origin: string {case Generated='ai_generated'; case Modified='ai_modified';}
+class Kinds { const ACTIVE = 'on'; }";
+    let modified = initial
+        .replace("ai_generated", "ai_generatd")
+        .replace("'on'", "'onn'");
+    write_file(root, backing, initial);
+    write_file(root, path, script);
+    let server = super::support::workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    let init=client.call("initialize",json!({
+        "rootUri":file_uri(root),
+        "capabilities":{
+            "workspace":{"workspaceEdit":{"documentChanges":true}},
+            "textDocument":{"codeAction":{"dataSupport":true,"disabledSupport":true,"resolveSupport":{"properties":["edit"]}}}
+        }
+    }));
+    assert!(
+        init["capabilities"]["completionProvider"]["triggerCharacters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "[")
+    );
+    client.notify("initialized", json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, path);
+    client.wait_diagnostics(&[&uri]);
+    let uris = [uri.clone()];
+    let key = (uri.clone(), inspection.to_owned());
+    let check = |expected| {
+        let report = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        let count = report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == code)
+            .count();
+        assert_eq!(count, expected, "{report}");
+        let state = audit(&server, &uris);
+        assert_eq!(state[&key].diagnostics.len(), expected);
+        assert!(state[&key].input_revision.is_some());
+        state
+    };
+    let before = check(2);
+    let problem = &before[&key].diagnostics[0];
+    let start = script
+        .split_once("'ai_generatd'")
+        .unwrap()
+        .0
+        .encode_utf16()
+        .count() as u32;
+    assert_eq!(problem.range.start.character, start);
+    let completion = |name: &str| {
+        let result = client.call(
+            "textDocument/completion",
+            json!({
+                "textDocument":{"uri":uri}, "position":{"line":0,"character":start+3}
+            }),
+        );
+        result
+            .get("items")
+            .unwrap_or(&result)
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == name)
+            .map(|item| item["textEdit"].clone())
+    };
+    let edit = completion("ai_generated").unwrap_or_else(|| panic!("missing enum value in {path}"));
+    assert_eq!(edit["newText"], "ai_generated");
+    assert_eq!(
+        edit["range"],
+        json!({
+            "start":{"line":0,"character":start+1},
+            "end":{"line":0,"character":start+1+"ai_generatd".len() as u32}
+        })
+    );
+    let actions = client.call(
+        "textDocument/codeAction",
+        json!({
+            "textDocument":{"uri":uri}, "range":problem.range,
+            "context":{"diagnostics":[problem],"only":["quickfix"]}
+        }),
+    );
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["title"] == "Use 'ai_generated'")
+        .unwrap_or_else(|| panic!("{actions}"));
+    let resolved = client.call("codeAction/resolve", action.clone());
+    let edit = &resolved["edit"]["documentChanges"][0]["edits"][0];
+    assert_eq!(edit["newText"], "'ai_generated'", "{resolved}");
+    assert_eq!(edit["range"], json!(problem.range));
+    let target = file_uri(&root.join(backing));
+    client.open(&target, 1, &modified);
+    let changed = check(0);
+    assert!(completion("ai_generated").is_none());
+    assert!(completion("ai_generatd").is_some());
+    assert_ne!(before[&key].input_revision, changed[&key].input_revision);
+    let stale = client.request("codeAction/resolve", action.clone());
+    assert!(stale["result"]["edit"].is_null(), "{stale}");
+    client.change(&target, 2, initial);
+    check(2);
+    client.change(&target, 3, "<?php namespace App;");
+    check(0);
+    assert!(completion("ai_generated").is_none());
+    client.close_document(&target);
+    let restored = check(2);
+    assert!(completion("ai_generated").is_some());
+    write_file(root, backing, &modified);
+    let after =
+        wait_for_index_change(&server, &uris, &restored).expect("updated backing declarations");
+    assert_ne!(restored[&key].input_revision, after[&key].input_revision);
+    check(0);
     client.shutdown().unwrap();
 }

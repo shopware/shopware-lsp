@@ -1,5 +1,5 @@
 //! Completion inside a literal hash, including arrays and nested hashes.
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use swlsp_parser_twig::ast::{AstNode, TwigLiteralString};
 use swlsp_parser_twig::{query, syntax::*};
@@ -55,6 +55,10 @@ pub struct HashKeyCompletion {
 }
 
 impl HashKeyCompletion {
+    pub fn known_properties(&self) -> Option<BTreeMap<String, crate::LiteralProperty>> {
+        crate::literal_value::hash_properties(&self.hash, Some(self.range))
+    }
+
     pub fn supplied_keys(&self) -> HashSet<String> {
         supplied_keys(&self.hash, Some(self.range))
     }
@@ -88,6 +92,147 @@ pub fn hash_key_completion_at(root: &SyntaxNode, offset: u32) -> Option<HashKeyC
     })
 }
 
+/// A direct hash value, or a vacant list entry in that value. For a string
+/// the edit stays inside the original delimiters.
+pub struct HashValueCompletion {
+    pub hash: SyntaxNode,
+    pub name: String,
+    pub range: TextRange,
+    pub kind: HashValueKind,
+    pub array_item: bool,
+    pub key_range: TextRange,
+}
+
+impl HashValueCompletion {
+    /// The outer expression and path down to the owning hash.
+    pub fn hash_path(&self) -> Option<(SyntaxNode, Vec<LiteralStep>)> {
+        literal_path(self.hash.clone(), Vec::new())
+    }
+
+    /// The edited value can still be missing after its colon.
+    pub fn known_properties(&self) -> Option<BTreeMap<String, crate::LiteralProperty>> {
+        let properties = crate::literal_value::hash_properties(&self.hash, Some(self.key_range))?;
+        // An omitted unfinished value may have the same name as a sibling.
+        if properties
+            .get(&self.name)
+            .is_some_and(|p| p.key_range != self.key_range)
+        {
+            return None;
+        }
+        Some(properties)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashValueKind {
+    Empty,
+    Bare,
+    Quoted { quote: char, closed: bool },
+    ArrayElement,
+}
+
+pub fn hash_value_completion_at(root: &SyntaxNode, offset: u32) -> Option<HashValueCompletion> {
+    hash_value_or_item_at(root, offset)
+        .filter(|pos| !pos.array_item || pos.kind == HashValueKind::ArrayElement)
+}
+
+/// Like a direct hash value, also accepting a scalar in a direct array.
+/// Keep nested calls, computed values and nested arrays opaque.
+pub fn hash_value_or_item_at(root: &SyntaxNode, offset: u32) -> Option<HashValueCompletion> {
+    let cursor = TextSize::from(offset);
+    let token = completion_token(root, cursor)?;
+    let node = token.parent()?;
+    let empty = TextRange::empty(cursor);
+    let mut array_item = false;
+    let (pair, range, kind) = match (token.kind(), node.kind()) {
+        (TK_COLON, TWIG_LITERAL_HASH_PAIR) if direct_child(&node, TWIG_EXPRESSION).is_none() => {
+            (node, empty, HashValueKind::Empty)
+        }
+        (TK_OPEN_SQUARE, TWIG_LITERAL_ARRAY) | (TK_COMMA, TWIG_LITERAL_ARRAY_INNER) => {
+            let array = node.ancestor_or_self_of_kind(TWIG_LITERAL_ARRAY)?;
+            let inner = direct_child(&array, TWIG_LITERAL_ARRAY_INNER)?;
+            if query::list_items(&inner)
+                .last()
+                .is_some_and(|item| item.text_range().end() > cursor)
+            {
+                return None;
+            }
+            array_item = true;
+            (value_pair(&array)?, empty, HashValueKind::ArrayElement)
+        }
+        (_, TWIG_LITERAL_NAME | TWIG_LITERAL_BOOLEAN | TWIG_LITERAL_NUMBER | TWIG_LITERAL_NULL) => {
+            (
+                scalar_pair(&node, &mut array_item)?,
+                node.range_trimmed_trivia(),
+                HashValueKind::Bare,
+            )
+        }
+        _ => {
+            let literal = query::literal_string_at(&node)?;
+            if !query::string_is_static(&literal) {
+                return None;
+            }
+            let string = TwigLiteralString::cast(literal.clone())?;
+            let opening = string.opening_quote()?;
+            let closed = string
+                .closing_quote()
+                .is_some_and(|token| token.kind() == opening.kind());
+            let quote = match opening.kind() {
+                TK_SINGLE_QUOTES => '\'',
+                TK_DOUBLE_QUOTES => '"',
+                _ => return None,
+            };
+            let mut range = direct_child(&literal, TWIG_LITERAL_STRING_INNER)?.text_range();
+            // An unmatched quote can swallow the rest of the script. Never
+            // replace anything past the cursor when closing that string.
+            if !closed && range.contains_inclusive(cursor) {
+                range = TextRange::new(range.start(), cursor);
+            }
+            (
+                scalar_pair(&literal, &mut array_item)?,
+                range,
+                HashValueKind::Quoted { quote, closed },
+            )
+        }
+    };
+    if !range.contains_inclusive(cursor) {
+        return None;
+    }
+    let key = direct_child(&pair, TWIG_LITERAL_HASH_KEY)?;
+    let (name, key_range) = static_hash_key(&key)?;
+    Some(HashValueCompletion {
+        key_range,
+        array_item,
+        hash: query::hash_at(&pair)?,
+        name,
+        range,
+        kind,
+    })
+}
+
+fn scalar_pair(value: &SyntaxNode, array_item: &mut bool) -> Option<SyntaxNode> {
+    if let Some(pair) = value_pair(value) {
+        return Some(pair);
+    }
+    let inner = value
+        .parent()
+        .filter(|node| node.kind() == TWIG_EXPRESSION)?
+        .parent()
+        .filter(|node| node.kind() == TWIG_LITERAL_ARRAY_INNER)?;
+    *array_item = true;
+    value_pair(&inner.parent()?)
+}
+
+fn value_pair(value: &SyntaxNode) -> Option<SyntaxNode> {
+    let expression = value
+        .parent()
+        .filter(|parent| parent.kind() == TWIG_EXPRESSION)?;
+    expression
+        .parent()
+        .filter(|parent| parent.kind() == TWIG_LITERAL_HASH_PAIR)
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum LiteralStep {
     Key(String),
     Element,

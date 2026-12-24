@@ -301,3 +301,87 @@ this.repositoryFactory.create('product').search(c);";
     }
     dal.close().unwrap();
 }
+
+#[test]
+fn filter_choices_use_the_resolved_terminal_field_across_php_and_administration() {
+    use crate::inspections::{CHANGE_FILTER_CHOICE, filter_inspection};
+    let cache = tempfile::tempdir().unwrap();
+    let dal = Arc::new(swlsp_shopware_dal::Index::new(cache.path(), None).unwrap());
+    let php = swlsp_php::PhpIndex::open(cache.path().join("php"), None).unwrap();
+    super::app_script_writer::choice::index(&dal, &php);
+    let mut entities = CriteriaEntities::new(dal.clone());
+    entities.catalog = Arc::new(crate::dal_criteria::Catalog::with_php(
+        dal.clone(),
+        None,
+        Some(php.clone()),
+    ));
+    let inspection = filter_inspection(DalFieldAnalyzer(entities));
+    let inspection = inspection.as_ref();
+    for (uri, source) in [
+        (
+            PHP,
+            r"<?php /* 🔎 */
+use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter as Eq;
+new Eq(value: {|shopware.dal.invalid-filter-choice:'dratf'|},field:'listing.children.state');
+new Eq('listing.state','draft');",
+        ),
+        (
+            JS,
+            "/* 🔎 */ const c = new Criteria(); c.addFilter(Criteria.equalsAny('children.state', [dynamic, 'draft', {|shopware.dal.invalid-filter-choice:'dratf'|}])); this.repositoryFactory.create('listing').search(c);",
+        ),
+        (
+            "file:///project/View.vue",
+            "<script>const c = new Criteria(); c.addFilter(Criteria.equals('state', {|shopware.dal.invalid-filter-choice:'dratf'|})); this.repositoryFactory.create('listing').search(c);</script>",
+        ),
+    ] {
+        let (doc, problems) = check_diagnostics(inspection, uri, source);
+        let problem = &problems[0];
+        assert_eq!(
+            problem.message,
+            "Field 'listing.state' expects one of 'archived', 'draft', 'live'."
+        );
+        let after = doc.source().replace("'dratf'", "'draft'");
+        let presentation = check_fix(inspection, uri, source, CHANGE_FILTER_CHOICE, &after);
+        assert_eq!(presentation.title, "Use 'draft'");
+        assert!(!presentation.preferred);
+        check_diagnostics(inspection, uri, &after);
+        let mut fix = fix_context(&doc, problem, &problem.fixes[0], None);
+        fix.document = Arc::new(TextDocument::new(uri, &after, 2));
+        let action = quick_fix_with_id(inspection, CHANGE_FILTER_CHOICE);
+        let rewrite = action.as_rewrite().unwrap();
+        assert!(!rewrite.supports_fix_all());
+        assert!(rewrite.build(&Context::background(), &fix).is_err());
+    }
+    check_diagnostics(
+        inspection,
+        PHP,
+        r"<?php
+new EqualsAnyFilter('listing.level', [10, '20', {|shopware.dal.invalid-filter-choice:15|}, {|shopware.dal.invalid-filter-choice:'many'|}, null, $x]);
+new NotEqualsFilter('listing.basis', {|shopware.dal.invalid-filter-choice:'gorss'|});
+new NotEqualsAnyFilter('listing.state', ['live', {|shopware.dal.invalid-filter-choice:'unknown'|}]);
+new ContainsFilter('listing.state', 'dra');
+new RangeFilter('listing.level', ['gt'=>12]);
+new EqualsFilter('listing.hint','future');
+new EqualsFilter('listing.unresolved','future');
+new EqualsFilter('listing.uncertain','future');
+new EqualsFilter('listing.state', null);
+new EqualsFilter('listing.state', 'a'.$suffix);
+new EqualsFilter('listing.state', $value);
+new EqualsFilter('listing.state', State::Live->value);
+new EqualsFilter('state', 'dratf');
+new \Other\EqualsFilter('listing.state','dratf');",
+    );
+    check_diagnostics(
+        inspection,
+        JS,
+        r#"const c = new Criteria();
+c.addFilter(Criteria.equals('state', "dra" + suffix));
+c.addFilter(Criteria.equalsAny('state', [prefix + "a", "b" + suffix, maybe(), null]));
+c.addFilter(Criteria.contains('state','dra'));
+c.addFilter(Criteria.equals('hint','unknown'));
+c.addFilter(Criteria.equalsAny('level', ["10", 20, {|shopware.dal.invalid-filter-choice:12|}]));
+this.repositoryFactory.create('listing').search(c);"#,
+    );
+    php.close().unwrap();
+    dal.close().unwrap();
+}

@@ -2,7 +2,7 @@
 
 use swlsp_parser_js::query as jsquery;
 use swlsp_parser_js::syntax as jssyntax;
-use swlsp_parser_php::query as phpquery;
+use swlsp_parser_php::{query as phpquery, syntax as phpsyntax};
 use swlsp_parser_twig::ast::{AstNode, HtmlString, TwigBinaryExpression};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax as twigsyntax;
@@ -26,7 +26,31 @@ const SYMFONY_CONTROLLER_TRAIT: &str =
 const SYMFONY_URL_GENERATOR_INTERFACE: &str =
     "Symfony\\Component\\Routing\\Generator\\UrlGeneratorInterface";
 
-/// Whether `node` is the first string argument of a route-generator call.
+/// Positional and named arguments can be mixed in a PHP generator call.
+pub fn php_route_argument(call: &SyntaxNode, position: usize) -> Option<SyntaxNode> {
+    let method = phpquery::call_method_name(call);
+    if !is_php_route_generator_method(&method) {
+        return None;
+    }
+    let parameter = match position {
+        0 if method == "generate" => "name",
+        0 => "route",
+        1 => "parameters",
+        _ => return None,
+    };
+    for (index, argument) in phpquery::arguments(call).enumerate() {
+        if argument.kind() == phpsyntax::PHP_NAMED_ARGUMENT {
+            if phpquery::argument_name(&argument) == parameter {
+                return argument.children().nth(1);
+            }
+        } else if index == position {
+            return argument.first_child();
+        }
+    }
+    None
+}
+
+/// Whether this string supplies the route name of a generator call.
 pub fn is_php_route_name(node: &SyntaxNode) -> bool {
     let Some(literal) = phpquery::string_at(node) else {
         return false;
@@ -34,8 +58,7 @@ pub fn is_php_route_name(node: &SyntaxNode) -> bool {
     let Some(call) = phpquery::call_at(&literal) else {
         return false;
     };
-    phpquery::argument_expression(&call, 0).as_ref() == Some(&literal)
-        && is_php_route_generator_method(&phpquery::call_method_name(&call))
+    php_route_argument(&call, 0).as_ref() == Some(&literal)
 }
 
 /// Applies typed route-generator signatures when the PHP semantic document
@@ -77,9 +100,61 @@ pub fn is_php_route_name_in_context(context: Option<&PhpContext>, node: &SyntaxN
     }
 }
 
-pub fn is_twig_route_name(node: &SyntaxNode) -> bool {
-    twigquery::string_in_function(node, TWIG_ROUTE_GENERATOR_METHODS)
-        || twig_route_comparison_reference_at(node).is_some()
+type TwigRouteGenerator = fn(&str, &SyntaxNode) -> Option<&'static str>;
+
+/// Extra generators return the name of the first parameter of a matching
+/// call. The same matcher is used for open documents and indexed references.
+#[derive(Clone, Copy, Default)]
+pub struct TwigRouteCalls {
+    pub additional: Option<TwigRouteGenerator>,
+}
+
+impl TwigRouteCalls {
+    fn generator(self, path: &str, call: &SyntaxNode) -> Option<&'static str> {
+        if twig_expression_value(&call.first_child()?)?.kind() == twigsyntax::TWIG_LITERAL_NAME
+            && twigquery::function_name(call)
+                .is_some_and(|name| TWIG_ROUTE_GENERATOR_METHODS.contains(&name.as_str()))
+        {
+            return Some("name");
+        }
+        self.additional?(path, call)
+    }
+
+    fn name_literal(self, path: &str, call: &SyntaxNode) -> Option<SyntaxNode> {
+        let parameter = self.generator(path, call)?;
+        let argument = twigquery::call_argument(call, 0, parameter)?;
+        let literal = twig_expression_value(&argument)?;
+        (literal.kind() == twigsyntax::TWIG_LITERAL_STRING && twigquery::string_is_static(&literal))
+            .then_some(literal)
+    }
+
+    pub fn is_route_name(self, path: &str, node: &SyntaxNode) -> bool {
+        let Some(literal) = twigquery::literal_string_at(node) else {
+            return false;
+        };
+        twigquery::function_call_at(&literal)
+            .and_then(|call| self.name_literal(path, &call))
+            .as_ref()
+            == Some(&literal)
+            || twig_route_comparison_reference_at(&literal).is_some()
+    }
+
+    pub fn name_range_at(self, path: &str, node: &SyntaxNode) -> Option<TextRange> {
+        let literal = twigquery::literal_string_at(node)?;
+        self.is_route_name(path, &literal)
+            .then(|| twig_string_content_range(&literal))
+    }
+
+    pub fn literals(self, path: &str, root: &SyntaxNode) -> Vec<SyntaxNode> {
+        twigquery::iterate_nodes(root, &[twigsyntax::TWIG_FUNCTION_CALL])
+            .filter_map(|call| self.name_literal(path, &call))
+            .chain(
+                twig_route_comparison_references(root)
+                    .into_iter()
+                    .map(|reference| reference.node),
+            )
+            .collect()
+    }
 }
 
 /// A static route name compared with `app.request.attributes.get('_route')`.
@@ -751,12 +826,10 @@ pub fn php_route_parameter_context(node: &SyntaxNode) -> Option<String> {
         return None;
     }
     let call = phpquery::call_at(&array)?;
-    if !is_php_route_generator_method(&phpquery::call_method_name(&call))
-        || phpquery::argument_expression(&call, 1).as_ref() != Some(&array)
-    {
+    if php_route_argument(&call, 1).as_ref() != Some(&array) {
         return None;
     }
-    let route_name = phpquery::string_argument(&call, 0)
+    let route_name = php_route_argument(&call, 0)
         .map(|literal| phpquery::string_value(&literal))
         .unwrap_or_default();
     (!route_name.is_empty()).then_some(route_name)
@@ -775,45 +848,44 @@ pub fn php_route_parameter_reference_at(node: &SyntaxNode) -> Option<(String, St
     Some((route_name, parameter))
 }
 
-pub fn twig_route_parameter_context(node: &SyntaxNode) -> Option<String> {
-    let hash = twigquery::hash_at(node)?;
-    let call = twigquery::function_call_at(&hash)?;
-    if !twigquery::function_name(&call).is_some_and(|name| is_twig_route_generator_method(&name))
-        || twigquery::function_argument_index(&hash) != Some(1)
-    {
-        return None;
+impl TwigRouteCalls {
+    pub fn parameter_context(self, path: &str, node: &SyntaxNode) -> Option<String> {
+        let hash = twigquery::hash_at(node)?;
+        let call = twigquery::function_call_at(&hash)?;
+        let argument = twigquery::call_argument(&call, 1, "parameters")?;
+        if twig_expression_value(&argument).as_ref() != Some(&hash) {
+            return None;
+        }
+        if twigquery::closest_node_of_kind(node, &[twigsyntax::TWIG_LITERAL_HASH_PAIR]).is_some()
+            && twigquery::hash_key_at(node).is_none()
+        {
+            return None;
+        }
+        let route_name = twigquery::string_value(&self.name_literal(path, &call)?)?;
+        (!route_name.is_empty()).then_some(route_name)
     }
-    if twigquery::closest_node_of_kind(node, &[twigsyntax::TWIG_LITERAL_HASH_PAIR]).is_some()
-        && twigquery::hash_key_at(node).is_none()
-    {
-        return None;
-    }
-    let route_name = twigquery::string_argument(&call, 0)
-        .and_then(|literal| twigquery::string_value(&literal))
-        .unwrap_or_default();
-    (!route_name.is_empty()).then_some(route_name)
-}
 
-/// Quoted, unquoted, and shorthand hash keys from the second argument of
-/// `path()`/`url()`.
-pub fn twig_route_parameter_reference_at(node: &SyntaxNode) -> Option<(String, String)> {
-    let route_name = twig_route_parameter_context(node)?;
-    let key = twigquery::hash_key_at(node)?;
-    let parameter = match twigquery::literal_string_at(node) {
-        Some(literal) if literal.ancestors().any(|current| current == key) => {
-            twigquery::string_value(&literal).unwrap_or_default()
+    /// Quoted, unquoted, and shorthand hash keys from the second argument of
+    /// a Twig route generator.
+    pub fn parameter_reference_at(self, path: &str, node: &SyntaxNode) -> Option<(String, String)> {
+        let route_name = self.parameter_context(path, node)?;
+        let key = twigquery::hash_key_at(node)?;
+        let parameter = match twigquery::literal_string_at(node) {
+            Some(literal) if literal.ancestors().any(|current| current == key) => {
+                twigquery::string_value(&literal).unwrap_or_default()
+            }
+            _ => {
+                let text = key.text_string();
+                let text = text.trim();
+                let text = text.strip_suffix(':').unwrap_or(text).trim();
+                text.trim_matches(['\'', '"', '`']).to_owned()
+            }
+        };
+        if !route_parameter_name(&parameter) {
+            return None;
         }
-        _ => {
-            let text = key.text_string();
-            let text = text.trim();
-            let text = text.strip_suffix(':').unwrap_or(text).trim();
-            text.trim_matches(['\'', '"', '`']).to_owned()
-        }
-    };
-    if !route_parameter_name(&parameter) {
-        return None;
+        Some((route_name, parameter))
     }
-    Some((route_name, parameter))
 }
 
 fn route_parameter_name(value: &str) -> bool {
@@ -831,10 +903,6 @@ pub fn is_static_route_name(name: &str) -> bool {
 
 fn is_php_route_generator_method(name: &str) -> bool {
     PHP_ROUTE_GENERATOR_METHODS.contains(&name)
-}
-
-fn is_twig_route_generator_method(name: &str) -> bool {
-    TWIG_ROUTE_GENERATOR_METHODS.contains(&name)
 }
 
 #[cfg(test)]

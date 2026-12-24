@@ -23,6 +23,7 @@ use swlsp_uriutil::filepath::normalized_key;
 use crate::extension::{
     ConstantNames, DEFINITION_KIND_EXTENSION, apply_extensions, parse_extensions, string_constants,
 };
+use crate::write::{CreateDefaults, CreateRequirement, FieldFlags};
 
 // Word boundaries and whitespace are ASCII-only.
 static ENTITY_NAME_CONSTANT_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
@@ -67,6 +68,23 @@ pub struct Definition {
 }
 
 impl Definition {
+    /// EntityWriter::resolvePrimaryKeys supplies version fields from the
+    /// write context. Every other primary key must be present on each row.
+    pub fn required_delete_keys(&self) -> impl Iterator<Item = &str> {
+        self.fields
+            .iter()
+            .filter(|field| {
+                field.primary
+                    && !field.association
+                    && !matches!(
+                        field.type_.as_str(),
+                        "VersionField" | "ReferenceVersionField" | "Version" | "ReferenceVersion"
+                    )
+                    && !(self.version_aware && field.name == "versionId")
+            })
+            .map(|field| field.name.as_str())
+    }
+
     /// The file that declares `field`: this definition's, or the entity
     /// extension that added it.
     pub fn field_file<'a>(&'a self, field: &'a Field) -> &'a str {
@@ -82,6 +100,7 @@ impl Definition {
 #[serde(default)]
 pub struct ReferenceVersion {
     pub target_class: String,
+    pub primary: bool,
     pub range: TextRange,
     pub line: u32,
 }
@@ -106,10 +125,31 @@ pub struct Field {
     pub runtime: bool,
     /// Flagged `Computed`: written by the database or an indexer.
     pub computed: bool,
+    pub create: CreateRequirement,
+    /// Most fields have no finite choice set. Only store references to
+    /// PHP declarations so editing an enum does not reindex its consumers.
+    pub write_options: Option<Box<crate::WriteOptions>>,
     /// The file of the entity extension that added the field; empty for a
     /// field of the definition itself. Set when extensions are applied.
     #[serde(skip)]
     pub source_file: String,
+}
+
+impl Field {
+    /// Both classic association classes and the equivalent PHP attributes.
+    pub fn is_to_many(&self) -> bool {
+        self.association
+            && matches!(
+                self.type_.as_str(),
+                "OneToManyAssociationField"
+                    | "ManyToManyAssociationField"
+                    | "TranslationsAssociationField"
+                    | "ChildrenAssociationField"
+                    | "OneToMany"
+                    | "ManyToMany"
+                    | "Translations"
+            )
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -663,6 +703,8 @@ fn parse_definition(
     let mut defines_fields = false;
     // The fields of an overridden `defaultFields()`.
     let mut default_fields = None;
+    let mut create_defaults = CreateDefaults::default();
+    let mut child_defaults = CreateDefaults::default();
     let mut entity_class_declared = false;
     let mut translation_parent = String::new();
     let mut custom_base_fields = false;
@@ -674,6 +716,8 @@ fn parse_definition(
                     name_range = phpquery::string_content_range(string);
                 }
             }
+            "getDefaults" => create_defaults = CreateDefaults::read(&method),
+            "getChildDefaults" => child_defaults = CreateDefaults::read(&method),
             "defaultFields" => {
                 let (parsed, refs) = parse_fields_with_versions(&method, lines, &resolver, None);
                 default_fields = Some(parsed);
@@ -755,6 +799,7 @@ fn parse_definition(
         translation_parent.clear();
     }
     append_missing(&mut fields, defaults);
+    create_defaults.apply(&child_defaults, &mut fields);
     Some(Definition {
         name,
         kind: definition_kind.to_owned(),
@@ -938,7 +983,7 @@ fn parse_attribute_entity(
 /// `createdAt` and `updatedAt`, which `EntityDefinition::defaultFields()`
 /// adds to every entity. They have no declaration of their own, so they
 /// point at `range`, the entity name.
-fn timestamp_fields(range: TextRange, line: u32) -> Vec<Field> {
+pub fn timestamp_fields(range: TextRange, line: u32) -> Vec<Field> {
     [
         ("createdAt", "created_at", "CreatedAtField"),
         ("updatedAt", "updated_at", "UpdatedAtField"),
@@ -1067,7 +1112,18 @@ fn parse_fields_with_versions(
         }
         let mut storage_name = string_argument_value(0);
         let target_class = resolver.resolve(&phpquery::class_constant_name(&creation));
+        // An IdField can also be an ordinary UUID, e.g. seo_url.foreignKey.
+        // Preserve inference for the conventional id and read explicit flags
+        // before deferring a reference version to its target definition.
+        let flags = FieldFlags::read(&creation);
+        let primary = flags.primary
+            || short_type == "VersionField"
+            || (short_type == "IdField" && name == "id");
+        let stored = !association && short_type != "TranslatedField" && !flags.runtime;
         match short_type {
+            "ManyToOneAssociationField" | "OneToOneAssociationField" => {
+                storage_name = string_argument_value(1);
+            }
             "ParentFkField" => {
                 name = "parentId".to_owned();
                 storage_name = "parent_id".to_owned();
@@ -1098,6 +1154,7 @@ fn parse_fields_with_versions(
                         let (line, _) = lines.position(range.start().into());
                         reference_versions.push(ReferenceVersion {
                             target_class,
+                            primary,
                             range,
                             line: line + 1,
                         });
@@ -1159,24 +1216,6 @@ fn parse_fields_with_versions(
             phpquery::string_content_range,
         );
         let (line, _) = lines.position(range.start().into());
-        let mut primary = short_type == "IdField" || short_type == "VersionField";
-        let mut stored = !association && short_type != "TranslatedField";
-        let mut runtime = false;
-        // Counted by an indexer, never written through the entity.
-        let mut computed = short_type == "ChildCountField";
-        if let Some(item) = phpquery::array_item_at(&creation) {
-            for flag in phpquery::object_creations(&item, &[]) {
-                match short_name(phpquery::object_class_name(&flag).trim_matches('\\')) {
-                    "PrimaryKey" => primary = true,
-                    "Runtime" => {
-                        stored = false;
-                        runtime = true;
-                    }
-                    "Computed" => computed = true,
-                    _ => {}
-                }
-            }
-        }
         fields.push(Field {
             name,
             storage_name,
@@ -1189,8 +1228,12 @@ fn parse_fields_with_versions(
             primary,
             line: line + 1,
             range,
-            runtime,
-            computed,
+            runtime: flags.runtime,
+            computed: flags.computed || short_type == "ChildCountField",
+            create: flags.create_requirement(&creation, short_type),
+            write_options: flags
+                .write_options(&creation, short_type, resolver)
+                .map(Box::new),
         });
     }
     (fields, reference_versions)

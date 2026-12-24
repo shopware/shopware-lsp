@@ -1,7 +1,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type {LanguageClient, WorkspaceEdit} from 'vscode-languageclient/node';
-import {applyCommandEdit} from '../commandEdits';
+import {applyCommandEdit, insertCommandSnippet} from '../commandEdits';
 import type {ClientState} from '../clientState';
 
 async function createSnippet(client: LanguageClient, method: string, params: unknown): Promise<void> {
@@ -454,20 +454,15 @@ export function registerEditorCommands(
     editor.insertSnippet(new vscode.SnippetString(text));
   }));
 
-  // Register programmatic snippet insertion command (used by code actions for cursor positioning)
-  context.subscriptions.push(vscode.commands.registerCommand('shopware.editor.insertSnippetAtPosition', async (fileUri: string, line: number, character: number, snippetText: string) => {
+  context.subscriptions.push(vscode.commands.registerCommand('shopware.editor.insertSnippetAtPosition', async (
+    fileUri: string, line: number, character: number, snippetText: string, version?: number,
+  ) => {
     try {
       const document = await vscode.workspace.openTextDocument(vscode.Uri.parse(fileUri));
       const editor = await vscode.window.showTextDocument(document);
-
-      // Position the cursor at the insert position
-      const position = new vscode.Position(line, character);
-      editor.selection = new vscode.Selection(position, position);
-
-      // Insert as snippet to support $0 cursor positioning
-      await editor.insertSnippet(new vscode.SnippetString(snippetText), position);
+      await insertCommandSnippet(editor, new vscode.Position(line, character), new vscode.SnippetString(snippetText), version);
     } catch (error) {
-      vscode.window.showErrorMessage(`Error adding prop: ${error}`);
+      vscode.window.showErrorMessage('Error inserting snippet. ' + String(error));
     }
   }));
 

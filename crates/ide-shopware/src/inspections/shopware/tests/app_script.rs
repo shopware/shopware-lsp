@@ -6,7 +6,7 @@ use swlsp_syntax::{SyntaxNodeExt, TextRange, TextSize};
 use swlsp_uriutil::file_uri;
 
 use crate::inspections::shopware::ADD_APP_READ_PERMISSION_FIX_ID;
-use crate::inspections::shopware::app_permission::{AppPermissionPayload, AppReadPermissionFix};
+use crate::inspections::shopware::app_permission::{AppPermissionFix, AppPermissionPayload};
 use crate::inspections::test_support::{StaticDocumentResolver, fix_context};
 
 #[test]
@@ -61,6 +61,7 @@ fn app_read_permission_fix_updates_manifest_structurally() {
             AppPermissionPayload {
                 entity: "product".to_owned(),
                 manifest: manifest_path,
+                upsert: false,
             },
         );
         let resolver = StaticDocumentResolver(HashMap::from([(
@@ -70,7 +71,7 @@ fn app_read_permission_fix_updates_manifest_structurally() {
                 version: Some(3),
             },
         )]));
-        let plan = AppReadPermissionFix
+        let plan = AppPermissionFix(swlsp_extension::AppPrivilege::Read)
             .build(
                 &Context::background(),
                 &fix_context(&script, &problem, &bound, Some(Arc::new(resolver))),

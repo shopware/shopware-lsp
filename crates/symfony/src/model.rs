@@ -147,6 +147,31 @@ pub struct PhpServiceConfig {
     pub method_references: Vec<ServiceMethodReference>,
 }
 
+/// Only default keys can affect whether a path parameter must be supplied.
+/// An expression with unknown keys makes that decision unsafe.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteDefaults {
+    pub keys: Vec<String>,
+    pub dynamic: bool,
+}
+
+impl RouteDefaults {
+    pub(crate) fn extend(&mut self, other: &Self) {
+        self.dynamic |= other.dynamic;
+        self.keys.extend_from_slice(&other.keys);
+    }
+
+    pub(crate) fn retain_path_keys(&mut self, path: &str) {
+        if !path.contains('{') {
+            *self = Self::default();
+            return;
+        }
+        self.keys.retain(|key| path.contains(key));
+        self.keys.sort_unstable();
+        self.keys.dedup();
+    }
+}
+
 /// A Symfony route from YAML, XML, PHP, or the compiled generator.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -156,6 +181,7 @@ pub struct Route {
     /// a class constant rather than a literal; resolved at query time.
     pub name_constant: String,
     pub path: String,
+    pub defaults: RouteDefaults,
     pub controller: String,
     pub methods: Vec<String>,
     pub file_path: String,
@@ -166,6 +192,19 @@ impl Route {
     /// Path placeholders in source order. Symfony's inline requirement and
     /// default forms such as `{!id<\d+>?1}` are normalized to `id`.
     pub fn parameters(&self) -> Vec<String> {
+        self.path_parameters(false)
+    }
+
+    /// Path keys that must be supplied by the caller. Symfony's request
+    /// context can also supply special parameters like _locale.
+    pub fn required_parameters(&self) -> Vec<String> {
+        if self.defaults.dynamic {
+            return Vec::new();
+        }
+        self.path_parameters(true)
+    }
+
+    fn path_parameters(&self, required_only: bool) -> Vec<String> {
         let path = self.path.as_bytes();
         let mut parameters: Vec<String> = Vec::new();
         let mut offset = 0;
@@ -181,16 +220,29 @@ impl Route {
             while end < path.len() && is_route_parameter_character(path[end], end == start) {
                 end += 1;
             }
-            if end > start {
-                let name = &self.path[start..end];
-                if !parameters.iter().any(|existing| existing == name) {
-                    parameters.push(name.to_owned());
-                }
+            // A requirement can itself contain braces, e.g. {id<\d{2}>?42}.
+            let mut suffix = end;
+            if path.get(suffix) == Some(&b'<') {
+                let Some(close) = path[suffix..].iter().position(|&b| b == b'>') else {
+                    break;
+                };
+                suffix += close + 1;
             }
-            let Some(close) = path[end..].iter().position(|&b| b == b'}') else {
+            let Some(close) = path[suffix..].iter().position(|&b| b == b'}') else {
                 break;
             };
-            offset = end + close + 1;
+            offset = suffix + close + 1;
+            let name = &self.path[start..end];
+            if name.is_empty()
+                || (required_only
+                    && (path[suffix] != b'}'
+                        || matches!(name, "_locale" | "_format")
+                        || self.defaults.keys.iter().any(|key| key == name)))
+                || parameters.iter().any(|existing| existing == name)
+            {
+                continue;
+            }
+            parameters.push(name.to_owned());
         }
         parameters
     }

@@ -23,6 +23,12 @@ impl SystemConfigIndexer {
         Ok(Self { entries })
     }
 
+    /// Only fields declared by this exact config file. Different apps can
+    /// share a namespace in a workspace.
+    pub fn entries_for_file(&self, path: &str) -> Result<Arc<[SystemConfigEntry]>> {
+        self.entries.get_values_by_path_view(path)
+    }
+
     /// Every indexed `namespace.field` key.
     pub fn system_config_keys(&self) -> Result<Arc<[String]>> {
         self.entries.get_all_keys_view()
@@ -34,6 +40,12 @@ impl SystemConfigIndexer {
 
     pub fn all_system_config_entries(&self) -> Result<Arc<[SystemConfigEntry]>> {
         self.entries.get_all_values_view()
+    }
+}
+
+impl swlsp_indexer::Revisioned for SystemConfigIndexer {
+    fn revision(&self) -> u64 {
+        self.entries.revision()
     }
 }
 

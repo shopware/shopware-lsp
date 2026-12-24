@@ -31,6 +31,9 @@ impl PhpAccessResolver<'_> {
         if !app_script {
             names.insert("app".to_owned());
         }
+        if app_script && self.script_debug_type(path).is_some() {
+            names.insert("debug".to_owned());
+        }
         let script = self.script_context(path, anchor);
         if script.is_some() {
             names.insert("services".to_owned());

@@ -11,6 +11,9 @@ mod field_path;
 mod index;
 pub mod request_criteria;
 mod translation;
+mod write;
+
+pub use write::{CreateRequirement, WriteChoice, WriteOptions, WriteType};
 
 pub use context::*;
 pub use criteria_scope::{
@@ -23,6 +26,7 @@ pub use field_path::{
     CriteriaRoot, FieldPath, FieldResolution, FieldSegment, FieldStep, unique_entity_definition,
 };
 pub use index::*;
+pub use translation::unique_class_definition;
 
 #[cfg(test)]
 mod tests;

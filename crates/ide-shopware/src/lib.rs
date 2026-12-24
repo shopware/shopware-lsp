@@ -16,7 +16,10 @@ pub mod inlay;
 pub mod inspections;
 mod php_repository;
 pub mod scaffold;
+mod script_config;
 mod script_criteria;
+mod script_writer;
+mod script_xml;
 pub mod symbol;
 
 use std::sync::Arc;
@@ -37,7 +40,11 @@ fn register(server: &Registrar<'_>, s: &Services) {
     if server.domain_enabled("shopware") {
         register_extension_config_document_observer(server, &s.extension_config);
     }
-    let catalog = Arc::new(Catalog::new(s.dal.clone(), Some(server.server.downgrade())));
+    let catalog = Arc::new(Catalog::with_php(
+        s.dal.clone(),
+        Some(server.server.downgrade()),
+        Some(s.php.clone()),
+    ));
     let services = server
         .domain_enabled("symfony.services")
         .then(|| s.services.clone());
@@ -46,14 +53,6 @@ fn register(server: &Registrar<'_>, s: &Services) {
         services.clone(),
         server.server.downgrade(),
     ));
-    if server.domain_enabled("shopware.dal") {
-        dal_criteria::observer::register(
-            server,
-            catalog.clone(),
-            repositories.clone(),
-            services.clone(),
-        );
-    }
     let scripts = (server.domain_enabled("shopware.dal")
         && server.domain_enabled("shopware.appScripts"))
     .then(|| {
@@ -63,13 +62,47 @@ fn register(server: &Registrar<'_>, s: &Services) {
             s.php(),
         ))
     });
+    let xml = Arc::new(script_xml::ScriptXml::default());
+    let writer = scripts.as_ref().map(|_| {
+        Arc::new(script_writer::ScriptWriter {
+            catalog: catalog.clone(),
+            extensions: s.extensions.clone(),
+            xml: xml.clone(),
+        })
+    });
+    if server.domain_enabled("shopware.dal") {
+        dal_criteria::observer::register(
+            server,
+            catalog.clone(),
+            repositories.clone(),
+            services.clone(),
+        );
+    }
     let criteria = CriteriaEntities {
+        writer,
         catalog,
         repositories: Some(repositories),
         admin: s.admin.clone(),
         scripts,
     };
-    inspections::register(server, s, &criteria);
+    if server.domain_enabled("shopware.appScripts") {
+        xml.register(server);
+    }
+    let config = (server.domain_enabled("shopware.appScripts")
+        && server.domain_enabled("shopware.systemConfig"))
+    .then(|| {
+        Arc::new(script_config::ScriptConfig {
+            index: s.system_config.clone(),
+            extensions: s.extensions.clone(),
+            xml: xml.clone(),
+        })
+    });
+    if let Some(provider) = &config {
+        server.completion(provider.clone());
+        server.definition(provider.clone());
+        server.hover(provider.clone());
+    }
+    inspections::register(server, s, &criteria, config, xml);
     completion(server, s, criteria.clone());
     navigation(server, s, criteria);
 
@@ -138,7 +171,9 @@ fn completion(server: &Registrar<'_>, s: &Services, criteria: CriteriaEntities) 
         ),
         Arc::new(admin_module::AdminIcons::new(s.root.clone())),
     )));
-    server.completion(Arc::new(DalCompletionProvider { criteria }));
+    if server.domain_enabled("shopware.dal") {
+        server.completion(Arc::new(DalCompletionProvider { criteria }));
+    }
     server.completion(Arc::new(SystemConfigCompletionProvider::new(
         s.system_config.clone(),
         s.php(),

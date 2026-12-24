@@ -1331,3 +1331,268 @@ fn js_criteria_scopes_isolate_local_and_dynamic_repositories_and_inline_args() {
     assert_eq!(resolve("fromIdArg"), None);
     assert_eq!(resolve("fromGetCriteria"), root("product", &[]));
 }
+
+#[test]
+fn delete_keys_distinguish_uuid_values_and_context_versions_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let path = "/project/Definitions.php";
+    let source = r"<?php
+class ProductDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'product';
+    protected function defineFields() {return new FieldCollection([
+        new IdField('id', 'id'), new VersionField(),
+    ]);}
+}
+class LinkDefinition extends MappingEntityDefinition {
+    const ENTITY_NAME = 'link';
+    protected function defineFields() {return new FieldCollection([
+        (new IdField('record_id', 'recordId'))->addFlags(new PrimaryKey()),
+        (new IdField('foreign_key', 'foreignKey'))->addFlags(new Required()),
+        (new FkField('product_id', 'productId', ProductDefinition::class))->addFlags(new PrimaryKey()),
+        (new ReferenceVersionField(ProductDefinition::class))->addFlags(new PrimaryKey()),
+    ]);}
+}";
+    index(source, path, &idx);
+    idx.close().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let definitions = idx.extended_definitions().unwrap();
+    let link = unique_entity_definition(&definitions, "link").unwrap();
+    assert_eq!(
+        link.required_delete_keys().collect::<Vec<_>>(),
+        ["recordId", "productId"]
+    );
+    let primary: Vec<_> = link
+        .fields
+        .iter()
+        .filter(|f| f.primary)
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(primary, ["recordId", "productId", "productVersionId"]);
+    let product = unique_entity_definition(&definitions, "product").unwrap();
+    assert_eq!(product.required_delete_keys().collect::<Vec<_>>(), ["id"]);
+    index(
+        &source.replace("new Required()", "new PrimaryKey()"),
+        path,
+        &idx,
+    );
+    let definitions = idx.extended_definitions().unwrap();
+    let link = unique_entity_definition(&definitions, "link").unwrap();
+    assert_eq!(
+        link.required_delete_keys().collect::<Vec<_>>(),
+        ["recordId", "foreignKey", "productId"]
+    );
+    idx.close().unwrap();
+}
+
+#[test]
+fn write_types_depend_on_the_serializer_and_association_cardinality() {
+    for (kind, association, expected) in [
+        ("IntField", false, Some(WriteType::Integer)),
+        ("float", false, Some(WriteType::Numeric)),
+        ("LongTextField", false, Some(WriteType::String)),
+        ("OneToOne", true, Some(WriteType::ToOne)),
+        ("OneToOne", false, None),
+        (
+            "TranslationsAssociationField",
+            true,
+            Some(WriteType::ToMany),
+        ),
+        ("TranslatedField", false, None),
+        ("CustomBoolField", false, None),
+        ("Field", false, None),
+    ] {
+        let field = Field {
+            type_: kind.into(),
+            association,
+            ..Default::default()
+        };
+        assert_eq!(field.write_type(), expected, "{kind}");
+    }
+}
+
+#[test]
+fn required_inputs_survive_restart_and_follow_defaults_and_reindexing() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let path = "/project/Definitions.php";
+    let source = r"<?php
+class TestDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'test';
+    public function getDefaults(): array {return ['state' => self::INITIAL];}
+    public function getChildDefaults(): array {return ['label' => 'abc'];}
+    protected function defineFields() {
+        $fields = new FieldCollection([
+            (new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required()),
+            new VersionField(),
+            (new StringField('label', 'label'))->addFlags(new Required()),
+            (new StringField('state', 'state'))->addFlags(new Required()),
+            (new IntField('price', 'price'))->addFlags(new Required(), new Inherited()),
+            (new IntField('managed', 'managed'))->addFlags(new Required(), new WriteProtected()),
+            (new IntField('counter', 'counter'))->addFlags(new Required(), new Computed()),
+            (new StringField('source', 'source'))->addFlags(new Required(), new Runtime()),
+            (new IdField('foreign_key', 'foreignKey'))->addFlags(new Required()),
+            (new JsonField('json', 'json', [], []))->addFlags(new Required()),
+            new JsonField('data', 'data', [(new StringField('key', 'key'))->addFlags(new Required())]),
+            (new StringField('dynamic', $name))->addFlags(new Required()),
+            (new ReferenceVersionField(ProductDefinition::class))->addFlags(new Required()),
+        ]);
+        $fields->add((new NumberRangeField('code', 'code'))->addFlags(new Required()));
+        return $fields;
+    }
+}";
+    index(source, path, &idx);
+    idx.close().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let definitions = idx.extended_definitions().unwrap();
+    let test = unique_entity_definition(&definitions, "test").unwrap();
+    assert_eq!(test.generated_create_key(), Some("id"));
+    let missing = |child| test.missing_create_fields(child, |_| false, |_| None);
+    assert_eq!(missing(false), ["code", "label", "price"]);
+    assert_eq!(missing(true), ["code", "state"]);
+    for dynamic in [
+        "$this->defaults()",
+        "[$key => 1]",
+        "[...$extra]",
+        "['foo' => 1] + $more",
+    ] {
+        index(
+            &source.replace("['state' => self::INITIAL]", dynamic),
+            path,
+            &idx,
+        );
+        let definitions = idx.extended_definitions().unwrap();
+        let test = unique_entity_definition(&definitions, "test").unwrap();
+        assert!(
+            test.missing_create_fields(false, |_| false, |_| None)
+                .is_empty(),
+            "{dynamic}"
+        );
+    }
+    index(
+        &source.replace(
+            "new VersionField()",
+            "(new FkField('ref_id', 'refId', OtherDefinition::class))->addFlags(new PrimaryKey())",
+        ),
+        path,
+        &idx,
+    );
+    let definitions = idx.extended_definitions().unwrap();
+    let test = unique_entity_definition(&definitions, "test").unwrap();
+    assert_eq!(test.generated_create_key(), None);
+    idx.close().unwrap();
+}
+
+#[test]
+fn writer_options_keep_php_references_across_restart_and_reindexing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = "/project/SampleDefinition.php";
+    let source = r"<?php
+namespace Project;
+use Domain\State as Status;
+class SampleDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'sample';
+    const DEFAULT_TYPE = 'small';
+    protected function defineFields() { return new FieldCollection([
+        new EnumField('status', 'status', Status::Pending),
+        new EnumField('code', 'code', \Domain\Code::Initial),
+        new EnumField('unknown', 'unknown', getCase(Status::Pending)),
+        (new EnumField('hidden', 'hidden', Status::Pending))->addFlags(new Runtime()),
+        (new StringField('type', 'type'))->addFlags(new Choice([self::DEFAULT_TYPE, 'large', Status::TYPE, 7, dynamic()], true)),
+        (new StringField('other', 'other'))->addFlags(new Choice(['a']))->setFlags(new Required()),
+        (new StringField('skip', 'skip'))->addFlags(new Choice(getValues())),
+        (new StringField('state', 'state'))->addFlags(new Choice(choices: ['A'], strict: true)),
+        (new IntField('level', 'level'))->addFlags(new Choice([1, 2], true)),
+        (new StringField('loose','loose'))->addFlags(new Choice(['bar'])),
+        (new StringField('unset','unset'))->addFlags(new Choice(['bar'], strict: $strict)),
+        (new StringField('partial','partial'))->addFlags(new Choice(['bar', ...$values], true)),
+        (new EnumField('subset','subset', Status::Pending))->addFlags(new Choice(['open'], true)),
+    ]);}
+}";
+    let idx = Index::new(dir.path(), None).unwrap();
+    idx.index(&ParsedFile::from_source(path, source)).unwrap();
+    idx.close().unwrap();
+    let idx = Index::new(dir.path(), None).unwrap();
+    let def = idx.definition("sample").unwrap().pop().unwrap();
+    let options = |name| {
+        def.fields
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap()
+            .write_options
+            .as_deref()
+            .cloned()
+    };
+    for (name, class, case) in [
+        ("status", r"Domain\State", "Pending"),
+        ("code", r"Domain\Code", "Initial"),
+    ] {
+        assert_eq!(
+            options(name),
+            Some(WriteOptions::Enum {
+                class: class.into(),
+                case: case.into(),
+                restriction: vec![],
+            })
+        );
+    }
+    assert_eq!(
+        options("type"),
+        Some(WriteOptions::Choices {
+            strict: false,
+            values: vec![
+                WriteChoice::Constant {
+                    class: r"Project\SampleDefinition".into(),
+                    name: "DEFAULT_TYPE".into()
+                },
+                WriteChoice::String("large".into()),
+                WriteChoice::Constant {
+                    class: r"Domain\State".into(),
+                    name: "TYPE".into()
+                },
+                WriteChoice::Integer(7),
+            ]
+        })
+    );
+    for name in ["state", "level"] {
+        assert!(
+            matches!(
+                options(name),
+                Some(WriteOptions::Choices { strict: true, .. })
+            ),
+            "{name}"
+        );
+    }
+    for name in ["loose", "unset", "partial"] {
+        assert!(
+            matches!(
+                options(name),
+                Some(WriteOptions::Choices { strict: false, .. })
+            ),
+            "{name}"
+        );
+    }
+    assert!(
+        matches!(options("subset"), Some(WriteOptions::Enum{restriction,..}) if restriction==[WriteChoice::String("open".into())])
+    );
+    for name in ["unknown", "hidden", "other", "skip"] {
+        assert_eq!(options(name), None, "{name}");
+    }
+    idx.index(&ParsedFile::from_source(
+        path,
+        source.replace("Status::Pending", "dynamic()"),
+    ))
+    .unwrap();
+    assert!(
+        idx.definition("sample").unwrap()[0]
+            .fields
+            .iter()
+            .find(|f| f.name == "status")
+            .unwrap()
+            .write_options
+            .is_none()
+    );
+    idx.removed_files(&[path.to_owned()]).unwrap();
+    assert!(idx.definition("sample").unwrap().is_empty());
+    idx.close().unwrap();
+}

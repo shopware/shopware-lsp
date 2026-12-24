@@ -15,6 +15,7 @@ const MISSING: &str = "app_script.missing-criteria-property";
 const AGGREGATION_TYPE: &str = "app_script.invalid-aggregation-type";
 const AGGREGATION_VALUE: &str = "app_script.invalid-aggregation-value";
 const FILTER_TYPE: &str = "app_script.invalid-filter-type";
+const FILTER_CHOICE: &str = "app_script.invalid-filter-choice";
 const FILTER_VALUE: &str = "app_script.invalid-filter-value";
 const OPERATOR: &str = "app_script.invalid-filter-operator";
 const ORDER: &str = "app_script.invalid-sort-direction";
@@ -37,6 +38,7 @@ impl DeclaredAnalyzer for AppScriptCriteria {
             AGGREGATION_VALUE,
             FILTER_TYPE,
             FILTER_VALUE,
+            FILTER_CHOICE,
             OPERATOR,
             ORDER,
         ],
@@ -74,6 +76,14 @@ impl ProblemAnalyzer for AppScriptCriteria {
             .into_iter()
             .map(|field| super::dal_field::field_problem(UNKNOWN, field))
             .collect();
+        problems.extend(issues.choices.into_iter().map(|issue| {
+            super::dal_field::choice_problem(
+                document,
+                FILTER_CHOICE,
+                crate::inspections::CHANGE_FILTER_CHOICE,
+                issue,
+            )
+        }));
         problems.extend(issues.structure.into_iter().map(structure_problem));
         problems.sort_by_key(|problem| problem.range.start());
         Ok(problems)

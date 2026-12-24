@@ -3224,6 +3224,7 @@ dependencies = [
  "swlsp-parser-php",
  "swlsp-php-resolver",
  "swlsp-syntax",
+ "swlsp-uriutil",
  "tempfile",
 ]
 
@@ -4342,7 +4343,9 @@ dependencies = [
  "swlsp-parser-js",
  "swlsp-parser-php",
  "swlsp-parser-twig",
+ "swlsp-php-literal",
  "swlsp-php-resolver",
+ "swlsp-php-types",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",

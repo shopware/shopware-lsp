@@ -74,13 +74,16 @@ fn route_diagnostics_for_php_and_twig() {
     let tests = [
         (
             "file:///project/Controller.php",
-            "<?php $this->redirectToRoute('product.show');",
+            "<?php $this->redirectToRoute('product.show', ['id' => $id]);",
         ),
         (
             "file:///project/Controller.php",
             "<?php $this->generateUrl('{|symfony.route.missing:product.missing|}');",
         ),
-        ("file:///project/view.twig", "{{ path('product.show') }}"),
+        (
+            "file:///project/view.twig",
+            "{{ path('product.show', {id: id}) }}",
+        ),
         (
             "file:///project/view.twig",
             "{{ url('{|symfony.route.missing:product.missing|}') }}",
@@ -174,4 +177,150 @@ fn route_diagnostics_mark_deprecated_controller_actions() {
         assert_eq!(problems[0].severity, Some(DiagnosticSeverity::HINT));
         assert_eq!(problems[0].tags, vec![DiagnosticTag::DEPRECATED]);
     }
+}
+
+#[test]
+fn route_parameter_diagnostics_and_fixes_share_php_twig_and_app_script_rules() {
+    use swlsp_ide::inspections::{
+        REWRITE_NODE_FIX_ID,
+        test_support::{check_diagnostics, check_fix},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut routes = RouteIndexer::new(dir.path(), None).unwrap();
+    routes.twig_calls.additional = Some(swlsp_twig::script_route_parameter);
+    routes
+        .index(&ParsedFile::new(
+            "/project/config/routes.yaml",
+            br"detail:
+  path: /detail/{productId}/{page}/{mode?full}
+  defaults: { page: 1 }
+two:
+  path: /{categoryId}/{productId}
+"
+            .to_vec(),
+        ))
+        .unwrap();
+    let routes = Arc::new(routes);
+    let inspection = crate::inspections::new_controller(Some(routes.clone()), None, None);
+    let php = "file:///project/Controller.php";
+    let twig = "file:///project/view.twig";
+    let script = "file:///project/Resources/scripts/storefront-test/test.twig";
+    for (uri, before, after) in [
+        (
+            twig,
+            "{{ path(name={|symfony.route.parameter-missing:'detail'|}) }}",
+            "{{ path(name='detail', parameters={'productId': productId}) }}",
+        ),
+        (
+            php,
+            "<?php $this->generateUrl(route: {|symfony.route.parameter-missing:'detail'|});",
+            "<?php $this->generateUrl(route: 'detail', parameters: ['productId' => $productId]);",
+        ),
+        (
+            script,
+            "{% set r = services.response.redirect('detail', {|symfony.route.parameter-missing:{}|}) %}",
+            "{% set r = services.response.redirect('detail', {'productId': productId}) %}",
+        ),
+        (
+            script,
+            "{% do services.response.redirect(parameters: {'{|symfony.route.parameter-typo:prodcutId|}': id}, route: 'detail') %}",
+            "{% do services.response.redirect(parameters: {'productId': id}, route: 'detail') %}",
+        ),
+        (
+            twig,
+            "{{ path({|symfony.route.parameter-missing:'detail'|}) }}",
+            "{{ path('detail', {'productId': productId}) }}",
+        ),
+        (
+            twig,
+            "{{ url('detail', {{|symfony.route.parameter-typo:productID|}: x, page: p}) }}",
+            "{{ url('detail', {productId: x, page: p}) }}",
+        ),
+        (
+            twig,
+            "{{ seoUrl('detail', {{|symfony.route.parameter-typo:prodctId|}}) }}",
+            "{{ seoUrl('detail', {productId: prodctId}) }}",
+        ),
+        (
+            twig,
+            "{{ path('two', {|symfony.route.parameter-missing:{\n  q: 1,\n}|}) }}",
+            "{{ path('two', {\n  'categoryId': categoryId, 'productId': productId,\n  q: 1,\n}) }}",
+        ),
+        (
+            php,
+            "<?php $this->redirectToRoute({|symfony.route.parameter-missing:'detail'|});",
+            "<?php $this->redirectToRoute('detail', ['productId' => $productId]);",
+        ),
+        (
+            php,
+            "<?php $router->generate(parameters: ['{|symfony.route.parameter-typo:prodcutId|}' => $id], name: 'detail');",
+            "<?php $router->generate(parameters: ['productId' => $id], name: 'detail');",
+        ),
+        (
+            php,
+            "<?php $this->generateUrl('detail', {|symfony.route.parameter-missing:['q' => $q]|});",
+            "<?php $this->generateUrl('detail', ['productId' => $productId, 'q' => $q]);",
+        ),
+    ] {
+        check_diagnostics(inspection.as_ref(), uri, before);
+        let fix = check_fix(inspection.as_ref(), uri, before, REWRITE_NODE_FIX_ID, after);
+        assert!(!fix.preferred);
+        assert!(fix.title.contains("productId"));
+        check_diagnostics(inspection.as_ref(), uri, after);
+    }
+    for (uri, source) in [
+        (
+            php,
+            "<?php $this->generateUrl(route: 'detail', parameters: PARAMS);",
+        ),
+        (
+            php,
+            "<?php $router->generate('detail', $params); $this->generateUrl('detail', [...$query]);",
+        ),
+        (php, "<?php $router->generate('detail', [$key => 1]);"),
+        (
+            twig,
+            "{{ path('detail', {productId, random: 1, prodcutId: 2}) }}",
+        ),
+        (
+            twig,
+            "{{ url('detail', {(key): 4}) }} {{ seoUrl('detail', params) }}",
+        ),
+        (twig, "{{ path('detail', {q: 3}|merge(other)) }}"),
+        (
+            twig,
+            "{{ app.request.attributes.get('_route') == 'detail' }}",
+        ),
+        (
+            twig,
+            "{{ path('detail', {productId: value, page: 2, _fragment: 'x'}) }}",
+        ),
+        (twig, "{% do services.response.redirect('detail', {}) %}"),
+        (
+            script,
+            "{% do services.response.redirect('detail', params) %}",
+        ),
+        (
+            twig,
+            "{{ url('detail', {|symfony.route.parameter-missing:{prodcutId: 1, productID: 2}|}) }}",
+        ),
+    ] {
+        check_diagnostics(inspection.as_ref(), uri, source);
+    }
+    // The same action must not apply to a newer document, even when the
+    // empty map still occupies the same byte range.
+    use swlsp_ide::inspections::test_support::{document, fix_context, inspect, quick_fix_with_id};
+    let doc = document(script, "{% do services.response.redirect('detail', {}) %}");
+    let issues = inspect(inspection.as_ref(), &doc);
+    let mut fix = fix_context(&doc, &issues[0], &issues[0].fixes[0], None);
+    fix.document = Arc::new(swlsp_lsp::TextDocument::new(script, doc.source(), 2));
+    let action = quick_fix_with_id(inspection.as_ref(), REWRITE_NODE_FIX_ID);
+    assert!(
+        action
+            .as_rewrite()
+            .unwrap()
+            .build(&swlsp_lsp::Context::background(), &fix)
+            .is_err()
+    );
+    routes.close().unwrap();
 }

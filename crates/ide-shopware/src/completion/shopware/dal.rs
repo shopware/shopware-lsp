@@ -1,6 +1,9 @@
 //! DAL entity and field names.
 
+mod filter;
 mod script_criteria;
+mod values;
+mod writer;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -9,11 +12,11 @@ use swlsp_language::LanguageId;
 use swlsp_lsp::{CompletionProvider, CompletionRequest, Context, effective_syntax_language};
 use swlsp_lsp_protocol::{self as protocol, CompletionItemKind};
 use swlsp_shopware_dal::{Definition, Index};
+use swlsp_textutil::lowercase;
 
 use super::{item, lower_ext, request_offset};
 use crate::completion::common::{protocol_range, text_edit};
 use crate::dal_criteria::CriteriaEntities;
-use swlsp_textutil::lowercase;
 
 pub struct DalCompletionProvider {
     pub(crate) criteria: CriteriaEntities,
@@ -84,18 +87,23 @@ fn field_items(
         .iter()
         .filter(move |field| !associations_only || field.association)
         .filter(move |field| seen.insert(field.name.as_str()))
-        .map(|field| {
-            let kind = if field.association {
-                CompletionItemKind::PROPERTY
-            } else {
-                CompletionItemKind::FIELD
-            };
-            item(
-                field.name.clone(),
-                kind,
-                format!("{} · {}", field.type_, definition.name),
-            )
-        })
+        .map(|field| field_item(definition, field))
+}
+
+fn field_item(
+    definition: &Definition,
+    field: &swlsp_shopware_dal::Field,
+) -> protocol::CompletionItem {
+    let kind = if field.association {
+        CompletionItemKind::PROPERTY
+    } else {
+        CompletionItemKind::FIELD
+    };
+    item(
+        field.name.clone(),
+        kind,
+        format!("{} · {}", field.type_, definition.name),
+    )
 }
 
 impl CompletionProvider for DalCompletionProvider {
@@ -119,7 +127,9 @@ impl CompletionProvider for DalCompletionProvider {
                 if swlsp_shopware_dal::is_js_entity_reference(node) {
                     return self.definition_items();
                 }
-                self.path_items(ctx, request).unwrap_or_default()
+                self.path_items(ctx, request)
+                    .or_else(|| filter::js(&self.criteria, ctx, request))
+                    .unwrap_or_default()
             }
             ".twig" => {
                 if !swlsp_uriutil::filepath::to_slash(uri).contains("/Resources/scripts/") {
@@ -128,18 +138,30 @@ impl CompletionProvider for DalCompletionProvider {
                 if swlsp_shopware_dal::is_twig_entity_reference(node) {
                     return self.definition_items();
                 }
+                if let Some(writer) = &self.criteria.writer
+                    && let Some(offset) = request_offset(request)
+                    && let Some(items) = writer::complete(writer, ctx, request, offset)
+                {
+                    return items;
+                }
                 self.criteria
                     .scripts
                     .as_ref()
-                    .and_then(|scripts| script_criteria::complete(scripts, ctx, request))
+                    .and_then(|scripts| {
+                        script_criteria::complete(scripts, ctx, request)
+                            .or_else(|| filter::twig(&self.criteria, ctx, request))
+                    })
                     .unwrap_or_default()
             }
-            ".php" => self.path_items(ctx, request).unwrap_or_default(),
+            ".php" => self
+                .path_items(ctx, request)
+                .or_else(|| filter::php(&self.criteria, ctx, request))
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     }
 
     fn trigger_characters(&self) -> Vec<String> {
-        Vec::new()
+        ["'", "\"", "[", ",", ":", "|"].map(str::to_owned).to_vec()
     }
 }

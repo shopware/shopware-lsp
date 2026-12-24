@@ -18,7 +18,6 @@ use swlsp_textutil::FoldAsciiMatcher;
 use crate::controller::{ControllerReference, resolve_controller_reference};
 use crate::route_context::{
     is_php_route_name_in_context, route_url_path, twig_html_route_references,
-    twig_route_comparison_references,
 };
 use crate::service_index::ServiceIndex;
 use crate::twig_controller::{controller_reference_key, twig_controller_references};
@@ -67,6 +66,7 @@ struct PreparedRouteUsages {
 }
 
 pub struct RouteUsageIndexer {
+    pub twig_calls: crate::TwigRouteCalls,
     routes: DataIndexer<RouteUsage>,
     controllers: DataIndexer<ControllerUsageGroup>,
     php_index: RwLock<Option<PhpIndex>>,
@@ -92,6 +92,7 @@ impl RouteUsageIndexer {
             }
         };
         Ok(Self {
+            twig_calls: crate::TwigRouteCalls::default(),
             routes,
             controllers,
             php_index: RwLock::new(None),
@@ -109,7 +110,7 @@ impl RouteUsageIndexer {
     fn prepare_usages(&self, file: &ParsedFile) -> Option<PreparedRouteUsages> {
         match file.extension() {
             ".twig" => {
-                let (routes, controllers) = prepare_twig(file);
+                let (routes, controllers) = prepare_twig(file, self.twig_calls);
                 Some(PreparedRouteUsages {
                     routes,
                     controllers: Some(controllers),
@@ -148,7 +149,7 @@ impl RouteUsageIndexer {
                 phpsyntax::PHP_FUNCTION_CALL,
             ],
             |call| {
-                let Some(literal) = phpquery::string_argument(call, 0) else {
+                let Some(literal) = crate::php_route_argument(call, 0) else {
                     return true;
                 };
                 if !is_php_route_name_in_context(context.as_ref(), &literal) {
@@ -284,7 +285,10 @@ impl RouteUsageIndexer {
     }
 }
 
-fn prepare_twig(file: &ParsedFile) -> (Keyed<RouteUsage>, Keyed<ControllerUsageGroup>) {
+fn prepare_twig(
+    file: &ParsedFile,
+    calls: crate::TwigRouteCalls,
+) -> (Keyed<RouteUsage>, Keyed<ControllerUsageGroup>) {
     let path = file.path();
     let mut usages: Keyed<RouteUsage> = Vec::new();
     let mut groups: Keyed<ControllerUsageGroup> = Vec::new();
@@ -295,7 +299,7 @@ fn prepare_twig(file: &ParsedFile) -> (Keyed<RouteUsage>, Keyed<ControllerUsageG
     let line_index = file.line_index();
     let line_of = |offset: swlsp_syntax::TextSize| line_index.position(offset.into()).0 + 1;
 
-    for literal in twigquery::string_arguments_in_functions(&root, &["seoUrl", "url", "path"]) {
+    for literal in calls.literals(path, &root) {
         let name = twigquery::string_value(&literal).unwrap_or_default();
         if name.is_empty() {
             continue;
@@ -306,22 +310,6 @@ fn prepare_twig(file: &ParsedFile) -> (Keyed<RouteUsage>, Keyed<ControllerUsageG
             &name,
             RouteUsage {
                 name: name.clone(),
-                file: path.to_owned(),
-                line,
-                ..RouteUsage::default()
-            },
-        );
-    }
-    for reference in twig_route_comparison_references(&root) {
-        if reference.value.is_empty() {
-            continue;
-        }
-        let line = line_of(reference.range.start());
-        add_route_usage(
-            &mut usages,
-            &reference.value,
-            RouteUsage {
-                name: reference.value.clone(),
                 file: path.to_owned(),
                 line,
                 ..RouteUsage::default()

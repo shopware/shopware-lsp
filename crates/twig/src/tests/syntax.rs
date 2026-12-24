@@ -256,7 +256,7 @@ fn hash_literals_stop_at_expressions_and_preserve_the_literal_ranges() {
         .unwrap();
     let fields = literal_properties(&hash).unwrap();
     let (value, range) = fields["amount"].literal().unwrap();
-    assert!(matches!(value, LiteralValue::Number));
+    assert!(matches!(value, LiteralValue::Number { integer: false }));
     assert_eq!(&source[range], "-1.5");
     let (text, inner) = fields["text"].string().unwrap();
     assert_eq!(text, "🔎");
@@ -268,5 +268,157 @@ fn hash_literals_stop_at_expressions_and_preserve_the_literal_ranges() {
     );
     for name in ["interpolated", "computed", "flag", "value"] {
         assert!(fields[name].literal().is_none(), "{name}");
+    }
+}
+
+#[test]
+fn literal_resolver_keeps_reference_and_numeric_token_ranges_separate() {
+    let source = r#"{% set tooBig = -9223372036854775808 %}
+        {% set rows = {z: tooBig, a: 1e+2} %}
+        {% set payload = {items: rows, maximum: +9223372036854775807} %}"#;
+    let root = root_of("/app/test.twig", source);
+    let hash = twigquery::iterate_nodes(&root, &[swlsp_parser_twig::syntax::TWIG_LITERAL_HASH])
+        .last()
+        .unwrap();
+    let fields = literal_properties(&hash).unwrap();
+    let literals = LiteralResolver(crate::inference::set_index(&root));
+    let maximum = literals.resolve(&fields["maximum"]).unwrap();
+    assert!(matches!(
+        maximum.value,
+        LiteralValue::Number { integer: true }
+    ));
+    assert_eq!(&source[maximum.range], "+9223372036854775807");
+    let rows = literals.resolve(&fields["items"]).unwrap();
+    let float = |value: &LiteralValue| matches!(value, LiteralValue::Number { integer: false });
+    let item = literals
+        .first_matching_item(&rows, float, || false)
+        .unwrap();
+    assert_eq!(&source[item.range], "rows");
+    assert_eq!(&source[item.source_range()], "-9223372036854775808");
+    assert!(
+        literals
+            .first_matching_item(&rows, float, || true)
+            .is_none()
+    );
+}
+
+#[test]
+fn direct_hash_value_completion_preserves_delimiters_and_avoids_expressions() {
+    use HashValueKind::*;
+    let at = |source: &str| {
+        let (source, offset) = caret(source);
+        let root = root_of("x.twig", &source);
+        assert_eq!(root.text().to_string(), source);
+        hash_value_completion_at(&root, offset).map(|position| {
+            (
+                position.name,
+                position.kind,
+                source[position.range].to_owned(),
+            )
+        })
+    };
+    for (source, kind, text) in [
+        ("{% set row = {key: <caret>}", Empty, ""),
+        ("{% set row = {'key': <caret>", Empty, ""),
+        ("{% set row = {'key': tr<caret>ue} %}", Bare, "true"),
+        ("{% set row = {key: tr<caret>} %}", Bare, "tr"),
+        ("{% set row = {key: 2<caret>} %}", Bare, "2"),
+        (
+            "{% set row = {key: '<caret>'} %}",
+            Quoted {
+                quote: '\'',
+                closed: true,
+            },
+            "",
+        ),
+        (
+            r#"{% set row = {key: "👋<caret>abc"} %}"#,
+            Quoted {
+                quote: '"',
+                closed: true,
+            },
+            "👋abc",
+        ),
+        (
+            "{% set row = {key: 'dr<caret>} %}",
+            Quoted {
+                quote: '\'',
+                closed: false,
+            },
+            "dr",
+        ),
+        ("{% set row = {key: [<caret>]} %}", ArrayElement, ""),
+        (
+            "{% set row = {key: [{id: x}, <caret>]} %}",
+            ArrayElement,
+            "",
+        ),
+    ] {
+        assert_eq!(
+            at(source),
+            Some(("key".into(), kind, text.into())),
+            "{source}"
+        );
+    }
+    for value in [
+        "hook.a<caret>",
+        "fn('<caret>')",
+        "fn(<caret>)",
+        "'<caret>'|upper",
+        "a ~ 'b<caret>'",
+        "[<caret>{}]",
+        "['<caret>']",
+        "ok ? a<caret> : b",
+        r#""hi #{value}<caret>""#,
+    ] {
+        assert_eq!(
+            at(&format!("{{% set row = {{key: {value}}} %}}")),
+            None,
+            "{value}"
+        );
+    }
+    assert_eq!(at("{% set row = {(field): <caret>} %}"), None);
+}
+
+#[test]
+fn filter_value_list_positions_are_direct_and_use_the_owning_hash() {
+    for (marked, expected) in [
+        (
+            "{% set c = {filter:[{type:'equalsAny',field:'name',value:['first', 'dr<caret>aft']}] } %}",
+            Some("draft"),
+        ),
+        (
+            "{% set c = {filter:[{field:'name',value:[<caret>]}] } %}",
+            Some(""),
+        ),
+        (
+            "{% set c = {filter:[{field:'name',value:['dr<caret>",
+            Some("dr"),
+        ),
+        (
+            "{% set c = {filter:[{field:'name',value:[nested('<caret>')]}]} %}",
+            None,
+        ),
+        (
+            "{% set c = {filter:[{field:'name',value:[['<caret>']]}]} %}",
+            None,
+        ),
+        (
+            "{% set c = {filter:[{field:'name',value:['<caret>' ~ suffix]}]} %}",
+            None,
+        ),
+    ] {
+        let (source, offset) = caret(marked);
+        let root = root_of("filter.twig", &source);
+        assert_eq!(root.text().to_string(), source);
+        let actual=hash_value_or_item_at(&root,offset).map(|pos|{
+            assert!(pos.array_item);
+            assert_eq!(pos.name,"value");
+            assert_eq!(pos.known_properties().unwrap()["field"].string().unwrap().0,"name");
+            let (_,steps)=pos.hash_path().unwrap();
+            assert!(matches!(steps.as_slice(),[LiteralStep::Key(name),LiteralStep::Element] if name=="filter"));
+            &source[pos.range]
+        });
+        assert_eq!(actual, expected, "{marked}");
     }
 }

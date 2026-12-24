@@ -10,6 +10,7 @@ use swlsp_php_binder::Binder;
 use swlsp_php_semantic::Document;
 use swlsp_uriutil::filepath;
 
+use crate::CustomEntity;
 use crate::bundle::{create_bundle_from_class, is_shopware_bundle, is_valid_for_index};
 use crate::manifest::parse_manifest_tree;
 use crate::types::{ShopwareExtension, ShopwareExtensionType};
@@ -19,11 +20,14 @@ use swlsp_uriutil::filepath::dir;
 /// extension name.
 pub struct ExtensionIndexer {
     repository: DataIndexer<ShopwareExtension>,
+    custom_entities: DataIndexer<CustomEntity>,
     php_index: RwLock<Option<PhpIndex>>,
 }
 
-/// One file's extensions; `None` for files this indexer does not own.
-struct PreparedExtensions(Option<Vec<ShopwareExtension>>);
+enum PreparedExtensions {
+    Extensions(Vec<ShopwareExtension>),
+    CustomEntities(Vec<CustomEntity>),
+}
 
 impl ExtensionIndexer {
     pub fn new(config_dir: impl AsRef<Path>, store: Option<&Store>) -> Result<Self> {
@@ -32,7 +36,13 @@ impl ExtensionIndexer {
             "extensions",
             store,
         )?;
+        let custom_entities = DataIndexer::repository(
+            config_dir.as_ref().join("app_custom_entities.db"),
+            "extensions.custom_entities",
+            store,
+        )?;
         Ok(Self {
+            custom_entities,
             repository,
             php_index: RwLock::new(None),
         })
@@ -76,6 +86,17 @@ impl ExtensionIndexer {
             .map(create_bundle_from_class)
             .into_iter()
             .collect()
+    }
+
+    /// Entity declarations granted implicitly by one specific app's Resources/entities.xml.
+    pub fn custom_entities(&self, path: &str) -> Result<Arc<[CustomEntity]>> {
+        self.custom_entities.get_values_by_path_view(path)
+    }
+
+    pub fn app_revision(&self) -> u64 {
+        self.repository
+            .revision()
+            .wrapping_add(self.custom_entities.revision())
     }
 
     /// The app whose root contains `path` most specifically.
@@ -148,15 +169,17 @@ impl Indexer for ExtensionIndexer {
     }
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
-        self.repository.batch_delete_by_file_paths(paths)
+        self.repository.batch_delete_by_file_paths(paths)?;
+        self.custom_entities.batch_delete_by_file_paths(paths)
     }
 
     fn close(&self) -> Result<()> {
-        self.repository.close()
+        self.repository.close().and(self.custom_entities.close())
     }
 
     fn clear(&self) -> Result<()> {
-        self.repository.clear()
+        self.repository.clear()?;
+        self.custom_entities.clear()
     }
 
     fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
@@ -174,40 +197,70 @@ impl Indexer for ExtensionIndexer {
 
 impl PreparingIndexer for ExtensionIndexer {
     fn prepare(&self, file: &ParsedFile) -> Result<Option<Prepared>> {
-        Ok(Some(Box::new(PreparedExtensions(
-            self.prepare_extensions(file),
-        ))))
+        let prepared = if file.path().ends_with("entities.xml")
+            && filepath::to_slash_cow(file.path()).ends_with("/Resources/entities.xml")
+            && is_valid_for_index(file.path())
+        {
+            Some(PreparedExtensions::CustomEntities(
+                file.syntax_tree()
+                    .map(crate::custom_entities)
+                    .unwrap_or_default(),
+            ))
+        } else {
+            self.prepare_extensions(file)
+                .map(PreparedExtensions::Extensions)
+        };
+        Ok(prepared.map(|data| Box::new(data) as Prepared))
     }
 
     fn index_prepared(&self, file: &ParsedFile, prepared: Option<&Prepared>) -> Result<()> {
-        let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedExtensions>())
-        else {
+        let Some(prepared) = prepared else {
+            return Ok(());
+        };
+        let Some(data) = prepared.downcast_ref::<PreparedExtensions>() else {
             return Err(Error::msg(format!(
                 "prepared extensions are required for {}",
                 file.path()
             )));
         };
-        let Some(extensions) = &prepared.0 else {
-            return Ok(());
-        };
-        let items = extensions
-            .iter()
-            .map(|extension| (extension.name.as_str(), extension));
-        self.repository
-            .batch_save_items_in(file.mutation(), [(file.path(), items)])
+        match data {
+            PreparedExtensions::Extensions(extensions) => self.repository.batch_save_items_in(
+                file.mutation(),
+                [(
+                    file.path(),
+                    extensions
+                        .iter()
+                        .map(|extension| (extension.name.as_str(), extension)),
+                )],
+            ),
+            PreparedExtensions::CustomEntities(entities) => {
+                self.custom_entities.batch_save_items_in(
+                    file.mutation(),
+                    [(
+                        file.path(),
+                        entities
+                            .iter()
+                            .map(|entity| (entity.name.value.as_str(), entity)),
+                    )],
+                )
+            }
+        }
     }
 }
 
 impl TransactionalRemover for ExtensionIndexer {
     fn removed_files_in(&self, paths: &[String], mutation: &Mutation) -> Result<()> {
         self.repository
+            .batch_delete_by_file_paths_in(Some(mutation), paths)?;
+        self.custom_entities
             .batch_delete_by_file_paths_in(Some(mutation), paths)
     }
 }
 
 impl TransactionalClearer for ExtensionIndexer {
     fn clear_in(&self, mutation: &Mutation) -> Result<()> {
-        self.repository.clear_in(Some(mutation))
+        self.repository.clear_in(Some(mutation))?;
+        self.custom_entities.clear_in(Some(mutation))
     }
 }
 
@@ -220,13 +273,55 @@ impl swlsp_indexer::Revisioned for ExtensionIndexer {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        self.repository.revision() + swlsp_indexer::Revisioned::revision(&php)
+        self.app_revision()
+            .wrapping_add(swlsp_indexer::Revisioned::revision(&php))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_entities_follow_their_source_and_survive_restart() {
+        let cache = tempfile::tempdir().unwrap();
+        let path = filepath::from_slash("/custom/apps/Demo/Resources/entities.xml");
+        let other = filepath::from_slash("/custom/apps/Other/Resources/entities.xml");
+        let update = |index: &ExtensionIndexer, name: &str| {
+            let source = format!(
+                r#"<entities><entity name="{name}"><fields><string name="label" required="1"/><bool name="active" required="true" default="false"/></fields></entity></entities>"#
+            );
+            index
+                .index(&ParsedFile::new(&path, source.into_bytes()))
+                .unwrap();
+        };
+        let index = ExtensionIndexer::new(cache.path(), None).unwrap();
+        update(&index, "ce_item");
+        let entities = index.custom_entities(&path).unwrap();
+        assert_eq!(entities.len(), 1);
+        assert_eq!(entities[0].name.value, "ce_item");
+        assert_eq!(entities[0].fields[0].name.value, "label");
+        assert!(entities[0].fields[0].required_on_create);
+        assert!(!entities[0].fields[1].required_on_create);
+        assert!(index.custom_entities(&other).unwrap().is_empty());
+        index.close().unwrap();
+        let index = ExtensionIndexer::new(cache.path(), None).unwrap();
+        let entities = index.custom_entities(&path).unwrap();
+        assert_eq!(entities.len(), 1);
+        assert_eq!(entities[0].name.value, "ce_item");
+        assert_eq!(entities[0].fields[0].name.value, "label");
+        assert!(entities[0].fields[0].required_on_create);
+        assert!(!entities[0].fields[1].required_on_create);
+        let before = index.app_revision();
+        update(&index, "ce_second");
+        assert_ne!(index.app_revision(), before);
+        let entities = index.custom_entities(&path).unwrap();
+        assert_eq!(entities.len(), 1);
+        assert_eq!(entities[0].name.value, "ce_second");
+        index.removed_files(std::slice::from_ref(&path)).unwrap();
+        assert!(index.custom_entities(&path).unwrap().is_empty());
+        index.close().unwrap();
+    }
 
     #[test]
     fn extension_indexer_reuses_prepared_php_analysis() {

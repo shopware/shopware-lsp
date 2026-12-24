@@ -351,7 +351,7 @@ impl PhpAccessResolver<'_> {
             ScopedBinding::Expression(value) => {
                 self.expression_type(template_path, root, Some(&value))
             }
-            ScopedBinding::Global if name == "services" => self
+            ScopedBinding::Global if matches!(name, "services" | "debug") => self
                 .script_variable_type(template_path, root, name_node, name)
                 .unwrap_or_else(|| self.global_type(name)),
             ScopedBinding::Global => self.global_type(name),
@@ -391,7 +391,7 @@ impl PhpAccessResolver<'_> {
                     .position(|parameter| parameter == name)
                 {
                     self.macro_parameter_type(template_path, root, &macro_node, index)
-                } else if name == "services" {
+                } else if matches!(name, "services" | "debug") {
                     self.script_variable_type(template_path, root, name_node, name)
                         .unwrap_or_else(Type::unknown)
                 } else {

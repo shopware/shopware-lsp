@@ -10,7 +10,7 @@ use swlsp_php::PhpIndex;
 use swlsp_symfony::{RouteIndexer, ServiceIndex};
 
 use super::{PhpMethodFix, PhpMethodPayload, definition, map_string, map_strings};
-use crate::inspections::{BoundInspection, SuggestionFix, suggestion_bound_fixes};
+use crate::inspections::{BoundInspection, RewriteNodeFix, SuggestionFix, suggestion_bound_fixes};
 
 pub const CONTROLLER_METHOD_FIX_ID: &str = "create-controller-method";
 
@@ -27,7 +27,7 @@ pub fn new_controller(
     Arc::new(BoundInspection {
         definition: InspectionDefinition {
             id: "symfony.routing".to_owned(),
-            description: "Route names that do not exist, and route controllers that are missing, lack the method, or are deprecated.",
+            description: "Unknown routes, missing or misspelled route parameters, and missing or deprecated controllers and actions.",
             domain: "symfony",
             scope: InspectionScope::Framework,
             languages: vec![
@@ -47,6 +47,8 @@ pub fn new_controller(
                 ),
                 definition("symfony.controller.deprecated", DiagnosticSeverity::HINT),
                 definition("symfony.route.missing", DiagnosticSeverity::ERROR),
+                definition("symfony.route.parameter-missing", DiagnosticSeverity::ERROR),
+                definition("symfony.route.parameter-typo", DiagnosticSeverity::WARNING),
             ],
         },
         analyzers: vec![
@@ -56,7 +58,11 @@ pub fn new_controller(
             )),
             Arc::new(RouteAnalyzer::new(route_index, service_index, php_index)),
         ],
-        fixes: vec![Arc::new(fix), Arc::new(SuggestionFix)],
+        fixes: vec![
+            Arc::new(fix),
+            Arc::new(SuggestionFix),
+            Arc::new(RewriteNodeFix),
+        ],
         bind: Some(Arc::new(|code, payload| {
             let mut bound = suggestion_bound_fixes(payload);
             if code.as_str() != "symfony.controller.method.missing" {

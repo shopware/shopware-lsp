@@ -52,3 +52,31 @@ fn route_parameters_normalize_inline_metadata() {
     };
     assert_eq!(route.parameters(), vec!["id", "page"]);
 }
+
+#[test]
+fn route_parameter_defaults_follow_edits_removal_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = "/project/config/routes.xml";
+    let open = || RouteIndexer::new(dir.path(), None).unwrap();
+    let index = open();
+    index.index(&ParsedFile::new(file, br#"<routes><route id="list" path="/{id}/{page}"><default key="page">1</default></route></routes>"#.to_vec())).unwrap();
+    index.close().unwrap();
+    let index = open();
+    assert_eq!(
+        index.get_route("list").unwrap()[0].required_parameters(),
+        ["id"]
+    );
+    index
+        .index(&ParsedFile::new(
+            file,
+            br#"<routes><route id="list" path="/{id}/{page}"/></routes>"#.to_vec(),
+        ))
+        .unwrap();
+    assert_eq!(
+        index.get_route("list").unwrap()[0].required_parameters(),
+        ["id", "page"]
+    );
+    index.removed_files(&[file.to_owned()]).unwrap();
+    assert!(index.get_route("list").unwrap().is_empty());
+    index.close().unwrap();
+}
