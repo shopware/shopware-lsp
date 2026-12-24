@@ -214,6 +214,9 @@ pub(crate) fn replacement_template_name(
     old_name: &str,
     new_names: &[String],
 ) -> String {
+    if swlsp_twig::is_script_path(old_path) || swlsp_twig::is_script_path(new_path) {
+        return swlsp_twig::script_include_name(old_path, new_path).unwrap_or_default();
+    }
     if filepath::dir(old_path) == filepath::dir(new_path) {
         return rename_template_basename(old_name, &filepath::base(new_path));
     }

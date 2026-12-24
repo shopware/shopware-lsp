@@ -99,10 +99,13 @@ impl DocumentLinkProvider for RelatedProvider {
                 let files = twig.get_twig_files_by_rel_path(&reference.template)?;
                 let targets: Vec<String> = files.into_iter().map(|file| file.path).collect();
                 links.add(reference.range, &targets, || {
+                    let name = targets
+                        .first()
+                        .and_then(|target| swlsp_twig::script_include_name(&path, target));
                     format!(
                         "Open {} template {:?}",
                         reference.kind.as_str(),
-                        reference.template
+                        name.as_deref().unwrap_or(&reference.template)
                     )
                 });
             }

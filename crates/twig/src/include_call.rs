@@ -95,7 +95,7 @@ impl IncludeCall {
             hash.child_token_of_kind(TK_CLOSE_CURLY)?;
             let items = direct_child(&hash, TWIG_LITERAL_HASH_ITEMS)?;
             let mut names = HashSet::new();
-            for pair in items.children() {
+            for pair in twigquery::list_items(&items) {
                 let key = direct_child(&pair, TWIG_LITERAL_HASH_KEY)?;
                 let (name, range) = static_hash_key(&key)?;
                 let value = direct_child(&pair, TWIG_EXPRESSION);
@@ -145,7 +145,7 @@ impl IncludeCall {
         }
         if self.header.kind() == TWIG_FUNCTION_CALL {
             let args = direct_child(&self.header, TWIG_ARGUMENTS)?;
-            let last = args.children().last()?;
+            let last = twigquery::list_items(&args).last()?;
             let separator = if last.child_token_of_kind(TK_EQUAL).is_some() {
                 "="
             } else {

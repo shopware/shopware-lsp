@@ -145,12 +145,12 @@ impl TwigDefinitionProvider {
             let value = twigquery::literal_string_at(node)
                 .and_then(|literal| twigquery::string_value(&literal))
                 .unwrap_or_default();
-            let files = twig
-                .get_twig_files_for_reference(Some(node), &value)
-                .unwrap_or_default();
             let Ok(current) = swlsp_uriutil::path(request_uri(request)) else {
                 return Vec::new();
             };
+            let files = twig
+                .get_twig_files_from(&current, Some(node), &value)
+                .unwrap_or_default();
             return files
                 .iter()
                 .filter(|file| file.path != current)
@@ -262,6 +262,15 @@ impl TwigDefinitionProvider {
         let resolver = self.suggestion_resolver(root, resolver_slot);
         let (accessor, resolution) =
             resolver.resolve_named_access(&template_path, root, &name_node)?;
+        if let Some(ty) = resolver.script_facade(
+            &template_path,
+            &accessor,
+            &resolution.receiver,
+            &resolution.name,
+        ) && let Some(class) = resolver.script_class(&ty)
+        {
+            return Some(vec![php_symbol_location(&class)]);
+        }
         if let Some(member) = resolver.cms_config_member(&resolution.receiver, &resolution.name)
             && let Some(range) = member.target
         {
@@ -341,6 +350,12 @@ impl TwigDefinitionProvider {
                     .collect(),
             );
         }
+        let path = swlsp_uriutil::path(request_uri(request)).ok()?;
+        if let Some(ty) = resolver.script_variable_at(&path, root, &name_node)
+            && let Some(class) = resolver.script_class(&ty)
+        {
+            return Some(vec![php_symbol_location(&class)]);
+        }
         twigquery::closest_node_of_kind(&name_node, &[TWIG_VAR])?;
         if let Some(accessor) = twigquery::closest_node_of_kind(&name_node, &[TWIG_ACCESSOR]) {
             let first = twigquery::iterate_nodes(&accessor, &[TWIG_LITERAL_NAME]).next();
@@ -350,7 +365,6 @@ impl TwigDefinitionProvider {
         }
         let name = name_node.text().to_string();
         let name = name.trim();
-        let path = swlsp_uriutil::path(request_uri(request)).ok()?;
         let mut locations = Vec::new();
         let mut seen = HashSet::new();
         if let Some(php) = &self.php {

@@ -12,6 +12,68 @@ const TEMPLATE_ROOT_MARKERS: [&str; 3] =
 
 pub const VERSION_COMMENT_PREFIX: &str = "shopware-block:";
 
+/// ScriptTwigLoader only sees includes belonging to the executing app. Keep
+/// these lookup keys out of the Symfony loader's public template catalog.
+pub(crate) const SCRIPT_PREFIX: &str = "script://";
+
+fn normalized_script_app(app: &str) -> String {
+    swlsp_uriutil::filepath::normalized_key(app)
+}
+
+fn valid_script_relative(relative: &str) -> bool {
+    !relative.is_empty()
+        && !relative.contains('\\')
+        && !relative.starts_with('/')
+        && relative
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+pub(crate) fn script_file_key(path: &str) -> Option<String> {
+    let cleaned = clean(path);
+    let (app, relative) = swlsp_appscript::script_path(&cleaned)?;
+    let app = normalized_script_app(app);
+    Some(format!("{SCRIPT_PREFIX}{app}/Resources/scripts/{relative}"))
+}
+
+/// Script lookup keys are private to the app, never portable Twig names.
+pub(crate) fn template_keys(path: &str) -> Vec<String> {
+    script_file_key(path).map_or_else(|| template_names(path), |key| vec![key])
+}
+
+pub(crate) fn script_template_key(path: &str, template: &str) -> Option<String> {
+    let cleaned = clean(path);
+    let (app, current) = swlsp_appscript::script_path(&cleaned)?;
+    if (!template.starts_with("include/") && template != current)
+        || !valid_script_relative(template)
+    {
+        return None;
+    }
+    let app = normalized_script_app(app);
+    Some(format!("{SCRIPT_PREFIX}{app}/Resources/scripts/{template}"))
+}
+
+pub(crate) fn script_include_prefix(path: &str) -> Option<String> {
+    let cleaned = clean(path);
+    let (app, _) = swlsp_appscript::script_path(&cleaned)?;
+    let app = normalized_script_app(app);
+    Some(format!("{SCRIPT_PREFIX}{app}/Resources/scripts/include/"))
+}
+
+pub(crate) fn script_display_name(key: &str) -> Option<&str> {
+    swlsp_appscript::script_path(key.strip_prefix(SCRIPT_PREFIX)?).map(|(_, name)| name)
+}
+
+/// The name that can be written in an import. An include cannot be moved
+/// across app roots and remain visible to callers in the previous app.
+pub fn script_include_name(from: &str, target: &str) -> Option<String> {
+    let from = clean(from);
+    let target = clean(target);
+    let (app, _) = swlsp_appscript::script_path(&from)?;
+    let (owner, name) = swlsp_appscript::script_path(&target)?;
+    (same_path(owner, app) && name.starts_with("include/")).then(|| name.to_owned())
+}
+
 /// `path` with the host separator replaced by `/` on Windows; borrowed when
 /// already using slash separators.
 pub(crate) use swlsp_uriutil::filepath::to_slash_cow as to_slash;
@@ -121,6 +183,9 @@ pub fn template_names(twig_path: &str) -> Vec<String> {
 
 pub(crate) fn template_names_with_bundle(twig_path: &str, namespace: Option<&str>) -> Vec<String> {
     let normalized = to_slash(twig_path);
+    if swlsp_appscript::script_path(&normalized).is_some() {
+        return Vec::new();
+    }
     let mut names: Vec<String> = Vec::new();
     fn push(names: &mut Vec<String>, name: &str) {
         let name = name.strip_prefix('/').unwrap_or(name);
@@ -275,14 +340,4 @@ pub(crate) fn clean(path: &str) -> String {
     }
 }
 
-pub fn same_path(left: &str, right: &str) -> bool {
-    let left_cleaned = swlsp_uriutil::filepath::clean_cow(left);
-    let right_cleaned = swlsp_uriutil::filepath::clean_cow(right);
-    let left = swlsp_uriutil::filepath::to_slash_cow(&left_cleaned);
-    let right = swlsp_uriutil::filepath::to_slash_cow(&right_cleaned);
-    if cfg!(windows) {
-        left.eq_ignore_ascii_case(&right)
-    } else {
-        left == right
-    }
-}
+pub use swlsp_uriutil::filepath::same_path;

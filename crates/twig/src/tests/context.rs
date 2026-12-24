@@ -478,3 +478,99 @@ fn generated_inputs_ignore_dynamic_maps_local_hints_and_unusable_evidence() {
     twig.close().unwrap();
     php.close().unwrap();
 }
+
+#[test]
+fn script_macro_returns_follow_each_call_and_live_include() {
+    const MAIN: &str = "Demo/Resources/scripts/cart/main.twig";
+    const HELPER: &str = "Demo/Resources/scripts/include/helpers.twig";
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (php, twig) = project(
+        root,
+        &[
+            (
+                MAIN,
+                r"{# @var product \App\Product #}
+{% import 'include/helpers.twig' as helpers %}
+{% from 'include/helpers.twig' import pick as selected %}
+{% macro identity(value = 'default') %}{% set local = value %}{% return local %}{% endmacro %}
+{{ _self.identity(product) }}{{ _self.identity(value = 1) }}{{ _self.identity() }}
+{{ helpers.pick(product).name }}{{ selected(product) }}{{ helpers.pick(product).getCover() }}",
+            ),
+            (
+                HELPER,
+                "{% sw_macro_function pick(item) %}{% return item %}{% end_sw_macro_function %}",
+            ),
+            (
+                "Other/Resources/scripts/include/helpers.twig",
+                "{% macro pick(item) %}{% return 1 %}{% endmacro %}",
+            ),
+        ],
+    );
+    let types = || printed(root, &php, &twig, MAIN);
+    assert_eq!(types(), ["unknown"; 6]);
+    twig.set_app_scripts(std::sync::Arc::new(
+        swlsp_appscript::Index::new(root.join("cache"), None).unwrap(),
+    ));
+    let expected = [
+        r"App\Product",
+        "int",
+        "string",
+        "string",
+        r"App\Product",
+        r"App\Media|null",
+    ];
+    assert_eq!(types(), expected);
+    let helper_path = root.join("templates").join(HELPER);
+    let path = helper_path.to_str().unwrap();
+    let edited = swlsp_parser_twig::parse(
+        "{% macro pick(item) %}{% return item.manufacturer %}{% endmacro %}",
+    );
+    twig.set_open_template(path, Some(&edited.tree));
+    assert_eq!(types()[4], r"App\Manufacturer|null");
+    twig.set_open_template(path, None);
+    assert_eq!(types(), expected);
+    let text = std::fs::read_to_string(root.join("templates").join(MAIN)).unwrap();
+    let tree = swlsp_parser_twig::parse(&text).root();
+    assert!(
+        !macro_references_in_document(MAIN, &tree)
+            .iter()
+            .any(|reference| reference.name == "getCover")
+    );
+}
+
+#[test]
+fn script_macro_returns_require_known_values_on_every_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let main = "Demo/Resources/scripts/cart/main.twig";
+    let (php, twig) = project(
+        root,
+        &[(
+            main,
+            r"
+{% macro choose(x) %}{% if x %}{% return 1 %}{% else %}{% return 'a' %}{% endif %}{% endmacro %}
+{% macro find(xs) %}{% foreach xs as x %}{% return x %}{% endforeach %}{% return null %}{% endmacro %}
+{% macro partial(x) %}{% if x %}{% return 1 %}{% endif %}{% endmacro %}
+{% macro empty(x) %}{% if x %}{% return %}{% endif %}{% return 1 %}{% endmacro %}
+{% macro recurse() %}{% return _self.recurse() %}{% endmacro %}
+{% macro nested(x) %}{% return _self.choose(x) %}{% return false %}{% endmacro %}
+{{ _self.choose(true) }}{{ _self.find([1, 2]) }}{{ _self.partial(true) }}
+{{ _self.empty(false) }}{{ _self.recurse() }}{{ _self.nested(1) }}",
+        )],
+    );
+    twig.set_app_scripts(std::sync::Arc::new(
+        swlsp_appscript::Index::new(root.join("cache"), None).unwrap(),
+    ));
+    assert_eq!(
+        printed(root, &php, &twig, main),
+        [
+            "int|string",
+            "int|null",
+            "unknown",
+            "unknown",
+            "unknown",
+            "int|string"
+        ]
+    );
+}

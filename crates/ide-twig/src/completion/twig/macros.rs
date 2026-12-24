@@ -90,12 +90,22 @@ impl CompletionProvider for TwigMacroCompletionProvider {
         let (Some(node), Some(root)) = (request.node.as_ref(), request.root.as_ref()) else {
             return Vec::new();
         };
-        if lower_ext(&request.params.text_document.uri) != ".twig"
-            || twigquery::closest_node_of_kind(node, &[TWIG_VAR]).is_none()
+        let uri = &request.params.text_document.uri;
+        if lower_ext(uri) != ".twig" {
+            return Vec::new();
+        }
+        let path = swlsp_uriutil::path(uri).unwrap_or_default();
+        if twigquery::closest_node_of_kind(node, &[TWIG_VAR]).is_none()
+            && !(swlsp_twig::is_script_path(&path)
+                && (swlsp_twig::is_variable_use(node)
+                    || twigquery::closest_node_of_kind(
+                        node,
+                        &[swlsp_parser_twig::syntax::TWIG_ACCESSOR],
+                    )
+                    .is_some()))
         {
             return Vec::new();
         }
-        let path = swlsp_uriutil::path(&request.params.text_document.uri).unwrap_or_default();
         let Some(current) = swlsp_twig::macro_completion_at(&path, root, node) else {
             return Vec::new();
         };

@@ -274,6 +274,25 @@ impl Site<'_> {
                 return;
             }
         }
+        if let Some(ty) = self
+            .resolver
+            .script_variable_type(self.path, self.root, anchor, name)
+        {
+            if let Some(symbol) = self.resolver.script_class(&ty) {
+                trace.push(VariableOrigin {
+                    kind: OriginKind::Member {
+                        id: symbol.id,
+                        label: symbol.fully_qualified.to_string(),
+                    },
+                    expression: name.to_owned(),
+                    ty,
+                    path: symbol.path.to_string(),
+                    range: symbol.selection_range,
+                    root: None,
+                });
+            }
+            return;
+        }
         if !anchor.ancestors().any(|s| s.kind() == TWIG_MACRO) {
             self.input(trace, name);
         }

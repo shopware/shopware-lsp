@@ -10,7 +10,8 @@ use swlsp_lsp::{CompletionProvider, CompletionRequest, Context};
 use swlsp_lsp_protocol::{self as protocol, CompletionItemKind, InsertTextFormat};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{
-    TWIG_ACCESSOR, TWIG_LITERAL_HASH, TWIG_LITERAL_HASH_ITEMS, TWIG_VAR,
+    TWIG_ACCESSOR, TWIG_ARGUMENTS, TWIG_LITERAL_HASH, TWIG_LITERAL_HASH_ITEMS,
+    TWIG_LITERAL_HASH_KEY, TWIG_VAR,
 };
 use swlsp_php::PhpIndex;
 use swlsp_php_resolver::MemberResolver;
@@ -58,7 +59,11 @@ impl TwigCompletionProvider {
         self
     }
 
-    fn twig_completions(&self, request: &CompletionRequest) -> Vec<protocol::CompletionItem> {
+    fn twig_completions(
+        &self,
+        ctx: &Context,
+        request: &CompletionRequest,
+    ) -> Vec<protocol::CompletionItem> {
         let Some(node) = request.node.as_ref() else {
             return Vec::new();
         };
@@ -66,7 +71,8 @@ impl TwigCompletionProvider {
             return items;
         }
         if swlsp_twig::is_twig_template_string(node) {
-            return self.template_file_items();
+            let path = swlsp_uriutil::path(&request.params.text_document.uri).unwrap_or_default();
+            return self.template_file_items(&path);
         }
 
         if twigquery::is_filter_position(node) {
@@ -150,13 +156,71 @@ impl TwigCompletionProvider {
                     )
                 })
                 .collect();
-            let mut items =
-                self.twig_variable_completions(&request.params.text_document.uri, request);
+            let mut items = self.script_variables(ctx, request).unwrap_or_else(|| {
+                self.twig_variable_completions(&request.params.text_document.uri, request)
+            });
             items.extend(callable_items(&callables, "function"));
             return items;
         }
 
+        if swlsp_twig::is_variable_use(node)
+            || node.kind() == swlsp_parser_twig::syntax::SHOPWARE_RETURN
+        {
+            return self.script_variables(ctx, request).unwrap_or_default();
+        }
         Vec::new()
+    }
+
+    fn script_variables(
+        &self,
+        ctx: &Context,
+        request: &CompletionRequest,
+    ) -> Option<Vec<protocol::CompletionItem>> {
+        let uri = &request.params.text_document.uri;
+        if !uri.contains("scripts") {
+            return None;
+        }
+        let path = swlsp_uriutil::path(uri).ok()?;
+        if !self.twig_indexer.as_ref()?.is_app_script(&path) {
+            return None;
+        }
+        let node = request.node.as_ref()?;
+        let root = request.root.as_ref()?;
+        let resolver = PhpAccessResolver::for_suggestions(
+            self.php_index.as_ref(),
+            self.twig_indexer.as_deref(),
+        )
+        .for_document(root);
+        Some(
+            resolver
+                .visible_variable_names(&path, root, node)
+                .into_iter()
+                .take_while(|_| !ctx.is_cancelled())
+                .map(|name| {
+                    let detail = if name == "services"
+                        && let Some(context) = resolver.script_context(&path, node)
+                        && resolver
+                            .visible_script_variable(&path, root, node, &name)
+                            .is_some()
+                    {
+                        format!("Services for {}", context.hook)
+                    } else {
+                        let ty = resolver.name_type_at(&path, root, node, &name);
+                        if ty.is_unknown() {
+                            String::new()
+                        } else {
+                            ty.to_string()
+                        }
+                    };
+                    protocol::CompletionItem {
+                        label: name,
+                        kind: Some(CompletionItemKind::VARIABLE),
+                        detail,
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+        )
     }
 
     fn slot_completions(
@@ -197,10 +261,10 @@ impl TwigCompletionProvider {
         )
     }
 
-    pub(crate) fn template_file_items(&self) -> Vec<protocol::CompletionItem> {
+    fn template_file_items(&self, path: &str) -> Vec<protocol::CompletionItem> {
         self.twig_indexer
             .as_ref()
-            .and_then(|index| index.get_all_template_files().ok())
+            .and_then(|index| index.template_files_for_document(path).ok())
             .unwrap_or_default()
             .into_iter()
             .map(|file| protocol::CompletionItem {
@@ -365,10 +429,12 @@ impl TwigCompletionProvider {
     ) -> Option<Vec<protocol::CompletionItem>> {
         let node = request.node.as_ref()?;
         let offset = request_offset(request)?;
-        // In `{title: section.}` or `{title: section., count: 1}` the cursor
-        // belongs to the closing brace or comma. The accessor being completed
-        // is immediately to its left.
-        let accessor = if matches!(node.kind(), TWIG_LITERAL_HASH | TWIG_LITERAL_HASH_ITEMS) {
+        // In `{title: section.}`, `{(row.): true}` or `merge(row.)` the
+        // cursor belongs to the delimiter immediately after the accessor.
+        let accessor = if matches!(
+            node.kind(),
+            TWIG_LITERAL_HASH | TWIG_LITERAL_HASH_ITEMS | TWIG_LITERAL_HASH_KEY | TWIG_ARGUMENTS
+        ) {
             let left = node.node_at(offset.checked_sub(1)?.into())?;
             twigquery::closest_node_of_kind(&left, &[TWIG_ACCESSOR])?
         } else {
@@ -401,9 +467,15 @@ impl TwigCompletionProvider {
             .for_document(root);
         let receiver = resolver.accessor_receiver_type(&template_path, root, &accessor);
         if receiver.is_unknown() {
-            return None;
+            // Don't fall back to unrelated template globals after an unknown
+            // script hook or service.
+            return resolver.is_app_script(&template_path).then(Vec::new);
         }
-        let mut items = twig_php_member_completions(resolver.snapshot(), &receiver);
+        let mut items = php_member_items(
+            resolver.snapshot(),
+            &receiver,
+            resolver.is_app_script(&template_path),
+        );
         if let Some((class, data)) =
             resolver.cms_data_for_slot(&template_path, root, &accessor, &receiver)
             && let Some(item) = items.iter_mut().find(|item| item.label == "data")
@@ -466,7 +538,7 @@ impl TwigCompletionProvider {
             return self.assistant_template_completions(request, reference);
         }
         if swlsp_twig::is_php_template_string(node) {
-            return self.template_file_items();
+            return self.template_file_items("");
         }
         Vec::new()
     }
@@ -536,7 +608,7 @@ impl CompletionProvider for TwigCompletionProvider {
                 if request.node.is_none() {
                     return Vec::new();
                 }
-                self.twig_completions(request)
+                self.twig_completions(ctx, request)
             }
             _ => Vec::new(),
         }
@@ -857,6 +929,14 @@ pub(crate) fn twig_php_member_completions(
     snapshot: &Snapshot,
     receiver: &Type,
 ) -> Vec<protocol::CompletionItem> {
+    php_member_items(snapshot, receiver, false)
+}
+
+fn php_member_items(
+    snapshot: &Snapshot,
+    receiver: &Type,
+    script: bool,
+) -> Vec<protocol::CompletionItem> {
     let resolved = MemberResolver::new(snapshot).all(receiver);
     let mut items: HashMap<String, protocol::CompletionItem> = HashMap::new();
     for member in resolved {
@@ -884,11 +964,14 @@ pub(crate) fn twig_php_member_completions(
             }
             SymbolKind::Method => {
                 let lower_name = lowercase(&symbol.name);
-                if lower_name.starts_with("set") || lower_name.starts_with("__") {
+                // App scripts actively mutate their hook, e.g. hook.setResponse().
+                if (!script && lower_name.starts_with("set")) || lower_name.starts_with("__") {
                     continue;
                 }
                 let attribute = swlsp_twig::twig_attribute_name(&symbol.name);
-                if !attribute.is_empty() {
+                if !attribute.is_empty()
+                    && !(script && symbol.parameters.iter().any(|p| !p.optional))
+                {
                     if let std::collections::hash_map::Entry::Vacant(entry) =
                         items.entry(lowercase(&attribute))
                     {

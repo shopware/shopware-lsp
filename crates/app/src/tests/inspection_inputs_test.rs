@@ -525,6 +525,69 @@ fn admin_dataset_follows_dal_and_manifest_changes() {
 }
 
 #[test]
+fn twig_app_script_inputs_follow_hook_and_factory_updates() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    let path = "src/Script.php";
+    let model = r"<?php class OrderHook {
+        const HOOK_NAME = 'sample';
+        public function getFirst(): string {}
+        public static function getServiceIds(): array {return [CartFacadeHookFactory::class];}
+    }
+    class CartFacadeHookFactory extends HookServiceFactory {
+        public function getName(): string {return 'cart';}
+        public function factory(): Cart {}
+    }";
+    write_file(root, path, model);
+    let script = "custom/apps/Demo/Resources/scripts/sample/main.twig";
+    write_file(
+        root,
+        script,
+        "{{ hook.first }}\n{{ hook.second }}\n{{ services.cart }}",
+    );
+    let server = Server::new(None, "", "test");
+    server.configure_project_detection(true, false);
+    server.set_workspace_factory(workspace_factory_in(cache.path().to_path_buf()));
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, script);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let member = (uri.clone(), "twig.member.missing".to_owned());
+    let service = (uri.clone(), "shopware.app_script".to_owned());
+    let uris = [uri];
+    let before = audit(&server, &uris);
+    assert!(before[&service].diagnostics.is_empty());
+    let warnings = &before[&member].diagnostics;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].range.start.line, 1);
+    write_file(
+        root,
+        path,
+        &model
+            .replace("getFirst", "getSecond")
+            .replace("'cart'", "'newCart'"),
+    );
+    let after = wait_for_index_change(&server, &uris, &before).expect("hook update");
+    for key in [&member, &service] {
+        assert_ne!(before[key].input_revision, after[key].input_revision);
+    }
+    let warnings = &after[&member].diagnostics;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].range.start.line, 0);
+    let warnings = &after[&service].diagnostics;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].range.start.line, 2);
+    client.shutdown().unwrap();
+}
+
+#[test]
 fn twig_translated_fields_follow_dal_updates() {
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

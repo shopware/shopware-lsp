@@ -106,21 +106,13 @@ fn twig_references(
     else {
         return Ok(vec![]);
     };
-    let Some(name) = swlsp_parser_twig::query::closest_node_of_kind(
-        node,
-        &[swlsp_parser_twig::syntax::TWIG_LITERAL_NAME],
-    ) else {
+    let Some(name) = swlsp_twig::reference_name_at(node) else {
         return Ok(vec![]);
     };
     let include = request.params.context.include_declaration;
     let resolver = PhpAccessResolver::new(Some(php), Some(index)).for_document(root);
     let Some(resolution) = resolver.resolve_name(path, root, &name) else {
-        return Ok(swlsp_twig::local_occurrences(root, &name, None)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|o| include || !o.declaration)
-            .map(|o| document_location(request, lines, o.range))
-            .collect());
+        return crate::locals::LOCALS.get_references(ctx, request);
     };
     let mut snapshot = resolver.snapshot().clone();
     let mut overlaid = Vec::new();

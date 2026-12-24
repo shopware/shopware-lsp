@@ -1,6 +1,5 @@
-//! Project the DAL's translated fields onto the PHP type of entity.translated.
-//! The DAL is keyed by entity name. Retain only translated fields keyed by
-//! the declared entity class, once per DAL revision.
+//! Resolve DAL entities by name and project translated fields onto
+//! `entity.translated`. Only the latter needs a reverse index by PHP class.
 use crate::php_access::first_twig_child;
 use crate::{PhpAccessResolver, accessor_member_name_node};
 use std::{
@@ -18,10 +17,16 @@ pub struct TranslatedField {
     pub range: TextRange,
 }
 
-/// Supplies entity-class-keyed translated fields without coupling `swlsp-twig`
-/// directly to Shopware's DAL index crate.
-pub trait TranslatedFieldsProvider: Send + Sync {
+/// Classes supplied by the indexed definition of a DAL entity.
+pub struct EntityClasses {
+    pub entity: String,
+    pub collection: String,
+}
+
+/// Supplies DAL facts without coupling Twig to Shopware's index crate.
+pub trait DalProvider: Send + Sync {
     fn revision(&self) -> u64;
+    fn entity_classes(&self, name: &str) -> Option<EntityClasses>;
     fn translated_fields_by_entity_class(&self) -> Option<BTreeMap<String, Vec<TranslatedField>>>;
 }
 
@@ -38,12 +43,12 @@ fn sort_fields(values: &mut Vec<TranslatedField>) {
 }
 
 type Fields = BTreeMap<String, Vec<TranslatedField>>;
-pub(crate) struct TranslatedFields {
-    provider: Arc<dyn TranslatedFieldsProvider>,
+pub(crate) struct DalTypes {
+    provider: Arc<dyn DalProvider>,
     cache: Mutex<Option<(u64, Arc<Fields>)>>,
 }
-impl TranslatedFields {
-    pub(crate) fn new(provider: Arc<dyn TranslatedFieldsProvider>) -> Self {
+impl DalTypes {
+    pub(crate) fn new(provider: Arc<dyn DalProvider>) -> Self {
         Self {
             provider,
             cache: Mutex::default(),
@@ -51,6 +56,9 @@ impl TranslatedFields {
     }
     pub(crate) fn revision(&self) -> u64 {
         self.provider.revision()
+    }
+    pub(crate) fn entity_classes(&self, name: &str) -> Option<EntityClasses> {
+        self.provider.entity_classes(name)
     }
     fn fields(&self) -> Option<Arc<Fields>> {
         let mut cache = self.cache.lock().ok()?;
@@ -75,7 +83,7 @@ impl PhpAccessResolver<'_> {
         if !matches!(ty.kind(), Kind::Object | Kind::Union) {
             return None;
         }
-        let fields = self.twig?.translations()?.fields()?;
+        let fields = self.twig?.dal()?.fields()?;
         let mut classes = Vec::new();
         for member in if ty.kind() == Kind::Union {
             ty.arguments()

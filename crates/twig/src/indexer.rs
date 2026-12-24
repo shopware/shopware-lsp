@@ -40,7 +40,7 @@ use crate::macros::{
 use crate::parser::{TwigBlock, TwigBlockHash, TwigFile, new_twig_file, parse_twig_tree};
 use crate::path::{
     clean, convert_to_relative_path, ext, is_excluded_twig_path, is_storefront_dist_directory,
-    is_template_asset_path, storefront_dist_relative, template_names, to_slash,
+    is_template_asset_path, storefront_dist_relative, template_keys, template_names, to_slash,
 };
 use crate::php_access::{GlobalTypeMap, PhpAccessResolver};
 use crate::php_usage::{
@@ -65,8 +65,9 @@ type CachedGlobalTypes = (u64, u64, GlobalTypeMap);
 
 #[derive(Default)]
 struct Dependencies {
+    app_scripts: Option<Arc<swlsp_appscript::Index>>,
     cms_config: Option<Arc<dyn crate::CmsConfigProvider>>,
-    translations: Option<Arc<crate::translated::TranslatedFields>>,
+    dal: Option<Arc<crate::translated::DalTypes>>,
     php: Option<PhpIndex>,
     services: Option<Arc<ServiceIndex>>,
     routes: Option<Arc<swlsp_symfony::RouteIndexer>>,
@@ -92,6 +93,7 @@ pub struct TwigIndexer {
     template_variables: DataIndexer<TemplateVariableCatalog>,
     globals: DataIndexer<GlobalCatalog>,
     global_types: RwLock<Option<CachedGlobalTypes>>,
+    pub(crate) php_members: Arc<RwLock<crate::php_members::MemberCache>>,
     cms_data: DataIndexer<cms::DataSource>,
     cms_elements: RwLock<cms::Elements>,
     template_references: DataIndexer<TemplateReferenceCatalog>,
@@ -221,6 +223,7 @@ impl TwigIndexer {
             cms_elements: RwLock::default(),
             globals: repository(dir, "twig_global.index", "twig.globals", store)?,
             global_types: RwLock::default(),
+            php_members: Arc::default(),
             template_references: repository(
                 dir,
                 "twig_template_reference.index",
@@ -276,6 +279,7 @@ impl TwigIndexer {
         self.bundles.clear();
         *write(&self.cms_elements) = cms::Elements::default();
         *write(&self.global_types) = None;
+        *write(&self.php_members) = Default::default();
         *write(&self.published_symbols) = None;
         let mut dependencies = write(&self.dependencies);
         dependencies.php = php;
@@ -333,6 +337,18 @@ impl TwigIndexer {
             .collect()
     }
 
+    pub fn set_app_scripts(&self, index: Arc<swlsp_appscript::Index>) {
+        write(&self.dependencies).app_scripts = Some(index);
+    }
+
+    pub(crate) fn app_scripts(&self) -> Option<Arc<swlsp_appscript::Index>> {
+        read(&self.dependencies).app_scripts.clone()
+    }
+
+    pub(crate) fn has_app_scripts(&self) -> bool {
+        read(&self.dependencies).app_scripts.is_some()
+    }
+
     pub fn set_cms_config_provider(&self, provider: Arc<dyn crate::CmsConfigProvider>) {
         write(&self.dependencies).cms_config = Some(provider);
     }
@@ -347,16 +363,12 @@ impl TwigIndexer {
         provider.cms_config(element)
     }
 
-    pub fn set_translated_fields_provider(
-        &self,
-        provider: Arc<dyn crate::TranslatedFieldsProvider>,
-    ) {
-        write(&self.dependencies).translations =
-            Some(Arc::new(crate::translated::TranslatedFields::new(provider)));
+    pub fn set_dal_provider(&self, provider: Arc<dyn crate::DalProvider>) {
+        write(&self.dependencies).dal = Some(Arc::new(crate::translated::DalTypes::new(provider)));
     }
 
-    pub(crate) fn translations(&self) -> Option<Arc<crate::translated::TranslatedFields>> {
-        read(&self.dependencies).translations.clone()
+    pub(crate) fn dal(&self) -> Option<Arc<crate::translated::DalTypes>> {
+        read(&self.dependencies).dal.clone()
     }
 
     pub(crate) fn php_index(&self) -> Option<PhpIndex> {
@@ -395,8 +407,11 @@ impl TwigIndexer {
         .sum::<u64>();
         let dependencies = read(&self.dependencies);
         own + self.callers.revision()
+            + dependencies.app_scripts.as_ref().map_or(0, |index| {
+                swlsp_indexer::Revisioned::revision(index.as_ref())
+            })
             + dependencies
-                .translations
+                .dal
                 .as_ref()
                 .map_or(0, |index| index.revision())
             + dependencies
@@ -433,7 +448,7 @@ impl TwigIndexer {
         }
         let tree = parsed.syntax_tree();
         let file = parse_twig_tree(path, tree, parsed.line_index());
-        let names = template_names(path);
+        let names = template_keys(path);
         let mut prepared = PreparedTemplate {
             file,
             blocks: Records::new(),
@@ -687,7 +702,7 @@ impl TwigIndexer {
                 save(&self.extension_usages, mutation, path, &Records::new()),
             ]),
             PreparedFile::Template(template) => {
-                let files: Records<TwigFile> = template_names(path)
+                let files: Records<TwigFile> = template_keys(path)
                     .into_iter()
                     .map(|name| (name, template.file.clone()))
                     .collect();
@@ -883,6 +898,7 @@ impl TwigIndexer {
         self.bundles.clear();
         *write(&self.cms_elements) = cms::Elements::default();
         *write(&self.global_types) = None;
+        *write(&self.php_members) = Default::default();
         *write(&self.published_symbols) = None;
         join_errors([
             self.blocks.clear_in(mutation),
@@ -1102,23 +1118,46 @@ impl TwigIndexer {
         }
     }
 
-    /// Template names including bundle classes from the current PHP generation.
+    /// Lookup keys including the owning app for scripts and bundle classes
+    /// from the current PHP generation for regular templates.
     pub fn template_names(&self, path: &str) -> Vec<String> {
+        if let Some(key) = crate::path::script_file_key(path) {
+            return vec![key];
+        }
         self.namespaces()
             .map_or_else(|_| template_names(path), |ns| ns.names(path))
     }
 
     pub fn get_all_template_files(&self) -> Result<Vec<String>> {
-        self.namespaces()?.catalog(&self.files)
+        let mut names = self.namespaces()?.catalog(&self.files)?;
+        names.retain(|key| !key.starts_with(crate::path::SCRIPT_PREFIX));
+        Ok(names)
+    }
+
+    /// Complete only the includes from the script's own app. Keys are sorted
+    /// and shared by the existing file index.
+    pub fn template_files_for_document(&self, path: &str) -> Result<Vec<String>> {
+        let Some(prefix) = crate::path::script_include_prefix(path) else {
+            return self.get_all_template_files();
+        };
+        let keys = self.files.get_all_keys_view()?;
+        let start = keys.partition_point(|key| key < &prefix);
+        Ok(keys[start..]
+            .iter()
+            .take_while(|key| key.starts_with(&prefix))
+            .filter_map(|key| crate::path::script_display_name(key).map(str::to_owned))
+            .collect())
     }
 
     pub(crate) fn matching_catalog(
         &self,
         prefix: &str,
-        predicate: impl FnMut(&str) -> bool,
+        mut predicate: impl FnMut(&str) -> bool,
     ) -> Result<Vec<String>> {
         self.namespaces()?
-            .matching_catalog(&self.files, prefix, predicate)
+            .matching_catalog(&self.files, prefix, |name| {
+                !name.starts_with(crate::path::SCRIPT_PREFIX) && predicate(name)
+            })
     }
 
     /// The cheap availability question used while presenting an extends
@@ -1559,6 +1598,9 @@ impl TwigIndexer {
         node: Option<&SyntaxNode>,
         template: &str,
     ) -> Result<Vec<TwigFile>> {
+        if template.starts_with(crate::path::SCRIPT_PREFIX) {
+            return Ok(Vec::new());
+        }
         let name = twig_template_lookup_name(node, template);
         if name != template {
             let files = self.get_twig_files_by_rel_path(&name)?;
@@ -1567,6 +1609,21 @@ impl TwigIndexer {
             }
         }
         self.get_twig_files_by_rel_path(template)
+    }
+
+    pub fn get_twig_files_from(
+        &self,
+        path: &str,
+        node: Option<&SyntaxNode>,
+        template: &str,
+    ) -> Result<Vec<TwigFile>> {
+        if crate::is_script_path(path) {
+            let Some(key) = crate::path::script_template_key(path, template) else {
+                return Ok(Vec::new());
+            };
+            return self.get_twig_files_by_rel_path(&key);
+        }
+        self.get_twig_files_for_reference(node, template)
     }
 
     pub fn get_twig_file_by_path(&self, path: &str) -> Result<Option<TwigFile>> {

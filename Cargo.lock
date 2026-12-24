@@ -3222,6 +3222,7 @@ dependencies = [
  "serde",
  "swlsp-indexer",
  "swlsp-parser-php",
+ "swlsp-php-resolver",
  "swlsp-syntax",
  "tempfile",
 ]
@@ -3619,6 +3620,7 @@ dependencies = [
  "swlsp-systemconfig",
  "swlsp-textutil",
  "swlsp-theme",
+ "swlsp-twig",
  "swlsp-uriutil",
  "tempfile",
  "thiserror",
@@ -4535,6 +4537,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "swlsp-appscript",
  "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-twig",

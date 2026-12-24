@@ -153,6 +153,52 @@ fn twig_indexer_stores_symfony_template_aliases() {
 }
 
 #[test]
+fn app_script_include_references_stay_local_after_restart_and_removal() {
+    let cache = tempfile::tempdir().unwrap();
+    let index = TwigIndexer::new(cache.path(), None).unwrap();
+    let script = "/project/A/Resources/scripts/cart/main.twig";
+    let include = "/project/A/Resources/scripts/include/helpers.twig";
+    for app in ["A", "B"] {
+        index
+            .index(&file(
+                &include.replace("/A/", &format!("/{app}/")),
+                "{% sw_macro_function load(id) %}{{ id }}{% end_sw_macro_function %}",
+            ))
+            .unwrap();
+        index
+            .index(&file(
+                &script.replace("/A/", &format!("/{app}/")),
+                "{% from 'include/helpers.twig' import load %}{{ load(1) }}",
+            ))
+            .unwrap();
+    }
+    index.close().unwrap();
+    let index = TwigIndexer::new(cache.path(), None).unwrap();
+    assert!(index.get_all_template_files().unwrap().is_empty());
+    assert_eq!(
+        index.template_files_for_document(script).unwrap(),
+        ["include/helpers.twig"]
+    );
+    let names = index.template_names(include);
+    let references = index.get_template_references(&names).unwrap();
+    assert_eq!(references.len(), 1);
+    assert_eq!(references[0].file_path, script);
+    let usages = index.get_macro_usages(&names[0], "load").unwrap();
+    assert!(!usages.is_empty());
+    assert!(usages.iter().all(|usage| usage.file_path == script));
+    assert_eq!(index.find_macro(&names[0], "load").unwrap().len(), 1);
+    index.removed_files(&[include.to_owned()]).unwrap();
+    assert!(
+        index
+            .template_files_for_document(script)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(index.find_macro(&names[0], "load").unwrap().is_empty());
+    index.close().unwrap();
+}
+
+#[test]
 fn twig_indexer_stores_and_restores_macros_and_usages() {
     let cache = tempfile::tempdir().unwrap();
     let index = TwigIndexer::new(cache.path(), None).unwrap();
@@ -1138,4 +1184,91 @@ fn instanceof_guards_select_the_persisted_constant_receiver() {
     assert_eq!(count(&twig, r"App\Second"), 0);
     twig.close().unwrap();
     php.close().unwrap();
+}
+
+#[test]
+fn member_cache_shares_only_lookups_from_the_same_php_snapshot() {
+    use swlsp_php_types::Type;
+    let dir = tempfile::tempdir().unwrap();
+    let php = php_index(dir.path());
+    let twig = TwigIndexer::new(dir.path(), None).unwrap();
+    let path = "/project/src/Item.php";
+    let item = Type::named("Item", vec![]);
+    let resolve = || PhpAccessResolver::new(Some(&php), Some(&twig));
+    let get = || resolve().php_members(&item, "name");
+    assert!(get().members.is_empty());
+    index_php(&php, path, "<?php class Item { public string $name; }");
+    let old = resolve();
+    let name = old.php_members(&item, "name");
+    assert_eq!(name.members.len(), 1);
+    assert!(Arc::ptr_eq(&name, &get()));
+    assert!(!Arc::ptr_eq(&name, &old.php_members(&item, "NAME")));
+    assert_eq!(old.attribute_type(&item, "name").text(), "string");
+
+    index_php(&php, path, "<?php class Item { public int $name; }");
+    assert_eq!(resolve().attribute_type(&item, "name").text(), "int");
+    assert_eq!(old.attribute_type(&item, "name").text(), "string");
+    assert_eq!(resolve().attribute_type(&item, "name").text(), "int");
+    php.removed_files(&[path.into()]).unwrap();
+    assert!(get().members.is_empty());
+    twig.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn app_script_templates_are_isolated_from_storefront_and_other_apps() {
+    let cache = tempfile::tempdir().unwrap();
+    let twig = TwigIndexer::new(cache.path(), None).unwrap();
+    let storefront =
+        "/project/vendor/shopware/storefront/Resources/views/storefront/base.html.twig";
+    let app_include = "/project/custom/apps/AppA/Resources/scripts/include/helpers.twig";
+    let app_script = "/project/custom/apps/AppA/Resources/scripts/cart/main.twig";
+    let other_app_include = "/project/custom/apps/AppB/Resources/scripts/include/helpers.twig";
+    for (path, content) in [
+        (storefront, "{% macro base_macro() %}ok{% endmacro %}"),
+        (
+            app_include,
+            "{% sw_macro_function helper() %}{% return 'ok' %}{% end_sw_macro_function %}",
+        ),
+        (other_app_include, "{% macro secret() %}x{% endmacro %}"),
+    ] {
+        twig.index(&file(path, content)).unwrap();
+    }
+    // Own app include resolves.
+    let found = twig
+        .get_twig_files_from(app_script, None, "include/helpers.twig")
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, app_include);
+    // Storefront templates and traversal paths do not leak into app scripts.
+    assert!(
+        twig.get_twig_files_from(app_script, None, "@Storefront/storefront/base.html.twig")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        twig.get_twig_files_from(app_script, None, "include/../cart/main.twig")
+            .unwrap()
+            .is_empty()
+    );
+    // Non-script templates cannot address internal script:// keys.
+    let internal_key = format!("script://{app_include}");
+    assert!(
+        twig.get_twig_files_from(storefront, None, &internal_key)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        twig.get_twig_files_for_reference(None, &internal_key)
+            .unwrap()
+            .is_empty()
+    );
+    // Script macro imports ignore Storefront targets.
+    let parsed = swlsp_parser_twig::parse(
+        "{% import '@Storefront/storefront/base.html.twig' as base %}{{ base.base_macro() }}",
+    );
+    let refs = crate::macro_references_in_document(app_script, &parsed.root());
+    assert!(refs.iter().all(|r| r.templates.is_empty()));
+    assert!(crate::twig_template_references(app_script, &parsed.root()).is_empty());
+    twig.close().unwrap();
 }

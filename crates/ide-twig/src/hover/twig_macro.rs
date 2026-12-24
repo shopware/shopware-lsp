@@ -65,7 +65,7 @@ impl HoverProvider for TwigMacroHoverProvider {
         let Some(index) = self.index.as_deref() else {
             return Ok(None);
         };
-        let (Some(_node), Some(root), Some(line_index), Some(offset)) = (
+        let (Some(node), Some(root), Some(line_index), Some(offset)) = (
             request.node.as_ref(),
             request.root.as_ref(),
             request.line_index(),
@@ -85,6 +85,9 @@ impl HoverProvider for TwigMacroHoverProvider {
             return Ok(None);
         };
         let mut markdown = format!("**Twig macro** `{}`", escape_markdown(&current.signature()));
+        if let Some(ty) = index.script_macro_call_type(&path, root, node) {
+            let _ = write!(markdown, "\n\nReturns `{ty}`");
+        }
         if !current.documentation.is_empty() {
             markdown.push_str("\n\n");
             markdown.push_str(&current.documentation);

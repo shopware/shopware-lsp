@@ -614,3 +614,41 @@ fn include_argument_query_skips_dynamic_or_unfinished_maps() {
         assert_eq!(include_calls(&tree.root()).count(), 0, "{source}");
     }
 }
+
+#[test]
+fn foreach_reads_inside_calls_filters_and_computed_keys_reach_the_declaration() {
+    let source = "{% import 'include/helper.twig' as pageLib %}
+{% foreach rows as item %}
+    {% do item.setData(categories) %}
+    {% set merged = data|merge([item]) %}
+    {% set values = map|merge({(item.key): item.count}) %}
+    {% return pageLib.transform(merged|filter(x => x.id == item.id), item) %}
+{% endforeach %}";
+    let root = swlsp_parser_twig::parse(source).root();
+    let targets: Vec<_> =
+        twigquery::iterate_nodes(&root, &[swlsp_parser_twig::syntax::TWIG_LITERAL_NAME])
+            .filter_map(|node| LoopBinding::at(&node))
+            .map(|binding| u32::from(binding.declaration.start()))
+            .collect();
+    assert_eq!(targets, [source.find("item").unwrap() as u32; 7]);
+    let inputs =
+        template_input_variables_in_document("/Demo/Resources/scripts/cart/main.twig", &root);
+    let names = set(inputs.into_iter().map(|var| var.name));
+    assert!(
+        names.contains("categories") && names.contains("rows"),
+        "{names:?}"
+    );
+    for excluded in [
+        "item",
+        "setData",
+        "merge",
+        "key",
+        "count",
+        "pageLib",
+        "transform",
+        "filter",
+        "id",
+    ] {
+        assert!(!names.contains(excluded), "{names:?}");
+    }
+}

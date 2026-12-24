@@ -19,6 +19,7 @@ swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-parser-js = { path = "../parser-js" }
 swlsp-parser-json = { path = "../parser-json" }
 swlsp-parser-php = { path = "../parser-php" }
+swlsp-twig = { path = "../twig" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-xml = { path = "../parser-xml" }
 swlsp-parser-yaml = { path = "../parser-yaml" }

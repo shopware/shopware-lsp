@@ -165,6 +165,36 @@ class CmsPageEntity {
 }
 
 #[test]
+fn foreach_types_are_scoped_to_the_body() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let types = printed_types(
+        &php,
+        r"{# @var product \App\Product #}
+{% foreach product.makers as key => maker %}
+    {{ key }}{{ maker }}{{ maker.name }}
+    {% foreach product.images as maker %}{{ maker.url }}{% endforeach %}
+    {{ maker.name }}
+{% else %}{{ maker }}{% endforeach %}
+{{ key }}{{ maker }}",
+    );
+    assert_eq!(
+        types,
+        [
+            "string",
+            r"App\Manufacturer",
+            "string",
+            "string",
+            "string",
+            "unknown",
+            "unknown",
+            "unknown"
+        ]
+    );
+    php.close().unwrap();
+}
+
+#[test]
 fn inner_bindings_shadow_a_loop_variable_without_changing_its_type_afterwards() {
     let cache = tempfile::tempdir().unwrap();
     let php = app_index(cache.path());
@@ -381,6 +411,21 @@ fn a_variable_reassigned_in_many_branches_is_typed_once_per_assignment() {
 }
 
 #[test]
+fn adjacent_hash_closers_keep_nested_types_and_following_keys() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let types = printed_types(
+        &php,
+        r"{# @var product \App\Product #}
+{% set data = {page: {detail: {item: product}}, count: 1} %}
+{{ data.page.detail.item.name }}{{ data.count }}
+{{ {page: {item: product}}.page.item }}",
+    );
+    assert_eq!(types, ["string", "int", r"App\Product"]);
+    php.close().unwrap();
+}
+
+#[test]
 fn shapes_survive_complete_branches_and_key_preserving_filters() {
     let cache = tempfile::tempdir().unwrap();
     let php = app_index(cache.path());
@@ -561,5 +606,80 @@ fn guards_follow_short_circuit_and_ternary_evaluation_order() {
             r"App\Media|App\Product"
         ]
     );
+    php.close().unwrap();
+}
+
+#[test]
+fn compact_subtraction_and_commented_lists_keep_types() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let types = printed_types(
+        &php,
+        r"{# @var product \App\Product #}
+{% set price, discount = 5, 2 %}
+{% set data = { # order
+    total: price-discount, # computed
+    products: [product # first
+    ] # last
+} %}
+{{ data.total }}
+{{ data.products[0].name }}",
+    );
+    assert_eq!(types, ["int", "string"]);
+    php.close().unwrap();
+}
+
+#[test]
+fn foreach_same_key_and_value_name_uses_value_type() {
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let types = printed_types(
+        &php,
+        r"{# @var product \App\Product #}
+{% foreach product.makers as x => x %}
+    {{ x }}
+{% endforeach %}",
+    );
+    assert_eq!(types, [r"App\Manufacturer"]);
+    php.close().unwrap();
+}
+
+#[test]
+fn undefined_variables_report_loop_targets_in_else_and_after_loop() {
+    use swlsp_indexer::Indexer as _;
+    let cache = tempfile::tempdir().unwrap();
+    let php = app_index(cache.path());
+    let twig = TwigIndexer::new(cache.path(), None).unwrap();
+    twig.set_dependencies(Some(php.clone()), None);
+    let source = r"{# @var product \App\Product #}
+{% foreach product.makers as in_else %}
+    {{ in_else }}
+{% else %}
+    {{ in_else }}
+{% endforeach %}
+{% foreach product.makers as after_loop %}
+    {{ after_loop }}
+{% endforeach %}
+{{ after_loop }}";
+    let root = swlsp_parser_twig::parse(source).root();
+    let php_render = r"<?php
+class Ctrl {
+    public function view() {
+        return $this->render('card.html.twig', ['product' => null]);
+    }
+}";
+    php.index(&swlsp_indexer::ParsedFile::from_source(
+        "/project/src/Ctrl.php",
+        php_render,
+    ))
+    .unwrap();
+    let resolver = PhpAccessResolver::new(Some(&php), Some(&twig)).for_document(&root);
+    let undefined: Vec<_> = resolver
+        .undefined_variables("/project/templates/card.html.twig", &root)
+        .into_iter()
+        .map(|u| u.name)
+        .collect();
+    assert_eq!(undefined, ["in_else", "after_loop"]);
+    twig.close().unwrap();
     php.close().unwrap();
 }

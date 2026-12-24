@@ -1,32 +1,19 @@
 //! App script diagnostics: unavailable hook services and missing manifest
 //! permissions.
 
-use std::collections::HashSet;
-use std::sync::{Arc, LazyLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use regex::Regex;
 use serde_json::json;
 use swlsp_appscript::Index as AppScriptIndex;
 use swlsp_extension::ExtensionIndexer;
 use swlsp_lsp::{BoxError, Context, DiagnosticId, Problem, TextDocument};
 use swlsp_lsp_protocol::DiagnosticSeverity;
-use swlsp_parser_twig::syntax::{HTML_COMMENT, TWIG_COMMENT};
-use swlsp_syntax::{SyntaxNodeExt, TextRange, TextSize};
+use swlsp_parser_twig::query;
+use swlsp_syntax::SyntaxNodeExt;
 use swlsp_uriutil::filepath;
 
 use crate::diagnostics::ProblemAnalyzer;
-
-/// `\b` and `\s` are ASCII-only.
-static SERVICE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?-u:\b)services[\t\n\x0C\r ]*\.[\t\n\x0C\r ]*([A-Za-z_][A-Za-z0-9_]*)")
-        .expect("service pattern")
-});
-static REPOSITORY_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?-u:\b)services[\t\n\x0C\r ]*\.[\t\n\x0C\r ]*repository[\t\n\x0C\r ]*\.[\t\n\x0C\r ]*(?:search|searchIds|aggregate)[\t\n\x0C\r ]*\([\t\n\x0C\r ]*['"]([^'"]+)['"]"#,
-    )
-    .expect("repository pattern")
-});
 
 /// Unavailable hook services and missing manifest read permissions in app
 /// scripts.
@@ -46,7 +33,10 @@ impl AppScriptAnalyzer {
 }
 
 impl ProblemAnalyzer for AppScriptAnalyzer {
-    fn input_revision(&self, _document: &swlsp_lsp::TextDocument) -> Option<u64> {
+    fn input_revision(&self, document: &swlsp_lsp::TextDocument) -> Option<u64> {
+        if !document.uri.contains("scripts") {
+            return Some(0);
+        }
         let extensions = self
             .extensions
             .as_ref()
@@ -62,41 +52,56 @@ impl ProblemAnalyzer for AppScriptAnalyzer {
         let Some(index) = &self.index else {
             return Ok(Vec::new());
         };
-        if !document.uri.to_lowercase().ends_with(".twig")
-            || !filepath::to_slash(&document.uri).contains("/Resources/scripts/")
-        {
+        if !document.uri.contains("scripts") {
             return Ok(Vec::new());
         }
         let path = swlsp_uriutil::path(&document.uri)?;
-        let hook_name = script_hook_name(&path);
-        let available = index.services_for_hook(&hook_name)?;
-        let source = document.source();
+        let (Some(hook_name), Some(root)) =
+            (swlsp_appscript::script_hook_name(&path), document.root())
+        else {
+            return Ok(Vec::new());
+        };
         let mut problems = Vec::new();
-        if available.found {
-            for captures in SERVICE_PATTERN.captures_iter(source) {
-                ctx.check()?;
-                let Some(service) = captures.get(1) else {
-                    continue;
-                };
-                if match_in_comment(document, service.start()) {
-                    continue;
+        let mut blocks = HashMap::new();
+        let mut entities = Vec::new();
+        for node in swlsp_twig::script_service_accesses(&root) {
+            ctx.check()?;
+            let available = match blocks.entry(swlsp_twig::script_blocks(&node)) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let context = index.services_for_blocks(&hook_name, entry.key())?;
+                    entry.insert(context)
                 }
-                if available.services.contains_key(service.as_str()) {
-                    continue;
-                }
+            };
+            let text = node.text_string();
+            let service = text.trim();
+            if available.found && !available.services.contains_key(service) {
                 problems.push(Problem {
                     id: DiagnosticId::from("app_script.service-unavailable"),
-                    range: byte_range(service.start(), service.end()),
-                    message: format!(
-                        "Service '{}' is not available in hook '{hook_name}'",
-                        service.as_str()
-                    ),
+                    range: node.range_trimmed_trivia(),
+                    message: format!("Service '{service}' is not available in hook '{hook_name}'"),
                     severity: Some(DiagnosticSeverity::ERROR),
                     source: "shopware-lsp".to_owned(),
-                    payload: Some(json!({"hook": hook_name, "service": service.as_str()})),
+                    payload: Some(json!({"hook": hook_name, "service": service})),
                     ..Problem::default()
                 });
             }
+            if service == "repository"
+                && let Some(call) = query::function_call_at(&node)
+                && let Some(argument) = query::call_argument(&call, 0, "entityName")
+                && let Some(literal) = argument
+                    .children()
+                    .find(|child| child.kind() == swlsp_parser_twig::syntax::TWIG_LITERAL_STRING)
+                && query::string_is_static(&literal)
+                && swlsp_shopware_dal::is_twig_entity_reference(&literal)
+                && let Some(entity) = query::string_value(&literal).filter(|name| !name.is_empty())
+                && let Some(range) = swlsp_ide::hover::twig_string_content_range(&literal)
+            {
+                entities.push((entity, range));
+            }
+        }
+        if entities.is_empty() {
+            return Ok(problems);
         }
         let Some(extensions) = &self.extensions else {
             return Ok(problems);
@@ -110,19 +115,14 @@ impl ProblemAnalyzer for AppScriptAnalyzer {
             .filter(|permission| permission.operation == "read")
             .map(|permission| permission.entity.as_str())
             .collect();
-        for captures in REPOSITORY_PATTERN.captures_iter(source) {
-            let Some(entity) = captures.get(1) else {
-                continue;
-            };
-            if match_in_comment(document, entity.start())
-                || read_permissions.contains("*")
-                || read_permissions.contains(entity.as_str())
-            {
+        for (entity, range) in entities {
+            ctx.check()?;
+            if read_permissions.contains("*") || read_permissions.contains(entity.as_str()) {
                 continue;
             }
             problems.push(Problem {
                 id: DiagnosticId::from("app_script.permission-missing"),
-                range: byte_range(entity.start(), entity.end()),
+                range,
                 message: format!(
                     "App manifest needs read permission for entity '{}'",
                     entity.as_str()
@@ -138,34 +138,4 @@ impl ProblemAnalyzer for AppScriptAnalyzer {
         }
         Ok(problems)
     }
-}
-
-fn byte_range(start: usize, end: usize) -> TextRange {
-    TextRange::new(TextSize::from(start as u32), TextSize::from(end as u32))
-}
-
-/// The directory (or file stem) below `/Resources/scripts/`.
-fn script_hook_name(path: &str) -> String {
-    let path = filepath::to_slash(path);
-    const MARKER: &str = "/Resources/scripts/";
-    let Some(index) = path.find(MARKER) else {
-        return String::new();
-    };
-    let relative = &path[index + MARKER.len()..];
-    if let Some(separator) = relative.find('/') {
-        return relative[..separator].to_owned();
-    }
-    let extension = filepath::ext(relative);
-    relative[..relative.len() - extension.len()].to_owned()
-}
-
-fn match_in_comment(document: &TextDocument, offset: usize) -> bool {
-    let Some(root) = document.root() else {
-        return false;
-    };
-    let Some(node) = root.node_at(TextSize::from(offset as u32)) else {
-        return false;
-    };
-    node.ancestors()
-        .any(|current| current.kind() == TWIG_COMMENT || current.kind() == HTML_COMMENT)
 }

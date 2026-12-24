@@ -213,6 +213,29 @@ fn twig_symbols_classify_blocks_variables_loops_and_scopes() {
 }
 
 #[test]
+fn twig_symbols_classify_foreach_targets_and_return_reads() {
+    let source = "{% foreach rows as key => item %}{% return item[key] %}{% endforeach %}";
+    let provider = TwigSymbolProvider::new(None, None, None);
+    let actual = tokens(
+        &provider,
+        "file:///Demo/Resources/scripts/cart/main.twig",
+        source,
+        1,
+    );
+    assert_tokens_with_modifiers(
+        source,
+        &actual,
+        &[
+            ("rows", VARIABLE, 0),
+            ("key", VARIABLE, DECL),
+            ("item", VARIABLE, DECL),
+            ("item", VARIABLE, 0),
+            ("key", VARIABLE, 0),
+        ],
+    );
+}
+
+#[test]
 fn twig_symbols_classify_macros_imports_arrows_and_named_arguments() {
     let source = r#"{% import 'forms.html.twig' as forms %}
 {% from 'macros.html.twig' import button, badge as pill %}

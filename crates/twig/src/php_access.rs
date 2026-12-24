@@ -99,14 +99,6 @@ struct ContextName {
 
 type TemplateVariableMap = (String, Rc<HashMap<String, Type>>);
 
-/// Repeated accesses on the same receiver in a prepared template share
-/// the PHP hierarchy walk. Keep the member spelling for property lookups.
-#[derive(Default)]
-struct ReceiverMembers {
-    definite: Option<bool>,
-    by_name: HashMap<String, Vec<ResolvedMember>>,
-}
-
 /// Reuse parse-derived facts and render arguments across different names
 /// read from the same caller. Annotations and `set` indexes are computed
 /// lazily because many callers only supply a literal `with` hash or have no
@@ -114,6 +106,8 @@ struct ReceiverMembers {
 #[derive(Clone)]
 struct CallerFacts {
     root: SyntaxNode,
+    imports: Rc<OnceCell<crate::macros::MacroImports>>,
+    macro_references: Rc<OnceCell<Rc<Vec<crate::MacroReference>>>>,
     has_instanceof: Rc<OnceCell<bool>>,
     annotations: Rc<OnceCell<Arc<HashMap<String, TwigTypeDeclaration>>>>,
     sets: Rc<OnceCell<Rc<SetIndex>>>,
@@ -124,6 +118,8 @@ impl CallerFacts {
     fn new(root: &SyntaxNode) -> Self {
         Self {
             root: root.clone(),
+            imports: Rc::default(),
+            macro_references: Rc::default(),
             has_instanceof: Rc::default(),
             annotations: Rc::default(),
             sets: Rc::default(),
@@ -143,6 +139,7 @@ impl CallerFacts {
 
 #[derive(Default)]
 pub(crate) struct CrossTemplateCache {
+    pub search_results: RefCell<HashMap<String, Option<Type>>>,
     documents: RefCell<HashMap<String, CallerFacts>>,
     pub sites: RefCell<HashMap<String, Rc<Vec<crate::TemplateReference>>>>,
     pub callers: RefCell<crate::context::CallerTypes>,
@@ -157,6 +154,10 @@ pub(crate) type GlobalTypeMap = Arc<HashMap<String, Type>>;
 /// independent of LSP transport so every feature resolves the same target.
 #[derive(Clone)]
 pub struct PhpAccessResolver<'a> {
+    pub(crate) invocation: Option<Rc<crate::macro_return::Invocation>>,
+    pub(crate) scripts: crate::app_script::ScriptContexts,
+    /// Literal result lists are shared only within one prepared Twig tree.
+    pub(crate) aggregations: crate::script_repository::AggregationCache,
     pub(crate) live: bool,
     pub(crate) lenient: bool,
     pub(crate) cross: Rc<CrossTemplateCache>,
@@ -173,9 +174,8 @@ pub struct PhpAccessResolver<'a> {
     template_vars: Rc<RefCell<Option<TemplateVariableMap>>>,
     /// Workspace Twig globals by name, loaded once per resolver.
     globals: Rc<RefCell<Option<GlobalTypeMap>>>,
-    /// Resolved PHP member types by `(receiver_key, lowercase_member)`.
-    member_types: Rc<RefCell<HashMap<(String, String), Type>>>,
-    members: Rc<RefCell<HashMap<Type, ReceiverMembers>>>,
+    pub(crate) member_cache: Arc<std::sync::RwLock<crate::php_members::MemberCache>>,
+    definite: Rc<RefCell<HashMap<Type, bool>>>,
     /// What the templates around the prepared document provide.
     pub(crate) family: Rc<RefCell<Option<Rc<crate::undefined::Family>>>>,
     /// Types of assignments and loop targets in the prepared document,
@@ -197,6 +197,7 @@ impl<'a> PhpAccessResolver<'a> {
             None => Snapshot::new(0, &[]),
         };
         PhpAccessResolver {
+            invocation: None,
             php,
             twig,
             snapshot,
@@ -204,12 +205,17 @@ impl<'a> PhpAccessResolver<'a> {
             context_names: Rc::default(),
             input_flags: Rc::default(),
             template_vars: Rc::default(),
+            scripts: Default::default(),
+            aggregations: Default::default(),
             live: true,
             lenient: false,
             cross: Rc::default(),
             globals: Rc::default(),
-            member_types: Rc::default(),
-            members: Rc::default(),
+            member_cache: php
+                .and(twig)
+                .map(|index| index.php_members.clone())
+                .unwrap_or_default(),
+            definite: Rc::default(),
             family: Rc::default(),
             bindings: Rc::default(),
             subtypes: Rc::default(),
@@ -268,13 +274,48 @@ impl<'a> PhpAccessResolver<'a> {
     }
 
     fn with_facts(mut self, facts: CallerFacts) -> Self {
+        self.invocation = None;
         self.template_vars = facts.variables.clone();
         self.prepared = Some(facts);
         self.context_names = Rc::default();
         self.input_flags = Rc::default();
         self.family = Rc::default();
         self.bindings = Rc::default();
+        self.aggregations = Rc::default();
         self
+    }
+
+    /// Only syntax is shared. Each invocation must infer its own argument types.
+    pub(crate) fn macro_references(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+    ) -> Rc<Vec<crate::MacroReference>> {
+        let collect = || Rc::new(crate::macros::macro_references_in_document(path, root));
+        match self.prepared.as_ref().filter(|facts| facts.root == *root) {
+            Some(facts) => facts.macro_references.get_or_init(collect).clone(),
+            None => collect(),
+        }
+    }
+
+    pub(crate) fn script_macro_reference(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+        callee: &SyntaxNode,
+    ) -> Option<crate::MacroReference> {
+        if !self.is_app_script(path) {
+            return None;
+        }
+        let imports = || crate::macros::collect_macro_imports(path, root);
+        if let Some(facts) = self.prepared.as_ref().filter(|facts| facts.root == *root) {
+            facts
+                .imports
+                .get_or_init(imports)
+                .call_reference(path, callee)
+        } else {
+            imports().call_reference(path, callee)
+        }
     }
 
     /// Whether [`Self::for_document`] prepared this resolver for `root`.
@@ -373,10 +414,11 @@ impl<'a> PhpAccessResolver<'a> {
         self.accessor_resolution(template_path, root, accessor)
             .filter(|resolution| {
                 let receiver = &resolution.receiver;
-                let mut cache = self.members.borrow_mut();
-                let definite = &mut cache.entry(receiver.clone()).or_default().definite;
-                *definite
-                    .get_or_insert_with(|| definite_twig_object_receiver(&self.snapshot, receiver))
+                *self
+                    .definite
+                    .borrow_mut()
+                    .entry(receiver.clone())
+                    .or_insert_with(|| definite_twig_object_receiver(&self.snapshot, receiver))
             })
             // A value declared as a base class may be one of its subclasses
             // at runtime: a member only they have is not a mistake.
@@ -397,7 +439,9 @@ impl<'a> PhpAccessResolver<'a> {
             TypeKind::Object => {
                 let class = receiver.name().trim_matches('\\');
                 self.subtypes(class).iter().any(|subtype| {
-                    !resolve_php_members(&self.snapshot, &Type::named(subtype, Vec::new()), name)
+                    !self
+                        .php_members(&Type::named(subtype, Vec::new()), name)
+                        .members
                         .is_empty()
                         || self.snapshot.is_subtype_of(subtype, "ArrayAccess")
                         || twig_class_has_magic_access(&self.snapshot, subtype)
@@ -413,15 +457,7 @@ impl<'a> PhpAccessResolver<'a> {
         if let Some(known) = self.subtypes.borrow().get(&key) {
             return known.clone();
         }
-        let found: Vec<String> = self
-            .snapshot
-            .global_class_views()
-            .into_iter()
-            .map(|view| view.fully_qualified())
-            .filter(|name| !eq_ignore_case(name, class) && self.snapshot.is_subtype_of(name, class))
-            .map(str::to_owned)
-            .collect();
-        let found = Rc::new(found);
+        let found = Rc::new(self.snapshot.subtype_names(class));
         self.subtypes.borrow_mut().insert(key, found.clone());
         found
     }
@@ -457,16 +493,23 @@ impl<'a> PhpAccessResolver<'a> {
         if receiver.is_unknown() {
             return None;
         }
-        let members = if self.is_prepared(root) {
-            let mut cache = self.members.borrow_mut();
-            let members = &mut cache.entry(receiver.clone()).or_default().by_name;
-            members
-                .entry(name.clone())
-                .or_insert_with(|| resolve_php_members(&self.snapshot, &receiver, &name))
-                .clone()
-        } else {
-            resolve_php_members(&self.snapshot, &receiver, &name)
-        };
+        let mut members = self.php_members(&receiver, &name).members.clone();
+        // The cache above is keyed by member, so apply call-specific
+        // generics to the returned copy only.
+        if matches!(name.as_str(), "search" | "get" | "result" | "getResult") {
+            for member in &mut members {
+                if let Some(ty) = self.script_result_type(
+                    template_path,
+                    root,
+                    accessor,
+                    &receiver,
+                    &name,
+                    &member.ty,
+                ) {
+                    member.ty = ty;
+                }
+            }
+        }
         Some(PhpMemberResolution {
             name,
             name_node,
@@ -504,7 +547,7 @@ impl<'a> PhpAccessResolver<'a> {
         } else {
             std::slice::from_ref(receiver)
         } {
-            if ty.kind() == TypeKind::ArrayShape {
+            if matches!(ty.kind(), TypeKind::ArrayShape | TypeKind::ObjectShape) {
                 keys.extend(ty.fields().iter().map(|f| f.name.to_string()));
             }
         }
@@ -578,6 +621,9 @@ impl<'a> PhpAccessResolver<'a> {
                     return shape;
                 }
                 let value = self.attribute_type(&receiver, name);
+                let value = self
+                    .script_result_type(template_path, root, node, &receiver, name, &value)
+                    .unwrap_or(value);
                 let value = if name == "data"
                     && let Some((_, data)) =
                         self.cms_data_for_slot(template_path, root, node, &receiver)
@@ -606,6 +652,15 @@ impl<'a> PhpAccessResolver<'a> {
                     return Type::unknown();
                 };
                 let name_expression = first_twig_child(first);
+                if let Some(callee) = &name_expression
+                    && let Some(reference) =
+                        self.script_macro_reference(template_path, root, callee)
+                {
+                    return self.cached_binding_type(root, reference.range.start(), "()", || {
+                        self.script_macro_return(template_path, root, node, &reference)
+                            .unwrap_or_else(Type::unknown)
+                    });
+                }
                 if let Some(name_expression) = &name_expression
                     && name_expression.kind() == TWIG_LITERAL_NAME
                 {
@@ -653,6 +708,9 @@ impl<'a> PhpAccessResolver<'a> {
         node: &SyntaxNode,
         name: &str,
     ) -> Type {
+        if let Some(ty) = self.script_variable_type(template_path, root, node, name) {
+            return ty;
+        }
         let in_macro = node
             .ancestors()
             .any(|ancestor| ancestor.kind() == TWIG_MACRO);
@@ -838,19 +896,6 @@ impl<'a> PhpAccessResolver<'a> {
         global
     }
 
-    pub(crate) fn cached_php_member_type(&self, receiver: &Type, name: &str) -> Type {
-        if receiver.is_unknown() || name.is_empty() {
-            return Type::unknown();
-        }
-        let key = (receiver.key().into_owned(), swlsp_textutil::lowercase(name));
-        if let Some(known) = self.member_types.borrow().get(&key) {
-            return known.clone();
-        }
-        let value = resolve_php_member_type(&self.snapshot, receiver, name);
-        self.member_types.borrow_mut().insert(key, value.clone());
-        value
-    }
-
     pub(crate) fn twig_function_type(&self, name: &str) -> Type {
         let Some(twig) = self.twig else {
             return Type::unknown();
@@ -972,6 +1017,11 @@ impl<'a> PhpAccessResolver<'a> {
                 return (Type::array_key(), union_known_types(values));
             }
             TypeKind::Object => {
+                if let Some(collection) =
+                    crate::script_repository::search_collection(&self.snapshot, value)
+                {
+                    return self.iterable_types(collection);
+                }
                 // A collection can bind or reorder its iterator's type arguments
                 // anywhere along the PHPDoc extends/implements chain.
                 let types = swlsp_php_resolver::iterable_types(value, self.snapshot.relations());
@@ -1094,12 +1144,25 @@ pub fn resolve_php_members(
             }
         }
     }
+    crate::script_repository::specialize_result_members(snapshot, receiver, &mut result);
     result
 }
 
 pub fn resolve_php_member_type(snapshot: &Snapshot, receiver: &Type, name: &str) -> Type {
-    let values = resolve_php_members(snapshot, receiver, name)
-        .into_iter()
+    member_type(
+        snapshot,
+        receiver,
+        &resolve_php_members(snapshot, receiver, name),
+    )
+}
+
+pub(crate) fn member_type(
+    snapshot: &Snapshot,
+    receiver: &Type,
+    members: &[ResolvedMember],
+) -> Type {
+    let values = members
+        .iter()
         .map(|member| {
             resolve_relative_twig_member_type(snapshot, receiver, &member.symbol, &member.ty)
         })

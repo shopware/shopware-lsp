@@ -5,7 +5,6 @@ use swlsp_lsp::{
     Context, ProviderResult, RenameProvider, RenameRequest, SyntaxContext, TextDocument,
 };
 use swlsp_lsp_protocol as protocol;
-use swlsp_parser_twig::{query, syntax::TWIG_LITERAL_NAME};
 use swlsp_php_semantic::{Flags, SymbolKind};
 use swlsp_syntax::SyntaxNodeExt as _;
 use swlsp_twig::{
@@ -24,51 +23,20 @@ impl PhpTwigRenameProvider {
         else {
             return Ok(None);
         };
-        let Some(name) = query::closest_node_of_kind(node, &[TWIG_LITERAL_NAME]) else {
+        let Some(name) = swlsp_twig::reference_name_at(node) else {
             return Ok(None);
         };
-        let next = &request.params.new_name;
-        if !crate::completion::is_twig_identifier(next)
-            || matches!(
-                next.to_ascii_lowercase().as_str(),
-                "true" | "false" | "null" | "none" | "loop" | "in" | "is" | "not" | "and" | "or"
-            )
-        {
-            return Ok(None);
-        }
         let uri = &request.params.text_document.uri;
         let path = swlsp_uriutil::path(uri)?;
         let resolver = PhpAccessResolver::new(self.php_index.as_ref(), self.index.as_deref())
             .for_document(root);
         let Some(resolution) = resolver.resolve_name(&path, root, &name) else {
-            let Some(occurrences) = swlsp_twig::local_occurrences(root, &name, Some(next)) else {
-                return Ok(None);
-            };
-            let mut builder = swlsp_rewrite::Builder::new(request.source());
-            for occurrence in occurrences {
-                if occurrence.shorthand {
-                    builder.replace_range(
-                        occurrence.range,
-                        format!("{}: {next}", name.text_string().trim()),
-                    )?;
-                } else {
-                    builder.replace_range(occurrence.range, next)?;
-                }
-            }
-            let edits = builder
-                .finish()?
-                .into_iter()
-                .map(|edit| {
-                    protocol::TextEdit::new(protocol_range(lines, edit.range), edit.new_text)
-                })
-                .collect::<Vec<_>>();
-            if edits.is_empty() {
-                return Ok(None);
-            }
-            let mut edit = protocol::WorkspaceEdit::default();
-            edit.changes.insert(uri.clone(), edits);
-            return Ok(Some(edit));
+            return crate::locals::LOCALS.rename(ctx, request);
         };
+        let next = &request.params.new_name;
+        if !crate::locals::valid_rename_target(next) {
+            return Ok(None);
+        }
         let [member] = resolution.members.as_slice() else {
             return Ok(None);
         };

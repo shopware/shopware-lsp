@@ -746,13 +746,8 @@ impl<'a> Collector<'a> {
         for child in node.children() {
             match child.kind() {
                 TWIG_FOR_BLOCK => {
-                    let in_offset = child
-                        .child_token_of_kind(TK_IN)
-                        .map(|token| token.text_range().start());
                     for item in child.children() {
-                        if item.kind() == TWIG_LITERAL_NAME
-                            && in_offset.is_none_or(|limit| item.text_range().start() < limit)
-                        {
+                        if item.kind() == TWIG_LITERAL_NAME {
                             if let Some((name, range)) = literal_name_parts(&item) {
                                 self.emit(
                                     range,
@@ -1414,6 +1409,26 @@ impl<'a> Collector<'a> {
                 SEMANTIC_MODIFIER_READONLY | SEMANTIC_MODIFIER_DEFAULT_LIBRARY,
             );
             return;
+        }
+        if matches!(name, "hook" | "services") && self.path.contains("scripts") {
+            self.prepare_access();
+            if let Some(access) = &self.access
+                && let Some(node) = self.root.node_at(range.start())
+                && access.script_context(&self.path, &node).is_some()
+            {
+                if name == "services" {
+                    self.emit(
+                        range,
+                        SEMANTIC_TOKEN_VARIABLE,
+                        SEMANTIC_MODIFIER_READONLY | SEMANTIC_MODIFIER_DEFAULT_LIBRARY,
+                    );
+                    return;
+                }
+                if !self.scopes.iter().any(|frame| frame.isolated) {
+                    self.emit(range, SEMANTIC_TOKEN_PARAMETER, 0);
+                    return;
+                }
+            }
         }
         if (name == "loop" && self.in_loop())
             || matches!(name, "_self" | "_context" | "_charset" | "app")

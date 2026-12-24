@@ -6,6 +6,7 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
 use crate::IncludeParameterKind;
 use crate::context::call_argument;
+use crate::literal_completion::{completion_token, supplied_keys};
 use crate::macros::direct_child;
 use crate::template_variable::static_hash_key;
 
@@ -61,27 +62,7 @@ pub(crate) fn include_target(hash: &SyntaxNode) -> Option<(SyntaxNode, IncludePa
 
 pub fn include_completion_at(root: &SyntaxNode, offset: u32) -> Option<IncludeCompletion> {
     let cursor = TextSize::from(offset);
-    if !root.text_range().contains_inclusive(cursor) {
-        return None;
-    }
-    // At EOF recovery leaves trailing whitespace outside the hash. Use
-    // the token to the left of it, retaining the actual insertion point.
-    let at = root.token_at_offset(cursor);
-    // At the start of a word replace it in full, just as in its middle.
-    let mut token = at
-        .clone()
-        .right_biased()
-        .filter(|token| token.kind() == TK_WORD)
-        .or_else(|| at.left_biased())?;
-    while token.kind().is_trivia() {
-        // An empty HASH_ITEMS node can make prev_token() stop at the
-        // opening brace. A boundary lookup skips zero-width children.
-        let start = token.text_range().start();
-        if start == root.text_range().start() {
-            return None;
-        }
-        token = root.token_at_offset(start).left_biased()?;
-    }
+    let token = completion_token(root, cursor)?;
     let node = token.parent()?;
     let hash = twigquery::hash_at(&node)?;
     let (target, kind) = include_target(&hash)?;
@@ -146,15 +127,6 @@ impl IncludeCompletion {
             } => Some(*range),
             _ => None,
         };
-        let Some(items) = direct_child(&self.hash, TWIG_LITERAL_HASH_ITEMS) else {
-            return Default::default();
-        };
-        items
-            .children()
-            .filter_map(|pair| direct_child(&pair, TWIG_LITERAL_HASH_KEY))
-            .filter_map(|key| static_hash_key(&key))
-            .filter(|(_, range)| Some(*range) != edited)
-            .map(|(name, _)| name)
-            .collect()
+        supplied_keys(&self.hash, edited)
     }
 }

@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
-use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, TextRange};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, TextRange, TextSize};
 
 use crate::context::{load_template, node_at};
 use crate::inference::macro_parameter_names;
@@ -74,7 +74,8 @@ impl PhpAccessResolver<'_> {
         let mut reported = HashSet::new();
         // A loop whose node the surrounding HTML cut short still binds its
         // variable for the rest of its body.
-        let loop_names = loop_variable_names(root);
+        let unclosed_loops = unclosed_loop_targets(root);
+        let app_script = self.is_app_script(template_path);
         for input in reads {
             let name = input.name.as_str();
             if declared.contains_key(name) {
@@ -83,16 +84,29 @@ impl PhpAccessResolver<'_> {
             let Some(node) = node_at(root, input.range, &[TWIG_LITERAL_NAME]) else {
                 continue;
             };
-            if !is_variable_read(&node) || is_bound_around(&node, name) || loop_names.contains(name)
-            {
-                continue;
-            }
-            if !self.global_type(name).is_unknown() || self.is_global(name) {
-                continue;
-            }
             let in_macro = node
                 .ancestors()
                 .any(|ancestor| ancestor.kind() == TWIG_MACRO);
+            let bound_by_loop = crate::LoopBinding::enclosing(&node, name).is_some()
+                || (!in_macro
+                    && unclosed_loops.iter().any(|(header_end, target)| {
+                        target == name && *header_end <= input.range.start()
+                    }));
+            if !is_variable_read(&node) || is_bound_around(&node, name) || bound_by_loop {
+                continue;
+            }
+            let is_global = if app_script {
+                RUNTIME_NAMES.contains(&name)
+            } else {
+                !self.global_type(name).is_unknown() || self.is_global(name)
+            };
+            if is_global
+                || self
+                    .script_variable_type(template_path, root, &node, name)
+                    .is_some()
+            {
+                continue;
+            }
             if !in_macro {
                 if self.cms_slot_type(template_path, name).is_some() {
                     continue;
@@ -257,20 +271,33 @@ fn matches_prefix(name: &str, prefix: &str) -> bool {
     without_bundle(name).starts_with(without_bundle(prefix))
 }
 
-/// The key and value names of every `for` loop of the document.
-fn loop_variable_names(root: &SyntaxNode) -> HashSet<String> {
-    let mut result = HashSet::new();
-    for header in twigquery::iterate_nodes(root, &[TWIG_FOR_BLOCK]) {
-        let Some(in_offset) = first_token_offset(&header, TK_IN) else {
+/// Targets of `for`/`foreach` loops whose closing tag is missing or cut short
+/// by surrounding HTML.
+fn unclosed_loop_targets(root: &SyntaxNode) -> Vec<(TextSize, String)> {
+    let mut result = Vec::new();
+    for for_node in twigquery::iterate_nodes(root, &[TWIG_FOR]) {
+        let closed = direct_child(&for_node, TWIG_ENDFOR_BLOCK)
+            .is_some_and(|end| !end.text_range().is_empty());
+        if closed {
+            continue;
+        }
+        let Some(header) = direct_child(&for_node, TWIG_FOR_BLOCK) else {
             continue;
         };
-        for name in direct_twig_children(&header, TWIG_LITERAL_NAME) {
-            if u32::from(name.text_range().start()) < in_offset {
-                result.insert(literal_name(&name).0);
-            }
+        let end = header.text_range().end();
+        for target in twigquery::loop_targets(&header) {
+            result.push((end, literal_name(&target).0));
         }
     }
     result
+}
+
+/// The key and value names of every `for` loop of the document.
+fn loop_variable_names(root: &SyntaxNode) -> HashSet<String> {
+    twigquery::iterate_nodes(root, &[TWIG_FOR_BLOCK])
+        .flat_map(|header| twigquery::loop_targets(&header))
+        .map(|name| literal_name(&name).0)
+        .collect()
 }
 
 /// Whether the name is read as a variable: not the name of a test after
@@ -360,16 +387,7 @@ fn bound_names(root: &SyntaxNode) -> HashSet<String> {
             }
         }
     }
-    for header in twigquery::iterate_nodes(root, &[TWIG_FOR_BLOCK]) {
-        let Some(in_offset) = first_token_offset(&header, TK_IN) else {
-            continue;
-        };
-        for name in direct_twig_children(&header, TWIG_LITERAL_NAME) {
-            if u32::from(name.text_range().start()) < in_offset {
-                result.insert(literal_name(&name).0);
-            }
-        }
-    }
+    result.extend(loop_variable_names(root));
     result.extend(hash_keys(root));
     result
 }
