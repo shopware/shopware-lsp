@@ -12,14 +12,13 @@ use std::time::SystemTime;
 
 use crate::path::clean;
 use swlsp_parser_twig::query as twigquery;
+pub(crate) use swlsp_parser_twig::query::call_argument;
 use swlsp_parser_twig::syntax::*;
 use swlsp_php_types::Type;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, TextRange};
 
 use crate::inference::{SetBinding, all_known, macro_parameter_names};
-use crate::macros::{
-    MacroReferenceRole, direct_child, function_name_operand, macro_references_in_document,
-};
+use crate::macros::{MacroReferenceRole, direct_child, function_name_operand};
 use crate::php_access::{PhpAccessResolver, direct_twig_children, first_twig_child};
 use crate::reference::TemplateReferenceKind;
 use crate::template_variable::{
@@ -166,7 +165,7 @@ pub(crate) struct ParentAssignment {
 impl PhpAccessResolver<'_> {
     /// The type of `name` where `anchor` stands in its template, as if the
     /// name were read there.
-    pub(crate) fn name_type_at(
+    pub fn name_type_at(
         &self,
         template_path: &str,
         root: &SyntaxNode,
@@ -384,7 +383,7 @@ impl PhpAccessResolver<'_> {
                     return None;
                 }
                 let arguments = direct_child(tag, TWIG_ARGUMENTS)
-                    .map(|arguments| arguments.children().count())
+                    .map(|arguments| twigquery::list_items(&arguments).count())
                     .unwrap_or_default();
                 let hash = direct_function_hash(tag);
                 // A second argument that is no literal hash is not followed.
@@ -503,6 +502,15 @@ impl PhpAccessResolver<'_> {
         macro_node: &SyntaxNode,
         index: usize,
     ) -> Type {
+        if let Some(invocation) = &self.invocation
+            && invocation.declaration == *macro_node
+        {
+            return invocation
+                .arguments
+                .get(index)
+                .cloned()
+                .unwrap_or_else(Type::unknown);
+        }
         let Some(_hop) = hop() else {
             return Type::unknown();
         };
@@ -519,20 +527,20 @@ impl PhpAccessResolver<'_> {
         let own_names = self.template_names(template_path);
         let own_path = clean(template_path);
         // The calls in this document, as it is now.
-        let mut calls: Vec<(String, SyntaxNode, SyntaxNode)> =
-            macro_references_in_document(template_path, root)
-                .into_iter()
-                .filter(|reference| {
-                    reference.role == MacroReferenceRole::Usage
-                        && reference.name == macro_name
-                        && reference
-                            .templates
-                            .iter()
-                            .any(|template| own_names.contains(template))
-                })
-                .filter_map(|reference| node_at(root, reference.range, &[TWIG_FUNCTION_CALL]))
-                .map(|call| (template_path.to_owned(), root.clone(), call))
-                .collect();
+        let mut calls: Vec<(String, SyntaxNode, SyntaxNode)> = self
+            .macro_references(template_path, root)
+            .iter()
+            .filter(|reference| {
+                reference.role == MacroReferenceRole::Usage
+                    && reference.name == macro_name
+                    && reference
+                        .templates
+                        .iter()
+                        .any(|template| own_names.contains(template))
+            })
+            .filter_map(|reference| node_at(root, reference.range, &[TWIG_FUNCTION_CALL]))
+            .map(|call| (template_path.to_owned(), root.clone(), call))
+            .collect();
         // The calls in other templates, as indexed.
         if let Some(twig) = self.twig {
             for template in &own_names {
@@ -583,7 +591,7 @@ impl PhpAccessResolver<'_> {
 /// positional variables hash exists.
 fn has_named_second(call: &SyntaxNode) -> bool {
     direct_child(call, TWIG_ARGUMENTS)
-        .and_then(|arguments| arguments.children().nth(1))
+        .and_then(|arguments| twigquery::list_items(&arguments).nth(1))
         .is_some_and(|argument| argument.kind() == TWIG_NAMED_ARGUMENT)
 }
 
@@ -601,39 +609,8 @@ fn hash_value(hash: &SyntaxNode, key: &str) -> Option<SyntaxNode> {
         .and_then(|pair| direct_child(&pair, TWIG_EXPRESSION))
 }
 
-/// The expression a call passes for the `index`-th parameter, by position
-/// or by name.
-pub(crate) fn call_argument(
-    call: &SyntaxNode,
-    index: usize,
-    parameter: &str,
-) -> Option<SyntaxNode> {
-    let arguments = direct_child(call, TWIG_ARGUMENTS)?;
-    let mut position = 0;
-    for argument in arguments.children() {
-        match argument.kind() {
-            TWIG_NAMED_ARGUMENT => {
-                let named = argument
-                    .child_token_of_kind(TK_WORD)
-                    .is_some_and(|token| token.text() == parameter);
-                if named {
-                    return direct_child(&argument, TWIG_EXPRESSION);
-                }
-            }
-            TWIG_EXPRESSION => {
-                if position == index {
-                    return Some(argument);
-                }
-                position += 1;
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// The default value of the `index`-th parameter of a macro.
-fn macro_parameter_default(macro_node: &SyntaxNode, index: usize) -> Option<SyntaxNode> {
+pub(crate) fn macro_parameter_default(macro_node: &SyntaxNode, index: usize) -> Option<SyntaxNode> {
     let arguments = direct_child(macro_node, TWIG_MACRO_STARTING_BLOCK)
         .and_then(|start| direct_child(&start, TWIG_ARGUMENTS))?;
     let parameter = arguments

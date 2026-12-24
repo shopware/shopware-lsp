@@ -43,6 +43,27 @@ impl TwigCompletionProvider {
             }
         }
         let lower_prefix = lowercase(&prefix);
+        let script = request.params.text_document.uri.contains("scripts")
+            && swlsp_uriutil::path(&request.params.text_document.uri)
+                .is_ok_and(|path| index.is_app_script(&path));
+        if script {
+            for tag in ["foreach", "endforeach", "return"] {
+                statuses.entry(tag.to_owned()).or_default();
+            }
+            if request.node.as_ref().is_some_and(|node| {
+                node.ancestors().any(|ancestor| {
+                    ancestor.kind() == swlsp_parser_twig::syntax::TWIG_FOR
+                        && ancestor
+                            .children()
+                            .find(|child| child.kind() == swlsp_parser_twig::syntax::BODY)
+                            .is_some_and(|body| body.text_range().contains_range(node.text_range()))
+                })
+            }) {
+                for tag in ["break", "continue"] {
+                    statuses.entry(tag.to_owned()).or_default();
+                }
+            }
+        }
         // Names are visited in byte order so case variants sharing a
         // lowercase label keep a stable order.
         let mut names: Vec<&String> = statuses.keys().collect();
@@ -61,6 +82,27 @@ impl TwigCompletionProvider {
                 documentation: markdown(format!("Provided by `{}`.", status.class)),
                 ..Default::default()
             };
+            if script {
+                match name.as_str() {
+                    "foreach" => {
+                        item.insert_text = "foreach ${1:items} as ${2:item}".to_owned();
+                        item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                        item.documentation = markdown("Iterate over a collection. Use `as key => value` to bind both targets.".to_owned());
+                    }
+                    "endforeach" => {
+                        item.documentation = markdown("End a `foreach` loop.".to_owned())
+                    }
+                    "return" => {
+                        item.documentation =
+                            markdown("Exit the script or return a value from a macro.".to_owned())
+                    }
+                    "break" => item.documentation = markdown("Exit the loop.".to_owned()),
+                    "continue" => {
+                        item.documentation = markdown("Skip to the next iteration.".to_owned())
+                    }
+                    _ => {}
+                }
+            }
             if status.all_deprecated {
                 item.deprecated = true;
                 item.detail = "Deprecated Twig custom tag".to_string();

@@ -244,8 +244,18 @@ pub fn twig_template_references(path: &str, root: &SyntaxNode) -> Vec<TemplateRe
             if !target.direct_literal || target.template.is_empty() {
                 continue;
             }
+            let template = if crate::is_script_path(path) {
+                let Some(key) = crate::path::script_template_key(path, &target.template) else {
+                    continue;
+                };
+                key
+            } else if target.template.starts_with(crate::path::SCRIPT_PREFIX) {
+                continue;
+            } else {
+                target.template
+            };
             result.push(TemplateReference {
-                template: target.template,
+                template,
                 file_path: path.to_owned(),
                 range: target.range,
                 kind: group.kind,

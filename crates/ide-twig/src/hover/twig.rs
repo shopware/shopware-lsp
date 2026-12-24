@@ -155,7 +155,19 @@ impl TwigHoverProvider {
             return Ok(None);
         };
         let mut sections = Vec::new();
-        if let Some(member) = resolver.cms_config_member(&resolution.receiver, &resolution.name) {
+        if let Some(ty) = resolver.script_facade(
+            template_path,
+            &accessor,
+            &resolution.receiver,
+            &resolution.name,
+        ) {
+            sections.push(format!(
+                "**App script service** `services.{}` · `{ty}`",
+                resolution.name
+            ));
+        } else if let Some(member) =
+            resolver.cms_config_member(&resolution.receiver, &resolution.name)
+        {
             sections.push(config_hover(&member));
         } else if resolution.members.is_empty()
             && let Some((name, ty)) = resolver
@@ -251,6 +263,19 @@ impl TwigHoverProvider {
         }
         if !swlsp_twig::is_variable_use(node) {
             return Ok(None);
+        }
+        if let Some(ty) = resolver.script_variable_at(path, root, node) {
+            let text = if name == "services" {
+                let names = ty
+                    .fields()
+                    .iter()
+                    .map(|field| format!("`{}`", field.name))
+                    .collect::<Vec<_>>();
+                format!("**App script services**\n\n{}", names.join(", "))
+            } else {
+                format!("**App script hook** `{ty}`")
+            };
+            return Ok(Some(markdown_hover(text, range)));
         }
         if matches!(
             first.map(|step| &step.kind),

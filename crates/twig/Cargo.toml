@@ -9,6 +9,7 @@ publish.workspace = true
 name = "swlsp_twig"
 
 [dependencies]
+swlsp-appscript = { path = "../appscript" }
 swlsp-syntax.workspace = true
 rowan = { workspace = true, features = ["serde1"] }
 swlsp-indexer = { path = "../indexer" }

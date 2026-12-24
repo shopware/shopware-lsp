@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use swlsp_parser_twig::ast::{AstNode, TwigFilter, TwigFunctionCall, TwigLiteralString};
+use swlsp_parser_twig::ast::{AstNode, TwigFunctionCall, TwigLiteralString};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::rowan::NodeOrToken;
@@ -11,7 +11,7 @@ use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange};
 
 use crate::compare_fold;
 use crate::include_completion::{IncludePosition, include_completion_at, include_target};
-use crate::macros::{collect_macro_imports, direct_child, literal_name};
+use crate::macros::{direct_child, literal_name};
 
 /// One value read from a Twig template's input context. `range` points at
 /// the first source-level occurrence in `file_path`.
@@ -144,7 +144,7 @@ pub(crate) fn template_inputs_where(
         );
     }
 
-    let global_locals = collect_global_template_locals(file_path, root);
+    let global_locals = collect_global_template_locals(root);
     let scoped_locals = collect_scoped_template_locals(root);
     for name_node in twigquery::iterate_nodes(root, &[TWIG_LITERAL_NAME]) {
         let (name, range) = literal_name(&name_node);
@@ -191,7 +191,7 @@ pub(crate) fn macro_reads_in_document(
     root: &SyntaxNode,
     include: impl Fn(&SyntaxNode) -> bool,
 ) -> Vec<TemplateVariable> {
-    let global_locals = collect_global_template_locals(file_path, root);
+    let global_locals = collect_global_template_locals(root);
     let scoped_locals = collect_scoped_template_locals(root);
     let mut result = Vec::new();
     for macro_node in twigquery::iterate_nodes(root, &[TWIG_MACRO]) {
@@ -323,7 +323,7 @@ struct TemplateLocalScope {
     names: HashSet<String>,
 }
 
-fn collect_global_template_locals(file_path: &str, root: &SyntaxNode) -> HashSet<String> {
+fn collect_global_template_locals(root: &SyntaxNode) -> HashSet<String> {
     let mut result = HashSet::new();
     for assignment in twigquery::iterate_nodes(root, &[TWIG_ASSIGNMENT]) {
         let equal = first_token_offset(&assignment, TK_EQUAL);
@@ -342,9 +342,28 @@ fn collect_global_template_locals(file_path: &str, root: &SyntaxNode) -> HashSet
             }
         }
     }
-    let imports = collect_macro_imports(file_path, root);
-    result.extend(imports.namespaces.into_keys());
-    result.extend(imports.direct.into_keys());
+    // Local aliases keep their original spelling, even for dynamic imports.
+    // Macro lookup keys are case folded and cannot stand in for these names.
+    for import in twigquery::iterate_nodes(root, &[TWIG_IMPORT, TWIG_FROM]) {
+        if import.kind() == TWIG_IMPORT {
+            if let Some(alias) = direct_child(&import, TWIG_LITERAL_NAME) {
+                result.insert(literal_name(&alias).0);
+            }
+        } else {
+            for item in import
+                .children()
+                .filter(|item| item.kind() == TWIG_OVERRIDE)
+            {
+                if let Some(alias) = item
+                    .children()
+                    .filter(|n| n.kind() == TWIG_LITERAL_NAME)
+                    .last()
+                {
+                    result.insert(literal_name(&alias).0);
+                }
+            }
+        }
+    }
     result
 }
 
@@ -354,22 +373,13 @@ fn collect_scoped_template_locals(root: &SyntaxNode) -> Vec<TemplateLocalScope> 
         let Some(start) = direct_child(&loop_node, TWIG_FOR_BLOCK) else {
             continue;
         };
-        let Some(in_offset) = first_token_offset(&start, TK_IN) else {
+        let Some(body) = direct_child(&loop_node, BODY) else {
             continue;
         };
-        let mut names = HashSet::new();
-        for child in start.children() {
-            if child.kind() != TWIG_LITERAL_NAME
-                || u32::from(child.text_range().start()) > in_offset
-            {
-                continue;
-            }
-            names.insert(literal_name(&child).0);
-        }
-        result.push(TemplateLocalScope {
-            scope: loop_node,
-            names,
-        });
+        let names = twigquery::loop_targets(&start)
+            .map(|name| literal_name(&name).0)
+            .collect();
+        result.push(TemplateLocalScope { scope: body, names });
     }
     for macro_node in twigquery::iterate_nodes(root, &[TWIG_MACRO]) {
         let Some(arguments) = direct_child(&macro_node, TWIG_MACRO_STARTING_BLOCK)
@@ -399,9 +409,7 @@ fn is_scoped_template_local(name: &str, node: &SyntaxNode, scopes: &[TemplateLoc
 
 pub(crate) fn is_variable_reference(node: &SyntaxNode) -> bool {
     !is_template_declaration(node)
-        && !is_function_or_filter_name(node)
-        && twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_HASH_KEY]).is_none()
-        && !is_accessor_member(node)
+        && !is_member_or_callable_name(node)
         && !is_component_invocation_name(node)
 }
 
@@ -416,10 +424,7 @@ fn is_template_declaration(node: &SyntaxNode) -> bool {
                     None => true,
                 };
             }
-            TWIG_FOR_BLOCK => {
-                return first_token_offset(&current, TK_IN)
-                    .is_some_and(|in_offset| start < in_offset);
-            }
+            TWIG_FOR_BLOCK => return node.parent().as_ref() == Some(&current),
             TWIG_ARGUMENTS
                 if twigquery::closest_node_of_kind(&current, &[TWIG_MACRO_STARTING_BLOCK])
                     .is_some() =>
@@ -432,29 +437,22 @@ fn is_template_declaration(node: &SyntaxNode) -> bool {
     false
 }
 
-fn is_function_or_filter_name(node: &SyntaxNode) -> bool {
-    if let Some(call) = twigquery::closest_node_of_kind(node, &[TWIG_FUNCTION_CALL])
-        && let Some(operand) = TwigFunctionCall::cast(call).and_then(|call| call.name_operand())
-        && is_descendant_node(node, operand.syntax())
-    {
-        return true;
-    }
-    if let Some(filter) = twigquery::closest_node_of_kind(node, &[TWIG_FILTER])
-        && let Some(operand) = TwigFilter::cast(filter).and_then(|filter| filter.filter())
-        && is_descendant_node(node, operand.syntax())
-    {
-        return true;
-    }
-    false
-}
-
-fn is_accessor_member(node: &SyntaxNode) -> bool {
-    let Some(accessor) = twigquery::closest_node_of_kind(node, &[TWIG_ACCESSOR]) else {
+/// Only the direct name is a callable or member. A receiver, filter
+/// argument or computed hash key nested inside it can read a local.
+fn is_member_or_callable_name(node: &SyntaxNode) -> bool {
+    let Some(operand) = node.parent().filter(|p| p.kind() == TWIG_OPERAND) else {
         return false;
     };
-    twigquery::iterate_nodes(&accessor, &[TWIG_LITERAL_NAME])
-        .next()
-        .is_some_and(|first| first != *node)
+    let Some(parent) = operand.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        TWIG_FUNCTION_CALL => true,
+        TWIG_FILTER | TWIG_ACCESSOR => {
+            direct_child(&parent, TWIG_OPERAND).is_some_and(|receiver| receiver != operand)
+        }
+        _ => false,
+    }
 }
 
 fn is_component_invocation_name(node: &SyntaxNode) -> bool {

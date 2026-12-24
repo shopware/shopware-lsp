@@ -46,7 +46,7 @@ pub(crate) fn expression_path(node: &SyntaxNode) -> Option<String> {
             // The same call with the same literal arguments is taken to
             // return the same value: `measurements.type('weight')`.
             let mut literals = Vec::new();
-            for argument in arguments.children() {
+            for argument in twigquery::list_items(&arguments) {
                 let value = unwrap(&argument);
                 if argument.kind() != TWIG_EXPRESSION
                     || !matches!(

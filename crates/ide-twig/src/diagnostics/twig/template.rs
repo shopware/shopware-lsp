@@ -105,6 +105,7 @@ impl ProblemAnalyzer for TemplateAnalyzer {
             _ => return Ok(Vec::new()),
         }
 
+        let path = uri_path(&document.uri);
         let mut result = Vec::new();
         let mut seen = HashSet::new();
         let mut candidate_names: Option<Vec<String>> = None;
@@ -115,7 +116,7 @@ impl ProblemAnalyzer for TemplateAnalyzer {
             let mut found = false;
             for candidate in &group.candidates {
                 let files = twig_index
-                    .get_twig_files_for_reference(candidate.node.as_ref(), &candidate.name)
+                    .get_twig_files_from(&path, candidate.node.as_ref(), &candidate.name)
                     .map_err(|error| {
                         LookupError::new(format!("query Twig template {:?}", candidate.name), error)
                     })?;
@@ -147,7 +148,7 @@ impl ProblemAnalyzer for TemplateAnalyzer {
             if candidate_names.is_none() {
                 candidate_names = Some(
                     twig_index
-                        .get_all_template_files()
+                        .template_files_for_document(&path)
                         .map_err(|error| LookupError::new("query Twig templates", error))?,
                 );
             }

@@ -19,7 +19,8 @@ impl PhpAccessResolver<'_> {
         anchor: &SyntaxNode,
     ) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
-        if let Some(twig) = self.twig {
+        let app_script = self.is_app_script(path);
+        if !app_script && let Some(twig) = self.twig {
             names.extend(
                 twig.global_types()
                     .iter()
@@ -27,7 +28,13 @@ impl PhpAccessResolver<'_> {
                     .map(|(name, _)| name.clone()),
             );
         }
-        names.insert("app".to_owned());
+        if !app_script {
+            names.insert("app".to_owned());
+        }
+        let script = self.script_context(path, anchor);
+        if script.is_some() {
+            names.insert("services".to_owned());
+        }
         let sets = self.sets_for(root);
         for (name, bindings) in sets.iter() {
             if !crate::locals::visible_sets(bindings, anchor, name)
@@ -45,9 +52,7 @@ impl PhpAccessResolver<'_> {
                         && let Some(header) = direct_child(&scope, TWIG_FOR_BLOCK)
                     {
                         names.extend(
-                            header
-                                .children()
-                                .filter(|n| n.kind() == TWIG_LITERAL_NAME)
+                            swlsp_parser_twig::query::loop_targets(&header)
                                 .map(|n| literal_name(&n).0),
                         );
                     }
@@ -85,6 +90,9 @@ impl PhpAccessResolver<'_> {
                 _ => {}
             }
         }
+        if script.is_some() {
+            names.insert("hook".to_owned());
+        }
         for (name, declaration) in self.declarations_for(root).iter() {
             let in_macro = root
                 .node_at(declaration.name_range.start())
@@ -93,7 +101,7 @@ impl PhpAccessResolver<'_> {
                 names.insert(name.clone());
             }
         }
-        if let Some(php) = self.php {
+        if !app_script && let Some(php) = self.php {
             names.extend(self.rendered_variable_types(php, path).keys().cloned());
         }
         names

@@ -1,6 +1,8 @@
 //! Twig template domain: template files, blocks, inheritance, references,
 //! macros, globals and extension callables.
 
+mod app_script;
+pub use app_script::{ScriptContext, is_script_path, script_blocks, script_service_accesses};
 mod builtins;
 mod bundle;
 mod cms_block;
@@ -26,8 +28,16 @@ pub use generate_types::{InferredInput, types_tag_insertion};
 mod guard;
 mod indexer;
 mod inference;
+mod literal_completion;
+pub use literal_completion::{
+    LiteralCompletion, LiteralStep, literal_completion_at, literal_hash_entries,
+    nested_literal_hashes,
+};
+mod literal_value;
+pub use literal_value::{LiteralProperty, LiteralValue, literal_properties};
 mod locals;
 mod loop_binding;
+mod macro_return;
 mod macros;
 mod narrowing;
 mod origin;
@@ -36,10 +46,16 @@ mod parser;
 mod path;
 mod php_access;
 mod php_call;
+mod php_members;
 mod php_usage;
 mod reference;
 mod render_block;
 mod scope;
+mod script_repository;
+pub use script_repository::{
+    ScriptAggregation, ScriptAggregationLookup, ScriptAggregationOccurrences, ScriptCriteriaUse,
+    ScriptCriteriaUses,
+};
 mod security;
 mod see;
 mod symfony_types;
@@ -47,7 +63,7 @@ mod template_variable;
 mod test_expression;
 mod token_parser;
 mod translated;
-pub use translated::{TranslatedField, TranslatedFieldsProvider};
+pub use translated::{DalProvider, EntityClasses, TranslatedField};
 mod types_tag;
 mod undefined;
 mod versioning_service;
@@ -71,7 +87,7 @@ pub use parser::*;
 pub use path::{
     VERSION_COMMENT_PREFIX, convert_to_relative_path, format_version_comment,
     is_excluded_twig_path, is_storefront_dist_directory, is_storefront_template,
-    is_template_asset_path, is_upstream_template, same_path, template_names,
+    is_template_asset_path, is_upstream_template, same_path, script_include_name, template_names,
 };
 pub use php_access::*;
 pub use php_call::*;

@@ -6,6 +6,7 @@
 //! arguments on. The call is only judged when the receiver's class is known
 //! and has no magic `__call`; arguments of unknown type match anything.
 
+use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_php_resolver::{Argument, MemberResolver, ResolvedMember, resolve_signature};
 use swlsp_php_semantic::{Flags, Parameter, Snapshot, SymbolKind};
@@ -13,10 +14,8 @@ use swlsp_php_types::{Kind as TypeKind, Relations, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
-use crate::php_access::{
-    PhpAccessResolver, accessor_member_name_node, direct_twig_children, first_twig_child,
-    resolve_php_members,
-};
+use crate::macros::direct_child;
+use crate::php_access::{PhpAccessResolver, accessor_member_name_node, first_twig_child};
 
 /// What is wrong with a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,13 +62,15 @@ impl PhpAccessResolver<'_> {
         if !callable_receiver(snapshot, &receiver) {
             return None;
         }
-        let arguments = call_arguments(accessor);
-        let members = resolve_php_members(snapshot, &receiver, &name);
+        let arguments =
+            accessor_call(accessor).and_then(|call| direct_child(&call, TWIG_ARGUMENTS));
+        let lookup = self.php_members(&receiver, &name);
+        let members = &lookup.members;
         if members.is_empty() {
             // `twig.member.missing` reports members that do not exist.
             return None;
         }
-        let methods = twig_called_methods(&members, &name);
+        let methods = twig_called_methods(members, &name);
         let Some(arguments) = arguments else {
             // Without parentheses a property or constant wins and nothing
             // is called.
@@ -121,7 +122,7 @@ impl PhpAccessResolver<'_> {
         arguments: &SyntaxNode,
     ) -> Option<Vec<Passed>> {
         let mut passed = Vec::new();
-        for argument in arguments.children() {
+        for argument in twigquery::list_items(arguments) {
             if argument.kind() != TWIG_EXPRESSION {
                 return None;
             }
@@ -205,20 +206,15 @@ impl PhpAccessResolver<'_> {
     }
 }
 
-/// The argument list when `accessor` is called with parentheses.
-fn call_arguments(accessor: &SyntaxNode) -> Option<SyntaxNode> {
+/// The call whose callee is this accessor, excluding calls that merely take it as an argument.
+pub(crate) fn accessor_call(accessor: &SyntaxNode) -> Option<SyntaxNode> {
     let operand = accessor
         .parent()
         .filter(|node| node.kind() == TWIG_OPERAND)?;
     let call = operand
         .parent()
         .filter(|node| node.kind() == TWIG_FUNCTION_CALL)?;
-    if direct_twig_children(&call, TWIG_OPERAND).first() != Some(&operand) {
-        return None;
-    }
-    direct_twig_children(&call, TWIG_ARGUMENTS)
-        .into_iter()
-        .next()
+    (direct_child(&call, TWIG_OPERAND)? == operand).then_some(call)
 }
 
 /// The class names of an object type or a union of them; `null` is

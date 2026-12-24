@@ -1,5 +1,7 @@
 //! A minimal JSON-RPC client driving a real [`Server`] over pipes.
 
+pub mod occurrences;
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

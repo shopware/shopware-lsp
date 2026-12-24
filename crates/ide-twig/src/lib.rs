@@ -14,6 +14,7 @@ pub mod formatting;
 pub mod hover;
 pub mod inlay;
 pub mod inspections;
+mod locals;
 mod navigation;
 pub mod refactor;
 pub mod reference;
@@ -108,6 +109,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
         rename.server = Some(server.server.downgrade());
         server.rename(Arc::new(rename));
         if server.domain_enabled("twig") {
+            server.document_highlight(Arc::new(locals::LOCALS));
             server.semantic_tokens(Arc::new(crate::semantic::TwigSymbolProvider::new(
                 Some(s.twig.clone()),
                 s.php(),

@@ -418,7 +418,7 @@ fn build(
     );
     doctrine.set_dal_index(dal.clone());
     if configuration.domain_enabled("shopware.dal") {
-        twig.set_translated_fields_provider(Arc::new(DalTranslatedFields(dal.clone())));
+        twig.set_dal_provider(Arc::new(TwigDal(dal.clone())));
     }
     let entity_schema_sources = partial.push(
         swlsp_shopware_entityschema::SourceIndex::new(cache_dir, store_ref)
@@ -428,6 +428,9 @@ fn build(
         swlsp_appscript::Index::new(cache_dir, store_ref)
             .map_err(context("create App script index"))?,
     );
+    if configuration.domain_enabled("shopware.appScripts") {
+        twig.set_app_scripts(app_scripts.clone());
+    }
     let shopware_version_text = if shopware_version.known {
         shopware_version.version.to_string()
     } else {
@@ -562,11 +565,30 @@ pub fn domain_for_indexer(id: &str) -> &'static str {
     }
 }
 
-struct DalTranslatedFields(Arc<swlsp_shopware_dal::Index>);
+struct TwigDal(Arc<swlsp_shopware_dal::Index>);
 
-impl swlsp_twig::TranslatedFieldsProvider for DalTranslatedFields {
+impl swlsp_twig::DalProvider for TwigDal {
     fn revision(&self) -> u64 {
         self.0.revision()
+    }
+
+    fn entity_classes(&self, name: &str) -> Option<swlsp_twig::EntityClasses> {
+        // A definition without getEntityClass() hydrates ArrayEntity. The
+        // conventional class name filled in by the index is not evidence.
+        let mut definitions = self
+            .0
+            .definition(name)
+            .ok()?
+            .into_iter()
+            .filter(|definition| matches!(definition.kind.as_str(), "entity" | "translation"));
+        let definition = definitions.next()?;
+        if definitions.next().is_some() || !definition.entity_class_declared {
+            return None;
+        }
+        Some(swlsp_twig::EntityClasses {
+            entity: definition.entity_class,
+            collection: definition.collection_class,
+        })
     }
 
     fn translated_fields_by_entity_class(

@@ -26,7 +26,7 @@ impl LoopBinding {
             .parent()
             .filter(|parent| parent.kind() == TWIG_FOR_BLOCK)
         {
-            return Self::from_header(&header, &name);
+            return Self::from_header_target(&header, node);
         }
         let binding = Self::enclosing(node, &name)?;
         (is_variable_reference(node) && crate::undefined::is_variable_read(node)).then_some(binding)
@@ -59,18 +59,36 @@ impl LoopBinding {
         None
     }
 
-    fn from_header(header: &SyntaxNode, name: &str) -> Option<Self> {
-        header.child_token_of_kind(TK_IN)?;
-        let mut targets = header
-            .children()
-            .filter(|child| child.kind() == TWIG_LITERAL_NAME);
+    fn from_header_target(header: &SyntaxNode, node: &SyntaxNode) -> Option<Self> {
+        let mut targets = swlsp_parser_twig::query::loop_targets(header);
         let first = targets.next()?;
         let second = targets.next();
-        let (target, is_key) = if literal_name(&first).0 == name {
-            (first, second.is_some())
+        let is_key = if second.as_ref() == Some(node) {
+            false
+        } else if first == *node {
+            second.is_some()
         } else {
-            (second.filter(|node| literal_name(node).0 == name)?, false)
+            return None;
         };
+        Some(Self {
+            declaration: node.range_trimmed_trivia(),
+            collection: direct_child(header, TWIG_EXPRESSION)?,
+            is_key,
+        })
+    }
+
+    fn from_header(header: &SyntaxNode, name: &str) -> Option<Self> {
+        let mut targets = swlsp_parser_twig::query::loop_targets(header);
+        let first = targets.next()?;
+        let second = targets.next();
+        let (target, is_key) =
+            if let Some(value) = second.as_ref().filter(|node| literal_name(node).0 == name) {
+                (value.clone(), false)
+            } else if literal_name(&first).0 == name {
+                (first, second.is_some())
+            } else {
+                return None;
+            };
         Some(Self {
             declaration: target.range_trimmed_trivia(),
             collection: direct_child(header, TWIG_EXPRESSION)?,

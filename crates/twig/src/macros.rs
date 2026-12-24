@@ -12,7 +12,7 @@ use swlsp_textutil::lowercase;
 
 use crate::compare_fold;
 use crate::documentation::{documentation_before, documentation_comment_text};
-use crate::path::template_names;
+use crate::path::template_keys;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacroParameter {
@@ -110,7 +110,7 @@ pub(crate) struct MacroImports {
 }
 
 pub fn macros_in_document(path: &str, root: &SyntaxNode) -> Vec<Macro> {
-    let templates = template_names(path);
+    let templates = template_keys(path);
     let mut result = Vec::new();
     for node in twigquery::iterate_nodes(root, &[TWIG_MACRO]) {
         let Some(start) = direct_child(&node, TWIG_MACRO_STARTING_BLOCK) else {
@@ -172,43 +172,53 @@ pub fn macro_references_in_document(path: &str, root: &SyntaxNode) -> Vec<MacroR
     let imports = collect_macro_imports(path, root);
     result.extend(imports.references.iter().cloned());
     for call in twigquery::iterate_nodes(root, &[TWIG_FUNCTION_CALL]) {
-        let names = literal_names(function_name_operand(&call).as_ref());
-        if names.is_empty() {
-            continue;
-        }
-        if names.len() >= 2 {
-            let namespace = &names[0].name;
-            let mut templates = imports
-                .namespaces
-                .get(&lowercase(namespace))
-                .cloned()
-                .unwrap_or_default();
-            if templates.is_empty() && namespace == "_self" {
-                templates = template_names(path);
-            }
-            if templates.is_empty() {
-                continue;
-            }
-            let name = &names[names.len() - 1];
-            result.push(MacroReference {
-                name: name.name.clone(),
-                templates,
-                range: name.range,
-                role: MacroReferenceRole::Usage,
-            });
-            continue;
-        }
-        let Some(target) = imports.direct.get(&lowercase(&names[0].name)) else {
+        let Some(callee) = function_name_operand(&call).and_then(|op| op.first_child()) else {
             continue;
         };
-        result.push(MacroReference {
-            name: target.name.clone(),
-            templates: target.templates.clone(),
-            range: names[0].range,
-            role: MacroReferenceRole::Usage,
-        });
+        if let Some(reference) = imports.call_reference(path, &callee) {
+            result.push(reference);
+        }
     }
     unique_macro_references(result)
+}
+
+/// A namespace must be the immediate receiver. In `helpers.get(x).name()`
+/// only `get` is a macro call.
+fn macro_namespace(accessor: &SyntaxNode) -> Option<String> {
+    if accessor.kind() != TWIG_ACCESSOR {
+        return None;
+    }
+    let receiver = direct_child(accessor, TWIG_OPERAND)?.first_child()?;
+    (receiver.kind() == TWIG_LITERAL_NAME).then(|| literal_name(&receiver).0)
+}
+
+impl MacroImports {
+    fn namespace_templates(&self, path: &str, namespace: &str) -> Option<Vec<String>> {
+        self.namespaces
+            .get(&lowercase(namespace))
+            .cloned()
+            .or_else(|| (namespace == "_self").then(|| template_keys(path)))
+            .filter(|templates| !templates.is_empty())
+    }
+
+    pub(crate) fn call_reference(&self, path: &str, callee: &SyntaxNode) -> Option<MacroReference> {
+        let (name, templates, range) = if callee.kind() == TWIG_LITERAL_NAME {
+            let (alias, range) = literal_name(callee);
+            let target = self.direct.get(&lowercase(&alias))?;
+            (target.name.clone(), target.templates.clone(), range)
+        } else {
+            let namespace = macro_namespace(callee)?;
+            let templates = self.namespace_templates(path, &namespace)?;
+            let (name, range) = literal_name(&crate::accessor_member_name_node(callee)?);
+            (name, templates, range)
+        };
+        Some(MacroReference {
+            name,
+            templates,
+            range,
+            role: MacroReferenceRole::Usage,
+        })
+    }
 }
 
 pub fn macro_reference_at(path: &str, root: &SyntaxNode, offset: u32) -> Option<MacroReference> {
@@ -226,28 +236,15 @@ pub fn macro_completion_at(
     node: &SyntaxNode,
 ) -> Option<MacroCompletionContext> {
     let imports = collect_macro_imports(path, root);
-    let namespace_templates = |namespace: &str| -> Vec<String> {
-        let mut templates = imports
-            .namespaces
-            .get(&lowercase(namespace))
-            .cloned()
-            .unwrap_or_default();
-        if templates.is_empty() && namespace == "_self" {
-            templates = template_names(path);
-        }
-        templates
-    };
-    if let Some(call) = twigquery::function_call_at(node) {
-        let names = literal_names(function_name_operand(&call).as_ref());
-        if names.len() >= 2 {
-            let templates = namespace_templates(&names[0].name);
-            if !templates.is_empty() {
-                return Some(MacroCompletionContext {
-                    templates,
-                    direct: Vec::new(),
-                });
-            }
-        }
+    if let Some(call) = twigquery::function_call_at(node)
+        && let Some(callee) = function_name_operand(&call).and_then(|op| op.first_child())
+        && let Some(namespace) = macro_namespace(&callee)
+        && let Some(templates) = imports.namespace_templates(path, &namespace)
+    {
+        return Some(MacroCompletionContext {
+            templates,
+            direct: Vec::new(),
+        });
     }
     let mut accessor = twigquery::closest_node_of_kind(node, &[TWIG_ACCESSOR]);
     if accessor.is_none()
@@ -260,18 +257,13 @@ pub fn macro_completion_at(
         }
     }
     if let Some(accessor) = accessor
-        && accessor.text().contains_char('.')
+        && let Some(namespace) = macro_namespace(&accessor)
+        && let Some(templates) = imports.namespace_templates(path, &namespace)
     {
-        let names = literal_names(Some(&accessor));
-        if !names.is_empty() {
-            let templates = namespace_templates(&names[0].name);
-            if !templates.is_empty() {
-                return Some(MacroCompletionContext {
-                    templates,
-                    direct: Vec::new(),
-                });
-            }
-        }
+        return Some(MacroCompletionContext {
+            templates,
+            direct: Vec::new(),
+        });
     }
     if imports.direct.is_empty() {
         return None;
@@ -333,13 +325,22 @@ fn macro_import_target(path: &str, node: &SyntaxNode) -> (Vec<String>, Vec<Macro
         if twigquery::string_is_static(&literal) {
             let name = twigquery::string_value(&literal).unwrap_or_default();
             if !name.is_empty() {
-                return (vec![name], literal_names(Some(node)));
+                let templates = if crate::is_script_path(path) {
+                    crate::path::script_template_key(path, &name)
+                        .into_iter()
+                        .collect()
+                } else if name.starts_with(crate::path::SCRIPT_PREFIX) {
+                    Vec::new()
+                } else {
+                    vec![name]
+                };
+                return (templates, literal_names(Some(node)));
             }
         }
     }
     let names = literal_names(Some(node));
     if !names.is_empty() && names[0].name == "_self" {
-        return (template_names(path), names);
+        return (template_keys(path), names);
     }
     (Vec::new(), names)
 }

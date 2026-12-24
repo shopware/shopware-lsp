@@ -351,6 +351,9 @@ impl PhpAccessResolver<'_> {
             ScopedBinding::Expression(value) => {
                 self.expression_type(template_path, root, Some(&value))
             }
+            ScopedBinding::Global if name == "services" => self
+                .script_variable_type(template_path, root, name_node, name)
+                .unwrap_or_else(|| self.global_type(name)),
             ScopedBinding::Global => self.global_type(name),
         })
     }
@@ -382,8 +385,18 @@ impl PhpAccessResolver<'_> {
         let outer =
             if let Some(scoped) = self.scoped_hash_type(template_path, root, name_node, name) {
                 scoped
-            } else if enclosing(name_node, TWIG_MACRO).is_some() {
-                Type::unknown()
+            } else if let Some(macro_node) = enclosing(name_node, TWIG_MACRO) {
+                if let Some(index) = macro_parameter_names(&macro_node)
+                    .iter()
+                    .position(|parameter| parameter == name)
+                {
+                    self.macro_parameter_type(template_path, root, &macro_node, index)
+                } else if name == "services" {
+                    self.script_variable_type(template_path, root, name_node, name)
+                        .unwrap_or_else(Type::unknown)
+                } else {
+                    Type::unknown()
+                }
             } else {
                 self.root_name_type(template_path, root, name)
             };
@@ -465,7 +478,7 @@ impl PhpAccessResolver<'_> {
                         .collect(),
                 )
             }
-            TypeKind::ArrayShape => {
+            TypeKind::ArrayShape | TypeKind::ObjectShape => {
                 match receiver.fields().iter().find(|field| &*field.name == name) {
                     Some(field) if field.optional => Type::nullable(field.ty.clone()),
                     Some(field) => field.ty.clone(),
@@ -659,7 +672,7 @@ impl PhpAccessResolver<'_> {
             return open;
         };
         let mut fields = Vec::new();
-        for item in items.children() {
+        for item in twigquery::list_items(&items) {
             if item.kind() != TWIG_LITERAL_HASH_PAIR {
                 // A spread or a malformed entry.
                 return open;

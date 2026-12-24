@@ -184,6 +184,7 @@ impl PhpAccessResolver<'_> {
 }
 
 /// An occurrence and whether it writes the local.
+#[derive(Clone, Copy)]
 pub struct LocalOccurrence {
     pub range: TextRange,
     pub declaration: bool,
@@ -202,21 +203,73 @@ fn is_parameter_binding(node: &SyntaxNode) -> bool {
     })
 }
 
+// An explicit key, including an unfinished `{color: }`, is never a variable.
+fn is_shorthand_key(node: &SyntaxNode) -> bool {
+    node.kind() == TWIG_LITERAL_HASH_KEY
+        && node.child_token_of_kind(TK_WORD).is_some()
+        && node
+            .parent()
+            .is_some_and(|pair| pair.child_token_of_kind(TK_COLON).is_none())
+}
+
+/// A name that may refer to a PHP member or a local Twig binding.
+pub fn reference_name_at(node: &SyntaxNode) -> Option<SyntaxNode> {
+    twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_NAME, TWIG_LITERAL_HASH_KEY])
+        .filter(|name| name.kind() == TWIG_LITERAL_NAME || is_shorthand_key(name))
+}
+
+fn loop_target(node: &SyntaxNode, name: &str) -> Option<TextRange> {
+    let binding = if node.kind() == TWIG_LITERAL_HASH_KEY {
+        LoopBinding::enclosing(node, name)
+    } else {
+        LoopBinding::at(node)
+    };
+    binding.map(|binding| binding.declaration)
+}
+
+fn set_targets(sets: &SetIndex, node: &SyntaxNode, name: &str) -> Vec<TextRange> {
+    let bindings = if node.kind() == TWIG_LITERAL_HASH_KEY {
+        let Some(all) = sets.get(name) else {
+            return vec![];
+        };
+        if loop_target(node, name).is_some() {
+            return vec![];
+        }
+        visible_sets(all, node, name).0
+    } else {
+        visible(sets, node, name)
+    };
+    bindings
+        .into_iter()
+        .map(|b| b.target.range_trimmed_trivia())
+        .collect()
+}
+
 /// Group reads and writes by their common declaration, never by spelling
 /// alone. A branch join connects the assignments in the two branches.
 pub fn local_occurrences(
     root: &SyntaxNode,
     node: &SyntaxNode,
     replacement: Option<&str>,
+    cancelled: impl Fn() -> bool,
 ) -> Option<Vec<LocalOccurrence>> {
+    if cancelled()
+        || !(is_shorthand_key(node)
+            || is_variable_use(node)
+            || node
+                .parent()
+                .is_some_and(|parent| matches!(parent.kind(), TWIG_ASSIGNMENT | TWIG_FOR_BLOCK)))
+    {
+        return None;
+    }
     let name = literal_name(node).0;
-    let sets = set_index(root);
-    let binding = LoopBinding::at(node);
-    let target = binding.as_ref().map(|b| b.declaration);
-    let mut connected: Vec<_> = visible(&sets, node, &name)
-        .iter()
-        .map(|b| b.target.range_trimmed_trivia())
-        .collect();
+    let target = loop_target(node, &name);
+    let sets = if target.is_some() {
+        SetIndex::new()
+    } else {
+        set_index(root)
+    };
+    let mut connected = set_targets(&sets, node, &name);
     if connected.is_empty() && target.is_none() {
         return None;
     }
@@ -230,10 +283,18 @@ pub fn local_occurrences(
     }
     let mut occurrences = Vec::new();
     let mut pending = Vec::new();
-    for other in twigquery::iterate_nodes(root, &[TWIG_LITERAL_NAME]) {
-        let (other_name, _) = literal_name(&other);
+    for other in twigquery::iterate_nodes(root, &[TWIG_LITERAL_NAME, TWIG_LITERAL_HASH_KEY]) {
+        if cancelled() {
+            return None;
+        }
+        let shorthand = other.kind() == TWIG_LITERAL_HASH_KEY;
+        if shorthand && !is_shorthand_key(&other) {
+            continue;
+        }
+        let (other_name, range) = literal_name(&other);
         if replacement == Some(other_name.as_str())
-            && (is_variable_reference(&other)
+            && (shorthand
+                || is_variable_reference(&other)
                 || other
                     .parent()
                     .is_some_and(|p| matches!(p.kind(), TWIG_ASSIGNMENT | TWIG_FOR_BLOCK))
@@ -244,20 +305,16 @@ pub fn local_occurrences(
         if name != other_name {
             continue;
         }
-        let range = other.range_trimmed_trivia();
         if let Some(target) = target {
-            if LoopBinding::at(&other).is_some_and(|b| b.declaration == target) {
+            if loop_target(&other, &name) == Some(target) {
                 occurrences.push(LocalOccurrence {
                     range,
                     declaration: range == target,
-                    shorthand: false,
+                    shorthand,
                 });
             }
         } else {
-            let mut targets: Vec<_> = visible(&sets, &other, &name)
-                .iter()
-                .map(|b| b.target.range_trimmed_trivia())
-                .collect();
+            let mut targets = set_targets(&sets, &other, &name);
             if targets.contains(&range) {
                 // A reassignment in the same context copy updates the previous
                 // binding; isolated or copied scopes (`with`, `embed`, `block`,
@@ -274,13 +331,23 @@ pub fn local_occurrences(
                 }
             }
             if !targets.is_empty() {
-                pending.push((range, targets));
+                pending.push((
+                    LocalOccurrence {
+                        range,
+                        declaration: targets.contains(&range),
+                        shorthand,
+                    },
+                    targets,
+                ));
             }
         }
     }
     loop {
         let before = connected.len();
-        pending.retain(|(range, targets)| {
+        if cancelled() {
+            return None;
+        }
+        pending.retain(|(occurrence, targets)| {
             if !targets.iter().any(|r| connected.contains(r)) {
                 return true;
             }
@@ -289,51 +356,11 @@ pub fn local_occurrences(
                     connected.push(*r);
                 }
             }
-            occurrences.push(LocalOccurrence {
-                range: *range,
-                declaration: targets.contains(range),
-                shorthand: false,
-            });
+            occurrences.push(*occurrence);
             false
         });
         if connected.len() == before {
             break;
-        }
-    }
-    // Renaming the value in {color} must leave its exported key intact.
-    for pair in twigquery::iterate_nodes(root, &[TWIG_LITERAL_HASH_PAIR]) {
-        if crate::macros::direct_child(&pair, TWIG_EXPRESSION).is_some() {
-            continue;
-        }
-        let Some(key) = crate::macros::direct_child(&pair, TWIG_LITERAL_HASH_KEY) else {
-            continue;
-        };
-        let key_text = key.text_string();
-        let key_name = key_text.trim();
-        if replacement == Some(key_name) {
-            return None;
-        }
-        if key_name != name {
-            continue;
-        }
-        let loop_target = LoopBinding::enclosing(&key, &name).map(|b| b.declaration);
-        let bound = if let Some(target) = target {
-            loop_target == Some(target)
-        } else {
-            loop_target.is_none()
-                && sets.get(&name).is_some_and(|all| {
-                    visible_sets(all, &key, &name)
-                        .0
-                        .iter()
-                        .any(|b| connected.contains(&b.target.range_trimmed_trivia()))
-                })
-        };
-        if bound {
-            occurrences.push(LocalOccurrence {
-                range: key.range_trimmed_trivia(),
-                declaration: false,
-                shorthand: true,
-            });
         }
     }
     occurrences.sort_by_key(|o| o.range.start());

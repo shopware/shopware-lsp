@@ -248,6 +248,43 @@ fn php_twig_rename_provider_updates_typed_twig_usages() {
 }
 
 #[test]
+fn app_script_rename_uses_relative_names_in_the_owning_app() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let base = root.path().join("A/Resources/scripts");
+    let helper = path_string(&base.join("include/old.twig"));
+    let script = path_string(&base.join("cart/main.twig"));
+    let other = path_string(&root.path().join("B/Resources/scripts/cart/main.twig"));
+    let source = "{% import 'include/old.twig' as helpers %}";
+    let index = Arc::new(TwigIndexer::new(cache.path(), None).unwrap());
+    write_and_index(
+        &index,
+        &[(&helper, ""), (&script, source), (&other, source)],
+    );
+    let provider = TwigTemplateRenameProvider::new(Some(index.clone()));
+    let rename = |target: &str| {
+        provider
+            .will_rename_files(
+                &Context::background(),
+                &rename_request_twig_template(
+                    &helper,
+                    &path_string(&root.path().join(target)),
+                    vec![],
+                ),
+            )
+            .unwrap()
+    };
+    let edit = rename("A/Resources/scripts/include/lib/new.twig").unwrap();
+    assert_eq!(edit.changes.len(), 1);
+    assert_eq!(
+        edit.changes[&file_uri(&script)][0].new_text,
+        "include/lib/new.twig"
+    );
+    assert!(rename("B/Resources/scripts/include/old.twig").is_none());
+    index.close().unwrap();
+}
+
+#[test]
 fn twig_template_rename_updates_namespaced_twig_and_php_references() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -402,6 +439,36 @@ fn local_rename_observes_nested_loop_shadowing_and_rejects_collisions() {
     assert_eq!(edits.changes.values().next().unwrap().len(), 2);
     assert!(rename("item =", "product").is_none());
     assert!(rename("item =", "not valid").is_none());
+}
+
+#[test]
+fn foreach_rename_leaves_the_collection_and_else_branch_alone() {
+    let source = "{% foreach item as key => item %}{% return item[key] %}{% else %}{{ item }}{% endforeach %}";
+    let provider = PhpTwigRenameProvider::new(None, None, None);
+    for (needle, target) in [("item[key]", "item %}"), ("key]", "key =>")] {
+        let request = rename_request(
+            "/project/Resources/scripts/cart/main.twig",
+            source,
+            source.find(needle).unwrap() as u32,
+            "other",
+        );
+        let edit = provider
+            .rename(&Context::background(), &request)
+            .unwrap()
+            .unwrap();
+        let positions: Vec<_> = edit
+            .changes
+            .values()
+            .next()
+            .unwrap()
+            .iter()
+            .map(|edit| edit.range.start.character as usize)
+            .collect();
+        assert_eq!(
+            positions,
+            [source.find(target).unwrap(), source.find(needle).unwrap()]
+        );
+    }
 }
 
 #[test]

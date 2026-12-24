@@ -243,3 +243,30 @@ fn enum_references_find_enum_and_enum_cases_first_arguments() {
 fn escape_twig_class_name_cases() {
     assert_eq!(escape_twig_class_name(r"\App\Status"), r"App\\Status");
 }
+
+#[test]
+fn hash_literals_stop_at_expressions_and_preserve_the_literal_ranges() {
+    let source = r##"{% set criteria = {
+        amount: (( -1.5 )), text: '🔎', items: [call([]), [id]|first, ({}), []],
+        interpolated: "#{key}", computed: []|merge(ids), flag: not true, value
+    } %}"##;
+    let root = root_of("/app/test.twig", source);
+    let hash = twigquery::iterate_nodes(&root, &[swlsp_parser_twig::syntax::TWIG_LITERAL_HASH])
+        .next()
+        .unwrap();
+    let fields = literal_properties(&hash).unwrap();
+    let (value, range) = fields["amount"].literal().unwrap();
+    assert!(matches!(value, LiteralValue::Number));
+    assert_eq!(&source[range], "-1.5");
+    let (text, inner) = fields["text"].string().unwrap();
+    assert_eq!(text, "🔎");
+    assert_eq!(&source[inner], "🔎");
+    assert_eq!(&source[fields["text"].literal().unwrap().1], "'🔎'");
+    assert_eq!(
+        &source[fields["items"].nested_collection_range().unwrap()],
+        "{}"
+    );
+    for name in ["interpolated", "computed", "flag", "value"] {
+        assert!(fields[name].literal().is_none(), "{name}");
+    }
+}
