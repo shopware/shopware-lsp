@@ -83,6 +83,7 @@ fn service_parsers_apply_autowire_defaults_to_prototypes() {
             &format!("{path}.yaml"),
             Some(&parse.tree),
             &LineIndex::new(yaml),
+            false,
         )
         .2,
     ));
@@ -97,6 +98,7 @@ fn service_parsers_apply_autowire_defaults_to_prototypes() {
             &format!("{path}.xml"),
             Some(&parse.tree),
             &LineIndex::new(xml),
+            false,
         )
         .2,
     ));

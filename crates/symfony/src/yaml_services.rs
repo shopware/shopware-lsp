@@ -4,7 +4,8 @@ use swlsp_parser_yaml::query as yamlquery;
 use swlsp_parser_yaml::syntax as yamlsyntax;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 
-use crate::model::{Parameter, Service, ServicePrototype, TagMap};
+use crate::model::{Parameter, Service, ServiceArgumentReference, ServicePrototype, TagMap};
+use crate::service_argument_reference::yaml_service_constructor_references;
 use crate::util::{
     configured_service_bool, deprecated_config_value, deprecation_message, line_at,
     service_config_path, yaml_scalar_content_range,
@@ -22,7 +23,8 @@ pub fn parse_yaml_services_tree(
     tree: Option<&Tree>,
     line_index: &LineIndex,
 ) -> (Vec<Service>, Vec<Parameter>) {
-    let (services, parameters, _) = parse_yaml_service_config_tree(path, tree, line_index);
+    let (services, parameters, _, _) =
+        parse_yaml_service_config_tree(path, tree, line_index, false);
     (services, parameters)
 }
 
@@ -44,7 +46,13 @@ pub(crate) fn parse_yaml_service_config_tree(
     path: &str,
     tree: Option<&Tree>,
     line_index: &LineIndex,
-) -> (Vec<Service>, Vec<Parameter>, Vec<ServicePrototype>) {
+    collect_references: bool,
+) -> (
+    Vec<Service>,
+    Vec<Parameter>,
+    Vec<ServicePrototype>,
+    Vec<ServiceArgumentReference>,
+) {
     let Some(tree) = tree else {
         return Default::default();
     };
@@ -52,29 +60,36 @@ pub(crate) fn parse_yaml_service_config_tree(
     if !yaml_is_mapping(root.as_ref()) {
         return Default::default();
     }
-    let (services, prototypes) = parse_yaml_services_mapping(
+    let (services, prototypes, references) = parse_yaml_services_mapping(
         yaml_property(root.as_ref(), "services").as_ref(),
         path,
         line_index,
+        collect_references,
     );
     let parameters = parse_yaml_parameters(
         yaml_property(root.as_ref(), "parameters").as_ref(),
         path,
         line_index,
     );
-    (services, parameters, prototypes)
+    (services, parameters, prototypes, references)
 }
 
 fn parse_yaml_services_mapping(
     mapping: Option<&SyntaxNode>,
     path: &str,
     line_index: &LineIndex,
-) -> (Vec<Service>, Vec<ServicePrototype>) {
+    collect_references: bool,
+) -> (
+    Vec<Service>,
+    Vec<ServicePrototype>,
+    Vec<ServiceArgumentReference>,
+) {
     let Some(mapping) = mapping.filter(|node| yamlquery::is_mapping(node)) else {
         return Default::default();
     };
     let mut services = Vec::new();
     let mut prototypes = Vec::new();
+    let mut references = Vec::new();
     let defaults = yamlquery::property(mapping, "_defaults");
     let (default_autowire, default_autowire_set) =
         yaml_service_autowire(yaml_property(defaults.as_ref(), "autowire").as_ref());
@@ -117,7 +132,10 @@ fn parse_yaml_services_mapping(
         };
         match value.as_ref() {
             Some(value) if yamlquery::is_mapping(value) => {
-                parse_yaml_service_config(&mut service, value)
+                parse_yaml_service_config(&mut service, value);
+                if collect_references {
+                    yaml_service_constructor_references(&service.id, value, &mut references);
+                }
             }
             Some(value)
                 if value.kind() == yamlsyntax::YAML_SCALAR && !yamlquery::is_null(value) =>
@@ -138,7 +156,7 @@ fn parse_yaml_services_mapping(
         }
         services.push(service);
     }
-    (services, prototypes)
+    (services, prototypes, references)
 }
 
 fn trim_at(value: String) -> String {

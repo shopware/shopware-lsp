@@ -32,13 +32,21 @@ pub fn service_configuration_in_document(
             (config.services, config.prototypes)
         }
         ".xml" => {
-            let (services, _, prototypes) =
-                crate::xml_services::parse_xml_service_config_tree(path, Some(tree), line_index);
+            let (services, _, prototypes, _) = crate::xml_services::parse_xml_service_config_tree(
+                path,
+                Some(tree),
+                line_index,
+                false,
+            );
             (services, prototypes)
         }
         ".yaml" | ".yml" => {
-            let (services, _, prototypes) =
-                crate::yaml_services::parse_yaml_service_config_tree(path, Some(tree), line_index);
+            let (services, _, prototypes, _) = crate::yaml_services::parse_yaml_service_config_tree(
+                path,
+                Some(tree),
+                line_index,
+                false,
+            );
             (services, prototypes)
         }
         _ => (Vec::new(), Vec::new()),

@@ -369,52 +369,88 @@ pub fn yaml_service_argument_references(root: &SyntaxNode) -> Vec<ServiceArgumen
             format: "yaml".to_owned(),
             ..ServiceArgumentReference::default()
         };
-        if yamlquery::property(&config, "factory").is_none() {
-            let arguments = yamlquery::property(&config, "arguments");
-            match arguments.as_ref() {
-                Some(arguments) if yamlquery::is_sequence(arguments) => {
-                    for (index, item) in yamlquery::items(arguments).enumerate() {
-                        if let Some(mut reference) = yaml_service_argument_reference(
-                            yamlquery::item_value(&item).as_ref(),
-                            &base,
-                        ) {
-                            reference.parameter_index = index as i32;
-                            result.push(reference);
-                        }
-                    }
-                }
-                Some(arguments) if yamlquery::is_mapping(arguments) => {
-                    for (index, pair) in yamlquery::pairs(arguments).enumerate() {
-                        let Some(mut reference) = yaml_service_argument_reference(
-                            yamlquery::pair_value(&pair).as_ref(),
-                            &base,
-                        ) else {
-                            continue;
-                        };
-                        let key = yaml_scalar(yamlquery::pair_key(&pair).as_ref());
-                        if key.starts_with('$') {
-                            reference.parameter_name = key;
-                        } else if numeric_index(&key) >= 0 {
-                            reference.parameter_index = numeric_index(&key);
-                        } else {
-                            reference.parameter_index = index as i32;
-                        }
-                        result.push(reference);
-                    }
-                }
-                _ => {
-                    if let Some(mut reference) =
-                        yaml_service_argument_reference(arguments.as_ref(), &base)
-                    {
-                        reference.parameter_index = 0;
-                        result.push(reference);
-                    }
-                }
-            }
-        }
+        collect_yaml_constructor_references(&config, &base, &mut result);
         result.extend(yaml_service_call_references(&config, &base));
     }
     result
+}
+
+pub(crate) fn yaml_service_constructor_references(
+    service_id: &str,
+    config: &SyntaxNode,
+    out: &mut Vec<ServiceArgumentReference>,
+) {
+    let owner_class = yaml_service_class_name(service_id, config);
+    if owner_class.is_empty() {
+        return;
+    }
+    let base = ServiceArgumentReference {
+        owner_class,
+        owner_service_id: service_id.to_owned(),
+        parameter_index: -1,
+        format: "yaml".to_owned(),
+        ..ServiceArgumentReference::default()
+    };
+    collect_yaml_constructor_references(config, &base, out);
+}
+
+fn collect_yaml_constructor_references(
+    config: &SyntaxNode,
+    base: &ServiceArgumentReference,
+    result: &mut Vec<ServiceArgumentReference>,
+) {
+    if yamlquery::property(config, "factory").is_some() {
+        return;
+    }
+    let has_parent = yamlquery::property(config, "parent").is_some();
+    let arguments = yamlquery::property(config, "arguments");
+    match arguments.as_ref() {
+        Some(arguments) if yamlquery::is_sequence(arguments) => {
+            for (index, item) in yamlquery::items(arguments).enumerate() {
+                if let Some(mut reference) =
+                    yaml_service_argument_reference(yamlquery::item_value(&item).as_ref(), base)
+                {
+                    if !has_parent {
+                        reference.parameter_index = index as i32;
+                    }
+                    result.push(reference);
+                }
+            }
+        }
+        Some(arguments) if yamlquery::is_mapping(arguments) => {
+            for pair in yamlquery::pairs(arguments) {
+                let Some(mut reference) =
+                    yaml_service_argument_reference(yamlquery::pair_value(&pair).as_ref(), base)
+                else {
+                    continue;
+                };
+                let key = yaml_scalar(yamlquery::pair_key(&pair).as_ref());
+                if key.starts_with('$') {
+                    reference.parameter_name = key;
+                } else if let Some(param) = trailing_parameter_name(&key) {
+                    reference.parameter_name = param.to_owned();
+                } else if numeric_index(&key) >= 0 {
+                    reference.parameter_index = numeric_index(&key);
+                }
+                result.push(reference);
+            }
+        }
+        _ => {
+            if let Some(mut reference) = yaml_service_argument_reference(arguments.as_ref(), base) {
+                if !has_parent {
+                    reference.parameter_index = 0;
+                }
+                result.push(reference);
+            }
+        }
+    }
+}
+
+/// Extracts `$param` from Symfony typed argument keys like `EntityRepository $repo`.
+fn trailing_parameter_name(key: &str) -> Option<&str> {
+    key.split_whitespace()
+        .last()
+        .filter(|part| part.starts_with('$') && part.len() > 1)
 }
 
 fn yaml_service_argument_reference(
@@ -503,9 +539,11 @@ pub fn xml_service_argument_references(root: &SyntaxNode) -> Vec<ServiceArgument
             ..ServiceArgumentReference::default()
         };
         if xmlquery::child_element(&service, &["factory"]).is_none() {
+            let has_parent = !xml_attr(&service, "parent").is_empty();
             result.extend(xml_arguments(
                 &xmlquery::child_elements(&service, &["argument"]),
                 &base,
+                has_parent,
             ));
         }
         for call in xmlquery::child_elements(&service, &["call"]) {
@@ -520,18 +558,72 @@ pub fn xml_service_argument_references(root: &SyntaxNode) -> Vec<ServiceArgument
             result.extend(xml_arguments(
                 &xmlquery::child_elements(&call, &["argument"]),
                 &call_base,
+                false,
             ));
         }
     }
     result
 }
 
+pub(crate) fn xml_service_constructor_references(
+    service: &SyntaxNode,
+    out: &mut Vec<ServiceArgumentReference>,
+) {
+    if xmlquery::child_element(service, &["factory"]).is_some() {
+        return;
+    }
+    let (owner_service_id, owner_class) = xml_owner(service);
+    if owner_class.is_empty() {
+        return;
+    }
+    let base = ServiceArgumentReference {
+        owner_service_id,
+        owner_class,
+        parameter_index: -1,
+        format: "xml".to_owned(),
+        ..ServiceArgumentReference::default()
+    };
+    let has_parent = !xml_attr(service, "parent").is_empty();
+    out.extend(xml_arguments(
+        &xmlquery::child_elements(service, &["argument"]),
+        &base,
+        has_parent,
+    ));
+}
+
 fn xml_arguments(
     arguments: &[SyntaxNode],
     base: &ServiceArgumentReference,
+    has_parent: bool,
 ) -> Vec<ServiceArgumentReference> {
     let mut result = Vec::new();
-    for (index, argument) in arguments.iter().enumerate() {
+    let mut positional_valid = !has_parent;
+    let mut next_index: i32 = 0;
+    for argument in arguments {
+        let key = xml_attr(argument, "key");
+        let explicit_index = xml_attr(argument, "index");
+        let (parameter_name, parameter_index) = if key.starts_with('$') {
+            positional_valid = false;
+            (key, -1)
+        } else if numeric_index(&explicit_index) >= 0 {
+            positional_valid = false;
+            (String::new(), numeric_index(&explicit_index))
+        } else if numeric_index(&key) >= 0 {
+            positional_valid = false;
+            (String::new(), numeric_index(&key))
+        } else if !key.is_empty() || !explicit_index.is_empty() {
+            positional_valid = false;
+            match trailing_parameter_name(&key) {
+                Some(param) => (param.to_owned(), -1),
+                None => (String::new(), -1),
+            }
+        } else if positional_valid {
+            let index = next_index;
+            next_index += 1;
+            (String::new(), index)
+        } else {
+            (String::new(), -1)
+        };
         if !xml_attr(argument, "type").eq_ignore_ascii_case("service") {
             continue;
         }
@@ -543,20 +635,13 @@ fn xml_arguments(
         let Some(service_id) = xml_static_service_reference(&id) else {
             continue;
         };
-        let mut reference = ServiceArgumentReference {
+        result.push(ServiceArgumentReference {
             service_id,
-            parameter_index: index as i32,
+            parameter_name,
+            parameter_index,
             range: xml_attribute_content_range(id_attribute.as_ref()),
             ..base.clone()
-        };
-        let key = xml_attr(argument, "key");
-        if key.starts_with('$') {
-            reference.parameter_name = key;
-            reference.parameter_index = -1;
-        } else if numeric_index(&key) >= 0 {
-            reference.parameter_index = numeric_index(&key);
-        }
-        result.push(reference);
+        });
     }
     result
 }

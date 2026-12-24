@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,9 @@ use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax as php;
 use swlsp_php_resolver::{ImportKind, parse_use_declaration};
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
+use swlsp_textutil::case::snake_to_camel;
 use swlsp_textutil::{eq_ignore_case, lowercase};
+use swlsp_uriutil::filepath::normalized_key;
 
 use crate::extension::{
     ConstantNames, DEFINITION_KIND_EXTENSION, apply_extensions, parse_extensions, string_constants,
@@ -44,6 +46,15 @@ pub struct Definition {
     pub name_range: TextRange,
     pub class_range: TextRange,
     pub fields: Vec<Field>,
+    /// Additional properties declared by sales-channel subclasses. A PHP
+    /// filter may target either repository. Administration uses only `fields`.
+    pub sales_channel_fields: Vec<String>,
+    /// Parent definition returned by a classic EntityTranslationDefinition
+    /// or the owning attribute entity.
+    pub translation_parent: String,
+    /// Single-argument `ReferenceVersionField(TargetDefinition::class)` fields
+    /// whose property name (`<target>VersionId`) depends on the target's name.
+    pub reference_versions: Vec<ReferenceVersion>,
     pub version_aware: bool,
     pub inheritance_aware: bool,
     /// Whether the definition has its own `getEntityClass()`; without
@@ -65,6 +76,14 @@ impl Definition {
             &field.source_file
         }
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferenceVersion {
+    pub target_class: String,
+    pub range: TextRange,
+    pub line: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +128,9 @@ pub struct Index {
     /// Per Administration script, the entity each Criteria member is
     /// searched on; keyed by file path.
     criteria_members: DataIndexer<CriteriaMembers>,
+    /// Normalized paths that currently have indexed definition records, so
+    /// live editor checks skip SQLite for ordinary non-DAL PHP files.
+    indexed_paths: Arc<RwLock<HashSet<String>>>,
 }
 
 /// The members of one Administration script that hold or return a Criteria,
@@ -120,8 +142,9 @@ pub struct CriteriaMembers {
 }
 
 impl Index {
-    /// Advanced after every committed change to this index; inspections
-    /// declare it as an input (`ProblemAnalyzer::input_revision`).
+    /// Advanced after every committed change to indexed definitions (does not
+    /// include `criteria_members`). Inspections declare it as an input
+    /// (`ProblemAnalyzer::input_revision`).
     pub fn revision(&self) -> u64 {
         self.definitions.revision()
     }
@@ -132,15 +155,57 @@ impl Index {
             "shopware.dal.definitions",
             store,
         )?;
-        let criteria_members = DataIndexer::repository(
+        let criteria_members = match DataIndexer::repository(
             config_dir.as_ref().join("shopware_dal_criteria.db"),
             "shopware.dal.criteria_members",
             store,
-        )?;
+        ) {
+            Ok(criteria_members) => criteria_members,
+            Err(error) => {
+                let _ = definitions.close();
+                return Err(error);
+            }
+        };
+        let indexed_paths = match definitions.get_all_file_paths() {
+            Ok(paths) => paths
+                .into_iter()
+                .map(|path| normalized_key(&path))
+                .collect(),
+            Err(error) => {
+                let _ = definitions.close();
+                let _ = criteria_members.close();
+                return Err(error);
+            }
+        };
         Ok(Self {
             definitions,
             criteria_members,
+            indexed_paths: Arc::new(RwLock::new(indexed_paths)),
         })
+    }
+
+    fn has_indexed_definitions(&self, path: &str) -> bool {
+        let key = normalized_key(path);
+        self.indexed_paths
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&key)
+    }
+
+    fn publish_paths(
+        &self,
+        mutation: Option<&Mutation>,
+        update: impl FnOnce(&mut HashSet<String>) + Send + 'static,
+    ) -> Result<()> {
+        let paths = self.indexed_paths.clone();
+        let publish = move || update(&mut paths.write().unwrap_or_else(PoisonError::into_inner));
+        match mutation {
+            Some(mutation) => mutation.after_commit(publish),
+            None => {
+                publish();
+                Ok(())
+            }
+        }
     }
 
     /// The entity the member `member` declared in the Administration script
@@ -166,14 +231,48 @@ impl Index {
     /// [`Self::definitions`] with the associations entity extensions add:
     /// the fields an entity has at runtime.
     pub fn extended_definitions(&self) -> Result<Vec<Definition>> {
-        let (extensions, mut definitions): (Vec<_>, Vec<_>) = self
-            .definitions
-            .get_all_values()?
+        self.extended_definitions_with(&BTreeMap::new())
+    }
+
+    /// Replace the records of open PHP files before applying extensions.
+    /// An empty replacement hides declarations removed in the editor.
+    pub fn extended_definitions_with(
+        &self,
+        replacements: &BTreeMap<&str, &[Definition]>,
+    ) -> Result<Vec<Definition>> {
+        let mut records = self.definitions.get_all_values()?;
+        if !replacements.is_empty() {
+            let keys: HashSet<String> = replacements
+                .keys()
+                .map(|path| normalized_key(path))
+                .collect();
+            records.retain(|d| !keys.contains(&normalized_key(&d.file)));
+            for definitions in replacements.values() {
+                records.extend_from_slice(definitions);
+            }
+        }
+        let (extensions, mut definitions): (Vec<_>, Vec<_>) = records
             .into_iter()
             .filter(|definition| definition.kind != DEFINITION_KIND_UNRESOLVED)
             .partition(|definition| definition.kind == DEFINITION_KIND_EXTENSION);
+        crate::translation::apply_base_fields(&mut definitions);
         apply_extensions(&mut definitions, extensions);
         Ok(definitions)
+    }
+
+    /// Reuse index extraction on a live PHP tree. Unrelated open files need
+    /// no replacement and should not invalidate a cached set of definitions.
+    pub fn live_definitions(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+        lines: &LineIndex,
+    ) -> Result<Option<Vec<Definition>>> {
+        let definitions = php_definitions(path, lines.source(), || Some((root.clone(), lines)));
+        if definitions.is_empty() && !self.has_indexed_definitions(path) {
+            return Ok(None);
+        }
+        Ok(Some(definitions))
     }
 
     /// Entity-shaped classes whose effective DAL parent must be resolved
@@ -263,9 +362,14 @@ pub fn association_target<'a>(
     if class.is_empty() {
         return None;
     }
-    definitions
-        .iter()
-        .find(|definition| definition.fully_qualified_class.trim_start_matches('\\') == class)
+    let mut matches = definitions.iter().filter(|definition| {
+        eq_ignore_case(
+            definition.fully_qualified_class.trim_start_matches('\\'),
+            class,
+        )
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 /// The definition of `entity`; the entity itself wins over a same-named
@@ -287,7 +391,15 @@ pub fn resolve_association_path<'a>(
     entity: &str,
     associations: &[String],
 ) -> Option<&'a Definition> {
-    let mut current = entity_definition(definitions, entity)?;
+    let current = entity_definition(definitions, entity)?;
+    follow_associations(definitions, current, associations)
+}
+
+pub fn follow_associations<'a>(
+    definitions: &'a [Definition],
+    mut current: &'a Definition,
+    associations: &[String],
+) -> Option<&'a Definition> {
     for segment in associations {
         let field = current
             .fields
@@ -323,6 +435,15 @@ impl Index {
                     .map(|definition| (definition.name.as_str(), definition)),
             )],
         )?;
+        let key = normalized_key(file.path());
+        let present = !extracted.definitions.is_empty();
+        self.publish_paths(file.mutation(), move |paths| {
+            if present {
+                paths.insert(key);
+            } else {
+                paths.remove(&key);
+            }
+        })?;
         if !extracted.symbols.is_empty() {
             file.add_workspace_symbols(extracted.symbols.iter().cloned());
         }
@@ -346,28 +467,44 @@ fn extract_definitions(file: &ParsedFile) -> PreparedDefinitions {
     if file.extension() != ".php" {
         return PreparedDefinitions(None, None);
     }
-    let path = file.path();
-    let source = file.source();
+    let definitions = php_definitions(file.path(), file.source(), || {
+        Some((file.syntax_tree()?.root(), file.line_index()))
+    });
+    let symbols = definition_workspace_symbols(file, &definitions);
+    PreparedDefinitions(
+        Some(ExtractedDefinitions {
+            definitions,
+            symbols,
+        }),
+        None,
+    )
+}
+
+fn php_definitions<'a>(
+    path: &str,
+    source: &str,
+    tree: impl FnOnce() -> Option<(SyntaxNode, &'a LineIndex)>,
+) -> Vec<Definition> {
     let mut definitions: Vec<Definition> = Vec::new();
     let candidate = source.contains("defineFields")
         && (source.contains("ENTITY_NAME") || source.contains("getEntityName"));
     // An entity can also be a class with the `#[Entity('name')]` attribute.
     let attributed = source.contains("#[Entity(");
-    let extending = source.contains("EntityExtension");
+    let extending = source.contains("EntityExtension")
+        || (source.contains("SalesChannelDefinitionInterface") && source.contains("defineFields"));
     if (candidate || attributed || extending)
-        && let Some(tree) = file.syntax_tree()
+        && let Some((root, lines)) = tree()
     {
-        let root = tree.root();
         for class in phpquery::classes(&root) {
             let parsed = if candidate {
-                parse_definition(&class, &root, path, file.line_index())
+                parse_definition(&class, &root, path, lines)
                     .into_iter()
                     .collect()
             } else {
                 Vec::new()
             };
             let parsed = if parsed.is_empty() && attributed {
-                parse_attribute_entity(&class, &root, path, file.line_index())
+                parse_attribute_entity(&class, &root, path, lines)
             } else {
                 parsed
             };
@@ -381,18 +518,11 @@ fn extract_definitions(file: &ParsedFile) -> PreparedDefinitions {
                 }
             }
             if extending {
-                definitions.extend(parse_extensions(&class, &root, path, file.line_index()));
+                definitions.extend(parse_extensions(&class, &root, path, lines));
             }
         }
     }
-    let symbols = definition_workspace_symbols(file, &definitions);
-    PreparedDefinitions(
-        Some(ExtractedDefinitions {
-            definitions,
-            symbols,
-        }),
-        None,
-    )
+    definitions
 }
 
 /// The Criteria members of an Administration script. `None` leaves the file
@@ -422,7 +552,13 @@ impl Indexer for Index {
 
     fn removed_files(&self, paths: &[String]) -> Result<()> {
         self.criteria_members.batch_delete_by_file_paths(paths)?;
-        self.definitions.batch_delete_by_file_paths(paths)
+        self.definitions.batch_delete_by_file_paths(paths)?;
+        let keys: Vec<String> = paths.iter().map(|path| normalized_key(path)).collect();
+        self.publish_paths(None, move |indexed| {
+            for key in keys {
+                indexed.remove(&key);
+            }
+        })
     }
 
     fn close(&self) -> Result<()> {
@@ -432,7 +568,8 @@ impl Indexer for Index {
 
     fn clear(&self) -> Result<()> {
         self.criteria_members.clear()?;
-        self.definitions.clear()
+        self.definitions.clear()?;
+        self.publish_paths(None, |indexed| indexed.clear())
     }
 
     fn as_preparing(&self) -> Option<&dyn PreparingIndexer> {
@@ -466,14 +603,21 @@ impl TransactionalRemover for Index {
         self.criteria_members
             .batch_delete_by_file_paths_in(Some(mutation), paths)?;
         self.definitions
-            .batch_delete_by_file_paths_in(Some(mutation), paths)
+            .batch_delete_by_file_paths_in(Some(mutation), paths)?;
+        let keys: Vec<String> = paths.iter().map(|path| normalized_key(path)).collect();
+        self.publish_paths(Some(mutation), move |indexed| {
+            for key in keys {
+                indexed.remove(&key);
+            }
+        })
     }
 }
 
 impl TransactionalClearer for Index {
     fn clear_in(&self, mutation: &Mutation) -> Result<()> {
         self.criteria_members.clear_in(Some(mutation))?;
-        self.definitions.clear_in(Some(mutation))
+        self.definitions.clear_in(Some(mutation))?;
+        self.publish_paths(Some(mutation), |indexed| indexed.clear())
     }
 }
 
@@ -506,12 +650,13 @@ fn parse_definition(
     if class_name.is_empty() {
         return None;
     }
-    let resolver = ClassResolver::new(root);
+    let resolver = ClassResolver::new(root, &class_name);
     let mut name = String::new();
     let mut name_range = TextRange::default();
     let mut entity_class = String::new();
     let mut collection_class = String::new();
     let mut fields = Vec::new();
+    let mut reference_versions = Vec::new();
     let mut version_aware = false;
     let mut explicit_version_aware = None;
     let mut inheritance_aware = false;
@@ -519,6 +664,8 @@ fn parse_definition(
     // The fields of an overridden `defaultFields()`.
     let mut default_fields = None;
     let mut entity_class_declared = false;
+    let mut translation_parent = String::new();
+    let mut custom_base_fields = false;
     for method in phpquery::methods(class) {
         match phpquery::method_name(&method).as_str() {
             "getEntityName" => {
@@ -527,10 +674,16 @@ fn parse_definition(
                     name_range = phpquery::string_content_range(string);
                 }
             }
-            "defaultFields" => default_fields = Some(parse_fields(&method, lines, &resolver, None)),
+            "defaultFields" => {
+                let (parsed, refs) = parse_fields_with_versions(&method, lines, &resolver, None);
+                default_fields = Some(parsed);
+                reference_versions.extend(refs);
+            }
             "defineFields" => {
                 defines_fields = true;
-                fields = parse_fields(&method, lines, &resolver, None);
+                let (parsed, refs) = parse_fields_with_versions(&method, lines, &resolver, None);
+                fields = parsed;
+                reference_versions.extend(refs);
                 if fields.iter().any(|field| field.type_ == "VersionField") {
                     version_aware = true;
                 }
@@ -540,6 +693,10 @@ fn parse_definition(
                 entity_class_declared = !entity_class.is_empty();
             }
             "getCollectionClass" => collection_class = returned_class_name(&method, &resolver),
+            "getParentDefinitionClass" if definition_kind == "translation" => {
+                translation_parent = returned_class_name(&method, &resolver);
+            }
+            "getBaseFields" => custom_base_fields = true,
             "isInheritanceAware" => {
                 inheritance_aware = literal_boolean_return_value(&method) == Some(true);
             }
@@ -594,6 +751,9 @@ fn parse_definition(
         // turn out to be a mapping.
         None => Vec::new(),
     };
+    if custom_base_fields {
+        translation_parent.clear();
+    }
     append_missing(&mut fields, defaults);
     Some(Definition {
         name,
@@ -607,6 +767,9 @@ fn parse_definition(
         name_range,
         class_range,
         fields,
+        sales_channel_fields: Vec::new(),
+        translation_parent,
+        reference_versions,
         constants: string_constants(class),
         version_aware,
         inheritance_aware,
@@ -672,6 +835,7 @@ fn parse_attribute_entity(
     let mut fields = Vec::new();
     let mut translated = Vec::new();
     let mut has_translations = false;
+    let mut version_aware = false;
     for property in phpquery::properties(class) {
         let attributes = phpquery::attributes(&property);
         let kinds: Vec<String> = attributes
@@ -701,6 +865,7 @@ fn parse_attribute_entity(
             continue;
         }
         has_translations |= kinds.iter().any(|kind| kind == "Translations");
+        version_aware |= kinds.iter().any(|kind| kind == "Version");
         let range = variable.range_trimmed_trivia();
         let (line, _) = lines.position(range.start().into());
         let field = Field {
@@ -732,7 +897,7 @@ fn parse_attribute_entity(
     let (name_line, _) = lines.position(name_range.start().into());
     append_missing(&mut fields, timestamp_fields(name_range, name_line + 1));
     append_missing(&mut translated, timestamp_fields(name_range, name_line + 1));
-    let resolver = ClassResolver::new(root);
+    let resolver = ClassResolver::new(root, &class_name);
     let fully_qualified_class = resolver.resolve(&class_name);
     let class_range = class.range_trimmed_trivia();
     let (line, _) = lines.position(class_range.start().into());
@@ -747,6 +912,7 @@ fn parse_attribute_entity(
         name_range,
         class_range,
         fields,
+        version_aware,
         entity_class_declared: true,
         ..Definition::default()
     };
@@ -756,9 +922,12 @@ fn parse_attribute_entity(
             name: format!("{name}_translation"),
             kind: "translation".to_owned(),
             fields: translated,
+            fully_qualified_class: String::new(),
+            translation_parent: entity.fully_qualified_class.clone(),
             collection_class: String::new(),
             entity_class: String::new(),
             entity_class_declared: false,
+            version_aware: false,
             ..entity.clone()
         });
     }
@@ -788,7 +957,7 @@ fn timestamp_fields(range: TextRange, line: u32) -> Vec<Field> {
 }
 
 /// Appends the fields of `defaults` whose name `fields` does not declare.
-fn append_missing(fields: &mut Vec<Field>, defaults: Vec<Field>) {
+pub(crate) fn append_missing(fields: &mut Vec<Field>, defaults: Vec<Field>) {
     for field in defaults {
         if !fields.iter().any(|existing| existing.name == field.name) {
             fields.push(field);
@@ -858,7 +1027,17 @@ pub(crate) fn parse_fields(
     resolver: &ClassResolver,
     constants: Option<&ConstantNames<'_>>,
 ) -> Vec<Field> {
+    parse_fields_with_versions(method, lines, resolver, constants).0
+}
+
+fn parse_fields_with_versions(
+    method: &SyntaxNode,
+    lines: &LineIndex,
+    resolver: &ClassResolver,
+    constants: Option<&ConstantNames<'_>>,
+) -> (Vec<Field>, Vec<ReferenceVersion>) {
     let mut fields = Vec::new();
+    let mut reference_versions = Vec::new();
     let mut seen = HashSet::new();
     for creation in phpquery::object_creations(method, &[]) {
         let field_type = phpquery::object_class_name(&creation);
@@ -887,6 +1066,7 @@ pub(crate) fn parse_fields(
             name = constant;
         }
         let mut storage_name = string_argument_value(0);
+        let target_class = resolver.resolve(&phpquery::class_constant_name(&creation));
         match short_type {
             "ParentFkField" => {
                 name = "parentId".to_owned();
@@ -906,6 +1086,24 @@ pub(crate) fn parse_fields(
             "VersionField" => {
                 name = "versionId".to_owned();
                 storage_name = "version_id".to_owned();
+            }
+            "ReferenceVersionField" => {
+                let explicit = string_argument_value(1);
+                if !explicit.is_empty() {
+                    storage_name = explicit;
+                    name = snake_to_camel(&storage_name);
+                } else {
+                    if !target_class.is_empty() {
+                        let range = creation.range_trimmed_trivia();
+                        let (line, _) = lines.position(range.start().into());
+                        reference_versions.push(ReferenceVersion {
+                            target_class,
+                            range,
+                            line: line + 1,
+                        });
+                    }
+                    continue;
+                }
             }
             "TranslationsAssociationField" => {
                 // The property name is the optional third argument.
@@ -927,9 +1125,29 @@ pub(crate) fn parse_fields(
                 name = "updatedAt".to_owned();
                 storage_name = "updated_at".to_owned();
             }
+            "CreatedByField" => {
+                name = "createdById".to_owned();
+                storage_name = "created_by_id".to_owned();
+            }
+            "UpdatedByField" => {
+                name = "updatedById".to_owned();
+                storage_name = "updated_by_id".to_owned();
+            }
             "AutoIncrementField" => {
                 name = "autoIncrement".to_owned();
                 storage_name = "auto_increment".to_owned();
+            }
+            "LockedField" => {
+                name = "locked".to_owned();
+                storage_name = "locked".to_owned();
+            }
+            "BreadcrumbField" | "TreeBreadcrumbField" => {
+                name = "breadcrumb".to_owned();
+                storage_name = "breadcrumb".to_owned();
+            }
+            "WasModifiedByUserField" => {
+                name = "wasModifiedByUser".to_owned();
+                storage_name = "was_modified_by_user".to_owned();
             }
             _ => {}
         }
@@ -965,7 +1183,7 @@ pub(crate) fn parse_fields(
             type_: short_type.to_owned(),
             stored,
             association,
-            target_class: resolver.resolve(&phpquery::class_constant_name(&creation)),
+            target_class,
             target_entity: String::new(),
             source_file: String::new(),
             primary,
@@ -975,7 +1193,7 @@ pub(crate) fn parse_fields(
             computed,
         });
     }
-    fields
+    (fields, reference_versions)
 }
 
 fn returned_class_name(method: &SyntaxNode, resolver: &ClassResolver) -> String {
@@ -996,15 +1214,13 @@ pub(crate) struct ClassResolver {
 }
 
 impl ClassResolver {
-    pub(crate) fn new(root: &SyntaxNode) -> Self {
+    pub(crate) fn new(root: &SyntaxNode, class_name: &str) -> Self {
         let namespace = phpquery::namespace(root).trim_matches('\\').to_owned();
-        let mut current_class = phpquery::classes(root)
-            .first()
-            .map(phpquery::class_name)
-            .unwrap_or_default();
-        if !namespace.is_empty() && !current_class.is_empty() {
-            current_class = format!("{namespace}\\{current_class}");
-        }
+        let current_class = if namespace.is_empty() {
+            class_name.to_owned()
+        } else {
+            format!("{namespace}\\{class_name}")
+        };
         let mut aliases = HashMap::new();
         for declaration in phpquery::use_declarations(root) {
             for imported in parse_use_declaration(&declaration.text().to_string()) {

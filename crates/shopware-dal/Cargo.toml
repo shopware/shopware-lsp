@@ -14,6 +14,7 @@ swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-textutil = { path = "../textutil" }
+swlsp-uriutil = { path = "../uriutil" }
 serde = { version = "1", features = ["derive"] }
 regex = "1"
 

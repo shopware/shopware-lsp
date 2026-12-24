@@ -7,14 +7,21 @@
 pub mod context;
 mod criteria_scope;
 mod extension;
+mod field_path;
 mod index;
+pub mod request_criteria;
+mod translation;
 
 pub use context::*;
 pub use criteria_scope::{
-    BaseCriteria, JsCriteriaRoot, js_criteria_definition, js_criteria_members, js_criteria_root,
+    BaseCriteria, JsCriteriaScopes, js_criteria_definition, js_criteria_members, js_criteria_root,
     js_criteria_root_with,
 };
 pub use extension::DEFINITION_KIND_EXTENSION;
+pub use field_path::CriteriaRoot as JsCriteriaRoot;
+pub use field_path::{
+    CriteriaRoot, FieldPath, FieldResolution, FieldSegment, FieldStep, unique_entity_definition,
+};
 pub use index::*;
 
 #[cfg(test)]

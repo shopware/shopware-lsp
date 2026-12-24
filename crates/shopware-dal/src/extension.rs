@@ -1,4 +1,4 @@
-//! Associations that entity extensions add to another definition.
+//! Associations added by entity extensions and sales-channel field names.
 //!
 //! An extension is stored as its own record of kind
 //! [`DEFINITION_KIND_EXTENSION`], so the definition it extends stays as its
@@ -81,8 +81,8 @@ pub(crate) fn string_constants(class: &SyntaxNode) -> BTreeMap<String, String> {
     constants
 }
 
-/// The extension records of one class: one for an `EntityExtension`, one
-/// per yielded entity for a `BulkEntityExtension`.
+/// The extension records of one class, keyed by the entity or definition
+/// class whose fields they augment.
 pub(crate) fn parse_extensions(
     class: &SyntaxNode,
     root: &SyntaxNode,
@@ -93,7 +93,7 @@ pub(crate) fn parse_extensions(
     if class_name.is_empty() || phpquery::is_abstract(class) {
         return Vec::new();
     }
-    let resolver = ClassResolver::new(root);
+    let resolver = ClassResolver::new(root, &class_name);
     let fully_qualified_class = resolver.resolve(&class_name);
     let names = ConstantNames {
         resolver: &resolver,
@@ -120,7 +120,11 @@ pub(crate) fn parse_extensions(
             .collect()
     };
 
-    let bulk = phpquery::class_extends(class)
+    let parents = phpquery::class_extends(class);
+    let sales_channel = phpquery::class_implements(class).iter().any(|interface| {
+        short_name(&resolver.resolve(interface)) == "SalesChannelDefinitionInterface"
+    });
+    let bulk = parents
         .iter()
         .any(|parent| short_name(parent) == "BulkEntityExtension");
     let mut target = String::new();
@@ -128,6 +132,22 @@ pub(crate) fn parse_extensions(
     let mut records = Vec::new();
     for method in phpquery::methods(class) {
         match phpquery::method_name(&method).as_str() {
+            // These fields are visible only on the sales-channel repository.
+            // Keep their names separate from ordinary extension associations.
+            "defineFields" if sales_channel => {
+                let Some(parent) = parents.first() else {
+                    continue;
+                };
+                let mut extension = record(resolver.resolve(parent), Vec::new());
+                extension.sales_channel_fields =
+                    parse_fields(&method, lines, &resolver, Some(&names))
+                        .into_iter()
+                        .map(|field| field.name)
+                        .collect();
+                if !extension.sales_channel_fields.is_empty() {
+                    records.push(extension);
+                }
+            }
             "collect" if bulk => {
                 for entry in phpquery::nodes(&method, &[php::PHP_YIELD_EXPRESSION]) {
                     let mut children = entry.children();
@@ -184,7 +204,7 @@ fn target_name(node: &SyntaxNode, names: &ConstantNames<'_>) -> Option<String> {
     names.name(node)
 }
 
-/// Adds the associations of `extensions` to the definitions they extend.
+/// Adds the extra properties of `extensions` to the definitions they extend.
 /// Each added field carries the file that declares it.
 pub(crate) fn apply_extensions(definitions: &mut [Definition], mut extensions: Vec<Definition>) {
     extensions.sort_by(|left, right| {
@@ -196,6 +216,9 @@ pub(crate) fn apply_extensions(definitions: &mut [Definition], mut extensions: V
         else {
             continue;
         };
+        definitions[target]
+            .sales_channel_fields
+            .extend(extension.sales_channel_fields);
         for mut field in extension.fields {
             let Some(name) = resolve_name(definitions, &field.name) else {
                 continue;
@@ -228,9 +251,12 @@ fn resolve_name(definitions: &[Definition], name: &str) -> Option<String> {
 
 fn by_class<'a>(definitions: &'a [Definition], class: &str) -> Option<&'a Definition> {
     let class = class.trim_start_matches('\\');
-    definitions
-        .iter()
-        .find(|definition| definition.fully_qualified_class.trim_start_matches('\\') == class)
+    definitions.iter().find(|definition| {
+        eq_ignore_case(
+            definition.fully_qualified_class.trim_start_matches('\\'),
+            class,
+        )
+    })
 }
 
 /// The definition `name` stands for: an entity name, or the class a
@@ -245,7 +271,10 @@ fn target_index(definitions: &[Definition], name: &str) -> Option<usize> {
         .or_else(|| {
             let class = name.trim_start_matches('\\');
             definitions.iter().position(|definition| {
-                definition.fully_qualified_class.trim_start_matches('\\') == class
+                eq_ignore_case(
+                    definition.fully_qualified_class.trim_start_matches('\\'),
+                    class,
+                )
             })
         })
 }
