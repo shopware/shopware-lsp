@@ -1,5 +1,8 @@
 //! Shared field-path validation for repository criteria in every language.
-use swlsp_shopware_dal::{Definition, FieldPath};
+use swlsp_shopware_dal::{
+    CriteriaRoot, Definition, FieldPath, association_target, entity_definition,
+    follow_associations, unique_entity_definition,
+};
 use swlsp_suggestion::{Case, unique_closest_by};
 use swlsp_syntax::TextRange;
 
@@ -67,6 +70,63 @@ pub(crate) fn check_unscoped(
     // channel. A property declared by either definition is possible.
     check_path(definitions, owner, suffix, false, false)
         .filter(|issue| !issue.is_sales_channel_field(definitions))
+}
+
+/// When several definitions share the repository name, only a known
+/// association can establish an unambiguous owner for the rest of the path.
+pub(crate) fn check_criteria_path(
+    definitions: &[Definition],
+    root: &CriteriaRoot,
+    path: FieldPath<'_>,
+    associations_only: bool,
+) -> Option<UnknownField> {
+    if let Some(definition) = unique_entity_definition(definitions, &root.entity) {
+        let owner = follow_associations(definitions, definition, &root.associations)?;
+        return check_path(
+            definitions,
+            owner,
+            path,
+            root.associations.is_empty(),
+            associations_only,
+        );
+    }
+
+    let (name, hops, suffix) = if let Some((first, rest)) = root.associations.split_first() {
+        (first.as_str(), rest, path)
+    } else {
+        let (head, tail) = path.split_first()?;
+        let (first, rest) = if head == root.entity {
+            tail.split_first()?
+        } else {
+            (head, tail)
+        };
+        (first, &[][..], rest)
+    };
+    if !identifier(name) || runtime_property(name) {
+        return None;
+    }
+    let preferred = entity_definition(definitions, &root.entity)?;
+    let mut target: Option<&Definition> = None;
+    for field in definitions
+        .iter()
+        .filter(|d| d.name == root.entity && d.kind == preferred.kind)
+        .flat_map(|d| d.fields.iter())
+        .filter(|field| field.name == name)
+    {
+        // A scalar/JSON field, missing target or conflicting association
+        // makes the suffix unsafe to diagnose.
+        let next = if field.association && !field.target_entity.is_empty() {
+            unique_entity_definition(definitions, &field.target_entity)?
+        } else {
+            association_target(definitions, field)?
+        };
+        if target.is_some_and(|previous| !std::ptr::eq(previous, next)) {
+            return None;
+        }
+        target = Some(next);
+    }
+    let owner = follow_associations(definitions, target?, hops)?;
+    check_path(definitions, owner, suffix, false, associations_only)
 }
 
 /// Stop at the first missing segment. Everything after a value field can

@@ -192,6 +192,25 @@ impl<'s> FieldPath<'s> {
         offset: u32,
         cancelled: impl Fn() -> bool,
     ) -> FieldResolution<'s, 'd> {
+        if let Some((head, _)) = self.split_first()
+            && !head.is_empty()
+            && definitions.iter().any(|root| root.name == head)
+        {
+            return self
+                .resolve_scoped_at(definitions, head, &[], true, offset)
+                .map_or(FieldResolution::Unresolved, FieldResolution::Scoped);
+        }
+        self.unscoped_relative_at(definitions, offset, cancelled)
+    }
+
+    /// Relative paths always start with a field, even when an association
+    /// has the same name as an indexed entity.
+    pub fn unscoped_relative_at<'d>(
+        self,
+        definitions: &'d [Definition],
+        offset: u32,
+        cancelled: impl Fn() -> bool,
+    ) -> FieldResolution<'s, 'd> {
         use FieldResolution::{Scoped, UnknownRoot, Unresolved};
 
         let Some((head, suffix)) = self.split_first() else {
@@ -199,11 +218,6 @@ impl<'s> FieldPath<'s> {
         };
         if head.is_empty() {
             return Unresolved;
-        }
-        if definitions.iter().any(|root| root.name == head) {
-            return self
-                .resolve_scoped_at(definitions, head, &[], true, offset)
-                .map_or(Unresolved, Scoped);
         }
         if TextSize::from(offset) < suffix.start {
             return UnknownRoot;

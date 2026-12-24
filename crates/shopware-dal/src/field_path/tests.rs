@@ -62,6 +62,22 @@ fn qualified_path_preserves_byte_ranges_and_empty_segments() {
 }
 
 #[test]
+fn relative_paths_never_treat_an_association_as_an_entity_prefix() {
+    let definitions = [definition("cover", "media"), definition("media", "media")];
+    let path = FieldPath {
+        value: "cover.name",
+        start: 0.into(),
+    };
+    let relative = path
+        .unscoped_relative_at(&definitions, 7, || false)
+        .step()
+        .unwrap();
+    assert_eq!(relative.definition.name, "media");
+    let qualified = path.unscoped_at(&definitions, 7, || false).step().unwrap();
+    assert_eq!(qualified.definition.name, "cover");
+}
+
+#[test]
 fn unscoped_paths_require_an_unambiguous_association_target() {
     let mut definitions = [definition("product", "media"), definition("media", "media")];
     let path = FieldPath {

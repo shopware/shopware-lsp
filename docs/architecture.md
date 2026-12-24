@@ -240,13 +240,18 @@ domain's case rules and edit limit. A tie leaves the diagnostic without a fix.
 
 `swlsp_shopware_dal::FieldPath` walks dotted names from a definition and
 yields the owner, optional field and source byte range for each segment.
-Twig app scripts, PHP filters and Administration Criteria use the same
+Twig app scripts, PHP filters, PHP Criteria and Administration Criteria share the
 `dal_criteria::check` validator to report the first unknown segment and
 suggest a replacement. Twig handles sort syntax and duplicate hash keys.
-Administration diagnostics collect repository searches, declarations and
-returns once per file through `JsCriteriaScopes`. They skip the naming
+Administration diagnostics collect repository searches, local bindings and
+returns once per file through `JsCriteriaScopes`. Searches and computed
+members follow the same fluent calls, tracking which methods return the
+receiver and which enter a child association. Only the Criteria argument
+establishes a repository relationship. Diagnostics skip the naming
 heuristics used by completion.
-PHP follows the Criteria to its repository within a function. The shared
+PHP follows the Criteria to its repository within a function. Association
+methods and `addFields` take relative paths. A `getAssociation` call changes
+the owner of subsequent paths in the same chain. The shared
 `php_repository` resolver matches PHPDoc collection types to indexed DAL
 definitions and checks explicit Symfony constructor bindings by class and
 parameter. A unique collection match preserves the exact definition even
@@ -259,11 +264,13 @@ PHP filters with unknown repository type can target either set of fields.
 The catalog derives the foreign keys and associations of a translation
 from its parent definition, including the version key on versioned parents.
 
-Completion, hover and navigation in app scripts, PHP filters and Administration
-Criteria use the segment at the cursor. When several declarations share an
+Completion, hover and navigation in all three languages use the segment at
+the cursor. When several declarations share an
 entity name, a path can still identify a unique owner or an exact field.
-Diagnostics require an unambiguous root. Each language supplies its own literal
-and scope. The providers share `ide-shopware`'s `dal_criteria::Catalog`, which
+Diagnostics require an unambiguous owner. For duplicate Administration
+repository names, a known association can identify the owner of the suffix
+if all declarations of the association resolve to the same definition.
+Each language supplies its own literal and scope. The providers share `ide-shopware`'s `dal_criteria::Catalog`, which
 overlays live PHP declarations on the indexed definitions before resolving
 associations. Each snapshot builds its unscoped field and association lists
 on demand. Completion computes replacement ranges from the current document.

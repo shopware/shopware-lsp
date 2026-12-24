@@ -29,8 +29,8 @@ impl Dependency {
         match doc.language {
             Some(LanguageId::Php) => {
                 (self.definition && source.contains("Filter"))
-                    || (self.bindings
-                        && (source.contains("addFilter") || source.contains("addPostFilter")))
+                    || ((self.bindings || self.definition)
+                        && super::php::has_criteria_calls(source))
             }
             Some(LanguageId::JavaScript | LanguageId::Vue) => {
                 self.definition && source.contains("repositoryFactory")

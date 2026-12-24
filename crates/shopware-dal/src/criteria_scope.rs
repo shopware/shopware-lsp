@@ -4,6 +4,11 @@
 //! repository it is handed to. This follows that hand-over inside one file,
 //! so a field path can be resolved against the right definition.
 
+mod chain;
+mod locals;
+
+use locals::Locals;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use swlsp_parser_js::query as jsquery;
@@ -54,7 +59,9 @@ enum Holder {
     Local(String),
     /// A component member (`this.criteria.addFilter(…)`).
     Member(String),
-    /// Nothing named, as in `new Criteria().addFilter(…)`.
+    /// The same inline constructor, including inside a fluent call.
+    Creation(TextRange),
+    /// A receiver we cannot follow, such as a standalone filter.
     Unnamed,
 }
 
@@ -92,7 +99,7 @@ impl Repositories {
 pub struct JsCriteriaScopes {
     repositories: Repositories,
     searches: Vec<Search>,
-    declarations: Vec<SyntaxNode>,
+    locals: Locals,
     returns: Vec<SyntaxNode>,
 }
 
@@ -109,12 +116,14 @@ impl JsCriteriaScopes {
         // An inspection resolves every literal in this file. Collect its
         // possible aliases and returns alongside the calls, once per tree.
         let mut calls = Vec::new();
-        let mut declarations = Vec::new();
+        let mut locals = Locals::default();
         let mut returns = Vec::new();
         for node in root.descendants() {
             match node.kind() {
                 JS_CALL_EXPRESSION => calls.push(node),
-                JS_VARIABLE_DECLARATION if need_aliases => declarations.push(node),
+                JS_VARIABLE_DECLARATION | JS_EXPRESSION_STATEMENT if need_aliases => {
+                    locals.collect(&node)
+                }
                 JS_RETURN_STATEMENT if need_aliases => returns.push(node),
                 _ => {}
             }
@@ -127,7 +136,7 @@ impl JsCriteriaScopes {
         Self {
             repositories,
             searches,
-            declarations,
+            locals,
             returns,
         }
     }
@@ -137,7 +146,7 @@ impl JsCriteriaScopes {
         single(
             self.searches
                 .iter()
-                .filter(|search| search.members.iter().any(|member| member == name))
+                .filter(|search| matches!(&search.holder, Holder::Member(member) if member == name))
                 .map(|search| search.entity.as_str()),
         )
     }
@@ -195,49 +204,35 @@ impl JsCriteriaScopes {
 
     fn resolve(&self, node: &SyntaxNode, base: Option<BaseCriteria<'_>>) -> Option<CriteriaRoot> {
         let string = jsquery::string_at(node)?;
-        let root = string.ancestors().last()?;
         let scope = string.ancestors().find(is_function_scope);
-        let (holder, associations) =
-            criteria_holder(&string, scope.as_ref().unwrap_or(&root), &self.declarations);
-
         let scope_range = scope.as_ref().map(SyntaxNode::text_range);
-        let in_scope = |search: &&Search| {
-            scope_range.is_none_or(|range| range.contains_range(search.call.text_range()))
-        };
+        let (holder, associations) = criteria_holder(&string, scope_range, &self.locals)?;
         let method = scope.as_ref().and_then(jsquery::property_name);
 
         let held = || match &holder {
             Holder::Local(name) => single(
                 self.searches
                     .iter()
-                    .filter(in_scope)
-                    .filter(|search| search.locals.contains(name))
+                    .filter(|search| {
+                        search.holder == holder
+                            && self.locals.visible(scope_range, &search.call, name)
+                    })
                     .map(|search| search.entity.as_str()),
             ),
+            Holder::Creation(_) => self
+                .searches
+                .iter()
+                .find(|search| search.holder == holder)
+                .map(|search| search.entity.clone()),
             Holder::Member(name) => self.searched_member(name),
             Holder::Unnamed => None,
-        };
-        // An unnamed Criteria built directly inside the search call's Criteria argument.
-        let inline = || {
-            if !matches!(holder, Holder::Unnamed) {
-                return None;
-            }
-            self.searches
-                .iter()
-                .filter(|search| {
-                    search
-                        .criteria_argument_range
-                        .is_some_and(|range| range.contains_range(string.text_range()))
-                })
-                .min_by_key(|search| search.call.text_range().len())
-                .map(|search| search.entity.clone())
         };
         // The enclosing method returns the Criteria, and a search takes it.
         let returned = || {
             let entity = self.searched_member(method.as_deref()?)?;
             // A standalone filter or sort in the same method can be reused
             // on several child criteria. Only trust the returned object.
-            if base.is_none() && !returns_holder(&self.returns, scope.as_ref()?, &holder, &string) {
+            if base.is_none() && !returns_holder(&self.returns, scope.as_ref()?, &holder) {
                 return None;
             }
             Some(entity)
@@ -251,17 +246,16 @@ impl JsCriteriaScopes {
             let base = base?;
             let component = base_component(&string)?;
             let member = match &holder {
-                Holder::Local(name) => scope
-                    .as_ref()
-                    .and_then(|scope| super_member(scope, name))
+                Holder::Local(name) => self
+                    .locals
+                    .super_member(scope_range, name)
                     .or_else(|| method.clone()),
                 Holder::Member(name) => Some(name.clone()),
-                Holder::Unnamed => method.clone(),
+                Holder::Unnamed | Holder::Creation(_) => method.clone(),
             }?;
             base(&component, &member)
         };
         let entity = held()
-            .or_else(inline)
             .or_else(returned)
             .or_else(|| base.and_then(|_| paired()))
             .or_else(inherited)?;
@@ -272,12 +266,7 @@ impl JsCriteriaScopes {
     }
 }
 
-fn returns_holder(
-    returns: &[SyntaxNode],
-    scope: &SyntaxNode,
-    holder: &Holder,
-    string: &SyntaxNode,
-) -> bool {
+fn returns_holder(returns: &[SyntaxNode], scope: &SyntaxNode, holder: &Holder) -> bool {
     returns
         .iter()
         .filter(|node| scope.text_range().contains_range(node.text_range()))
@@ -288,14 +277,7 @@ fn returns_holder(
             let Some(expression) = statement.first_child() else {
                 return false;
             };
-            match holder {
-                Holder::Local(name) => local_name(&expression).as_ref() == Some(name),
-                Holder::Member(name) => jsquery::this_member(&expression).as_ref() == Some(name),
-                Holder::Unnamed => {
-                    expression.text_range().contains_range(string.text_range())
-                        && owning_call(string).is_some()
-                }
-            }
+            expression.next_sibling().is_none() && chain::root(expression).as_ref() == Some(holder)
         })
 }
 
@@ -320,48 +302,77 @@ fn base_component(node: &SyntaxNode) -> Option<String> {
         })
 }
 
-/// The member a local was taken from: `const <name> = this.$super('<member>')`.
-fn super_member(scope: &SyntaxNode, name: &str) -> Option<String> {
-    jsquery::nodes(scope, &[JS_VARIABLE_DECLARATION])
-        .iter()
-        .filter_map(|declaration| declared_value(declaration, name))
-        .filter(|value| value.kind() == JS_CALL_EXPRESSION)
-        .find(|value| jsquery::call_name(value).as_deref() == Some("this.$super"))
-        .and_then(|call| jsquery::string_argument(&call, 0))
-        .map(|string| jsquery::string_value(&string))
-        .filter(|member| !member.is_empty())
-}
-
 /// What holds the Criteria the string belongs to, and the associations
 /// entered between that holder and the string.
 fn criteria_holder(
     string: &SyntaxNode,
-    scope: &SyntaxNode,
-    declarations: &[SyntaxNode],
-) -> (Holder, Vec<String>) {
-    let mut associations = Vec::new();
-    let Some(mut base) = owning_call(string).and_then(|call| chain_base(&call, &mut associations))
+    scope: Option<TextRange>,
+    locals: &Locals,
+) -> Option<(Holder, Vec<String>)> {
+    let Some((mut holder, mut associations)) = owning_call(string)
+        .and_then(|call| chain::receiver(&call))
+        .and_then(chain::trace)
     else {
-        return (Holder::Unnamed, associations);
+        return Some((Holder::Unnamed, Vec::new()));
     };
+    if matches!(holder, Holder::Creation(_)) {
+        let target = assigned_criteria(string, &holder, scope, locals).unwrap_or(holder);
+        return Some((target, associations));
+    }
     for _ in 0..MAX_ALIAS_DEPTH {
-        let Some(name) = local_name(&base) else {
-            let holder = jsquery::this_member(&base).map_or(Holder::Unnamed, Holder::Member);
-            return (holder, associations);
+        let Holder::Local(name) = &holder else {
+            break;
         };
-        let Some(initializer) = association_alias(declarations, scope, &name) else {
-            return (Holder::Local(name), associations);
+        let Some(binding) = locals.get(scope, name) else {
+            break;
         };
-        let mut outer = association_segments(&initializer);
-        let next = chain_base(&initializer, &mut outer);
-        outer.append(&mut associations);
-        associations = outer;
-        match next {
-            Some(next) => base = next,
-            None => return (Holder::Unnamed, associations),
+        let Some((outer, mut hops)) = chain::trace(binding.clone()?) else {
+            break;
+        };
+        if hops.is_empty() {
+            break;
+        }
+        hops.append(&mut associations);
+        associations = hops;
+        holder = outer;
+    }
+    Some((holder, associations))
+}
+
+/// Bind a literal inside a fluent initializer only when the entire value
+/// assigned is the very Criteria on which the call started.
+fn assigned_criteria(
+    string: &SyntaxNode,
+    creation: &Holder,
+    scope: Option<TextRange>,
+    locals: &Locals,
+) -> Option<Holder> {
+    let mut value = string.clone();
+    for parent in string.ancestors().skip(1) {
+        match parent.kind() {
+            JS_VARIABLE_DECLARATION | JS_EXPRESSION_STATEMENT => {
+                if chain::root(value.clone()).as_ref() != Some(creation) {
+                    return None;
+                }
+                let target = value.prev_sibling()?;
+                if let Some(name) = binding_name(&target) {
+                    // A preceding identifier can also be the condition of a ternary.
+                    return (locals.get(scope, &name)?.as_ref()? == &value)
+                        .then_some(Holder::Local(name));
+                }
+                if parent.kind() == JS_EXPRESSION_STATEMENT
+                    && value.next_sibling().is_none()
+                    && let Some(RepoHolder::Member(name)) = assigned_holder(&parent, &value, scope)
+                {
+                    return Some(Holder::Member(name));
+                }
+                return None;
+            }
+            JS_METHOD | JS_FUNCTION | JS_ARROW_FUNCTION | JS_RETURN_STATEMENT => return None,
+            _ => value = parent,
         }
     }
-    (Holder::Unnamed, associations)
+    None
 }
 
 /// The Criteria method call the string is an argument of, skipping the
@@ -374,39 +385,15 @@ fn owning_call(string: &SyntaxNode) -> Option<SyntaxNode> {
     Some(call)
 }
 
-/// Walks a fluent chain from `call` to the expression it starts at,
-/// prepending the associations of every `getAssociation` on the way.
-fn chain_base(call: &SyntaxNode, associations: &mut Vec<String>) -> Option<SyntaxNode> {
-    let mut current = call.clone();
-    loop {
-        let callee = current.first_child()?;
-        if callee.kind() != JS_MEMBER_EXPRESSION {
-            return None;
-        }
-        let object = callee.first_child()?;
-        if object.kind() != JS_CALL_EXPRESSION {
-            return Some(object);
-        }
-        let mut outer = association_segments(&object);
-        outer.append(associations);
-        *associations = outer;
-        current = object;
+/// A TypeScript annotation wraps the binding identifier in another identifier.
+fn binding_name(declaration: &SyntaxNode) -> Option<String> {
+    if declaration.kind() != JS_IDENTIFIER {
+        return None;
     }
-}
-
-/// The path of a `….getAssociation('a.b')` call, empty for any other call.
-fn association_segments(call: &SyntaxNode) -> Vec<String> {
-    if jsquery::call_method_name(call).as_deref() != Some("getAssociation") {
-        return Vec::new();
-    }
-    // Preserve empty or dynamic hops so resolution cannot silently fall
-    // back to the parent entity.
-    literal_argument(call)
-        .map(|string| jsquery::string_value(&string))
-        .unwrap_or_default()
-        .split('.')
-        .map(str::to_owned)
-        .collect()
+    let identifier = declaration
+        .first_child()
+        .filter(|node| node.kind() == JS_IDENTIFIER);
+    local_name(identifier.as_ref().unwrap_or(declaration))
 }
 
 fn local_name(expression: &SyntaxNode) -> Option<String> {
@@ -416,50 +403,11 @@ fn local_name(expression: &SyntaxNode) -> Option<String> {
         .filter(|name| name != "this")
 }
 
-/// The sole initializer of `const <name> = <criteria>.getAssociation(…)` in
-/// the exact function `scope`. Rejects nested-function leaks and redeclarations.
-fn association_alias(
-    declarations: &[SyntaxNode],
-    scope: &SyntaxNode,
-    name: &str,
-) -> Option<SyntaxNode> {
-    let target_scope = is_function_scope(scope).then_some(scope);
-    let mut values = declarations
-        .iter()
-        .filter(|node| scope.text_range().contains_range(node.text_range()))
-        .filter(|node| node.ancestors().skip(1).find(is_function_scope).as_ref() == target_scope)
-        .filter_map(|declaration| declared_value(declaration, name));
-    let first = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    (first.kind() == JS_CALL_EXPRESSION
-        && jsquery::call_method_name(&first).as_deref() == Some("getAssociation"))
-    .then_some(first)
-}
-
-/// The value assigned to `name` in a variable declaration.
-fn declared_value(declaration: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
-    let mut children = declaration.children();
-    while let Some(child) = children.next() {
-        if child.kind() == JS_IDENTIFIER
-            && jsquery::identifier_text(&child).as_deref() == Some(name)
-        {
-            return children.next();
-        }
-    }
-    None
-}
-
 /// A repository call that receives a Criteria.
 struct Search {
     call: SyntaxNode,
     entity: String,
-    criteria_argument_range: Option<TextRange>,
-    /// Local variables passed as arguments.
-    locals: Vec<String>,
-    /// Component members passed as arguments (`this.x` or `this.x()`).
-    members: Vec<String>,
+    holder: Holder,
 }
 
 fn search(call: &SyntaxNode, repositories: &Repositories) -> Option<Search> {
@@ -467,11 +415,7 @@ fn search(call: &SyntaxNode, repositories: &Repositories) -> Option<Search> {
     if !SEARCH_METHODS.contains(&method.as_str()) {
         return None;
     }
-    let callee = call.first_child()?;
-    if callee.kind() != JS_MEMBER_EXPRESSION {
-        return None;
-    }
-    let object = callee.first_child()?;
+    let object = chain::receiver(call)?;
     let entity = match object.kind() {
         JS_CALL_EXPRESSION => repository_entity(&object)?,
         JS_MEMBER_EXPRESSION => repositories.member(&jsquery::this_member(&object)?)?,
@@ -479,32 +423,15 @@ fn search(call: &SyntaxNode, repositories: &Repositories) -> Option<Search> {
         _ => return None,
     };
     let criteria_index = if method == "get" { 2 } else { 0 };
-    let criteria_argument_range =
-        jsquery::argument(call, criteria_index).map(|arg| arg.text_range());
-    let mut locals = Vec::new();
-    let mut members = Vec::new();
-    for argument in jsquery::iter_arguments(call) {
-        let Some(mut expression) = argument.first_child() else {
-            continue;
-        };
-        if expression.kind() == JS_CALL_EXPRESSION {
-            match expression.first_child() {
-                Some(callee) => expression = callee,
-                None => continue,
-            }
-        }
-        if let Some(name) = local_name(&expression) {
-            locals.push(name);
-        } else if let Some(name) = jsquery::this_member(&expression) {
-            members.push(name);
-        }
+    let argument = jsquery::argument(call, criteria_index)?;
+    let expression = argument.first_child()?;
+    if argument.range_trimmed_trivia() != expression.range_trimmed_trivia() {
+        return None;
     }
     Some(Search {
         call: call.clone(),
         entity,
-        criteria_argument_range,
-        locals,
-        members,
+        holder: chain::root(expression)?,
     })
 }
 
@@ -542,9 +469,8 @@ fn repositories(calls: &[SyntaxNode]) -> Repositories {
 }
 
 fn is_repository_factory_call(call: &SyntaxNode) -> bool {
-    call.first_child()
-        .and_then(|callee| jsquery::call_name(&callee))
-        .is_some_and(|name| {
+    jsquery::call_method_name(call).as_deref() == Some("create")
+        && jsquery::call_name(call).is_some_and(|name| {
             name.ends_with(".create") && name.to_ascii_lowercase().contains("repositoryfactory")
         })
 }
@@ -613,9 +539,7 @@ fn holder_key(call: &SyntaxNode) -> Option<RepoHolder> {
                     if child == inner {
                         return name.map(|n| RepoHolder::Local(scope, n));
                     }
-                    name = (child.kind() == JS_IDENTIFIER)
-                        .then(|| jsquery::identifier_text(&child))
-                        .flatten();
+                    name = binding_name(&child);
                 }
                 return None;
             }
@@ -674,3 +598,6 @@ fn single<'a>(values: impl Iterator<Item = &'a str>) -> Option<String> {
         .then(|| distinct.into_iter().next().map(str::to_owned))
         .flatten()
 }
+
+#[cfg(test)]
+mod tests;

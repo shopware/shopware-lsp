@@ -83,6 +83,232 @@ fn has_label(result: &Value, label: &str) -> bool {
         .any(|item| item["label"] == label)
 }
 
+fn criteria_query(calls: &str) -> String {
+    QUERY
+        .replace(
+            r"use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter as Eq;",
+            "",
+        )
+        .replace("$c->addFilter(new Eq('productNuber', true));", calls)
+}
+
+#[test]
+fn php_criteria_complete_and_navigate_paths_from_the_repository() {
+    with_reader("", |client, uri, _| {
+        let source = criteria_query(
+            "$c->addAssociation('cover.parent')->addFields(['productNumber', 'cover.url']);
+             $c->getAssociation(path: 'cover')->addFields(fields: ['createdAt']);",
+        );
+        client.change(uri, 2, &source);
+        assert!(problems(client, uri).is_empty());
+        for (field, expected, absent) in [
+            ("cover", "cover", ["productNumber", "parent"]),
+            ("parent", "parent", ["url", "cover"]),
+            ("productNumber", "productNumber", ["parent", "url"]),
+            ("url", "url", ["productNumber", "cover"]),
+            ("createdAt", "url", ["productNumber", "cover"]),
+        ] {
+            let items = request(client, uri, "textDocument/completion", &source, field);
+            assert!(has_label(&items, expected), "{field}: {items}");
+            for name in absent {
+                assert!(!has_label(&items, name), "{field}: {items}");
+            }
+        }
+        for (field, class) in [("cover", "ProductDefinition"), ("url", "MediaDefinition")] {
+            let hover = request(client, uri, "textDocument/hover", &source, field);
+            assert!(
+                hover["contents"]["value"].as_str().unwrap().contains(class),
+                "{hover}"
+            );
+            let locations = request(client, uri, "textDocument/definition", &source, field);
+            assert_eq!(locations.as_array().unwrap().len(), 1, "{locations}");
+            assert!(
+                locations[0]["uri"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!("/{class}.php"))
+            );
+        }
+
+        let source = criteria_query("$c->addFields(['cover.']);");
+        client.change(uri, 3, &source);
+        let items = request(client, uri, "textDocument/completion", &source, ".']");
+        assert!(
+            has_label(&items, "url") && !has_label(&items, "productNumber"),
+            "{items}"
+        );
+        assert!(problems(client, uri).is_empty());
+    });
+}
+
+#[test]
+fn php_criteria_check_associations_and_fix_only_the_incorrect_field_segment() {
+    with_reader("", |client, uri, _| {
+        let source = criteria_query(
+            "$c->addAssociations(paths: ['cover.parent', 'productNumber']);
+             $c->getAssociation('cover')->addAssociation('url');
+             /* 🔎 */ $c->addFields(['productNumber', 'cover.ulr']);",
+        );
+        client.change(uri, 2, &source);
+        assert_eq!(
+            problems(client, uri),
+            [
+                "Unknown DAL association 'productNumber' on entity 'product'.",
+                "Unknown DAL association 'url' on entity 'media'.",
+                "Unknown DAL field 'ulr' on entity 'media'. Did you mean 'url'?",
+            ]
+        );
+
+        let prefix = source.split_once("ulr").unwrap().0;
+        let line = prefix.matches('\n').count();
+        let start = prefix.rsplit('\n').next().unwrap().encode_utf16().count();
+        let range = json!({"start":{"line":line,"character":start},"end":{"line":line,"character":start+3}});
+        let report = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        let issue = report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["code"] == "shopware.dal.unknown-field" && item["range"] == range)
+            .unwrap();
+        let actions = client.call(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri}, "range":range, "context":{"diagnostics":[issue],"only":["quickfix"]}}),
+        );
+        let edit = &actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["title"] == "Replace with 'url'")
+            .unwrap_or_else(|| panic!("{actions}"))["edit"];
+        let changes = edit["changes"]
+            .get(uri)
+            .unwrap_or(&edit["documentChanges"][0]["edits"]);
+        assert_eq!(changes, &json!([{"range":range,"newText":"url"}]));
+    });
+}
+
+#[test]
+fn php_criteria_follow_fluent_initializers_and_typed_parameters_until_reassignment() {
+    with_reader("", |client, uri, _| {
+        let fluent = criteria_query("").replace(
+            "new Criteria();",
+            "(new Criteria())->addAssociations(['covr'])->setTitle('query');",
+        );
+        client.change(uri, 2, &fluent);
+        assert_eq!(
+            problems(client, uri),
+            ["Unknown DAL association 'covr' on entity 'product'. Did you mean 'cover'?"]
+        );
+
+        let parameter = criteria_query("$c->setTitle('query')->addFields(['productNuber']);")
+            .replace(r"Search\Criteria;", r"Search\Criteria as Query;")
+            .replace("run($context)", "run(Query $c, $context)")
+            .replace("$c = new Criteria();", "");
+        client.change(uri, 3, &parameter);
+        assert_eq!(
+            problems(client, uri),
+            ["Unknown DAL field 'productNuber' on entity 'product'. Did you mean 'productNumber'?"]
+        );
+        let items = request(
+            client,
+            uri,
+            "textDocument/completion",
+            &parameter,
+            "productNuber",
+        );
+        assert!(
+            has_label(&items, "productNumber") && !has_label(&items, "url"),
+            "{items}"
+        );
+
+        for (version, source) in [
+            (4, parameter.replace("Query $c", r"\Other\Criteria $c")),
+            (
+                5,
+                parameter.replace(
+                    "$this->items->search",
+                    "$c = new Query(); $this->items->search",
+                ),
+            ),
+            (
+                6,
+                parameter.replace("setTitle('query')", "cloneForRead([])"),
+            ),
+        ] {
+            client.change(uri, version, &source);
+            assert!(problems(client, uri).is_empty(), "{source}");
+        }
+    });
+}
+
+#[test]
+fn php_criteria_offer_unscoped_completion_only_for_criteria_receivers() {
+    with_reader("", |client, uri, _| {
+        let source = r"<?php
+use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
+function configure(Criteria $query, \Other\Builder $criteria) {
+    $query->addAssociation('cover');
+    $query->addFields(['cover.url']);
+    $criteria->addFields(['productNumber']);
+    $criteria->addAssociation('cover.unknown');
+}";
+        client.change(uri, 2, source);
+        assert!(problems(client, uri).is_empty());
+        let complete = |field| request(client, uri, "textDocument/completion", source, field);
+        let items = complete("cover");
+        assert!(
+            has_label(&items, "cover") && !has_label(&items, "productNumber"),
+            "{items}"
+        );
+        let items = complete("url");
+        assert!(
+            has_label(&items, "url") && !has_label(&items, "productNumber"),
+            "{items}"
+        );
+        let items = complete("productNumber");
+        assert!(
+            items.is_null() || !has_label(&items, "productNumber"),
+            "{items}"
+        );
+    });
+}
+
+#[test]
+fn php_criteria_require_a_confirmed_owner_for_diagnostics() {
+    with_reader(CONFIG, |client, uri, config| {
+        let source = criteria_query(
+            "$other->addFields(['cover.ulr']);
+             $other->addAssociation('cover.unknown');
+             $c->addFields(['url', 'cover.' . $key]);",
+        )
+        .replace(GENERIC_DOC, "");
+        client.change(uri, 2, &source);
+        let product = problems(client, uri);
+        assert_eq!(product, ["Unknown DAL field 'url' on entity 'product'."]);
+        client.open(
+            config,
+            1,
+            &CONFIG.replace("product.repository", "media.repository"),
+        );
+        assert!(problems(client, uri).is_empty());
+        client.close_document(config);
+        assert_eq!(problems(client, uri), product);
+
+        let inline = criteria_query("").replace(
+            "search($c,",
+            "search((new Criteria())->addAssociation('cover')->addFields(['cover.ulr']),",
+        );
+        client.change(uri, 3, &inline);
+        assert_eq!(
+            problems(client, uri),
+            ["Unknown DAL field 'ulr' on entity 'media'. Did you mean 'url'?"]
+        );
+    });
+}
+
 #[test]
 fn php_repository_generic_scopes_all_field_providers() {
     with_reader("", |client, uri, _| {

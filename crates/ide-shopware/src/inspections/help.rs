@@ -880,7 +880,7 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
     help(
         "shopware.dal.unknown-field",
         "Use a DAL property or association on the entity named in the warning. The quick fix replaces only the misspelled segment when there is one close match.",
-        "Checks literal PHP filter paths with a known prefix or repository and Administration Criteria passed to a known repository. PHP uses the repository collection type and explicit constructor service bindings. Dynamic paths, ambiguous roots, runtime properties and JSON keys are skipped.",
+        "Checks literal paths in PHP and Administration Criteria passed to a known repository. PHP checks addAssociation, addAssociations, getAssociation and addFields using the repository collection type or explicit constructor service bindings. PHP filters can also use a known path prefix. Dynamic paths, ambiguous roots, runtime properties and JSON keys are skipped.",
         "Suppress this warning for fields supplied at runtime by an extension.",
     ),
     help(

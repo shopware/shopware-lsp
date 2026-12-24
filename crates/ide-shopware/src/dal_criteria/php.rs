@@ -1,16 +1,30 @@
-//! Follow a PHP filter to the repository that receives its Criteria.
-//! Only follow a single local initialization within the same function, or
-//! a fluent chain supplied directly as the criteria argument.
+//! Follow a PHP field path to the repository that receives its Criteria.
+//! Follow a typed parameter or a single local initialization within the same
+//! function, or a fluent chain supplied directly as the criteria argument.
 use std::collections::HashMap;
 
 use swlsp_lsp::{Context, TextDocument};
 use swlsp_parser_php::{query as php, syntax::*};
 use swlsp_php_resolver::NameContext;
-use swlsp_shopware_dal::{Definition, follow_associations};
+use swlsp_shopware_dal::{Definition, PhpFieldReference, follow_associations};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 
-use crate::diagnostics::common::{local_call_argument, unwrap_php_parentheses};
+use crate::diagnostics::common::{
+    local_call_argument, php_type_is_subtype, unwrap_php_parentheses,
+};
 use crate::php_repository::{Repository, RepositoryResolver};
+
+const CRITERIA_CLASS: &str = r"Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria";
+
+/// Shared prefilter for analysis and refreshes after repository/definition edits.
+pub(crate) fn has_criteria_calls(source: &str) -> bool {
+    (source.contains("search") || source.contains("aggregate"))
+        && (source.contains("addFilter")
+            || source.contains("addPostFilter")
+            || source.contains("addAssociation") // includes addAssociations
+            || source.contains("getAssociation")
+            || source.contains("addFields"))
+}
 
 pub(crate) struct Scopes<'a, 'd> {
     pub names: NameContext,
@@ -28,16 +42,13 @@ enum Source {
 
 pub(crate) struct Scope<'d> {
     pub repository: Repository<'d>,
+    pub allow_entity_prefix: bool,
     associations: Vec<String>,
 }
 
 impl<'d> Scope<'d> {
     pub fn owner(&self, definitions: &'d [Definition]) -> Option<&'d Definition> {
         follow_associations(definitions, self.repository.definition, &self.associations)
-    }
-
-    pub fn allows_entity_prefix(&self) -> bool {
-        self.associations.is_empty()
     }
 }
 
@@ -59,20 +70,48 @@ impl<'a, 'd> Scopes<'a, 'd> {
         }
     }
 
+    /// Allow suggestions while writing a Criteria before its search is present.
+    /// Unrelated builders also have methods named addFields or addAssociation.
+    pub fn is_criteria_receiver(&self, literal: &SyntaxNode, completion: bool) -> bool {
+        let Some(receiver) = php::call_receiver(literal) else {
+            return false;
+        };
+        if matches!(
+            criteria_base(receiver.clone(), &self.names),
+            Some((Source::Creation(_), _))
+        ) {
+            return true;
+        }
+        if let Some(resolver) = self.resolver
+            && let Ok(Some(state)) =
+                swlsp_lsp_phpanalysis::for_document(&resolver.php, self.document)
+        {
+            let ty = &state.document.type_of(&receiver).ty;
+            if !ty.is_unknown() {
+                return ty.name() == "Criteria"
+                    || php_type_is_subtype(ty, Some(&state.snapshot), CRITERIA_CLASS);
+            }
+        }
+        completion && receiver.kind() == PHP_VARIABLE && php::variable_name(&receiver) == "criteria"
+    }
+
     pub fn resolve(
         &mut self,
         ctx: &Context,
         literal: &SyntaxNode,
+        reference: &PhpFieldReference,
         definitions: &'d [Definition],
     ) -> Option<Scope<'d>> {
         let resolver = self.resolver?;
         let call = literal
             .ancestors()
             .find(|node| node.kind() == PHP_MEMBER_CALL)?;
-        if !matches!(
-            php::call_method_name(&call).as_str(),
-            "addFilter" | "addPostFilter"
-        ) {
+        if matches!(reference, PhpFieldReference::Filter(_))
+            && !matches!(
+                php::call_method_name(&call).as_str(),
+                "addFilter" | "addPostFilter"
+            )
+        {
             return None;
         }
         let function = php::function_like_at(literal).or_else(|| literal.ancestors().last())?;
@@ -80,7 +119,7 @@ impl<'a, 'd> Scopes<'a, 'd> {
             return None;
         }
         let (mut base, associations) = criteria_base(php::call_receiver(&call)?, &self.names)?;
-        // The filter can be part of the initializer itself. Follow the
+        // The call can be part of the initializer itself. Follow the
         // assignment only when the whole right hand side returns that object.
         if matches!(base, Source::Creation(_))
             && let Some(write) = call
@@ -118,6 +157,8 @@ impl<'a, 'd> Scopes<'a, 'd> {
             .as_ref()?;
         Some(Scope {
             repository: *owner,
+            allow_entity_prefix: matches!(reference, PhpFieldReference::Filter(_))
+                && associations.is_empty(),
             associations,
         })
     }
@@ -129,7 +170,19 @@ fn repository_receivers(
     source: &Source,
     names: &NameContext,
 ) -> Option<Vec<SyntaxNode>> {
-    let mut initialized = false;
+    // A typed parameter already has an incoming value. Like a local,
+    // it stops identifying one Criteria as soon as it is reassigned.
+    let mut initialized = match source {
+        Source::Variable(name) => php::parameters(scope).any(|parameter| {
+            php::parameter_name(&parameter).strip_prefix('$') == Some(name.as_str())
+                && !php::parameter_variadic(&parameter)
+                && is_criteria_class(
+                    names,
+                    php::parameter_type(&parameter).trim_start_matches('?'),
+                )
+        }),
+        Source::Creation(_) => false,
+    };
     let mut receivers = Vec::new();
     for node in scope
         .descendants()
@@ -188,6 +241,13 @@ fn same_scope(scope: &SyntaxNode, node: &SyntaxNode) -> bool {
         .map_or_else(|| scope.parent().is_none(), |function| function == scope)
 }
 
+fn is_criteria_class(names: &NameContext, class: &str) -> bool {
+    matches!(
+        names.resolve_class(class).as_str(),
+        CRITERIA_CLASS | "Criteria"
+    )
+}
+
 fn criteria_base(mut node: SyntaxNode, names: &NameContext) -> Option<(Source, Vec<String>)> {
     let mut associations = Vec::new();
     loop {
@@ -197,18 +257,41 @@ fn criteria_base(mut node: SyntaxNode, names: &NameContext) -> Option<(Source, V
                 return Some((Source::Variable(php::variable_name(&node)), associations));
             }
             PHP_OBJECT_CREATION => {
-                let class = names.resolve_class(&php::object_class_name(&node));
-                if class != r"Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria"
-                    && class != "Criteria"
-                {
+                if !is_criteria_class(names, &php::object_class_name(&node)) {
                     return None;
                 }
                 return Some((Source::Creation(node.text_range()), associations));
             }
             PHP_MEMBER_CALL => {
                 match php::call_method_name(&node).as_str() {
-                    "addFilter" | "addPostFilter" | "addAssociation" | "addAssociations"
-                    | "addSorting" | "setLimit" | "setOffset" | "addAggregation" | "addFields" => {}
+                    // Only fluent methods returning $this preserve the receiver.
+                    // A method returning another Criteria (e.g. cloneForRead) does not.
+                    "addFilter"
+                    | "setFilter"
+                    | "addPostFilter"
+                    | "addAssociation"
+                    | "addAssociations"
+                    | "addSorting"
+                    | "addQuery"
+                    | "addAggregation"
+                    | "addGroupField"
+                    | "addFields"
+                    | "excludeFields"
+                    | "setLimit"
+                    | "setOffset"
+                    | "setTitle"
+                    | "setIds"
+                    | "setTerm"
+                    | "setTotalCountMode"
+                    | "resetSorting"
+                    | "resetAssociations"
+                    | "resetQueries"
+                    | "resetFilters"
+                    | "resetPostFilters"
+                    | "resetAggregations"
+                    | "resetGroupFields"
+                    | "resetFields"
+                    | "resetExcludedFields" => {}
                     "getAssociation" => {
                         let path = local_call_argument(&node, "path", 0)?;
                         if path.kind() != PHP_STRING {

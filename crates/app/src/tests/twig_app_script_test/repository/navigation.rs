@@ -249,6 +249,13 @@ fn dal_field_paths_share_live_targets_across_filters_and_scripts() {
             "/* 🔎 */ criteria.addFields(['product.cover.pub<caret>licUrl'])",
         ),
         (
+            "Resources/app/administration/detail.vue",
+            r#"<script setup lang="ts">
+const q: Criteria = new Criteria().addAssociation('cover').addFields('productNumber', 'cover.pub<caret>licUrl');
+this.repositoryFactory.create('product').search(q.setLimit(1));
+</script>"#,
+        ),
+        (
             SCRIPT,
             "{% do services.store.search('product', {term: '🔎', sort: 'productNumber,-cover.pub<caret>licUrl'}) %}",
         ),

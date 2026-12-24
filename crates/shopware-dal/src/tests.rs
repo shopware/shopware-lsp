@@ -992,6 +992,25 @@ fn index_criteria_members_of_administration_scripts() {
         None
     );
 
+    // Overrides inherit the Criteria argument, never the ID or context.
+    let fluent = CUSTOMER_DETAIL.replace(
+        "this.id, Shopware.Context.api, this.defaultCriteria",
+        "this.id, this.unusedCriteria, this.defaultCriteria.addAssociation('addresses')",
+    );
+    index(&fluent, path, &idx);
+    idx.close().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    assert_eq!(
+        idx.criteria_member_entity(path, "defaultCriteria")
+            .unwrap()
+            .as_deref(),
+        Some("customer")
+    );
+    assert_eq!(
+        idx.criteria_member_entity(path, "unusedCriteria").unwrap(),
+        None
+    );
+
     // A literal fragment of a computed name cannot establish a repository.
     let dynamic = CUSTOMER_DETAIL.replace("create('customer')", "create('customer' + suffix)");
     index(&dynamic, path, &idx);
@@ -1027,6 +1046,48 @@ fn twig_named_criteria_do_not_turn_field_names_into_entity_references() {
             .collect();
         assert_eq!(entities, ["product"]);
     }
+}
+
+#[test]
+fn php_criteria_paths_are_direct_arguments_or_array_values() {
+    use PhpFieldReference::{Association, Field};
+    let source = r#"<?php
+        // 🛒
+        $c->addAssociation(path: 'cover')->addFields(fields: ['id', 'key' => 'cover.url']);
+        $c->addAssociations(paths: array('translations', 'cover.parent'));
+        $c->getAssociation('parent')->addFields(['name']);
+        $c->addAssociation('cover.' . $dynamic);
+        $c->addAssociation(other: 'wrong');
+        $c->addAssociation($path, 'second');
+        $c->addAssociation(['array']);
+        $c->addFields('scalar');
+        $c->addFields(...['unpacked']);
+        $c->addFields([['nested'], ...'spread', 'prefix.' . $field, "cover.$field", foo('arg')]);
+        $c->addFields(['cover."#;
+    let root = swlsp_parser_php::parse(source).tree.root();
+    assert_eq!(root.text().to_string(), source);
+    let paths: Vec<_> = root
+        .descendants()
+        .filter(|node| node.kind() == php::PHP_STRING)
+        .filter_map(|node| php_field_reference(source, &node))
+        .map(|(path, kind)| {
+            assert!(source[usize::from(path.start)..].starts_with(path.value));
+            (path.value, kind)
+        })
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            ("cover", Association),
+            ("id", Field),
+            ("cover.url", Field),
+            ("translations", Association),
+            ("cover.parent", Association),
+            ("parent", Association),
+            ("name", Field),
+            ("cover.", Field),
+        ]
+    );
 }
 
 #[test]
