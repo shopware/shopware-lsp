@@ -296,6 +296,13 @@ impl<'a> Parser<'a> {
             .find(|kind| !self.is_trivia(*kind))
     }
 
+    /// Next non-trivia token after the current one.
+    pub fn peek_next_non_trivia_token(&self) -> Option<Token<'a>> {
+        self.remaining_tokens()
+            .skip(1)
+            .find(|token| !self.is_trivia(token.kind))
+    }
+
     /// Like [`Parser::remaining_tokens`] for lookahead that needs no text.
     #[inline]
     pub fn remaining_kinds(&self) -> impl Iterator<Item = Kind> {

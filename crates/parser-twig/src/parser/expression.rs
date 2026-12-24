@@ -7,6 +7,7 @@ use super::literal::{
     parse_twig_name,
 };
 use super::parse_many;
+use super::twig::parse_twig_inline_comments;
 use crate::syntax::*;
 
 /// Master synchronization set for Twig expressions: closing delimiters,
@@ -17,7 +18,6 @@ pub(crate) const TWIG_EXPRESSION_RECOVERY_SET: &[Kind] = &[
     TK_CLOSE_CURLY,
     TK_CLOSE_SQUARE,
     TK_COLON,
-    TK_CLOSE_CURLY_CURLY,
     TK_MINUS_CLOSE_CURLY_CURLY,
     TK_TILDE_CLOSE_CURLY_CURLY,
     TK_PERCENT_CURLY,
@@ -123,6 +123,7 @@ fn parse_twig_expression_binding_power(
     p: &mut Parser<'_>,
     minimum_binding_power: u8,
 ) -> Option<CompletedMarker> {
+    parse_twig_inline_comments(p);
     let lhs = parse_twig_expression_lhs(p)?;
     let m = p.precede(lhs);
     let lhs = p.complete(m, TWIG_EXPRESSION);
@@ -138,6 +139,7 @@ fn parse_twig_expression_binding_power_rhs(
     minimum_binding_power: u8,
     mut lhs: CompletedMarker,
 ) -> CompletedMarker {
+    parse_twig_inline_comments(p);
     let mut is_binary = false;
     while let Some(kind) = p.peek() {
         let Some((left, right)) = binary_binding_power(kind) else {
@@ -171,7 +173,7 @@ fn parse_twig_expression_binding_power_rhs(
 }
 
 const VAR_AND_BLOCK_CLOSE: &[Kind] = &[
-    TK_CLOSE_CURLY_CURLY,
+    TK_CLOSE_CURLY,
     TK_MINUS_CLOSE_CURLY_CURLY,
     TK_TILDE_CLOSE_CURLY_CURLY,
     TK_PERCENT_CURLY,

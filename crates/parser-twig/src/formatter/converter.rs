@@ -1,6 +1,8 @@
 //! CST to formatting IR conversion.
 
-use swlsp_syntax::{Kind, SyntaxNode, Tree};
+use std::borrow::Cow;
+
+use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, Tree};
 
 use super::{Block, Element, GenericBlock, If, IfBranch, Node, TwigTrim};
 use crate::syntax::*;
@@ -84,9 +86,10 @@ impl<'t> Converter<'t> {
             }
             TWIG_BLOCK => self.twig_block(node),
             TWIG_IF => self.twig_if(node),
-            TWIG_FOR => self.generic_block(node, "for", "endfor"),
+            TWIG_FOR => self.generic_block(node, "", ""),
             TWIG_EMBED => self.generic_block(node, "embed", "endembed"),
-            TWIG_MACRO => self.generic_block(node, "macro", "endmacro"),
+            // Preserve the spellings of Shopware's sw_macro_function tags.
+            TWIG_MACRO => self.generic_block(node, "", ""),
             TWIG_APPLY => self.generic_block(node, "apply", "endapply"),
             TWIG_WITH => self.generic_block(node, "with", "endwith"),
             TWIG_AUTOESCAPE => self.generic_block(node, "autoescape", "endautoescape"),
@@ -119,6 +122,7 @@ impl<'t> Converter<'t> {
             | SHOPWARE_TWIG_SW_EXTENDS
             | SHOPWARE_TWIG_SW_INCLUDE
             | SHOPWARE_RETURN
+            | SHOPWARE_LOOP_CONTROL
             | SHOPWARE_ICON
             | SHOPWARE_THUMBNAILS => self.standalone(node),
             _ => raw(),
@@ -230,7 +234,7 @@ impl<'t> Converter<'t> {
         for (index, child) in children.iter().enumerate() {
             match child.kind() {
                 TWIG_IF_BLOCK | TWIG_ELSE_IF_BLOCK => {
-                    let Some((name, condition, trim)) = parse_statement(self.text(child)) else {
+                    let Some((name, condition, trim)) = self.statement(child) else {
                         return raw();
                     };
                     if name != "if" && name != "elseif" {
@@ -238,7 +242,7 @@ impl<'t> Converter<'t> {
                     }
                     let body = self.node_list(next_body(&children, index));
                     branches.push(IfBranch {
-                        condition: condition.to_owned(),
+                        condition: condition.into_owned(),
                         body,
                         trim,
                     });
@@ -295,8 +299,7 @@ impl<'t> Converter<'t> {
         let (Some(header), Some(ending)) = (header, ending) else {
             return raw();
         };
-        let header_text = self.text(&header);
-        let Some((name, args, open_trim)) = parse_statement(header_text) else {
+        let Some((name, args, open_trim)) = self.statement(&header) else {
             return raw();
         };
         let ending_text = self.text(&ending);
@@ -320,7 +323,7 @@ impl<'t> Converter<'t> {
             .unwrap_or_default();
         Node::GenericBlock(GenericBlock {
             name: name.to_owned(),
-            args: args.to_owned(),
+            args: args.into_owned(),
             end_tag: end_name.to_owned(),
             body,
             else_body,
@@ -331,15 +334,26 @@ impl<'t> Converter<'t> {
     }
 
     fn standalone(&self, node: &SyntaxNode) -> Node {
-        let text = self.text(node);
-        match parse_statement(text) {
+        match self.statement(node) {
             Some((name, args, trim)) => Node::Standalone {
                 name: name.to_owned(),
-                args: args.to_owned(),
+                args: args.into_owned(),
                 trim,
             },
-            None => Node::Raw(text.to_owned()),
+            None => Node::Raw(self.text(node).to_owned()),
         }
+    }
+
+    /// Splits a statement tag and keeps a trailing line break when the tag
+    /// ends with an inline `#` comment so `%}` stays outside the comment.
+    fn statement(&self, node: &SyntaxNode) -> Option<(&'t str, Cow<'t, str>, TwigTrim)> {
+        let (name, args, trim) = parse_statement(self.text(node))?;
+        let args = if ends_with_inline_comment(node) {
+            Cow::Owned(format!("{args}\n"))
+        } else {
+            Cow::Borrowed(args)
+        };
+        Some((name, args, trim))
     }
 
     fn verbatim(&self, node: &SyntaxNode) -> Node {
@@ -402,6 +416,39 @@ fn html_attribute(text: &str) -> Option<Node> {
         key: key.to_owned(),
         value: value.to_owned(),
     })
+}
+
+/// Whether the last non-trivia token before the closing `%}` belongs to an
+/// inline `#` comment (which runs to the next line break).
+fn ends_with_inline_comment(node: &SyntaxNode) -> bool {
+    let mut token = node.last_token();
+    while let Some(current) = token {
+        if current.kind().is_trivia() {
+            token = current.prev_token();
+            continue;
+        }
+        if matches!(
+            current.kind(),
+            TK_PERCENT_CURLY | TK_MINUS_PERCENT_CURLY | TK_TILDE_PERCENT_CURLY
+        ) {
+            token = current.prev_token();
+            break;
+        }
+        return false;
+    }
+    while let Some(current) = token {
+        if current.text_range().start() < node.text_range().start() {
+            return false;
+        }
+        if current.kind().is_trivia() {
+            token = current.prev_token();
+            continue;
+        }
+        return current.parent().is_some_and(|parent| {
+            parent.kind() == TWIG_COMMENT && parent.text_string().trim_start().starts_with('#')
+        });
+    }
+    false
 }
 
 /// Splits `{% name args %}` into its name, trimmed arguments and trim flags.

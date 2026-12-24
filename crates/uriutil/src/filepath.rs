@@ -296,6 +296,33 @@ fn same_word(left: &str, right: &str) -> bool {
     }
 }
 
+/// Cleaned, slash-separated key for map/set path comparisons. Lowercased on
+/// Windows so drive-letter and path-casing differences match across URI and
+/// scanner paths.
+pub fn normalized_key(path: &str) -> String {
+    let cleaned = clean_cow(path);
+    let slashed = to_slash_cow(&cleaned);
+    if cfg!(windows) {
+        slashed.to_ascii_lowercase()
+    } else {
+        slashed.into_owned()
+    }
+}
+
+/// Whether `left` and `right` refer to the same lexical path, ignoring
+/// separator and ASCII case differences on Windows.
+pub fn same_path(left: &str, right: &str) -> bool {
+    let left_cleaned = clean_cow(left);
+    let right_cleaned = clean_cow(right);
+    let left = to_slash_cow(&left_cleaned);
+    let right = to_slash_cow(&right_cleaned);
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(&right)
+    } else {
+        left == right
+    }
+}
+
 /// [`rel`] could not express `target` relative to `base`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("cannot make {target} relative to {base}")]

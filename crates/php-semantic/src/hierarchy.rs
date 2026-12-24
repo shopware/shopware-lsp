@@ -59,6 +59,28 @@ impl Snapshot {
         self.type_edges_lookup(name, |edges| &edges.class_aliases)
     }
 
+    pub(crate) fn subtype_and_alias_ids<'a>(
+        &'a self,
+        normalized_key: &str,
+    ) -> impl Iterator<Item = &'a str> {
+        let edges = self
+            .layer
+            .reverse_hierarchy
+            .types
+            .get_or_init(|| self.build_type_edges());
+        let subtypes = edges
+            .subtypes
+            .get(normalized_key)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let aliases = edges
+            .class_aliases
+            .get(normalized_key)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        subtypes.iter().chain(aliases.iter()).map(SymbolId::as_str)
+    }
+
     fn type_edges_lookup(
         &self,
         name: &str,

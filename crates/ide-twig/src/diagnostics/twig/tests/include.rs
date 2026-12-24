@@ -106,6 +106,7 @@ fn include_argument_typos_skip_forwarded_names_and_ambiguous_matches() {
         r"
 {% include 'card.html.twig' with {tile: 42, use: true, unrelated: false} %}
 {% include 'card.html.twig' with {title: 'ok', titel: 'extra'} %}
+{% include 'card.html.twig' with {TITEL: 'extra'} %}
 {% include 'card.html.twig' with { {|twig.include.typo:titel|}: 'hello'} %}
 ",
     );

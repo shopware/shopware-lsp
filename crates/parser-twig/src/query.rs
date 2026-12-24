@@ -4,13 +4,27 @@
 
 use std::collections::BTreeMap;
 
-use swlsp_syntax::{Kind, SyntaxNode};
+use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt};
 
 use crate::ast::{
     AstNode, HtmlAttribute, HtmlStartingTag, TwigBlock, TwigFilter, TwigFunctionCall,
     TwigLiteralName, TwigLiteralString,
 };
 use crate::syntax::*;
+
+/// The direct names of a loop header are its targets in key/value order.
+/// The collection is nested in an expression, before or after the targets.
+pub fn loop_targets(header: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> + use<> {
+    header
+        .children()
+        .filter(|node| node.kind() == TWIG_LITERAL_NAME)
+}
+
+/// Direct list items in source order, including malformed entries for
+/// callers that need to reject incomplete calls and hashes.
+pub fn list_items(list: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> + use<> {
+    list.children().filter(|child| child.kind() != TWIG_COMMENT)
+}
 
 /// Every node in `root`'s subtree (including `root`) whose kind is in
 /// `kinds`, in source order.
@@ -64,6 +78,14 @@ pub fn string_is_static(node: &SyntaxNode) -> bool {
     let Some(literal) = literal_string_at(node) else {
         return false;
     };
+    // Vue substitutions are JavaScript, so they stay opaque to the Twig parser.
+    if TwigLiteralString::cast(literal.clone())
+        .and_then(|string| string.opening_quote())
+        .is_some_and(|quote| quote.kind() == TK_GRAVE_ACCENT_QUOTES)
+        && literal.text_string().contains("${")
+    {
+        return false;
+    }
     iterate_nodes(&literal, &[TWIG_LITERAL_STRING_INTERPOLATION])
         .next()
         .is_none()
@@ -104,13 +126,43 @@ pub fn function_argument_index(node: &SyntaxNode) -> Option<usize> {
         .ancestors()
         .take_while(|current| *current != arguments)
         .find(|current| current.parent().as_ref() == Some(&arguments))?;
-    arguments.children().position(|child| child == argument)
+    list_items(&arguments).position(|child| child == argument)
 }
 
 /// The direct positional or named argument at `index` (the named-argument
 /// wrapper when the call uses `name:` / `name=` syntax).
 pub fn function_argument(call: &SyntaxNode, index: usize) -> Option<SyntaxNode> {
-    function_arguments(call)?.children().nth(index)
+    list_items(&function_arguments(call)?).nth(index)
+}
+
+/// The expression a call passes for the `index`-th parameter, by position
+/// or by name.
+pub fn call_argument(call: &SyntaxNode, index: usize, parameter: &str) -> Option<SyntaxNode> {
+    let arguments = call.children().find(|node| node.kind() == TWIG_ARGUMENTS)?;
+    let mut position = 0;
+    for argument in arguments.children() {
+        match argument.kind() {
+            TWIG_NAMED_ARGUMENT => {
+                let named = argument
+                    .child_token_of_kind(TK_WORD)
+                    .is_some_and(|token| token.text() == parameter);
+                if named {
+                    return argument
+                        .children()
+                        .find(|node| node.kind() == TWIG_EXPRESSION);
+                }
+                position += 1;
+            }
+            TWIG_EXPRESSION => {
+                if position == index {
+                    return Some(argument);
+                }
+                position += 1;
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The direct string argument at `index`.
@@ -195,10 +247,10 @@ pub fn string_in_filter(node: &SyntaxNode, filter_names: &[&str]) -> bool {
         })
 }
 
-/// Whether `node` is in the right-hand filter operand, including an
-/// incomplete filter right after the pipe.
+/// Whether `node` is at a filter name or right after its pipe. Arguments
+/// contain independent expressions, which can have filters of their own.
 pub fn is_filter_position(node: &SyntaxNode) -> bool {
-    let Some(operand) = closest_node_of_kind(node, &[TWIG_FILTER])
+    let Some(operand) = closest_node_of_kind(node, &[TWIG_FILTER, TWIG_ARGUMENTS])
         .and_then(TwigFilter::cast)
         .and_then(|filter| filter.filter())
     else {

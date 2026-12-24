@@ -1,9 +1,10 @@
 //! Twig literals and postfix operators.
 
-use swlsp_syntax::{CompletedMarker, ErrorBuilder, Parser};
+use swlsp_syntax::{CompletedMarker, ErrorBuilder, Kind, Parser};
 
 use super::expression::{TWIG_EXPRESSION_RECOVERY_SET, parse_twig_expression};
 use super::parse_many;
+use super::twig::parse_twig_inline_comments;
 use crate::syntax::*;
 
 /// `^\$?[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*$` over characters (the high
@@ -23,7 +24,10 @@ pub(crate) fn twig_name_matches(text: &str) -> bool {
 pub(crate) fn parse_twig_literal(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     match p.peek() {
         Some(TK_NUMBER) => return Some(parse_twig_number(p)),
-        Some(TK_DOUBLE_QUOTES | TK_SINGLE_QUOTES) => return Some(parse_twig_string(p, true)),
+        // Administration templates also contain Vue template literals.
+        Some(TK_DOUBLE_QUOTES | TK_SINGLE_QUOTES | TK_GRAVE_ACCENT_QUOTES) => {
+            return Some(parse_twig_string(p, true));
+        }
         Some(TK_OPEN_SQUARE) => return Some(parse_twig_array(p)),
         Some(TK_NULL) => return Some(parse_twig_null(p)),
         Some(TK_TRUE | TK_FALSE) => return Some(parse_twig_boolean(p)),
@@ -89,10 +93,20 @@ pub(crate) fn parse_twig_string(
         p,
         |p| p.at(quote_kind),
         |p| {
-            if p.at_following(&[TK_BACKWARD_SLASH, quote_kind]) {
+            // Consume escape pairs left to right. A doubled backslash
+            // leaves the following quote or interpolation unescaped.
+            if p.at(TK_BACKWARD_SLASH)
+                && p.peek_nth_token(1).is_some_and(|next| {
+                    next.kind == quote_kind || matches!(next.kind, TK_BACKWARD_SLASH | TK_HASHTAG)
+                })
+            {
                 p.bump();
                 p.bump();
-            } else if p.at_following(&[TK_HASHTAG, TK_OPEN_CURLY]) {
+            } else if quote_kind == TK_DOUBLE_QUOTES
+                && p.at(TK_HASHTAG)
+                && p.peek_nth_token(1)
+                    .is_some_and(|next| next.kind == TK_OPEN_CURLY)
+            {
                 if !interpolation_allowed {
                     let opening = p.bump();
                     p.add_error(
@@ -122,22 +136,34 @@ pub(crate) fn parse_twig_string(
     p.complete(m, TWIG_LITERAL_STRING)
 }
 
-fn parse_twig_array(p: &mut Parser<'_>) -> CompletedMarker {
-    let m = p.start();
-    p.bump();
-    let list = p.start();
+/// Comments may surround items and separators, including the trailing comma.
+pub(super) fn parse_comma_list(
+    p: &mut Parser<'_>,
+    end: &[Kind],
+    parse_item: impl Fn(&mut Parser<'_>) -> Option<CompletedMarker>,
+) {
+    parse_twig_inline_comments(p);
     parse_many(
         p,
-        |p| p.at(TK_CLOSE_SQUARE),
+        |p| p.at_end() || p.at_set(end),
         |p| {
-            parse_twig_expression(p);
+            parse_item(p);
+            parse_twig_inline_comments(p);
             if p.at(TK_COMMA) {
                 p.bump();
-            } else if !p.at(TK_CLOSE_SQUARE) {
+                parse_twig_inline_comments(p);
+            } else if !p.at_set(end) {
                 p.add_error(ErrorBuilder::new(","));
             }
         },
     );
+}
+
+fn parse_twig_array(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    p.bump();
+    let list = p.start();
+    parse_comma_list(p, &[TK_CLOSE_SQUARE], parse_twig_expression);
     p.complete(list, TWIG_LITERAL_ARRAY_INNER);
     p.expect(TK_CLOSE_SQUARE, TWIG_EXPRESSION_RECOVERY_SET);
     p.complete(m, TWIG_LITERAL_ARRAY)
@@ -159,18 +185,7 @@ pub(crate) fn parse_twig_hash(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump();
     let list = p.start();
-    parse_many(
-        p,
-        |p| p.at(TK_CLOSE_CURLY),
-        |p| {
-            parse_twig_hash_pair(p);
-            if p.at(TK_COMMA) {
-                p.bump();
-            } else if !p.at(TK_CLOSE_CURLY) {
-                p.add_error(ErrorBuilder::new(","));
-            }
-        },
-    );
+    parse_comma_list(p, &[TK_CLOSE_CURLY], parse_twig_hash_pair);
     p.complete(list, TWIG_LITERAL_HASH_ITEMS);
     p.expect(TK_CLOSE_CURLY, TWIG_EXPRESSION_RECOVERY_SET);
     p.complete(m, TWIG_LITERAL_HASH)
@@ -220,18 +235,7 @@ fn parse_twig_hash_pair(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 fn parse_parenthesized_arguments(p: &mut Parser<'_>) {
     let arguments = p.start();
     p.bump();
-    parse_many(
-        p,
-        |p| p.at(TK_CLOSE_PARENTHESIS),
-        |p| {
-            parse_twig_function_argument(p);
-            if p.at(TK_COMMA) {
-                p.bump();
-            } else if !p.at(TK_CLOSE_PARENTHESIS) {
-                p.add_error(ErrorBuilder::new(","));
-            }
-        },
-    );
+    parse_comma_list(p, &[TK_CLOSE_PARENTHESIS], parse_twig_function_argument);
     p.expect(TK_CLOSE_PARENTHESIS, TWIG_EXPRESSION_RECOVERY_SET);
     p.complete(arguments, TWIG_ARGUMENTS);
 }

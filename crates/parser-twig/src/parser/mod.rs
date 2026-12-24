@@ -14,8 +14,7 @@ use std::sync::Arc;
 
 use swlsp_syntax::rowan::GreenNode;
 use swlsp_syntax::{
-    CompletedMarker, Config, ErrorBuilder, FollowingContent, Kind, Marker, Parse, ParseError,
-    Parser, Tree,
+    CompletedMarker, Config, ErrorBuilder, Kind, Marker, Parse, ParseError, Parser, Tree,
 };
 
 use crate::lexer;
@@ -147,18 +146,10 @@ impl TwigParserExt for Parser<'_> {
     }
 
     fn at_twig_word_tag(&self, name: &str) -> bool {
-        TWIG_BLOCK_OPEN_SET.iter().any(|opening| {
-            self.at_following_content(&[
-                FollowingContent {
-                    kind: *opening,
-                    text: None,
-                },
-                FollowingContent {
-                    kind: TK_WORD,
-                    text: Some(name),
-                },
-            ])
-        })
+        self.at_twig_block_open()
+            && self
+                .peek_next_non_trivia_token()
+                .is_some_and(|token| token.kind == TK_WORD && token.text == name)
     }
 
     fn at_word(&self, text: &str) -> bool {
@@ -232,7 +223,13 @@ pub(crate) fn parse_ludtwig_directive(
         p,
         |p| p.at_set(closing_kinds),
         |p| {
-            p.expect(TK_WORD, &recovery);
+            if let Some((word, count)) = html::markup_word(p, 0)
+                && word.kind == TK_WORD
+            {
+                p.bump_next_n_as(count, TK_WORD);
+            } else {
+                p.expect(TK_WORD, &recovery);
+            }
             if p.at(TK_COMMA) {
                 p.bump();
             }

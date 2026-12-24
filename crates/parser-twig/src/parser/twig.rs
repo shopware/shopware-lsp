@@ -44,29 +44,19 @@ fn parse_twig_plain_comment(p: &mut Parser<'_>, outer: Marker) -> CompletedMarke
     p.complete(outer, TWIG_COMMENT)
 }
 
-/// Line-scoped `# ...` / `## ...` comment inside a binding list, consumed as
-/// raw tokens up to (excluding) the next line break.
+/// In Twig expressions both `# ...` and `#comment` run to the next
+/// line break. The lexer also supports Vue slots, so the latter is a word.
+#[inline]
 pub(crate) fn parse_twig_inline_comment(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if !p.at(TK_HASHTAG) {
-        return None;
+    match p.peek()? {
+        TK_HASHTAG => {}
+        TK_WORD if p.peek_token()?.text.starts_with('#') => {}
+        _ => return None,
     }
-    let mut count = 0;
-    let mut seen_marker = false;
-    while let Some(token) = p.peek_nth_token(count) {
-        if seen_marker && token.kind == TK_LINE_BREAK {
-            break;
-        }
-        if !seen_marker && !token.kind.is_trivia() {
-            if token.kind != TK_HASHTAG {
-                return None;
-            }
-            seen_marker = true;
-        }
-        count += 1;
-    }
-    if !seen_marker || count == 0 {
-        return None;
-    }
+    let count = p
+        .remaining_kinds()
+        .take_while(|&kind| kind != TK_LINE_BREAK)
+        .count();
     let m = p.start();
     p.bump_next_n_as(count, TK_WORD);
     Some(p.complete(m, TWIG_COMMENT))
@@ -83,6 +73,26 @@ pub(crate) fn parse_twig_var_statement(p: &mut Parser<'_>) -> CompletedMarker {
         p.add_error(ErrorBuilder::new("twig expression"));
         p.recover(TWIG_EXPRESSION_RECOVERY_SET);
     }
-    p.expect_any(TWIG_VAR_CLOSE_SET, &[]);
+    if !eat_output_close(p)
+        && p.expect_any(TWIG_VAR_CLOSE_SET, &[TK_CLOSE_CURLY])
+            .is_none()
+    {
+        // Recovery may have skipped a broken expression up to the pair.
+        eat_output_close(p);
+    }
     p.complete(m, TWIG_VAR)
+}
+
+/// Hash literals have consumed their own braces. Only two adjacent braces
+/// left here form an output delimiter. Raw lookahead keeps `} }` separate.
+fn eat_output_close(p: &mut Parser<'_>) -> bool {
+    if p.at(TK_CLOSE_CURLY)
+        && p.peek_nth_token(1)
+            .is_some_and(|t| t.kind == TK_CLOSE_CURLY)
+    {
+        p.bump_next_n_as(2, TK_CLOSE_CURLY_CURLY);
+        true
+    } else {
+        false
+    }
 }

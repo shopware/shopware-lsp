@@ -92,6 +92,34 @@ fn formatting_preserves_twig_documentation_comments() {
 }
 
 #[test]
+fn formatting_preserves_compact_nested_hashes() {
+    let source = "{% set data = {product: {cover: {media: {}}}} %}\n{{ {result: {value: data}}}}";
+    assert_formatting(
+        "adjacent closing braces",
+        source,
+        source,
+        options(true, 4, true),
+    );
+}
+
+#[test]
+fn formatting_preserves_shopware_foreach_and_return() {
+    assert_formatting(
+        "script loop",
+        "{%- foreach rows as key => row -%}{% return row %}{% else %}{% return %}{% endforeach %}",
+        "{%- foreach rows as key => row -%}\n    {% return row %}\n{% else %}\n    {% return %}\n{% endforeach %}",
+        options(true, 4, true),
+    );
+}
+
+#[test]
+fn formatting_preserves_shopware_macro_tags() {
+    let source =
+        "{% sw_macro_function title(page) %}\n    {{ page.name }}\n{% end_sw_macro_function %}";
+    assert_formatting("script macro", source, source, options(true, 4, true));
+}
+
+#[test]
 fn formatting_preserves_inline_documentation_comment_lines() {
     let input = r"{% types {
     ## User displayed by the page.
@@ -149,4 +177,40 @@ fn incomplete_input_is_preserved() {
         let _ = format(source, options(true, 4, true));
     }
     assert_eq!(format("<<Success>>", options(true, 4, true)), "<<Success>>");
+}
+
+#[test]
+fn formatting_preserves_line_breaks_after_inline_comments() {
+    let input = "{% set codes = [\n    'AS', # first\n    'WKS' # last\n] %}";
+    let formatted = format(input, options(true, 4, true));
+    let parsed = crate::parse(&formatted);
+    assert!(parsed.errors.is_empty(), "{formatted}");
+    assert_eq!(
+        crate::query::nodes(&parsed.root(), &[crate::syntax::TWIG_LITERAL_STRING]).len(),
+        2
+    );
+    assert_eq!(format(&formatted, options(true, 4, true)), formatted);
+}
+
+#[test]
+fn formatting_preserves_trailing_inline_comment_in_statements() {
+    for input in [
+        "{% set x = 1 # comment\n %}",
+        "{% return # bare return\n %}",
+        "{% if ok # guard\n %}\n    {{ ok }}\n{% endif %}",
+        "{% foreach rows as row # loop\n %}\n    {{ row }}\n{% endforeach %}",
+    ] {
+        let formatted = format(input, options(true, 4, true));
+        let parsed = crate::parse(&formatted);
+        assert!(parsed.errors.is_empty(), "errors for {formatted:?}");
+        assert_eq!(format(&formatted, options(true, 4, true)), formatted);
+    }
+}
+
+#[test]
+fn formatting_foreach_else_with_expression_is_idempotent() {
+    let source = "{% foreach rows as row %}\n    {{ row }}\n{% else %}\n    {{ fallback }}\n{% endforeach %}";
+    let formatted = format(source, options(true, 4, true));
+    assert_eq!(formatted, source);
+    assert_eq!(format(&formatted, options(true, 4, true)), formatted);
 }

@@ -35,6 +35,42 @@ impl Snapshot {
         self.is_subtype_inner(candidate, &normalized_target, &mut visited)
     }
 
+    /// The other declared class names accepted by `is_subtype_of(_, target)`.
+    /// Walk the snapshot's reverse edges, including children of aliases.
+    pub fn subtype_names(&self, target: &str) -> Vec<String> {
+        let base = self.class_alias_canonical_name(target);
+        let target_key = normalize_symbol_name(target, false);
+        let mut found = Vec::new();
+        let mut visited = HashSet::new();
+        let base_key = normalize_symbol_name(&base, false);
+        let base_name = self
+            .class_views(&base)
+            .first()
+            .map(|view| view.fully_qualified().to_owned());
+        let mut pending = vec![(base_key, base_name)];
+        while let Some((key, name)) = pending.pop() {
+            let include = key != target_key;
+            if !visited.insert(key.clone()) {
+                continue;
+            }
+            for id in self.subtype_and_alias_ids(&key) {
+                let Some(view) = self.symbol_view(id) else {
+                    continue;
+                };
+                let fq = view.fully_qualified();
+                let child_key = normalize_symbol_name(fq, false);
+                if !visited.contains(&child_key) {
+                    pending.push((child_key, Some(fq.to_owned())));
+                }
+            }
+            // An alias may point to a class outside the workspace.
+            if include && let Some(name) = name {
+                found.push(name);
+            }
+        }
+        found
+    }
+
     fn class_alias_canonical_name(&self, name: &str) -> String {
         let Some(mut alias_target) = self.class_alias_target_name(name) else {
             return name.to_owned();

@@ -4,8 +4,8 @@ use swlsp_syntax::{CompletedMarker, ErrorBuilder, Kind, Marker, Parser};
 
 use super::expression::parse_twig_expression;
 use super::literal::{
-    parse_twig_filter, parse_twig_function_argument, parse_twig_hash, parse_twig_name,
-    parse_twig_string,
+    parse_comma_list, parse_twig_filter, parse_twig_function_argument, parse_twig_hash,
+    parse_twig_name, parse_twig_string,
 };
 use super::shopware::parse_shopware_twig_block_statement;
 use super::twig::{parse_twig_inline_comment, parse_twig_inline_comments};
@@ -49,11 +49,16 @@ pub(crate) fn at_twig_termination_tag(p: &Parser<'_>) -> bool {
     if !p.at_twig_block_open() {
         return false;
     }
-    if p.at_twig_word_tag("endstylesheets") || p.at_twig_word_tag("endjavascripts") {
-        return true;
+    let Some(token) = p.peek_next_non_trivia_token() else {
+        return false;
+    };
+    if token.kind == TK_WORD {
+        return matches!(
+            token.text,
+            "endstylesheets" | "endjavascripts" | "endforeach"
+        );
     }
-    p.peek_next_non_trivia_kind()
-        .is_some_and(|kind| TERMINATION_KEYWORDS.contains(&kind))
+    TERMINATION_KEYWORDS.contains(&token.kind)
 }
 
 pub(crate) fn parse_twig_block_statement(
@@ -77,7 +82,8 @@ fn parse_twig_block_statement_inner(
         Some(TK_BLOCK) => parse_twig_block(p, m, child_parser),
         Some(TK_IF) => parse_twig_if(p, m, child_parser),
         Some(TK_SET) => parse_twig_set(p, m, child_parser),
-        Some(TK_FOR) => parse_twig_for(p, m, child_parser),
+        Some(TK_FOR) => parse_twig_for(p, m, child_parser, false),
+        _ if p.at_word("foreach") => parse_twig_for(p, m, child_parser, true),
         Some(TK_EXTENDS) => parse_twig_extends(p, m),
         Some(TK_INCLUDE) => parse_twig_include(p, m),
         Some(TK_EMBED | TK_SW_EMBED) => parse_twig_embed(p, m, child_parser),
@@ -378,7 +384,7 @@ fn parse_optional_end_name(p: &mut Parser<'_>, opening_name: Option<&str>, descr
 }
 
 fn parse_twig_macro(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) -> CompletedMarker {
-    p.bump();
+    let is_sw_macro = p.bump().text == "sw_macro_function";
     let macro_name = p
         .expect(
             TK_WORD,
@@ -400,21 +406,7 @@ fn parse_twig_macro(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) ->
         &[TK_CLOSE_PARENTHESIS, TK_ENDMACRO, PC, MPC, TPC, LTS],
     );
     const ARGUMENTS_END: &[Kind] = &[PC, MPC, TPC, TK_CLOSE_PARENTHESIS];
-    parse_many(
-        p,
-        |p| p.at_set(ARGUMENTS_END),
-        |p| {
-            if parse_twig_inline_comment(p).is_some() {
-                return;
-            }
-            parse_twig_function_argument(p);
-            if p.at(TK_COMMA) {
-                p.bump();
-            } else if !p.at_set(ARGUMENTS_END) {
-                p.add_error(ErrorBuilder::new(","));
-            }
-        },
-    );
+    parse_comma_list(p, ARGUMENTS_END, parse_twig_function_argument);
     p.expect(TK_CLOSE_PARENTHESIS, &[TK_ENDMACRO, PC, MPC, TPC, LTS]);
     p.complete(arguments, TWIG_ARGUMENTS);
     p.expect_any(TWIG_BLOCK_CLOSE_SET, &[TK_ENDMACRO, PC, MPC, TPC, LTS]);
@@ -434,7 +426,16 @@ fn parse_twig_macro(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) ->
 
     let ending = p.start();
     p.expect_any(TWIG_BLOCK_OPEN_SET, &[TK_ENDMACRO, PC, MPC, TPC, LTS]);
-    p.expect(TK_ENDMACRO, CLOSE_LTS);
+    if let Some(end_token) = p.expect(TK_ENDMACRO, CLOSE_LTS) {
+        let expected = if is_sw_macro {
+            "end_sw_macro_function"
+        } else {
+            "endmacro"
+        };
+        if end_token.text != expected {
+            p.add_error(ErrorBuilder::new(expected).at_token(&end_token));
+        }
+    }
     parse_optional_end_name(p, macro_name, "macro");
     p.expect_any(TWIG_BLOCK_CLOSE_SET, AFTER_CLOSE);
     p.complete(ending, TWIG_MACRO_ENDING_BLOCK);
@@ -505,18 +506,7 @@ fn parse_twig_apply(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) ->
         if p.at(TK_OPEN_PARENTHESIS) {
             let arguments = p.start();
             p.bump();
-            parse_many(
-                p,
-                |p| p.at_set(ARGUMENTS_END),
-                |p| {
-                    parse_twig_function_argument(p);
-                    if p.at(TK_COMMA) {
-                        p.bump();
-                    } else if !p.at_set(ARGUMENTS_END) {
-                        p.add_error(ErrorBuilder::new(","));
-                    }
-                },
-            );
+            parse_comma_list(p, ARGUMENTS_END, parse_twig_function_argument);
             p.expect(TK_CLOSE_PARENTHESIS, &[TK_ENDAPPLY, PC, MPC, TPC, LTS]);
             p.complete(arguments, TWIG_ARGUMENTS);
         }
@@ -730,9 +720,7 @@ fn parse_twig_extends(p: &mut Parser<'_>, outer: Marker) -> CompletedMarker {
     p.complete(outer, TWIG_EXTENDS)
 }
 
-fn parse_twig_for(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) -> CompletedMarker {
-    p.bump();
-
+fn parse_for_header(p: &mut Parser<'_>) {
     parse_twig_inline_comments(p);
     if parse_twig_name(p).is_none() {
         p.add_error(ErrorBuilder::new("variable name"));
@@ -752,6 +740,52 @@ fn parse_twig_for(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) -> C
         p.add_error(ErrorBuilder::new("twig expression"));
         p.recover(&[PC, MPC, TPC, TK_ELSE, TK_ENDFOR, LTS]);
     }
+}
+
+/// Shopware's PHP-style loop puts the iterable first. Both forms keep
+/// the iterable inside TWIG_EXPRESSION and targets directly on the header.
+fn parse_foreach_header(p: &mut Parser<'_>) {
+    parse_twig_inline_comments(p);
+    if p.at(TK_AS) || parse_twig_expression(p).is_none() {
+        p.add_error(ErrorBuilder::new("foreach iterable"));
+        p.recover(&[TK_AS, PC, MPC, TPC, LTS]);
+    }
+    p.expect(TK_AS, &[TK_WORD, TK_EQUAL_GREATER_THAN, PC, MPC, TPC, LTS]);
+    parse_twig_inline_comments(p);
+    if parse_twig_name(p).is_none() {
+        p.add_error(ErrorBuilder::new("foreach variable"));
+        p.recover(&[TK_EQUAL_GREATER_THAN, PC, MPC, TPC, LTS]);
+    }
+    parse_twig_inline_comments(p);
+    if p.at(TK_EQUAL_GREATER_THAN) {
+        p.bump();
+        parse_twig_inline_comments(p);
+        if parse_twig_name(p).is_none() {
+            p.add_error(ErrorBuilder::new("foreach value variable"));
+            p.recover(CLOSE_LTS);
+        }
+    }
+}
+
+fn parse_twig_for(
+    p: &mut Parser<'_>,
+    outer: Marker,
+    child_parser: ParseFn,
+    foreach: bool,
+) -> CompletedMarker {
+    p.bump();
+    if foreach {
+        parse_foreach_header(p);
+    } else {
+        parse_for_header(p);
+    }
+    let at_end = |p: &Parser<'_>| {
+        if foreach {
+            p.at_twig_word_tag("endforeach")
+        } else {
+            p.at_twig_tag(TK_ENDFOR)
+        }
+    };
     p.expect_any(
         TWIG_BLOCK_CLOSE_SET,
         &[TK_ELSE, TK_ENDFOR, PC, MPC, TPC, LTS],
@@ -763,7 +797,7 @@ fn parse_twig_for(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) -> C
     let body = p.start();
     parse_many(
         p,
-        |p| p.at_twig_tag(TK_ENDFOR) || p.at_twig_tag(TK_ELSE),
+        |p| at_end(p) || p.at_twig_tag(TK_ELSE),
         |p| {
             child_parser(p);
         },
@@ -780,7 +814,7 @@ fn parse_twig_for(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) -> C
         let body = p.start();
         parse_many(
             p,
-            |p| p.at_twig_tag(TK_ENDFOR),
+            |p| at_end(p),
             |p| {
                 child_parser(p);
             },
@@ -790,7 +824,16 @@ fn parse_twig_for(p: &mut Parser<'_>, outer: Marker, child_parser: ParseFn) -> C
 
     let ending = p.start();
     p.expect_any(TWIG_BLOCK_OPEN_SET, &[TK_ENDFOR, PC, MPC, TPC, LTS]);
-    p.expect(TK_ENDFOR, CLOSE_LTS);
+    if foreach {
+        if p.at_word("endforeach") {
+            p.bump();
+        } else {
+            p.add_error(ErrorBuilder::new("endforeach"));
+            p.recover(CLOSE_LTS);
+        }
+    } else {
+        p.expect(TK_ENDFOR, CLOSE_LTS);
+    }
     p.expect_any(TWIG_BLOCK_CLOSE_SET, AFTER_CLOSE);
     p.complete(ending, TWIG_ENDFOR_BLOCK);
 

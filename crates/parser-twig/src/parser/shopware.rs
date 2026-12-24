@@ -27,6 +27,14 @@ pub(crate) fn parse_shopware_twig_block_statement(
             parse_twig_sw_silent_feature_call(p, outer, child_parser)
         }
         Some(TK_RETURN) => parse_twig_sw_return(p, outer),
+        _ if p.at_word("break") || p.at_word("continue") => {
+            p.bump();
+            if p.at(TK_NUMBER) {
+                p.bump();
+            }
+            p.expect_any(TWIG_BLOCK_CLOSE_SET, &[]);
+            p.complete(outer, SHOPWARE_LOOP_CONTROL)
+        }
         Some(TK_SW_ICON) => parse_twig_sw_icon(p, outer),
         Some(TK_SW_THUMBNAILS) => parse_twig_sw_thumbnails(p, outer),
         _ => return Err(outer),
@@ -88,7 +96,11 @@ fn parse_twig_sw_icon(p: &mut Parser<'_>, outer: Marker) -> CompletedMarker {
 
 fn parse_twig_sw_return(p: &mut Parser<'_>, outer: Marker) -> CompletedMarker {
     p.bump();
-    parse_twig_expression(p);
+    super::twig::parse_twig_inline_comments(p);
+    if !p.at_twig_block_close() && parse_twig_expression(p).is_none() {
+        p.add_error(ErrorBuilder::new("return expression"));
+        p.recover(CLOSE);
+    }
     p.expect_any(TWIG_BLOCK_CLOSE_SET, &[]);
     p.complete(outer, SHOPWARE_RETURN)
 }

@@ -4,6 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use swlsp_textutil::lowercase;
 
+mod typo;
+pub use typo::{Case, unique_closest_by};
+
 struct ScoredCandidate<'a> {
     value: &'a str,
     lower: String,

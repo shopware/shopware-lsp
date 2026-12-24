@@ -1,5 +1,6 @@
 //! Small string helpers shared by the importer and renderer.
 
+pub(crate) use swlsp_textutil::case::snake_to_camel as camelize_storage_name;
 pub(crate) use swlsp_textutil::{eq_ignore_case, lowercase, uppercase_first};
 
 /// `value` without leading and trailing backslashes and spaces.
@@ -42,18 +43,6 @@ pub(crate) fn namespace_of(class: &str) -> &str {
         Some(index) => &class[..index],
         None => "",
     }
-}
-
-pub(crate) fn camelize_storage_name(value: &str) -> String {
-    let mut result = String::with_capacity(value.len());
-    for (index, part) in value.split('_').enumerate() {
-        if index == 0 || part.is_empty() {
-            result.push_str(part);
-            continue;
-        }
-        result.push_str(&uppercase_first(part));
-    }
-    result
 }
 
 pub(crate) fn infer_entity_name(definition_class: &str) -> String {

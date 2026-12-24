@@ -196,6 +196,16 @@ fn assetic_tag_query() {
 }
 
 #[test]
+fn filter_position_excludes_argument_expressions() {
+    let root = root_of("{{ ids|merge({ (row.key): row.value|lower }) }}");
+    let names = iterate_nodes(&root, &[TWIG_LITERAL_NAME])
+        .filter(is_filter_position)
+        .map(|node| node.text().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["merge", "lower"]);
+}
+
+#[test]
 fn function_and_filter_names() {
     let root = root_of("{{ 'x'|trans({'%a%': 1}) }} {{ url('route') }}");
     let filters = nodes(&root, &[TWIG_FILTER]);
@@ -250,4 +260,50 @@ fn nested_strings_are_neither_arguments_nor_filter_operands() {
     // The interpolated string is the operand itself (its staticness is a
     // separate question); the literals inside it are not.
     assert_eq!(keys, ["q.#{z ? 'gross' : 'net'}", "r", "s"]);
+}
+
+#[test]
+fn comments_do_not_shift_argument_indexes() {
+    let root = root_of("{{ run(#start\n 'one', #skip\n second: 'two' #end\n) }}");
+    let call = nodes(&root, &[TWIG_FUNCTION_CALL]).pop().unwrap();
+    let second = string_argument(&call, 1).unwrap();
+    assert_eq!(function_argument_index(&second), Some(1));
+    assert_eq!(string_value(&second).as_deref(), Some("two"));
+    assert_eq!(
+        function_argument(&call, 1).unwrap().kind(),
+        TWIG_NAMED_ARGUMENT
+    );
+    assert!(function_argument(&call, 2).is_none());
+}
+
+#[test]
+fn vue_template_literals_distinguish_static_and_dynamic_keys() {
+    let source = "{{ $t(`sw-card.list.${item.name}`) }}{{ $t(`sw-card.name`) }}";
+    let parsed = parse(source);
+    assert_eq!(parsed.root().text().to_string(), source);
+    assert!(parsed.errors.is_empty());
+    let strings = nodes(&parsed.root(), &[TWIG_LITERAL_STRING]);
+    assert_eq!(strings.len(), 2);
+    assert!(!string_is_static(&strings[0]));
+    assert!(string_is_static(&strings[1]));
+    assert!(nodes(&parsed.root(), &[TWIG_BINARY_EXPRESSION]).is_empty());
+}
+
+#[test]
+fn call_argument_matches_named_parameters_and_incomplete_values() {
+    let root =
+        root_of("{{ repo.search(criteria: {fields: ['name']}, # other\n entityName: 'product') }}");
+    let call = nodes(&root, &[TWIG_FUNCTION_CALL]).pop().unwrap();
+    let entity = call_argument(&call, 0, "entityName").unwrap();
+    assert_eq!(entity.text().to_string().trim(), "'product'");
+    let criteria = call_argument(&call, 1, "criteria").unwrap();
+    assert_eq!(criteria.text().to_string().trim(), "{fields: ['name']}");
+    let root = root_of("{{ repo.search('product', # filters\n criteria: {");
+    let call = nodes(&root, &[TWIG_FUNCTION_CALL]).pop().unwrap();
+    assert!(call_argument(&call, 1, "criteria").is_some());
+    assert!(call_argument(&call, 2, "other").is_none());
+
+    let root = root_of("{{ repo.search(other: 1, {fields: ['name']}) }}");
+    let call = nodes(&root, &[TWIG_FUNCTION_CALL]).pop().unwrap();
+    assert!(call_argument(&call, 0, "entityName").is_none());
 }

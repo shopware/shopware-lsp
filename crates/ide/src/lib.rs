@@ -17,6 +17,7 @@ pub mod diagnostics;
 pub mod hover;
 pub mod inlay;
 pub mod inspections;
+pub mod occurrences;
 pub mod refactor;
 pub mod reference;
 mod registrar;

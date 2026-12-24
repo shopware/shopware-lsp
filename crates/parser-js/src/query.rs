@@ -325,6 +325,20 @@ pub fn array_items(array: &SyntaxNode) -> Vec<SyntaxNode> {
     array.children().collect()
 }
 
+/// A flat expression such as `'prefix' + variable` can occupy several
+/// siblings in the lossless tree. Only accept a whole array item.
+pub fn is_direct_array_item(node: &SyntaxNode) -> bool {
+    if node.parent().is_none_or(|parent| parent.kind() != JS_ARRAY) {
+        return false;
+    }
+    let before = std::iter::successors(node.prev_sibling_or_token(), |s| s.prev_sibling_or_token())
+        .find(|s| !s.kind().is_trivia());
+    let after = std::iter::successors(node.next_sibling_or_token(), |s| s.next_sibling_or_token())
+        .find(|s| !s.kind().is_trivia());
+    before.is_some_and(|s| matches!(s.kind(), TK_OPEN_BRACKET | TK_COMMA))
+        && after.is_none_or(|s| matches!(s.kind(), TK_CLOSE_BRACKET | TK_COMMA))
+}
+
 pub fn object_at(node: &SyntaxNode) -> Option<SyntaxNode> {
     ancestor_or_self(node, JS_OBJECT)
 }
