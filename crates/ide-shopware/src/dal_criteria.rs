@@ -12,8 +12,8 @@ use swlsp_language::LanguageId;
 use swlsp_lsp::{Context, SyntaxContext};
 use swlsp_shopware_dal::{
     Definition, Field, FieldResolution, FieldSegment, Index, JsFieldReferenceKind,
-    follow_associations, is_php_filter_name, js_criteria_root_with, js_field_path,
-    php_field_path_for, unique_entity_definition,
+    PhpFieldReference, follow_associations, is_php_filter_name, js_criteria_root_with,
+    js_field_path, php_field_reference, unique_entity_definition,
 };
 
 pub(crate) fn scoped_definition<'a>(
@@ -117,22 +117,20 @@ impl CriteriaEntities {
         let node = syntax.node.as_ref()?;
         let mut php_scopes = None;
         let (path, association, root) = if syntax.language == Some(LanguageId::Php) {
-            let path = php_field_path_for(syntax.source(), node, |class| {
-                // Read imports only for a potential filter field.
-                if let (Some(doc), Some(root)) = (syntax.document.as_deref(), syntax.root.as_ref())
-                {
-                    let scopes = php_scopes.insert(php::Scopes::new(
-                        root,
-                        doc,
-                        self.repositories.as_deref(),
-                    ));
-                    if php::is_dal_filter(&scopes.names, class) {
-                        return true;
-                    }
-                }
-                is_php_filter_name(class)
-            });
-            (path?, false, None)
+            let (path, reference) = php_field_reference(syntax.source(), node)?;
+            let scopes = php::Scopes::new(
+                syntax.root.as_ref()?,
+                syntax.document.as_deref()?,
+                self.repositories.as_deref(),
+            );
+            if !reference.accepts_filter(|class| {
+                is_php_filter_name(class) || php::is_dal_filter(&scopes.names, class)
+            }) {
+                return None;
+            }
+            let association = reference == PhpFieldReference::Association;
+            php_scopes = Some((scopes, reference));
+            (path, association, None)
         } else {
             let (path, kind) = js_field_path(syntax.source(), node)?;
             let root =
@@ -145,17 +143,25 @@ impl CriteriaEntities {
         let resolution = if let Some(root) = root {
             root.field_at(definitions, path, offset)
                 .map_or(FieldResolution::Unresolved, FieldResolution::Scoped)
-        } else if let Some(scope) = php_scopes
-            .as_mut()
-            .and_then(|scopes| scopes.resolve(ctx, node, definitions))
-            .filter(|scope| scope.repository.confirmed || (completion && !path.value.contains('.')))
-        {
-            scope
-                .owner(definitions)
-                .and_then(|owner| {
-                    path.resolve_at(definitions, owner, scope.allows_entity_prefix(), offset)
-                })
-                .map_or(FieldResolution::Unresolved, FieldResolution::Scoped)
+        } else if let Some((mut scopes, reference)) = php_scopes {
+            let scope = scopes.resolve(ctx, node, &reference, definitions);
+            if let Some(scope) = scope.as_ref().filter(|scope| {
+                scope.repository.confirmed || (completion && !path.value.contains('.'))
+            }) {
+                scope
+                    .owner(definitions)
+                    .and_then(|owner| {
+                        path.resolve_at(definitions, owner, scope.allow_entity_prefix, offset)
+                    })
+                    .map_or(FieldResolution::Unresolved, FieldResolution::Scoped)
+            } else if matches!(reference, PhpFieldReference::Filter(_)) {
+                path.unscoped_at(definitions, offset, || ctx.is_cancelled())
+            } else {
+                if scope.is_none() && !scopes.is_criteria_receiver(node, completion) {
+                    return None;
+                }
+                path.unscoped_relative_at(definitions, offset, || ctx.is_cancelled())
+            }
         } else {
             path.unscoped_at(definitions, offset, || ctx.is_cancelled())
         };

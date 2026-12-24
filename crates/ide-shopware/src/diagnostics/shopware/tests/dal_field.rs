@@ -49,6 +49,10 @@ new Eq(value: 'nmae', field: 'manufacturer.{|shopware.dal.unknown-field:nmae|}')
                 "const criteria = new Criteria(); /* 🔎 */ criteria.addFilter(Criteria.equals('manufacturer.{|shopware.dal.unknown-field:nmae|}', 'nmae')); this.repositoryFactory.create('product').search(criteria);",
             ),
             (
+                "file:///project/Listing.ts",
+                "const c: Criteria = new Criteria().addAssociation('manufacturer').addFields('productNumber', 'manufacturer.{|shopware.dal.unknown-field:nmae|}'); this.repositoryFactory.create('product').search(c.setLimit(5));",
+            ),
+            (
                 "file:///project/Component.vue",
                 "<script>const c = new Criteria(); c.addFields(['manufacturer.{|shopware.dal.unknown-field:nmae|}']); this.repositoryFactory.create('product').search(c);</script>",
             ),
@@ -110,6 +114,27 @@ function other() {
 new \Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\RangeFilter('product.{|shopware.dal.unknown-field:manufcturer|}.other', []);
 new EqualsAnyFilter('product.{|shopware.dal.unknown-field:productNuber|}', []);
 new EqualsAllFilter('product.{|shopware.dal.unknown-field:productNuber|}', []);",
+        );
+    });
+}
+
+#[test]
+fn js_criteria_check_each_field_and_only_associations_on_child_criteria() {
+    with_inspection(|inspection| {
+        check_diagnostics(
+            inspection,
+            "file:///project/Component.vue",
+            r#"
+<script setup lang="ts">
+const repo = this.repositoryFactory.create('product');
+const c = new Shopware.Data.Criteria()
+    .addAssociation('{|shopware.dal.unknown-field:productNumber|}')
+    .addFields('productNumber', '{|shopware.dal.unknown-field:productNuber|}', 'manufacturer.name');
+const child = c.getAssociation('manufacturer').setLimit(5);
+child.addFields('name', '{|shopware.dal.unknown-field:productNumber|}');
+c.getAssociationCriteria('manufacturer')?.addAssociation('{|shopware.dal.unknown-field:link|}');
+repo.get(id, context, c.addAssociation('{|shopware.dal.unknown-field:manufcturer|}'));
+</script>"#,
         );
     });
 }
@@ -224,5 +249,55 @@ class OrderLineItemDefinition extends EntityDefinition {
 new EqualsFilter('product.unknownSubkey', 1);
 new EqualsFilter('product_manufacturer.{|shopware.dal.unknown-field:unknownSubkey|}', 1);",
     );
+    dal.close().unwrap();
+}
+
+#[test]
+fn duplicate_js_roots_require_agreement_on_the_association_target() {
+    let cache = tempfile::tempdir().unwrap();
+    let dal = Arc::new(swlsp_shopware_dal::Index::new(cache.path(), None).unwrap());
+    super::index_product_fields(&dal);
+    let inspection = analyzer_inspection(DalFieldAnalyzer(CriteriaEntities::new(dal.clone())));
+    let source = r"
+const c = new Criteria().addFields('productNuber', 'manufacturer.{|shopware.dal.unknown-field:nmae|}');
+c.getAssociation('manufacturer').addFields('{|shopware.dal.unknown-field:nmae|}');
+c.addAssociation('product.manufacturer.{|shopware.dal.unknown-field:link|}');
+this.repositoryFactory.create('product').search(c);";
+    for (field, agrees) in [
+        ("new StringField('example', 'example')", true),
+        (
+            "new ManyToOneAssociationField('manufacturer', 'id', ManufacturerDefinition::class)",
+            true,
+        ),
+        ("new JsonField('manufacturer', 'manufacturer')", false),
+        (
+            "new ManyToOneAssociationField('manufacturer', 'id', MissingDefinition::class)",
+            false,
+        ),
+        (
+            "new ManyToOneAssociationField('manufacturer', 'id', ProductDefinition::class)",
+            false,
+        ),
+    ] {
+        let extra = format!(
+            "<?php class FixtureDefinition extends EntityDefinition {{
+            const ENTITY_NAME = 'product';
+            protected function defineFields() {{ return new FieldCollection([{field}]); }}
+        }}"
+        );
+        dal.index(&ParsedFile::from_source(
+            "/project/FixtureDefinition.php",
+            extra,
+        ))
+        .unwrap();
+        if agrees {
+            check_diagnostics(inspection.as_ref(), JS, source);
+        } else {
+            let plain = source
+                .replace("{|shopware.dal.unknown-field:", "")
+                .replace("|}", "");
+            check_diagnostics(inspection.as_ref(), JS, &plain);
+        }
+    }
     dal.close().unwrap();
 }

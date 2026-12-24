@@ -775,20 +775,28 @@ unrelated comments between the statements. Set
   or to the only target declaring the selected field. Single fields without
   a known owner fall back to a search across indexed definitions.
   Concatenated, escaped and interpolated paths are skipped.
+- PHP Criteria support completion, hover and Go to Definition in
+  `$criteria->addAssociation('manufacturer.media')`, `addAssociations([...])`,
+  `getAssociation('manufacturer')` and `addFields(['id', 'manufacturer.name'])`.
+  Association methods suggest only associations. Paths are relative to the
+  receiver, so `$criteria->getAssociation('manufacturer')->addFields(['name'])`
+  selects the manufacturer's name. Named arguments work too.
 - `shopware.dal.unknown-field` warns about the first unknown segment of
-  a literal path in a DAL filter. For example, in
+  a literal path in a DAL filter or Criteria call. For example, in
   `new EqualsFilter('product.manufacturer.nmae', $value)`, the quick fix
   replaces just `nmae` with `name`. For unqualified fields such as
-  `productNumber`, the server follows a local or inline Criteria passed to
-  `search`, `searchIds` or `aggregate` in the same function. It reads the
-  repository collection type (such as `EntityRepository<ProductCollection>`)
+  `productNumber`, the server follows a typed Criteria parameter, a local
+  variable or an inline Criteria passed to `search`, `searchIds` or `aggregate`
+  in the same function. It reads the repository collection type (such as
+  `EntityRepository<ProductCollection>`)
   or an explicit Symfony constructor binding (such as `product.repository`).
   If several definitions use the same entity name, a unique collection
   match identifies the definition. A service ID alone cannot distinguish them.
   Completion can also use a property or variable name like `$productRepository`.
-  A name alone never triggers a warning or narrows navigation. Without a
-  known repository, diagnostics require a known entity prefix or an
-  unambiguous association target. Runtime properties and JSON keys are skipped.
+  A name alone never triggers a warning or narrows navigation. Criteria method
+  arguments require a confirmed repository for diagnostics. Filters can also
+  use a known entity prefix or an unambiguous association target. Runtime
+  properties and JSON keys are skipped.
 - PHP document outlines group namespaces, classes, interfaces, traits, enums,
   functions, methods, properties (including constructor promotion), and constants
 - Same-document PHP occurrence highlighting uses resolved symbol identities and
@@ -1955,11 +1963,30 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
   a known but invalid path, only completion offers that fallback.
   As in PHP filters and Twig app scripts, field
   paths reflect unsaved edits to PHP definitions and entity extensions.
+- In JavaScript, TypeScript and Vue scripts, pass each field as a separate
+  argument to `addFields`. Call `addAssociation` once for each association
+  path. For example, completion offers only product associations in
+  `addAssociation` and manufacturer fields after `manufacturer.` in `addFields`.
+
+  ```js
+  const criteria = new Criteria()
+      .addAssociation('manufacturer')
+      .addFields('id', 'manufacturer.name');
+
+  return this.repositoryFactory.create('product').search(criteria);
+  ```
+
+  The same lookup works for fluent calls inside a repository call or a
+  component method returning the Criteria. Both `getAssociation('manufacturer')`
+  and `getAssociationCriteria('manufacturer')?.addFields('name')` select
+  the manufacturer as the owner of subsequent fields.
 - In JavaScript, TypeScript and Vue scripts, `shopware.dal.unknown-field`
   checks filters, sorting, aggregations, field lists and associations when
-  a repository receives the Criteria in the same file. It follows
-  `getAssociation('…')` into nested criteria and suggests a replacement
-  only when one spelling stands out. Disable the rule with
+  a repository receives the Criteria in the same file. It checks the first
+  argument of `search`, `searchIds` and `aggregate`, and the third argument
+  of `get`. If several definitions share an entity name, a known association
+  can still identify the owner of a nested field. The rule suggests a
+  replacement only when one spelling stands out. Disable the rule with
   `diagnostics.rules.shopware.dal.unknown-field` set to `off`.
   Twig app scripts retain their separate `app_script.unknown-field` setting.
 - Indexed Administration modules with completion, hover, navigation, cached

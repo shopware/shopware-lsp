@@ -2,7 +2,7 @@
 
 use crate::FieldPath;
 use swlsp_parser_js::query as jsquery;
-use swlsp_parser_php::query as phpquery;
+use swlsp_parser_php::{query as phpquery, syntax as php};
 use swlsp_parser_twig::{query as twigquery, syntax as twig};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
@@ -82,16 +82,18 @@ pub fn js_field_reference_at(node: &SyntaxNode) -> JsFieldReferenceKind {
     let Some(argument_index) = jsquery::string_argument_index(node) else {
         return JsFieldReferenceKind::None;
     };
-    let call_name = jsquery::call_name(node).unwrap_or_default();
     let method_name = jsquery::call_method_name(node).unwrap_or_default();
     match method_name.as_str() {
-        "addAssociation" | "getAssociation" | "hasAssociation" if argument_index == 0 => {
+        "addAssociation" | "getAssociation" | "getAssociationCriteria" | "hasAssociation"
+            if argument_index == 0 =>
+        {
             return JsFieldReferenceKind::Association;
         }
         "addFields" => return JsFieldReferenceKind::Field,
         "addGroupField" if argument_index == 0 => return JsFieldReferenceKind::Field,
         _ => {}
     }
+    let call_name = jsquery::call_name(node).unwrap_or_default();
     if argument_index == 0 {
         match call_name.as_str() {
             "Criteria.equals"
@@ -173,6 +175,33 @@ pub fn js_field_path<'s>(
     Some((literal_path(source, &literal)?, kind))
 }
 
+/// PHP filters may start with an entity prefix. Criteria methods take
+/// paths relative to their receiver, including a nested getAssociation().
+#[derive(Debug, PartialEq, Eq)]
+pub enum PhpFieldReference {
+    Filter(String),
+    Association,
+    Field,
+}
+
+impl PhpFieldReference {
+    pub fn accepts_filter(&self, accepts: impl FnOnce(&str) -> bool) -> bool {
+        match self {
+            Self::Filter(class) => accepts(class),
+            Self::Association | Self::Field => true,
+        }
+    }
+}
+
+/// Recognize literal syntax before doing PHP name or receiver resolution.
+pub fn php_field_reference<'s>(
+    source: &'s str,
+    node: &SyntaxNode,
+) -> Option<(FieldPath<'s>, PhpFieldReference)> {
+    let (literal, reference) = php_field_argument(node)?;
+    Some((literal_path(source, &literal)?, reference))
+}
+
 pub fn php_field_path<'s>(source: &'s str, node: &SyntaxNode) -> Option<FieldPath<'s>> {
     php_field_path_for(source, node, is_php_filter_name)
 }
@@ -183,9 +212,8 @@ pub fn php_field_path_for<'s>(
     node: &SyntaxNode,
     accepts: impl FnOnce(&str) -> bool,
 ) -> Option<FieldPath<'s>> {
-    let (literal, creation) = php_field_argument(node)?;
-    accepts(&phpquery::object_class_name(&creation)).then_some(())?;
-    literal_path(source, &literal)
+    let (path, reference) = php_field_reference(source, node)?;
+    reference.accepts_filter(accepts).then_some(path)
 }
 
 /// The complete path segments before the one under the cursor.
@@ -247,23 +275,57 @@ pub fn is_twig_entity_reference(node: &SyntaxNode) -> bool {
     )
 }
 
-/// Whether `node` is the field-name argument of a DAL `*Filter` constructor.
+/// Whether `node` occupies a filter or Criteria field argument.
 pub fn is_php_field_reference(node: &SyntaxNode) -> bool {
     php_field_argument(node)
-        .is_some_and(|(_, creation)| is_php_filter_name(&phpquery::object_class_name(&creation)))
+        .is_some_and(|(_, reference)| reference.accepts_filter(is_php_filter_name))
 }
 
-fn php_field_argument(node: &SyntaxNode) -> Option<(SyntaxNode, SyntaxNode)> {
-    let string_node = phpquery::string_at(node)?;
-    let creation = phpquery::object_creation_at(node)?;
-    let index = phpquery::argument_index(&creation, &string_node)?;
-    let argument = phpquery::argument_name(&string_node);
-    if !(argument == "field" || (argument.is_empty() && index == 0))
-        || phpquery::argument_expression(&creation, index).as_ref() != Some(&string_node)
+fn php_field_argument(node: &SyntaxNode) -> Option<(SyntaxNode, PhpFieldReference)> {
+    let literal = phpquery::string_at(node)?;
+    let parent = literal.parent()?;
+    // Only a direct array value names a path. Keys, nested arrays, spreads
+    // and strings inside expressions must never receive replacement edits.
+    let list = parent.kind() == php::PHP_ARRAY_ITEM;
+    let expression = if list {
+        if parent.child_token_of_kind(php::TK_ELLIPSIS).is_some()
+            || phpquery::array_item_value(&parent).as_ref() != Some(&literal)
+            || phpquery::array_item_key(&parent).as_ref() == Some(&literal)
+        {
+            return None;
+        }
+        parent
+            .parent()
+            .filter(|node| node.kind() == php::PHP_ARRAY)?
+    } else {
+        literal.clone()
+    };
+    let argument = expression.parent()?;
+    if !matches!(argument.kind(), php::PHP_ARGUMENT | php::PHP_NAMED_ARGUMENT)
+        || argument.child_token_of_kind(php::TK_ELLIPSIS).is_some()
     {
         return None;
     }
-    Some((string_node, creation))
+    let call = argument.parent()?.parent()?;
+    let (parameter, reference) = match call.kind() {
+        php::PHP_OBJECT_CREATION if !list => (
+            "field",
+            PhpFieldReference::Filter(phpquery::object_class_name(&call)),
+        ),
+        php::PHP_MEMBER_CALL => match (phpquery::call_method_name(&call).as_str(), list) {
+            ("addAssociation" | "getAssociation", false) => {
+                ("path", PhpFieldReference::Association)
+            }
+            ("addAssociations", true) => ("paths", PhpFieldReference::Association),
+            ("addFields", true) => ("fields", PhpFieldReference::Field),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let name = phpquery::argument_name(&argument);
+    (name == parameter
+        || (name.is_empty() && phpquery::argument(&call, 0).as_ref() == Some(&argument)))
+    .then_some((literal, reference))
 }
 
 /// Conventional filter name for completion in custom DAL filters.
