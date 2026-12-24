@@ -232,7 +232,9 @@ fn app_script_literals_and_association_reads_use_the_owning_app() {
     let xml_docs = Arc::new(crate::script_xml::ScriptXml::default());
     let xml = |app: &str, name: &str| {
         let app = root.join(app);
-        std::fs::create_dir_all(app.join("Resources/config")).unwrap();
+        // Match the scanner's native separators for the exact config path lookup.
+        let config_dir = app.join("Resources").join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
         let manifest = app.join("manifest.xml");
         let source = "<manifest><meta><name>Demo</name></meta><permissions><read>product</read></permissions></manifest>";
         std::fs::write(&manifest, source).unwrap();
@@ -242,7 +244,7 @@ fn app_script_literals_and_association_reads_use_the_owning_app() {
                 source.as_bytes().to_vec(),
             ))
             .unwrap();
-        let config = app.join("Resources/config/config.xml");
+        let config = config_dir.join("config.xml");
         let source = format!(
             r#"<config schema="SystemConfig/Schema/config.xsd"><card><input-field type="bool"><name>{name}</name></input-field></card></config>"#
         );
