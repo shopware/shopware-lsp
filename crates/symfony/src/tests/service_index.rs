@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use swlsp_indexer::{CancelToken, FileScanner, Indexer, ParsedFile, Store};
+use swlsp_indexer::{CancelToken, FileScanner, Indexer, ParsedFile, Store, TransactionalRemover};
 
 use crate::ServiceIndex;
 
@@ -67,6 +67,13 @@ fn scanner_prepared_indexing_matches_direct_indexing() {
         );
     }
     assert_eq!(scanned_services, services(&direct));
+    for index in [scanned.as_ref(), &direct] {
+        assert_eq!(index.get_all_tags().unwrap(), ["app.transport"]);
+        assert_eq!(
+            index.get_services_by_tag("app.transport").unwrap(),
+            ["app.mailer"]
+        );
+    }
     assert_eq!(
         scanned.get_all_parameters().unwrap(),
         direct.get_all_parameters().unwrap()
@@ -81,5 +88,94 @@ fn scanner_prepared_indexing_matches_direct_indexing() {
 
     direct.close().unwrap();
     scanned.close().unwrap();
+    store.close().unwrap();
+}
+
+#[test]
+fn tags_survive_restart_and_follow_the_last_definition_in_each_file() {
+    let cache = tempfile::tempdir().unwrap();
+    let open = || ServiceIndex::new("/project", cache.path(), None).unwrap();
+    let index = open();
+    let xml = "/project/config/services.xml";
+    let yaml = "/project/config/other.yaml";
+    let file = |path: &str, source: &str| ParsedFile::new(path, source.as_bytes().to_vec());
+    index
+        .index(&file(
+            xml,
+            r#"<container><services>
+        <service id="z"><tag name="old"/></service>
+        <service id="z"><tag name="shared"/><tag name="xml"/></service>
+        <service id="untagged"/>
+    </services></container>"#,
+        ))
+        .unwrap();
+    index
+        .index(&file(
+            yaml,
+            "services:\n  a:\n    tags: [shared, yaml]\n  z:\n    tags: [shared]\n",
+        ))
+        .unwrap();
+    assert_eq!(index.get_all_tags().unwrap(), ["shared", "xml", "yaml"]);
+    assert_eq!(index.get_services_by_tag("shared").unwrap(), ["a", "z"]);
+    assert!(index.get_services_by_tag("old").unwrap().is_empty());
+    index.close().unwrap();
+
+    let index = open();
+    assert_eq!(index.get_all_tags().unwrap(), ["shared", "xml", "yaml"]);
+    assert_eq!(index.get_services_by_tag("shared").unwrap(), ["a", "z"]);
+    assert!(index.get_services_by_tag("Shared").unwrap().is_empty());
+    index
+        .index(&file(yaml, "services:\n  a:\n    tags: [new]\n"))
+        .unwrap();
+    assert_eq!(index.get_services_by_tag("shared").unwrap(), ["z"]);
+    assert!(index.get_services_by_tag("yaml").unwrap().is_empty());
+    assert_eq!(index.get_services_by_tag("new").unwrap(), ["a"]);
+    index
+        .index(&file(
+            xml,
+            r#"<container><services><service id="z"/></services></container>"#,
+        ))
+        .unwrap();
+    assert_eq!(index.get_all_tags().unwrap(), ["new"]);
+    index.clear().unwrap();
+    assert!(index.get_all_tags().unwrap().is_empty());
+    assert!(index.get_services_by_tag("new").unwrap().is_empty());
+    index.close().unwrap();
+}
+
+#[test]
+fn tag_removal_is_visible_to_readers_only_after_commit() {
+    let cache = tempfile::tempdir().unwrap();
+    let store = Store::open(cache.path().join("indexes.db")).unwrap();
+    let index = ServiceIndex::new("/project", cache.path(), Some(&store)).unwrap();
+    let path = "/project/config/services.yaml".to_owned();
+    index
+        .index(&ParsedFile::new(
+            path.clone(),
+            b"services:\n  app.example:\n    tags: [app.tag]\n".to_vec(),
+        ))
+        .unwrap();
+    let members = || index.get_services_by_tag("app.tag").unwrap();
+    for commit in [false, true] {
+        let mutation = store.begin_mutation(&CancelToken::new()).unwrap();
+        index
+            .removed_files_in(std::slice::from_ref(&path), &mutation)
+            .unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert_eq!(members(), ["app.example"]);
+                assert_eq!(index.get_all_tags().unwrap(), ["app.tag"]);
+            });
+        });
+        if commit {
+            mutation.commit().unwrap();
+        } else {
+            mutation.rollback().unwrap();
+            assert_eq!(members(), ["app.example"]);
+        }
+    }
+    assert!(members().is_empty());
+    assert!(index.get_all_tags().unwrap().is_empty());
+    index.close().unwrap();
     store.close().unwrap();
 }

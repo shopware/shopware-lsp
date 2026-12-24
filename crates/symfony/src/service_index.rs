@@ -23,6 +23,8 @@ use crate::path_match::path_matches_config_pattern;
 use crate::util::Lowercase;
 use crate::workspace_symbols::add_service_workspace_symbols;
 
+mod tags;
+
 const PATH_BINDINGS: u8 = 1 << 3;
 const PATH_SERVICES: u8 = 1;
 const PATH_PARAMETERS: u8 = 1 << 1;
@@ -36,7 +38,7 @@ struct PathState {
 
 #[derive(Default)]
 struct PrototypeCache {
-    services: Option<Arc<Vec<Service>>>,
+    expanded: Option<Arc<tags::ExpandedPrototypes>>,
     php_revision: u64,
     own_revision: u64,
 }
@@ -60,6 +62,7 @@ struct PreparedServices {
     parameters: Vec<Parameter>,
     bindings: BTreeMap<String, ConstructorBindings>,
     service_write: PathWrites<Service>,
+    tag_write: tags::TagWrites,
     parameter_write: PathWrites<Parameter>,
     prototype_write: PathWrites<ServicePrototype>,
 }
@@ -70,6 +73,7 @@ pub struct ServiceIndex {
     project_root: String,
     pub(crate) bindings: DataIndexer<ConstructorBindings>,
     pub(crate) services: DataIndexer<Service>,
+    tags: DataIndexer<tags::TagMembers>,
     pub(crate) parameters: DataIndexer<Parameter>,
     pub(crate) prototypes: DataIndexer<ServicePrototype>,
     container: Arc<ContainerCatalog>,
@@ -94,6 +98,7 @@ impl ServiceIndex {
     /// as an input (`ProblemAnalyzer::input_revision`).
     pub fn revision(&self) -> u64 {
         self.services.revision()
+            + self.tags.revision()
             + self.bindings.revision()
             + self.parameters.revision()
             + self.prototypes.revision()
@@ -112,6 +117,11 @@ impl ServiceIndex {
         let services = DataIndexer::repository(
             config_dir.join("symfony.service"),
             "symfony.services",
+            store,
+        )?;
+        let tags = DataIndexer::repository(
+            config_dir.join("symfony.service_tag"),
+            "symfony.service_tags",
             store,
         )?;
         let parameters = DataIndexer::repository(
@@ -141,6 +151,7 @@ impl ServiceIndex {
                 Err(error) => {
                     let _ = bindings.close();
                     let _ = services.close();
+                    let _ = tags.close();
                     let _ = parameters.close();
                     let _ = prototypes.close();
                     return Err(error);
@@ -156,6 +167,7 @@ impl ServiceIndex {
             project_root: project_root.to_owned(),
             bindings,
             services,
+            tags,
             parameters,
             prototypes,
             container: Arc::new(ContainerCatalog::new(project_root)),
@@ -319,11 +331,13 @@ impl ServiceIndex {
             );
             upsert(&mut prototype_write[0].1, key, prototype);
         }
+        let tag_write = tags::prepare(&service_write, &prototype_write);
         Some(PreparedServices {
             services,
             parameters,
             bindings,
             service_write,
+            tag_write,
             parameter_write,
             prototype_write,
         })
@@ -337,6 +351,7 @@ impl ServiceIndex {
             parameters,
             bindings,
             service_write,
+            tag_write,
             parameter_write,
             prototype_write,
         }) = prepared
@@ -387,6 +402,8 @@ impl ServiceIndex {
             }),
         )?;
 
+        self.tags.batch_save_items_in(mutation, tag_write)?;
+
         let mut states: HashMap<String, PathState> = HashMap::new();
         let mut add = |path: &str, kind: u8, present: bool| {
             let state = states
@@ -431,6 +448,7 @@ impl ServiceIndex {
         let results = [
             self.bindings.batch_delete_by_file_paths_in(mutation, paths),
             self.services.batch_delete_by_file_paths_in(mutation, paths),
+            self.tags.batch_delete_by_file_paths_in(mutation, paths),
             self.parameters
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.prototypes
@@ -458,6 +476,7 @@ impl ServiceIndex {
         let results = [
             self.bindings.clear_in(mutation),
             self.services.clear_in(mutation),
+            self.tags.clear_in(mutation),
             self.parameters.clear_in(mutation),
             self.prototypes.clear_in(mutation),
         ];
@@ -530,53 +549,6 @@ impl ServiceIndex {
             return Ok(self.container.get_service_by_id(id));
         }
         Ok(None)
-    }
-
-    /// All tag names, sorted.
-    pub fn get_all_tags(&self) -> Result<Vec<String>> {
-        let mut tags: HashSet<String> = HashSet::new();
-        for service in self.services.get_all_values_view()?.iter() {
-            tags.extend(service.tags.keys().cloned());
-            tags.extend(service.instanceof_tags.keys().cloned());
-        }
-        for prototype in self.prototypes.get_all_values_view()?.iter() {
-            tags.extend(prototype.tags.keys().cloned());
-            tags.extend(prototype.instanceof_tags.keys().cloned());
-        }
-        let mut tags: Vec<String> = tags.into_iter().collect();
-        tags.sort();
-        Ok(tags)
-    }
-
-    /// All service IDs with the given tag, sorted.
-    pub fn get_services_by_tag(&self, tag_name: &str) -> Result<Vec<String>> {
-        let values = self.services.get_all_values_view()?;
-        let php = self.php_index();
-        let mut services: Vec<String> = Vec::new();
-        let mut explicit_definitions: HashSet<&str> = HashSet::with_capacity(values.len());
-        let matches_conditional = |service: &Service| -> bool {
-            match (service.instanceof_tags.get(tag_name), php.as_ref()) {
-                (Some(target), Some(php)) => php.is_subtype_of(&service.class, target),
-                _ => false,
-            }
-        };
-        for value in values.iter() {
-            explicit_definitions.insert(&value.id);
-            if value.tags.contains_key(tag_name) || matches_conditional(value) {
-                services.push(value.id.clone());
-            }
-        }
-        let prototypes = self.expanded_prototype_services()?;
-        for service in prototypes.iter() {
-            if explicit_definitions.contains(service.id.as_str()) {
-                continue;
-            }
-            if service.tags.contains_key(tag_name) || matches_conditional(service) {
-                services.push(service.id.clone());
-            }
-        }
-        services.sort();
-        Ok(services)
     }
 
     /// Concrete services whose configured class can be assigned to
@@ -686,16 +658,21 @@ impl ServiceIndex {
     /// Services generated from prototypes for every matching concrete class,
     /// sorted by ID. Memoized per PHP and service revision.
     pub(crate) fn expanded_prototype_services(&self) -> Result<Arc<Vec<Service>>> {
+        Ok(self.expanded_prototypes()?.services.clone())
+    }
+
+    fn expanded_prototypes(&self) -> Result<Arc<tags::ExpandedPrototypes>> {
         let Some(php) = self.php_index() else {
-            return Ok(Arc::new(Vec::new()));
+            return Ok(Arc::default());
         };
         let php_revision = php.revision();
-        let own_revision = self.prototype_revision.load(Ordering::SeqCst);
+        let own_revision =
+            self.prototypes.revision() + self.prototype_revision.load(Ordering::SeqCst);
         let mut cache = self
             .prototype_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(services) = cache.services.as_ref()
+        if let Some(services) = cache.expanded.as_ref()
             && cache.php_revision == php_revision
             && cache.own_revision == own_revision
         {
@@ -754,8 +731,8 @@ impl ServiceIndex {
         }
         let mut services: Vec<Service> = expanded.into_values().collect();
         services.sort_by(|left, right| left.id.cmp(&right.id));
-        let services = Arc::new(services);
-        cache.services = Some(services.clone());
+        let services = Arc::new(tags::ExpandedPrototypes::new(services));
+        cache.expanded = Some(services.clone());
         cache.php_revision = php_revision;
         cache.own_revision = own_revision;
         Ok(services)
@@ -1047,6 +1024,7 @@ impl Indexer for ServiceIndex {
         let results = [
             self.bindings.close(),
             self.services.close(),
+            self.tags.close(),
             self.parameters.close(),
             self.prototypes.close(),
         ];

@@ -275,6 +275,14 @@ overlays live PHP declarations on the indexed definitions before resolving
 associations. Each snapshot builds its unscoped field and association lists
 on demand. Completion computes replacement ranges from the current document.
 
+The Symfony service index groups tag memberships by tag name and source
+file in `symfony.service_tags`. Completion reads the distinct keys. Navigation,
+Twig components and CMS resolvers query one tag at a time. Direct tags store
+service IDs. Conditional tags store the class and `instanceof` target so a PHP
+edit can change membership without reindexing configuration. Only tags declared
+on prototypes need prototype expansion. Its tag map shares the lifetime of
+the expanded services, and explicit IDs take precedence.
+
 Twig providers share a bounded cache of PHP members for the current semantic
 snapshot. The receiver type includes generic arguments, and the cache keeps
 the exact member spelling. A repository call specializes its own copy of the
