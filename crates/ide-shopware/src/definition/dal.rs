@@ -30,6 +30,31 @@ impl DalDefinitionProvider {
         }
         self
     }
+
+    fn script_location(
+        &self,
+        ctx: &Context,
+        request: &DefinitionRequest,
+    ) -> Option<protocol::Location> {
+        let scripts = self.criteria.as_ref()?.scripts.as_ref()?;
+        let offset = request_offset(request)?;
+        if let Some(lookup) = scripts.aggregation_at(ctx, request, offset) {
+            let result = lookup.selected(request.source())?;
+            return Some(protocol::Location {
+                uri: request_uri(request).to_owned(),
+                range: protocol_range(request.line_index()?, result.declaration),
+            });
+        }
+        let criteria = scripts.at(ctx, request, offset)?;
+        let reference = criteria.reference()?;
+        let (path, range, line) = reference.declaration();
+        Some(declaration_location(
+            criteria.live_lines(path),
+            path,
+            range,
+            line,
+        ))
+    }
 }
 
 fn declaration_location(
@@ -107,7 +132,7 @@ impl GotoDefinitionProvider for DalDefinitionProvider {
                     return Vec::new();
                 }
                 if !swlsp_shopware_dal::is_twig_entity_reference(node) {
-                    return Vec::new();
+                    return self.script_location(ctx, request).into_iter().collect();
                 }
                 let name = twigquery::literal_string_at(node)
                     .and_then(|literal| twigquery::string_value(&literal))

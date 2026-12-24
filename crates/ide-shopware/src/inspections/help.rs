@@ -799,6 +799,60 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "",
     ),
     help(
+        "app_script.invalid-aggregation-type",
+        "Use a case-sensitive aggregation type such as sum, avg, stats, terms or histogram. The quick fix corrects a close spelling.",
+        "Only literal types in resolved criteria are checked. A nested aggregation is checked under terms, histogram or filter.",
+        "Suppress this warning if a custom parser provides another aggregation type.",
+    ),
+    help(
+        "app_script.invalid-aggregation-value",
+        "Give each aggregation a non-empty, non-numeric name. Use a list of filters and a nested aggregation for filter. Histogram intervals are minute, hour, day, week, month, quarter and year.",
+        "The inspection skips computed values and does not validate time zones or date formats. Histogram intervals are case-insensitive.",
+        "Suppress this warning if the project accepts another form of the value.",
+    ),
+    help(
+        "app_script.invalid-filter-value",
+        "Give equals a scalar or null. For multiple values, use equalsAny or equalsAll with a non-empty list of scalars or nulls. Range comparisons accept numbers, non-empty strings and null.",
+        "Only literal values in resolved criteria are checked. The inspection skips computed values and does not validate date interval syntax or field-specific types.",
+        "Suppress this warning if a project-specific parser accepts the value.",
+    ),
+    help(
+        "app_script.invalid-filter-type",
+        "Use a supported filter type such as equals, equalsAny, range or multi. Type names are case-sensitive. The quick fix corrects a close spelling.",
+        "Only literal type names in structured filters are checked. Shorthand filters and dynamic types are skipped.",
+        "Suppress this warning if a project-specific parser accepts this filter type.",
+    ),
+    help(
+        "app_script.invalid-filter-operator",
+        "Use AND or OR for multi, or AND, OR or XOR for not. Range keys are gt, gte, lt and lte. The operator for since and until also accepts eq and neq.",
+        "Dynamic operators are skipped. Omitted logical operators default to AND.",
+        "Suppress this warning if the project extends the set of operators.",
+    ),
+    help(
+        "app_script.invalid-sort-direction",
+        "Use ASC or DESC for the order of a sort entry. An unsupported direction falls back to ascending order.",
+        "Lowercase and mixed-case directions are valid. Omitted directions, dynamic values and simple string sorts are skipped.",
+        "Omit order to use ascending order, or suppress this warning for a custom parser.",
+    ),
+    help(
+        "app_script.missing-criteria-property",
+        "Supply the properties named in the warning. For example, an equals filter needs field and value, and a sort entry needs field.",
+        "Dynamic values count as present. Incomplete hashes, computed keys and ambiguous criteria are skipped.",
+        "Suppress this warning if a project-specific parser supplies the missing properties.",
+    ),
+    help(
+        "app_script.unknown-aggregation-result",
+        "Use the exact result name from the criteria that produced this collection. For a filter, use the wrapped aggregation's name. The quick fix replaces the lookup name when one close spelling stands out.",
+        "Only literal get() names on resolved repository or store aggregation results are checked. Computed names, incomplete lists, duplicate names and ambiguous assignments are skipped.",
+        "Suppress this warning on the lookup if an extension supplies the result at runtime.",
+    ),
+    help(
+        "app_script.unknown-field",
+        "Use a DAL property name from the entity at this point in the criteria path. The quick fix replaces the misspelled segment when one close match stands out.",
+        "Only literal paths on known repository or store entities are checked. Dynamic criteria, ambiguous bindings, unresolved association targets and runtime keys are skipped.",
+        "Suppress the warning on the call if an optional extension provides the field at runtime.",
+    ),
+    help(
         "app_script.service-unavailable",
         "Use a service the hook provides, or move the script to a hook that provides it; \
          the hook is the directory of the script below Resources/scripts.",

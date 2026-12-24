@@ -31,6 +31,59 @@ impl DalHoverProvider {
         self
     }
 
+    fn script_hover(
+        &self,
+        ctx: &Context,
+        request: &HoverRequest,
+        offset: u32,
+    ) -> Option<protocol::Hover> {
+        let scripts = self.criteria.as_ref()?.scripts.as_ref()?;
+        if let Some(lookup) = scripts.aggregation_at(ctx, request, offset) {
+            let result = lookup.selected(request.source())?;
+            return Some(markdown_hover(
+                format!(
+                    "**Shopware aggregation** `{}`\n\n`{}`",
+                    result.kind, result.class
+                ),
+                Some(hover_protocol_range(lookup.range, request.line_index()?)),
+            ));
+        }
+        let criteria = scripts.at(ctx, request, offset)?;
+        let reference = criteria.reference()?;
+        let definition = reference.definition;
+        let entity = escape_markdown(&definition.name);
+        let (path, _, line) = reference.declaration();
+        let mut markdown = if let Some(field) = reference.field {
+            let kind = if field.association {
+                "association"
+            } else {
+                "field"
+            };
+            let mut text = format!(
+                "**Shopware DAL {kind}** `{entity}.{}`",
+                escape_markdown(&field.name)
+            );
+            if let Some(target) = reference.target {
+                let _ = write!(text, " → `{}`", escape_markdown(&target.name));
+            }
+            let _ = write!(text, "\n\n`{}`", escape_markdown(&field.type_));
+            if field.stored && !field.storage_name.is_empty() && field.storage_name != field.name {
+                let _ = write!(text, " · Column `{}`", escape_markdown(&field.storage_name));
+            }
+            text
+        } else {
+            format!("**Shopware DAL entity** `{entity}`")
+        };
+        let file = escape_markdown(swlsp_uriutil::filepath::base_name(path));
+        let uri = swlsp_uriutil::file_uri(path);
+        let class = escape_markdown(&definition.class);
+        let _ = write!(markdown, "\n\n`{class}` · [`{file}:{line}`]({uri}#L{line})");
+        Some(markdown_hover(
+            markdown,
+            Some(hover_protocol_range(reference.range, request.line_index()?)),
+        ))
+    }
+
     fn entity_hover(&self, index: &Index, name: &str) -> ProviderResult<Option<protocol::Hover>> {
         let mut definitions = index.definition(name)?;
         if definitions.is_empty() {
@@ -93,7 +146,7 @@ impl HoverProvider for DalHoverProvider {
                     .unwrap_or_default();
                 return self.entity_hover(criteria.index(), &name);
             }
-            return Ok(None);
+            return Ok(self.script_hover(ctx, request, offset));
         }
         if !matches!(extension.as_str(), ".js" | ".ts" | ".vue" | ".php") {
             return Ok(None);

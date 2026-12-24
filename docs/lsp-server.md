@@ -463,6 +463,22 @@ The checklist, in the order it appears above:
 9. **Return an empty result (or `None`)** when the provider does not apply, so
    it contributes nothing to the concatenated response.
 
+### Names scoped to one document
+
+For a name whose uses stay in the same document, implement
+`swlsp_ide::occurrences::OccurrenceResolver` once. Resolve the binding at the
+cursor in the live tree and return its declarations and reads as unique byte
+ranges in source order. For a rename, check the proposed name and reject
+collisions. A read can supply its own replacement, for example to preserve
+the key when renaming the value in a Twig shorthand hash.
+
+Wrap the resolver in `OccurrenceProvider` and register it for
+`document_highlight`, `references` and `rename` as needed. The adapter handles
+UTF-16 conversion, read and write markers, declaration filtering and validated
+edits. See `ide-shopware/src/script_criteria/occurrences.rs` for a standalone
+resolver. The Twig providers delegate to `ide-twig/src/locals.rs` after
+checking for PHP members whose references can span files.
+
 ## Registration
 
 Features are grouped by domain. Each domain crate (`crates/ide-php`,

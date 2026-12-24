@@ -2,6 +2,7 @@
 
 mod admin_api_contract;
 mod app_script;
+mod app_script_criteria;
 mod dal_definition;
 mod dal_entity;
 mod dal_field;

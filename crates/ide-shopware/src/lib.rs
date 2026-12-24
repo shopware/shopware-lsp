@@ -16,11 +16,14 @@ pub mod inlay;
 pub mod inspections;
 mod php_repository;
 pub mod scaffold;
+mod script_criteria;
 pub mod symbol;
 
 use std::sync::Arc;
 
 use dal_criteria::{Catalog, CriteriaEntities};
+use script_criteria::{AggregationNames, ScriptCriteria};
+use swlsp_ide::occurrences::OccurrenceProvider;
 use swlsp_ide::{Domain, Registrar, Services};
 
 pub use extension_config::register_extension_config_document_observer;
@@ -51,10 +54,20 @@ fn register(server: &Registrar<'_>, s: &Services) {
             services.clone(),
         );
     }
+    let scripts = (server.domain_enabled("shopware.dal")
+        && server.domain_enabled("shopware.appScripts"))
+    .then(|| {
+        Arc::new(ScriptCriteria::new(
+            catalog.clone(),
+            s.twig.clone(),
+            s.php(),
+        ))
+    });
     let criteria = CriteriaEntities {
         catalog,
         repositories: Some(repositories),
         admin: s.admin.clone(),
+        scripts,
     };
     inspections::register(server, s, &criteria);
     completion(server, s, criteria.clone());
@@ -136,6 +149,13 @@ fn completion(server: &Registrar<'_>, s: &Services, criteria: CriteriaEntities) 
 fn navigation(server: &Registrar<'_>, s: &Services, criteria: CriteriaEntities) {
     use crate::definition::*;
     use crate::hover::{DalHoverProvider, SnippetHoverProvider};
+
+    if let Some(scripts) = &criteria.scripts {
+        let names = Arc::new(OccurrenceProvider(AggregationNames(scripts.clone())));
+        server.document_highlight(names.clone());
+        server.references(names.clone());
+        server.rename(names);
+    }
 
     server.definition(Arc::new(SnippetDefinitionProvider::new(Some(
         s.snippets.clone(),

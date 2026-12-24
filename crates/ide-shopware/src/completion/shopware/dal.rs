@@ -1,5 +1,7 @@
 //! DAL entity and field names.
 
+mod script_criteria;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -126,7 +128,11 @@ impl CompletionProvider for DalCompletionProvider {
                 if swlsp_shopware_dal::is_twig_entity_reference(node) {
                     return self.definition_items();
                 }
-                Vec::new()
+                self.criteria
+                    .scripts
+                    .as_ref()
+                    .and_then(|scripts| script_criteria::complete(scripts, ctx, request))
+                    .unwrap_or_default()
             }
             ".php" => self.path_items(ctx, request).unwrap_or_default(),
             _ => Vec::new(),

@@ -655,6 +655,49 @@ fn check_live_url_field(
 }
 
 #[test]
+fn script_criteria_follow_hook_dal_and_open_php_changes() {
+    use super::twig_app_script_test::repository::{SCRIPT, fixture};
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fixture(root);
+    let source = "{% set c = {term: '🔎', sort: '-cover.ulr'} %}\n{% do services.store.search('product', c) %}";
+    write_file(root, SCRIPT, source);
+    let server = super::support::workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, SCRIPT);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let uris = [uri.clone()];
+    let key = (uri.clone(), "shopware.app_script.criteria".to_owned());
+    let before = audit(&server, &uris);
+    check_url_fix(&client, &uri, source, &before[&key]);
+    let media = "src/MediaDefinition.php";
+    let target = file_uri(&root.join(media));
+    let original = std::fs::read_to_string(root.join(media)).unwrap();
+    let changed = original.replace("'url', 'url'", "'url', 'ulr'");
+    let mut previous = check_live_url_field(&server, &client, &key, &target, &changed);
+
+    let factories = "src/Facades.php";
+    let changed_hook = std::fs::read_to_string(root.join(factories))
+        .unwrap()
+        .replace("'store'", "'other'");
+    for (file, contents, expected) in [
+        (media, changed, 0),
+        (media, original, 1),
+        (factories, changed_hook, 0),
+    ] {
+        write_file(root, file, &contents);
+        let current = wait_for_index_change(&server, &uris, &previous).expect("index change");
+        assert_ne!(previous[&key].input_revision, current[&key].input_revision);
+        assert_eq!(current[&key].diagnostics.len(), expected, "{file}");
+        previous = current;
+    }
+    client.shutdown().unwrap();
+}
+
+#[test]
 fn twig_translated_fields_follow_dal_updates() {
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -933,7 +976,7 @@ fn dal_field_paths_follow_saved_and_unsaved_php_definitions() {
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let root = project.path();
-    php_repository::fixture(root);
+    super::twig_app_script_test::repository::fixture(root);
     let js = "Resources/app/administration/src/view.ts";
     let source = "const c = new Criteria(); /* 🔎 */ c.addFilter(Criteria.equals('cover.ulr', true)); this.repositoryFactory.create('product').search(c);";
     write_file(root, js, source);
@@ -967,7 +1010,7 @@ fn dal_field_paths_respect_rule_and_domain_in_php() {
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let root = project.path();
-    php_repository::fixture(root);
+    super::twig_app_script_test::repository::fixture(root);
     let uri = file_uri(&root.join("src/Filter.php"));
     let code = "shopware.dal.unknown-field";
     for (configuration, severity) in [

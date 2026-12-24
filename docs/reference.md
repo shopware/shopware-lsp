@@ -766,6 +766,29 @@ unrelated comments between the statements. Set
   return checking, override compatibility, and abstract-method validation
 - PHP completion, hover, go-to-definition, references, signature help, rename,
   and diagnostics
+- In Shopware DAL filter constructors, the first positional argument or a
+  named `field` argument accepts a literal field path. In
+  `new EqualsFilter('product.manufacturer.name', $value)`, completion edits
+  just the current segment. Hover and Go to Definition resolve the entity,
+  association and field individually. When the repository is unknown, a
+  path such as `manufacturer.name` narrows to a unique association target
+  or to the only target declaring the selected field. Single fields without
+  a known owner fall back to a search across indexed definitions.
+  Concatenated, escaped and interpolated paths are skipped.
+- `shopware.dal.unknown-field` warns about the first unknown segment of
+  a literal path in a DAL filter. For example, in
+  `new EqualsFilter('product.manufacturer.nmae', $value)`, the quick fix
+  replaces just `nmae` with `name`. For unqualified fields such as
+  `productNumber`, the server follows a local or inline Criteria passed to
+  `search`, `searchIds` or `aggregate` in the same function. It reads the
+  repository collection type (such as `EntityRepository<ProductCollection>`)
+  or an explicit Symfony constructor binding (such as `product.repository`).
+  If several definitions use the same entity name, a unique collection
+  match identifies the definition. A service ID alone cannot distinguish them.
+  Completion can also use a property or variable name like `$productRepository`.
+  A name alone never triggers a warning or narrows navigation. Without a
+  known repository, diagnostics require a known entity prefix or an
+  unambiguous association target. Runtime properties and JSON keys are skipped.
 - PHP document outlines group namespaces, classes, interfaces, traits, enums,
   functions, methods, properties (including constructor promotion), and constants
 - Same-document PHP occurrence highlighting uses resolved symbol identities and
@@ -975,6 +998,127 @@ but an editor may still move the file without updating references.
   only; every other feature keeps reading the server's own syntax tree.
 
 ### Twig Template Support
+- Twig resolves both operands of `price-discount` independently. Hyphenated
+  HTML tags, Vue directives and attributes keep their full names.
+- Inline `#` comments in arrays, hashes and calls preserve element types and
+  argument positions. Escaped backslashes in `replace({'\\': ''})` leave the
+  closing quote intact, so analysis continues through the rest of the script.
+- Nested hashes can use adjacent closing braces. In
+  `{% set data = {total: 1, page: {item: product}} %}`, completion follows
+  `data.page.item` back to the product. Compact expressions such as
+  `{{ {page: {item: product}}}}` keep the final `}}` as the output delimiter.
+- In Shopware app scripts, the hook folder under `Resources/scripts/`
+  determines the PHP type of `hook` and which facades appear under
+  `services`. For example, in `product-page-loaded/main.twig`, completion,
+  hover and Go to Definition follow `hook.page.product` and
+  `services.repository.search()` into the indexed Shopware PHP classes.
+  Variables assigned with `set` keep their inferred types.
+- With `shopware.appScripts` and `shopware.dal` enabled, searches such as
+  `{% set result = services.repository.search('product', criteria) %}`
+  keep the search result's methods. In `{% for item in result.entities %}`,
+  completion, hover and Go to Definition follow `item.productNumber` to
+  the product entity. The same applies to `services.store.search()`,
+  `foreach`, and direct iteration or `.first()` where Shopware supports
+  them. Both facades use the indexed DAL entity class. Dynamic names
+  and missing or ambiguous definitions keep the PHP return type.
+- In app scripts, `services.repository` and `services.store` complete search
+  criteria for `search`, `ids`, and `aggregate`. For example, in
+  `{% set criteria = {filter: [{type: 'equals', field: 'manufacturer.name', value: 'Acme'}]} %}`
+  followed by `{% set result = services.repository.search('product', criteria) %}`,
+  typing `manufacturer.` offers fields of the manufacturer. This also works
+  for inline criteria, nested associations, field lists, and sorting.
+  Completion offers filter types and sort directions and skips keys already
+  present in the same hash. It also shows which filter properties are
+  required. For example, a `range` filter requires `field` and `parameters`,
+  while `queries` and `operator` are optional for `multi`.
+  The hook must provide the facade and the
+  entity name must be a literal. A local hash used for different entities
+  gets no criteria suggestions.
+- Hover and Go to Definition follow individual segments in these criteria.
+  In `manufacturer.name`, `manufacturer` opens the association in
+  `ProductDefinition.php` and `name` opens the translated field in
+  `ProductManufacturerDefinition.php`. Hover shows the field type and links
+  to the PHP declaration, including fields added by entity extensions.
+  Completion and navigation use unsaved Twig and PHP edits.
+- `app_script.unknown-field` warns about the first unknown field or association
+  in a literal criteria path. For example, the quick fix for
+  `manufacturer.nmae` replaces just `nmae` with `name`. The inspection skips
+  dynamic criteria, unresolved entities and keys inside runtime data such
+  as `customFields`. It offers a fix only for a single closest match.
+- The `shopware.app_script.criteria` inspection also checks filters and
+  sorting in literal criteria, including nested associations. For example,
+  `{type: 'equals', field: 'active'}` is missing `value`. An explicit
+  `value: null` is valid for `equals`. The inspection accepts `AND` and
+  `OR` for `multi`, and also `XOR` for `not`. Sort directions accept
+  `ASC` and `DESC` in any case. The quick fix for `order: 'DECS'`
+  replaces only the misspelling. Missing values are left for you to supply.
+  Configure [each warning separately](inspections.md#shopwareapp_scriptcriteria).
+- `app_script.invalid-filter-value` underlines invalid literals, including
+  an array passed to `equals`, an empty list passed to `equalsAny`, or
+  `false` in `parameters: {gte: false}`. For multiple values, choose
+  `equalsAny` or `equalsAll` according to the intended match. The inspection
+  also checks shorthand filters and requires non-empty interval strings
+  for `since` and `until`. It skips computed expressions and leaves interval
+  parsing and field-specific constraints to Shopware.
+- Inside `aggregations`, completion lists each type with its required
+  properties. For example, selecting `terms` offers `name` and `field` as
+  required and `limit`, `sort` and `aggregation` as optional. Use
+  `sort: {field: '_count', order: 'DESC'}` to put the largest buckets first.
+  Completion follows nested aggregations and filters. Hover and Go to
+  Definition resolve their DAL field paths, including bucket sort fields.
+  For `entity`, the `definition` value links to the indexed DAL entity.
+- `app_script.invalid-aggregation-type` and `app_script.invalid-aggregation-value`
+  flag unsupported types and invalid literal properties. Close spellings of
+  types and histogram intervals get quick fixes. Missing keys use
+  `app_script.missing-criteria-property`. Dynamic values are left alone.
+- After `{% set result = services.repository.aggregate('product', criteria) %}`,
+  `result.get('')` completes literal aggregation names from the criteria.
+  Go to Definition on the name opens its Twig declaration. For a `terms`
+  aggregation named `parent-ids`, `result.get('parent-ids').buckets` gives
+  each loop item the indexed PHP bucket type. A nested aggregation is
+  available through `bucket.result`. A `filter` exposes its inner result
+  under the inner name. The same lookup works through `search(...).aggregations`
+  and `getAggregations()` on both repository facades. Computed criteria,
+  duplicate names and ambiguous assignments keep the PHP return type.
+- Place the cursor on a result's `name` value or a literal `get()` argument
+  to highlight the declaration as a write and the matching lookups as reads.
+  Highlights, **Find References** and **Rename** follow aliases and shared
+  criteria in the current script. Separate declarations with the same name
+  stay independent. Rename preserves the quotes, skips computed lookups and
+  declines a change if a list is ambiguous or the new name would collide
+  with another aggregation or capture an existing lookup.
+- `app_script.unknown-aggregation-result` warns when a literal lookup such as
+  `result.get('parnet-ids')` has no matching result in that call's criteria.
+  If `parent-ids` is the only close spelling, the quick fix replaces just
+  the text between the quotes. Computed names, ambiguous assignments and
+  lists with dynamic or duplicate names skip this check.
+- App script completion includes methods such as `hook.setResponse()`.
+  In `store-api-*` scripts the `response` and `cache_key` blocks each get
+  their own hook and services. Nested custom blocks inherit that context.
+  The generated `@var services` annotation
+  for `Shopware\Core\Framework\Script\ServiceStubs` still offers only the
+  services available in that context. Explicit type overrides and local
+  Twig bindings take precedence.
+- The `shopware.appScripts` domain uses the project's indexed PHP hooks
+  and factories. Unknown hooks skip service availability checks. The
+  checks for unavailable services and missing manifest read permissions
+  ignore examples in Twig comments and strings.
+- App scripts resolve imports like
+  `{% import 'include/helpers.twig' as helpers %}` inside their own
+  `Resources/scripts/include/` folder. Path completion, macro completion,
+  navigation and missing-reference diagnostics keep identically named
+  helpers in different apps separate. Both `macro` and Shopware's
+  `sw_macro_function` declarations work with `import` and `from`.
+- In `{% foreach hook.page.products as key => item %}`, the key and item
+  types come from the collection. Completion, hover, Go to Definition
+  and rename follow both variables inside the loop. The `else` branch
+  sees the outer scope. The formatter preserves `foreach`, `endforeach`,
+  `break`, `continue` and `return`.
+- When a script macro explicitly returns a value on every path, hover
+  shows the type for that call. For example, if `helpers.pick(page)`
+  ends with `{% return page.product %}`, completion on
+  `helpers.pick(hook.page).` offers the product's members. Bare returns,
+  fallthrough and unresolved return expressions leave the type unknown.
 - Native whole-document Twig/HTML formatting through
   `textDocument/formatting`, using the current unsaved CST and the editor's
   `tabSize` / `insertSpaces` options. Templates below
@@ -1144,6 +1288,14 @@ but an editor may still move the file without updating references.
   indexed `TranslatedField` names. Hover uses the getter type when available.
   Go to Definition opens the field declaration. The existing
   `twig.member.missing` rule flags likely typos in translated keys.
+- In the full profile, place the cursor on a local `set`, `for` or `foreach`
+  variable to highlight assignments as writes and uses as reads. Highlights,
+  Find References and Rename follow the same scope. For example, in
+  `{% for section in cmsPage.sections %}`,
+  selecting `section` includes its use in `section.backgroundColor` and
+  skips a nested loop that declares its own `section`. You can also start
+  from a shorthand hash entry. Renaming `color` to `accent` in `{color}`
+  produces `{color: accent}` to preserve the key.
 - Find References on a typed Twig attribute includes the PHP declaration
   when requested, PHP callers, and matching Twig usages. For an unambiguous
   member, Rename also works from Twig. Renaming `section.backgroundColor` to
@@ -1797,8 +1949,19 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
   `getAssociation('…')` sub-criteria, attribute entities and the associations
   entity extensions add. A Criteria taken over from the component a file
   overrides or extends (`this.$super('…')`) resolves through that component;
-  elsewhere they
-  fall back to the fields of every entity
+  without a known repository, an explicit entity prefix or an unambiguous
+  association target can still narrow the path. When both the repository and
+  the prefix are unknown, lookup falls back to fields across entities. For
+  a known but invalid path, only completion offers that fallback.
+  As in PHP filters and Twig app scripts, field
+  paths reflect unsaved edits to PHP definitions and entity extensions.
+- In JavaScript, TypeScript and Vue scripts, `shopware.dal.unknown-field`
+  checks filters, sorting, aggregations, field lists and associations when
+  a repository receives the Criteria in the same file. It follows
+  `getAssociation('…')` into nested criteria and suggests a replacement
+  only when one spelling stands out. Disable the rule with
+  `diagnostics.rules.shopware.dal.unknown-field` set to `off`.
+  Twig app scripts retain their separate `app_script.unknown-field` setting.
 - Indexed Administration modules with completion, hover, navigation, cached
   references, and conservative missing-module diagnostics for
   `getModuleRegistry().get(...)`/`.has(...)`; module configuration objects may
@@ -1969,6 +2132,7 @@ whose name `ApiService` uses already gets the HTTP method appended
 | Missing Administration filter registration | Warning | JS/TS (admin) |
 | Misspelled Application container member | Warning | JS/TS/Vue (admin) |
 | Misspelled Shopware DAL entity name | Warning | JS/TS/Vue (admin) |
+| Unknown Shopware DAL field or association | Warning | PHP, JS/TS/Vue (admin) |
 | Missing Shopware CMS element or block registration | Warning | JS/TS (admin) |
 | Non-writable component model binding | Warning | Twig (admin) |
 | Incompatible typed component model binding | Warning | Twig (admin) |
