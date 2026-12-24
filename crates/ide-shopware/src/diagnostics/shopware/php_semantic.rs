@@ -57,8 +57,7 @@ pub const SEARCH_IDS: &str = "shopware.php.repository.ids_only";
 pub const CONFIG_CLEANUP: &str = "shopware.php.plugin.redundant_config_delete";
 pub const SHOPWARE_PHP_EMPTY_CATCH_CODE: &str = "shopware.php.catch.empty";
 
-pub(super) const ENTITY_REPOSITORY_CLASS: &str =
-    "Shopware\\Core\\Framework\\DataAbstractionLayer\\EntityRepository";
+pub(super) use crate::php_repository::ENTITY_REPOSITORY_CLASS;
 const PAYMENT_HANDLER_CLASS: &str =
     "Shopware\\Core\\Checkout\\Payment\\Cart\\PaymentHandler\\AbstractPaymentHandler";
 const SCHEDULED_TASK_CLASS: &str =

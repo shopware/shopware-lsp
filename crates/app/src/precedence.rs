@@ -226,6 +226,8 @@ pub(crate) const PRECEDENCE: Precedence = Precedence(&[
     (
         "hover",
         &[
+            // A literal DAL field path is more specific than PHP's string hover.
+            "ide_shopware.DalHoverProvider",
             "phpsemantic.Provider",
             "ide_symfony.HttpClientHoverProvider",
             "ide_symfony.ConsoleHelperHoverProvider",
@@ -249,7 +251,6 @@ pub(crate) const PRECEDENCE: Precedence = Precedence(&[
             "ide_twig.TwigRenderBlockHoverProvider",
             "ide_twig.TwigHoverProvider",
             "ide_shopware.SnippetHoverProvider",
-            "ide_shopware.DalHoverProvider",
             "ide_twig.TwigVersioningHoverProvider",
             "ide_admin.AdminHoverProvider",
         ],

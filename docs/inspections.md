@@ -896,6 +896,22 @@ Languages: javascript, vue. Domain: `shopware`.
 - Exceptions: A name without a close match is only reported where Shopware's own entities are indexed, and never when it starts with custom_entity_ or ce_, the prefixes of custom entities created at runtime. A name that is not a string literal is not checked.
 - Opt out: Guard an optional entity with EntityDefinition.has('name'); has() is not checked.
 
+## `shopware.dal.field`
+
+Checks literal DAL field and association paths in PHP filters and Administration Criteria.
+
+Languages: php, javascript, vue. Domain: `shopware.dal`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.dal.unknown-field` | warning | yes |
+
+**`shopware.dal.unknown-field`**
+
+- Fix: Use a DAL property or association on the entity named in the warning. The quick fix replaces only the misspelled segment when there is one close match.
+- Exceptions: Checks literal PHP filter paths with a known prefix or repository and Administration Criteria passed to a known repository. PHP uses the repository collection type and explicit constructor service bindings. Dynamic paths, ambiguous roots, runtime properties and JSON keys are skipped.
+- Opt out: Suppress this warning for fields supplied at runtime by an extension.
+
 ## `shopware.decoration`
 
 Decorators type-hinting the concrete service instead of its abstract class.

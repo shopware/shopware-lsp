@@ -587,6 +587,73 @@ fn twig_app_script_inputs_follow_hook_and_factory_updates() {
     client.shutdown().unwrap();
 }
 
+// Twig and Administration criteria should offer the same edit for cover.ulr.
+fn check_url_fix(client: &TestClient, uri: &str, source: &str, inspection: &InspectionAudit) {
+    assert!(inspection.input_revision.is_some());
+    let [problem] = inspection.diagnostics.as_slice() else {
+        panic!("{:?}", inspection.diagnostics);
+    };
+    let start = source.split_once("ulr").unwrap().0.encode_utf16().count() as u32;
+    assert_eq!(problem.range.start.character, start);
+    assert_eq!(problem.range.end.character, start + 3);
+    let actions = client.call(
+        "textDocument/codeAction",
+        json!({
+            "textDocument":{"uri":uri}, "range":problem.range,
+            "context":{"diagnostics":[problem],"only":["quickfix"]}
+        }),
+    );
+    let edit = &actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["title"] == "Replace with 'url'")
+        .unwrap_or_else(|| panic!("{actions}"))["edit"];
+    let replacement = edit["changes"]
+        .get(uri)
+        .unwrap_or(&edit["documentChanges"][0]["edits"]);
+    assert_eq!(replacement[0]["range"], json!(problem.range));
+    assert_eq!(replacement[0]["newText"], "url");
+}
+
+fn check_live_url_field(
+    server: &Server,
+    client: &TestClient,
+    key: &(String, String),
+    target: &str,
+    changed: &str,
+) -> HashMap<(String, String), InspectionAudit> {
+    let uris = std::slice::from_ref(&key.0);
+    // The notifications are asynchronous. A request on the consumer also
+    // verifies the cached report gets invalidated before the uncached audit.
+    let reports_typo = || {
+        let result = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":key.0}}),
+        );
+        result["items"].as_array().unwrap().iter().any(|item| {
+            item["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("'ulr'"))
+        })
+    };
+    let initial = audit(server, uris);
+    assert!(initial[key].input_revision.is_some());
+    client.open(target, 1, changed);
+    assert!(!reports_typo());
+    let current = audit(server, uris);
+    assert!(current[key].input_revision.is_some());
+    assert_ne!(current[key].input_revision, initial[key].input_revision);
+    assert!(current[key].diagnostics.is_empty());
+    client.close_document(target);
+    assert!(reports_typo());
+    let restored = audit(server, uris);
+    assert!(restored[key].input_revision.is_some());
+    assert_ne!(restored[key].input_revision, current[key].input_revision);
+    assert_eq!(restored[key].diagnostics.len(), 1);
+    restored
+}
+
 #[test]
 fn twig_translated_fields_follow_dal_updates() {
     let project = tempfile::tempdir().unwrap();
@@ -860,3 +927,75 @@ fn twig_include_arguments_follow_live_types_and_php_members() {
     assert_eq!(after[&key].diagnostics.len(), 2);
     client.shutdown().unwrap();
 }
+
+#[test]
+fn dal_field_paths_follow_saved_and_unsaved_php_definitions() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    php_repository::fixture(root);
+    let js = "Resources/app/administration/src/view.ts";
+    let source = "const c = new Criteria(); /* 🔎 */ c.addFilter(Criteria.equals('cover.ulr', true)); this.repositoryFactory.create('product').search(c);";
+    write_file(root, js, source);
+    let server = super::support::workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(
+        root,
+        json!({"configuration":{"domains":{"shopware.appScripts":false}}}),
+    );
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = open(&client, root, js);
+    client.wait_diagnostics(&[uri.as_str()]);
+    let uris = [uri.clone()];
+    let key = (uri.clone(), "shopware.dal.field".to_owned());
+    let before = audit(&server, &uris);
+    check_url_fix(&client, &uri, source, &before[&key]);
+    let media = "src/MediaDefinition.php";
+    let target = file_uri(&root.join(media));
+    let original = std::fs::read_to_string(root.join(media)).unwrap();
+    let changed = original.replace("'url', 'url'", "'url', 'ulr'");
+    let restored = check_live_url_field(&server, &client, &key, &target, &changed);
+    write_file(root, media, &changed);
+    let saved = wait_for_index_change(&server, &uris, &restored).expect("index change");
+    assert_ne!(saved[&key].input_revision, restored[&key].input_revision);
+    assert!(saved[&key].diagnostics.is_empty());
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn dal_field_paths_respect_rule_and_domain_in_php() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    php_repository::fixture(root);
+    let uri = file_uri(&root.join("src/Filter.php"));
+    let code = "shopware.dal.unknown-field";
+    for (configuration, severity) in [
+        (json!({"diagnostics":{"rules":{(code):"error"}}}), Some(1)),
+        (json!({"diagnostics":{"rules":{(code):"off"}}}), None),
+        (json!({"domains":{"shopware.dal":false}}), None),
+    ] {
+        let server = super::support::workspace_server(root, cache.path());
+        let client = TestClient::start(&server);
+        client.initialize(root, json!({"configuration":configuration}));
+        client.wait_notification("shopware/indexingCompleted");
+        client.open(&uri, 1, "<?php new EqualsFilter('product.cover.ulr', 1);");
+        let result = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        let diagnostic = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == code);
+        assert_eq!(
+            diagnostic.map(|d| d["severity"].as_u64().unwrap()),
+            severity,
+            "{configuration}: {result}"
+        );
+        client.shutdown().unwrap();
+    }
+}
+
+mod php_repository;

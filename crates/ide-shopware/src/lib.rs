@@ -14,11 +14,13 @@ pub mod formatting;
 pub mod hover;
 pub mod inlay;
 pub mod inspections;
+mod php_repository;
 pub mod scaffold;
 pub mod symbol;
 
 use std::sync::Arc;
 
+use dal_criteria::{Catalog, CriteriaEntities};
 use swlsp_ide::{Domain, Registrar, Services};
 
 pub use extension_config::register_extension_config_document_observer;
@@ -32,9 +34,31 @@ fn register(server: &Registrar<'_>, s: &Services) {
     if server.domain_enabled("shopware") {
         register_extension_config_document_observer(server, &s.extension_config);
     }
-    inspections::register(server, s);
-    completion(server, s);
-    navigation(server, s);
+    let catalog = Arc::new(Catalog::new(s.dal.clone(), Some(server.server.downgrade())));
+    let services = server
+        .domain_enabled("symfony.services")
+        .then(|| s.services.clone());
+    let repositories = Arc::new(php_repository::RepositoryResolver::new(
+        s.php.clone(),
+        services.clone(),
+        server.server.downgrade(),
+    ));
+    if server.domain_enabled("shopware.dal") {
+        dal_criteria::observer::register(
+            server,
+            catalog.clone(),
+            repositories.clone(),
+            services.clone(),
+        );
+    }
+    let criteria = CriteriaEntities {
+        catalog,
+        repositories: Some(repositories),
+        admin: s.admin.clone(),
+    };
+    inspections::register(server, s, &criteria);
+    completion(server, s, criteria.clone());
+    navigation(server, s, criteria);
 
     server.action(Arc::new(codeaction::SnippetCodeActionProvider::new(Some(
         s.snippets.clone(),
@@ -86,7 +110,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
     )));
 }
 
-fn completion(server: &Registrar<'_>, s: &Services) {
+fn completion(server: &Registrar<'_>, s: &Services, criteria: CriteriaEntities) {
     use crate::completion::*;
 
     server.completion(Arc::new(SnippetCompletionProvider::new(Some(
@@ -101,9 +125,7 @@ fn completion(server: &Registrar<'_>, s: &Services) {
         ),
         Arc::new(admin_module::AdminIcons::new(s.root.clone())),
     )));
-    server.completion(Arc::new(
-        DalCompletionProvider::new(s.dal.clone()).with_admin(s.admin.clone()),
-    ));
+    server.completion(Arc::new(DalCompletionProvider { criteria }));
     server.completion(Arc::new(SystemConfigCompletionProvider::new(
         s.system_config.clone(),
         s.php(),
@@ -111,7 +133,7 @@ fn completion(server: &Registrar<'_>, s: &Services) {
     server.completion(Arc::new(ThemeCompletionProvider::new(s.theme.clone())));
 }
 
-fn navigation(server: &Registrar<'_>, s: &Services) {
+fn navigation(server: &Registrar<'_>, s: &Services, criteria: CriteriaEntities) {
     use crate::definition::*;
     use crate::hover::{DalHoverProvider, SnippetHoverProvider};
 
@@ -121,9 +143,9 @@ fn navigation(server: &Registrar<'_>, s: &Services) {
     server.definition(Arc::new(FeatureDefinitionProvider::new(Some(
         s.features.clone(),
     ))));
-    server.definition(Arc::new(
-        DalDefinitionProvider::new(Some(s.dal.clone())).with_admin(s.admin.clone()),
-    ));
+    server.definition(Arc::new(DalDefinitionProvider {
+        criteria: Some(criteria.clone()),
+    }));
     server.definition(Arc::new(SystemConfigDefinitionProvider::new(
         Some(s.system_config.clone()),
         s.php(),
@@ -135,7 +157,7 @@ fn navigation(server: &Registrar<'_>, s: &Services) {
         s.root.clone(),
         s.snippets.clone(),
     )));
-    server.hover(Arc::new(
-        DalHoverProvider::new(Some(s.dal.clone())).with_admin(s.admin.clone()),
-    ));
+    server.hover(Arc::new(DalHoverProvider {
+        criteria: Some(criteria),
+    }));
 }

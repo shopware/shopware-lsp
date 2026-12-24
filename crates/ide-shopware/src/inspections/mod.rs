@@ -19,7 +19,11 @@ use std::sync::Arc;
 
 use crate::diagnostics::StoreComplianceResolver;
 
-pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
+pub(crate) fn register(
+    server: &Registrar<'_>,
+    s: &Services,
+    criteria: &crate::dal_criteria::CriteriaEntities,
+) {
     let php = || s.php();
     let add = |inspection| server.inspection(inspection);
 
@@ -44,6 +48,7 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     add(analyzer(diagnostics::DalEntityAnalyzer::new(Some(
         s.dal.clone(),
     ))));
+    add(analyzer(diagnostics::DalFieldAnalyzer(criteria.clone())));
     add(analyzer(diagnostics::DalDefinitionAnalyzer::new(
         php(),
         Some(s.dal.clone()),

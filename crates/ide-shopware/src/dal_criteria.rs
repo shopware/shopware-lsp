@@ -1,40 +1,174 @@
-//! The entity of a Criteria that Administration code inherits from the
-//! component it overrides or extends.
+//! Resolve literal paths against the same live DAL catalog across languages.
+pub(crate) mod check;
+pub(crate) mod observer;
+pub(crate) mod php;
+mod snapshot;
+pub(crate) use snapshot::{Catalog, Snapshot};
 
 use std::sync::Arc;
-
 use swlsp_admin::AdminComponentIndexer;
-use swlsp_shopware_dal::{Definition, Index};
-use swlsp_syntax::SyntaxNode;
+use swlsp_language::LanguageId;
+use swlsp_lsp::{Context, SyntaxContext};
+use swlsp_shopware_dal::{
+    Definition, Field, FieldResolution, FieldSegment, Index, JsFieldReferenceKind,
+    follow_associations, is_php_filter_name, js_criteria_root_with, js_field_path,
+    php_field_path_for, unique_entity_definition,
+};
+
+pub(crate) fn scoped_definition<'a>(
+    definitions: &'a [Definition],
+    entity: &str,
+    associations: &[String],
+) -> Option<&'a Definition> {
+    follow_associations(
+        definitions,
+        unique_entity_definition(definitions, entity)?,
+        associations,
+    )
+}
 
 /// How many `Component.extend` parents are followed.
 const MAX_PARENTS: usize = 4;
 
-/// Resolves Criteria field paths, across component files where needed.
 #[derive(Clone)]
 pub(crate) struct CriteriaEntities {
-    dal: Arc<Index>,
-    admin: Option<Arc<AdminComponentIndexer>>,
+    pub(crate) catalog: Arc<Catalog>,
+    pub(crate) repositories: Option<Arc<crate::php_repository::RepositoryResolver>>,
+    pub(crate) admin: Option<Arc<AdminComponentIndexer>>,
+}
+
+pub(crate) struct Fields<'d, 's> {
+    pub snapshot: &'d Snapshot,
+    resolution: FieldResolution<'s, 'd>,
+    pub segment: FieldSegment<'s>,
+    pub associations_only: bool,
+}
+
+impl<'d> Fields<'d, '_> {
+    pub fn owner(&self) -> Option<&'d Definition> {
+        Some(self.resolution.step()?.definition)
+    }
+
+    pub fn entity_prefix(&self) -> Option<&'d Definition> {
+        let step = self.resolution.step()?;
+        step.entity_prefix.then_some(step.definition)
+    }
+
+    pub fn matches<'a>(
+        &'a self,
+        ctx: &'a Context,
+    ) -> impl Iterator<Item = (&'d Definition, &'d Field)> + 'a {
+        // A partially indexed project can still offer matches by field name.
+        // A known invalid prefix must not jump to unrelated declarations.
+        let global = match self.resolution {
+            FieldResolution::UnknownRoot => self.snapshot.definitions.as_slice(),
+            _ => &[],
+        };
+        let scoped = self
+            .resolution
+            .step()
+            .and_then(|step| Some((step.definition, step.field?)));
+        scoped
+            .into_iter()
+            .chain(
+                global
+                    .iter()
+                    .take_while(|_| !ctx.is_cancelled())
+                    .flat_map(move |definition| {
+                        definition
+                            .fields
+                            .iter()
+                            .filter(move |field| field.name == self.segment.name)
+                            .map(move |field| (definition, field))
+                    }),
+            )
+            .filter(move |(_, field)| !self.associations_only || field.association)
+    }
 }
 
 impl CriteriaEntities {
-    pub(crate) fn new(dal: Arc<Index>, admin: Option<Arc<AdminComponentIndexer>>) -> Self {
-        Self { dal, admin }
+    pub(crate) fn new(index: Arc<Index>) -> Self {
+        Self {
+            catalog: Arc::new(Catalog::new(index, None)),
+            repositories: None,
+            admin: None,
+        }
     }
 
-    /// The definition whose fields the path segment at `offset` names.
-    pub(crate) fn definition<'a>(
+    pub(crate) fn index(&self) -> &Index {
+        &self.catalog.index
+    }
+
+    /// Keep the syntax and the definition snapshot alive for the whole request.
+    pub(crate) fn with_fields<T>(
         &self,
-        definitions: &'a [Definition],
-        node: &SyntaxNode,
+        ctx: &Context,
+        syntax: &SyntaxContext,
         offset: u32,
-    ) -> Option<&'a Definition> {
-        swlsp_shopware_dal::js_criteria_definition(
-            definitions,
-            node,
-            offset,
-            &|component, member| self.inherited(component, member),
-        )
+        completion: bool,
+        visit: impl FnOnce(Fields<'_, '_>) -> T,
+    ) -> Option<T> {
+        if ctx.is_cancelled() {
+            return None;
+        }
+        let node = syntax.node.as_ref()?;
+        let mut php_scopes = None;
+        let (path, association, root) = if syntax.language == Some(LanguageId::Php) {
+            let path = php_field_path_for(syntax.source(), node, |class| {
+                // Read imports only for a potential filter field.
+                if let (Some(doc), Some(root)) = (syntax.document.as_deref(), syntax.root.as_ref())
+                {
+                    let scopes = php_scopes.insert(php::Scopes::new(
+                        root,
+                        doc,
+                        self.repositories.as_deref(),
+                    ));
+                    if php::is_dal_filter(&scopes.names, class) {
+                        return true;
+                    }
+                }
+                is_php_filter_name(class)
+            });
+            (path?, false, None)
+        } else {
+            let (path, kind) = js_field_path(syntax.source(), node)?;
+            let root =
+                js_criteria_root_with(node, &|component, member| self.inherited(component, member));
+            (path, kind == JsFieldReferenceKind::Association, root)
+        };
+        let segment = path.segment_at(offset)?;
+        let snapshot = self.catalog.snapshot(ctx)?;
+        let definitions = &snapshot.definitions;
+        let resolution = if let Some(root) = root {
+            root.field_at(definitions, path, offset)
+                .map_or(FieldResolution::Unresolved, FieldResolution::Scoped)
+        } else if let Some(scope) = php_scopes
+            .as_mut()
+            .and_then(|scopes| scopes.resolve(ctx, node, definitions))
+            .filter(|scope| scope.repository.confirmed || (completion && !path.value.contains('.')))
+        {
+            scope
+                .owner(definitions)
+                .and_then(|owner| {
+                    path.resolve_at(definitions, owner, scope.allows_entity_prefix(), offset)
+                })
+                .map_or(FieldResolution::Unresolved, FieldResolution::Scoped)
+        } else {
+            path.unscoped_at(definitions, offset, || ctx.is_cancelled())
+        };
+        if ctx.is_cancelled()
+            || (syntax.language == Some(LanguageId::Php)
+                && segment.range.start() != path.start
+                && resolution.step().is_none())
+        {
+            return None;
+        }
+        Some(visit(Fields {
+            snapshot: &snapshot,
+            resolution,
+            segment,
+            associations_only: association || segment.has_suffix,
+        }))
     }
 
     /// The entity the member `member` of `component` is searched on, read
@@ -49,7 +183,7 @@ impl CriteriaEntities {
                     if file.is_empty() {
                         continue;
                     }
-                    if let Ok(Some(entity)) = self.dal.criteria_member_entity(file, member) {
+                    if let Ok(Some(entity)) = self.index().criteria_member_entity(file, member) {
                         return Some(entity);
                     }
                 }
