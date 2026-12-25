@@ -6,15 +6,46 @@ fn search_result_reads_offer_only_confirmed_collection_delegates() {
     let cache = tempfile::tempdir().unwrap();
     let root = project.path();
     fixture(root);
-    let result = root.join("src/Result.php");
-    let class = std::fs::read_to_string(&result).unwrap().replace(
-        "public function getTotal()",
-        "/** @deprecated */ public function first() {}
-        /** @deprecated */ public function getElements(): array {}
-        /** @deprecated */ public function add($x) {}
-        public function getTotal()",
+    let methods = r"
+        public function getIds(): array {}
+        public function count(): int {}
+        public function get($key) {}
+        public function last() {}
+        public function isEmpty(): bool {}
+        public function map(\Closure $closure): array {}
+        public function reduce(\Closure $closure, $initial = null) {}
+        public function getCustomFieldsValues(string ...$fields): array {}
+        public function slice(int $offset): static {}
+        public function insert(int $pos, $item): void {}
+        public function add($item): void {}
+    ";
+    let collection = std::fs::read_to_string(root.join("src/Collection.php")).unwrap();
+    let collection = collection.replace(
+        "public function first()",
+        &format!(
+            "{methods}
+        /** @deprecated */ public function getKeys(): array {{}}
+        public function getAt(int $index, $required) {{}}
+        public function first()"
+        ),
     );
-    write_file(root, "src/Result.php", &class);
+    write_file(root, "src/Collection.php", &collection);
+    let result = std::fs::read_to_string(root.join("src/Result.php")).unwrap();
+    let deprecated = format!(
+        "{methods}
+        public function first() {{}}
+        public function getElements(): array {{}}
+        public function getKeys(): array {{}}
+        public function getAt(int $index) {{}}
+        public function has($key): bool {{}}
+    "
+    )
+    .replace("public function", "/** @deprecated */ public function");
+    let result = result.replace(
+        "public function getTotal()",
+        &format!("{deprecated}public function getTotal()"),
+    );
+    write_file(root, "src/Result.php", &result);
     let script = file_uri(&root.join(SCRIPT));
     let server = workspace_server(root, cache.path());
     let client = TestClient::start(&server);
@@ -43,7 +74,31 @@ fn search_result_reads_offer_only_confirmed_collection_delegates() {
         ("elements", true),
         ("first()", true),
         ("getElements()", true),
+        ("ids", true),
+        ("getIds()", true),
+        ("count", true),
+        ("count()", true),
+        ("last", true),
+        ("empty", true),
+        ("get(item.id)", true),
+        ("map(item => item.id)", true),
+        ("reduce(callback, 0)", true),
+        ("getCustomFieldsValues('foo', 'bar')", true),
+        ("keys", false),        // deprecated on the target too
+        ("has(id)", false),     // absent on the collection
+        ("getAt(1)", false),    // incompatible target signature
+        ("getAt(1, 2)", false), // too many arguments for the source
         ("first(1)", false),
+        ("get", false),
+        ("get()", false),
+        ("get(key: id)", false),
+        ("get(...ids)", false),
+        ("get(id, id)", false),
+        ("map(42)", false),
+        ("map([])", false),
+        ("get(id", false),
+        ("slice(0)", false),
+        ("insert(0, item)", false),
         ("add(item)", false),
     ]
     .into_iter()
@@ -77,7 +132,7 @@ fn search_result_reads_offer_only_confirmed_collection_delegates() {
         assert_eq!(edits.as_array().unwrap().len(), 1);
         let change = &edits[0];
         assert_eq!(change["range"], issue["range"]);
-        let name = read.trim_end_matches("()");
+        let name = read.split('(').next().unwrap();
         assert_eq!(change["newText"], format!("entities.{name}"));
         let start = src[..src.rfind(read).unwrap()].encode_utf16().count();
         assert_eq!(change["range"]["start"]["character"], start);

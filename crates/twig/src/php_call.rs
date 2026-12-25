@@ -97,6 +97,55 @@ impl PhpAccessResolver<'_> {
         self.arguments_problem(name_node, &methods, &passed)
     }
 
+    /// Can a rewrite move this attribute to another receiver without
+    /// changing its arguments? Check both signatures, including an implicit
+    /// no-argument call via Twig's getter shorthand.
+    pub(crate) fn can_forward_call(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+        accessor: &SyntaxNode,
+        source: &ResolvedMember,
+        target: &ResolvedMember,
+    ) -> bool {
+        let methods = [source, target];
+        if methods
+            .iter()
+            .any(|m| m.symbol.flags.has(Flags::GENERATED_STUB))
+        {
+            return false;
+        }
+        let passed = if let Some(call) = accessor_call(accessor) {
+            let Some(args) = direct_child(&call, TWIG_ARGUMENTS) else {
+                return false;
+            };
+            if args.child_token_of_kind(TK_CLOSE_PARENTHESIS).is_none()
+                || args.descendants().any(|node| node.kind() == ERROR)
+            {
+                return false;
+            }
+            let Some(passed) = self.passed_arguments(path, root, &args) else {
+                return false;
+            };
+            passed
+        } else {
+            Vec::new()
+        };
+        if passed.is_empty() {
+            return methods.iter().all(|m| {
+                m.symbol
+                    .parameters
+                    .iter()
+                    .all(|p| p.optional || p.flags.has(Flags::VARIADIC))
+            });
+        }
+        let mismatch_for = self.signature_checker(&passed);
+        methods.iter().all(|method| {
+            can_forward_arguments(&method.symbol.parameters, &passed)
+                && mismatch_for(method).is_none()
+        })
+    }
+
     /// Without parentheses `value.name` reads an array key or a collection
     /// element before it calls anything, so only plain objects are judged.
     fn plain_object(&self, receiver: &Type) -> bool {
@@ -160,12 +209,12 @@ impl PhpAccessResolver<'_> {
         }
     }
 
-    fn arguments_problem(
-        &self,
-        name_node: SyntaxNode,
-        methods: &[&ResolvedMember],
-        passed: &[Passed],
-    ) -> Option<PhpCallProblem> {
+    /// Prepare the arguments once for all candidate methods. A migration
+    /// needs both signatures to match, while a diagnostic needs every one to fail.
+    fn signature_checker<'a>(
+        &'a self,
+        passed: &'a [Passed],
+    ) -> impl Fn(&ResolvedMember) -> Option<String> + 'a {
         let relations = Relations {
             hierarchy: Some(&**self.snapshot()),
         };
@@ -176,20 +225,31 @@ impl PhpAccessResolver<'_> {
                 Passed::Unknown | Passed::Scalar => Argument::of(Type::UNKNOWN),
             })
             .collect();
+        move |method| {
+            let resolved = resolve_signature(relations, method.symbol.clone(), &arguments);
+            if resolved.compatible {
+                scalar_mismatch(relations, &method.symbol.parameters, passed)
+            } else {
+                Some(resolved.mismatch)
+            }
+        }
+    }
+
+    fn arguments_problem(
+        &self,
+        name_node: SyntaxNode,
+        methods: &[&ResolvedMember],
+        passed: &[Passed],
+    ) -> Option<PhpCallProblem> {
+        let mismatch_for = self.signature_checker(passed);
         let mut mismatches = Vec::new();
         for method in methods {
             // Signatures the stub generator guessed are not evidence.
             if method.symbol.flags.has(Flags::GENERATED_STUB) {
                 return None;
             }
-            let resolved = resolve_signature(relations, method.symbol.clone(), &arguments);
-            let mismatch = if resolved.compatible {
-                scalar_mismatch(relations, &method.symbol.parameters, passed)
-            } else {
-                Some(resolved.mismatch)
-            };
             // `None`: one method Twig may call accepts the arguments.
-            mismatches.push((method, mismatch?));
+            mismatches.push((method, mismatch_for(method)?));
         }
         let (method, mismatch) = mismatches.first()?;
         let callable = method.symbol.fully_qualified.trim_start_matches('\\');
@@ -274,6 +334,26 @@ fn twig_called_methods<'m>(members: &'m [ResolvedMember], name: &str) -> Vec<&'m
         })
         .copied()
         .collect()
+}
+
+/// PHP tolerates extra arguments and some strings and arrays can be callable.
+/// For a rewrite, require a parameter for each argument and avoid forwarding
+/// a literal scalar or array as a possible closure.
+fn can_forward_arguments(parameters: &[Parameter], passed: &[Passed]) -> bool {
+    let variadic = parameters.last().filter(|p| p.flags.has(Flags::VARIADIC));
+    passed.iter().enumerate().all(|(index, argument)| {
+        let Some(parameter) = parameters.get(index).or(variadic) else {
+            return false;
+        };
+        if parameter.ty.kind() != TypeKind::Callable {
+            return true;
+        }
+        match argument {
+            Passed::Scalar => false,
+            Passed::Typed(ty) => ty.kind() != TypeKind::Array,
+            Passed::Unknown => true,
+        }
+    })
 }
 
 /// The first scalar argument passed to a parameter that accepts no scalar.

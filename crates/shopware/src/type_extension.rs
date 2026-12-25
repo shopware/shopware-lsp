@@ -9,11 +9,10 @@ use swlsp_php_types::{Joiner, Kind, Relations, Type};
 use swlsp_syntax::TextRange;
 use swlsp_textutil::eq_ignore_case;
 
+use crate::search_result::{ENTITY_COLLECTION, ENTITY_SEARCH_RESULT};
+
 const SYSTEM_CONFIG_SERVICE: &str = "Shopware\\Core\\System\\SystemConfig\\SystemConfigService";
-const ENTITY_COLLECTION: &str = "Shopware\\Core\\Framework\\DataAbstractionLayer\\EntityCollection";
 const ENTITY: &str = "Shopware\\Core\\Framework\\DataAbstractionLayer\\Entity";
-const ENTITY_SEARCH_RESULT: &str =
-    "Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\EntitySearchResult";
 const ENTITY_REPOSITORY: &str = "Shopware\\Core\\Framework\\DataAbstractionLayer\\EntityRepository";
 const FEATURE: &str = "Shopware\\Core\\Framework\\Feature";
 const ID_SEARCH_RESULT: &str =

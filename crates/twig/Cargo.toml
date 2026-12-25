@@ -20,6 +20,7 @@ swlsp-php = { path = "../php" }
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-types = { path = "../php-types" }
+swlsp-shopware = { path = "../shopware" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-symfony = { path = "../symfony" }

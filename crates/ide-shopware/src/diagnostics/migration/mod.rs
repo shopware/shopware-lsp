@@ -29,6 +29,7 @@ use swlsp_parser_php::syntax::{
 };
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::Snapshot;
+use swlsp_shopware::search_result::{CollectionMethod, ENTITY_SEARCH_RESULT, collection_method};
 use swlsp_shopware::{ResolvedVersion, SupportedVersions};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::{eq_ignore_case, lowercase};
@@ -44,8 +45,6 @@ const ENTITY_SEARCH_RESULT_GET_ENTITIES_CODE: &str =
 const ENTITY_EXTENSION_ENTITY_NAME_CODE: &str = "shopware.migration.entity_extension.entity_name";
 const REVERSE_PROXY_BAN_ALL_CODE: &str = "shopware.migration.reverse_proxy.ban_all";
 const SCHEDULED_TASK_LOGGER_CODE: &str = "shopware.migration.scheduled_task.exception_logger";
-const ENTITY_SEARCH_RESULT_CLASS: &str =
-    "Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\EntitySearchResult";
 const ENTITY_EXTENSION_CLASS: &str =
     "Shopware\\Core\\Framework\\DataAbstractionLayer\\EntityExtension";
 const REVERSE_PROXY_GATEWAY_CLASS: &str =
@@ -55,40 +54,6 @@ const SCHEDULED_TASK_HANDLER_CLASS: &str =
 const LOGGER_INTERFACE_CLASS: &str = "Psr\\Log\\LoggerInterface";
 const RECTOR_SOURCE: &str = "shopware-rector";
 
-const ENTITY_SEARCH_RESULT_DELEGATED_METHODS: &[&str] = &[
-    "count",
-    "fill",
-    "filter",
-    "filterandreducebyproperty",
-    "filterbyproperty",
-    "filterinstance",
-    "first",
-    "firstwhere",
-    "flatmap",
-    "fmap",
-    "get",
-    "getat",
-    "getcustomfieldsvalue",
-    "getcustomfieldsvalues",
-    "getelements",
-    "getids",
-    "getkeys",
-    "getlist",
-    "has",
-    "insert",
-    "isempty",
-    "last",
-    "map",
-    "merge",
-    "reduce",
-    "remove",
-    "set",
-    "setcustomfields",
-    "slice",
-    "sort",
-    "sortbyidarray",
-];
-
 const ENTITY_SEARCH_RESULT_DELEGATED_FUNCTIONS: &[&str] =
     &["count", "iterator_count", "iterator_to_array", "sizeof"];
 
@@ -97,7 +62,7 @@ const ENTITY_SEARCH_RESULT_DELEGATED_FUNCTIONS: &[&str] =
 fn entity_search_result_deprecates(snapshot: Option<&Snapshot>, method: &str) -> bool {
     snapshot.is_some_and(|snapshot| {
         snapshot
-            .classes(ENTITY_SEARCH_RESULT_CLASS)
+            .classes(ENTITY_SEARCH_RESULT)
             .iter()
             .flat_map(|class| snapshot.members_of(class.id.as_str()))
             .any(|symbol| {
@@ -307,9 +272,10 @@ impl ShopwareMigrationAnalyzer {
                 return Ok(Vec::new());
             }
             let method = lowercase(&phpquery::call_method_name(&call));
-            if !ENTITY_SEARCH_RESULT_DELEGATED_METHODS.contains(&method.as_str())
-                || !delegated(&method)
-            {
+            let Some(operation) = collection_method(&method) else {
+                continue;
+            };
+            if !delegated(&method) {
                 continue;
             }
             let Some(receiver) = phpquery::call_receiver(&call) else {
@@ -318,22 +284,31 @@ impl ShopwareMigrationAnalyzer {
             if !php_type_is_subtype(
                 &semantic.type_of(&receiver).ty,
                 snapshot,
-                ENTITY_SEARCH_RESULT_CLASS,
+                ENTITY_SEARCH_RESULT,
             ) {
                 continue;
             }
+            let name = phpquery::call_method_name(&call);
+            let message = match operation {
+                CollectionMethod::Read => format!(
+                    "Shopware 6.8: delegate EntitySearchResult::{name}() through getEntities()"
+                ),
+                CollectionMethod::ReturnsResult => format!(
+                    "Shopware 6.8: review EntitySearchResult::{name}(). Calling it on getEntities() returns a collection instead of a search result"
+                ),
+                CollectionMethod::Mutation => format!(
+                    "Shopware 6.8: review EntitySearchResult::{name}(). Moving this call to getEntities() changes which object is modified"
+                ),
+            };
             result.push(migration_problem(
                 ENTITY_SEARCH_RESULT_GET_ENTITIES_CODE,
                 call_name_range(&call),
                 &call,
-                format!(
-                    "Shopware 6.8: delegate EntitySearchResult::{}() through getEntities()",
-                    phpquery::call_method_name(&call)
-                ),
+                message,
                 &ShopwareMigrationPayload {
                     rule: "entity-search-result-get-entities".into(),
                     kind: "method".into(),
-                    safe: true,
+                    safe: operation == CollectionMethod::Read,
                     ..ShopwareMigrationPayload::default()
                 },
             ));
@@ -363,7 +338,7 @@ impl ShopwareMigrationAnalyzer {
             if !php_type_is_subtype(
                 &semantic.type_of(&expression).ty,
                 snapshot,
-                ENTITY_SEARCH_RESULT_CLASS,
+                ENTITY_SEARCH_RESULT,
             ) {
                 continue;
             }
@@ -394,7 +369,7 @@ impl ShopwareMigrationAnalyzer {
             if !php_type_is_subtype(
                 &semantic.type_of(&expression).ty,
                 snapshot,
-                ENTITY_SEARCH_RESULT_CLASS,
+                ENTITY_SEARCH_RESULT,
             ) {
                 continue;
             }

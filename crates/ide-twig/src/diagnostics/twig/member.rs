@@ -101,6 +101,7 @@ impl ProblemAnalyzer for TwigMemberDeprecationAnalyzer {
                     message: deprecated_twig_member_message(&snapshot, symbol),
                     fixes: if resolver.can_delegate_search_read(
                         &template_path,
+                        &root,
                         &accessor,
                         &resolution,
                     ) {
