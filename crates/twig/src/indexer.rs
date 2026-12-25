@@ -50,7 +50,7 @@ use crate::php_usage::{
 };
 use crate::reference::{
     TemplateReference, TemplateReferenceCatalog, normalize_template_reference,
-    twig_template_lookup_name, twig_template_references, unique_template_references,
+    twig_template_lookup_name, unique_template_references,
 };
 use crate::template_variable::{TemplateVariable, TemplateVariableCatalog};
 use crate::token_parser::{TwigTag, is_twig_token_parser_candidate, parse_twig_token_parsers};
@@ -550,8 +550,7 @@ impl TwigIndexer {
             }
         }
 
-        prepared.references =
-            template_reference_records(path, twig_template_references(path, &root));
+        prepared.references = template_reference_records(path, self.twig_references(path, &root));
         let dynamic = crate::computed_includes(path, &root);
         if !dynamic.is_empty() {
             prepared.references.insert(
@@ -1169,6 +1168,27 @@ impl TwigIndexer {
             .collect())
     }
 
+    /// Storefront template names for a response view. Private script keys and
+    /// legacy bundle notation do not belong in an app's render argument.
+    pub fn render_view_names(&self, prefix: &str) -> Result<Vec<String>> {
+        let names =
+            self.matching_catalog(prefix, |name| !name.contains(':') && !name.starts_with('/'))?;
+        if names.is_empty()
+            && let Some((namespace, rest)) = prefix.split_once('/')
+            && namespace.starts_with('@')
+            && namespace != "@Storefront"
+        {
+            // Keep an explicitly typed namespace when only an override exists.
+            let prefix = format!("@Storefront/{rest}");
+            return Ok(self
+                .matching_catalog(&prefix, |_| true)?
+                .into_iter()
+                .map(|name| name.replacen("@Storefront", namespace, 1))
+                .collect());
+        }
+        Ok(names)
+    }
+
     pub(crate) fn matching_catalog(
         &self,
         prefix: &str,
@@ -1622,8 +1642,22 @@ impl TwigIndexer {
             return Ok(Vec::new());
         }
         let name = twig_template_lookup_name(node, template);
+        self.lookup_with_fallback(&name, template)
+    }
+
+    pub fn response_view_files(&self, template: &str) -> Result<Vec<TwigFile>> {
+        if template.is_empty() || template.starts_with(crate::path::SCRIPT_PREFIX) {
+            return Ok(Vec::new());
+        }
+        self.lookup_with_fallback(
+            &crate::reference::storefront_template_name(template),
+            template,
+        )
+    }
+
+    fn lookup_with_fallback(&self, name: &str, template: &str) -> Result<Vec<TwigFile>> {
         if name != template {
-            let files = self.get_twig_files_by_rel_path(&name)?;
+            let files = self.get_twig_files_by_rel_path(name)?;
             if !files.is_empty() {
                 return Ok(files);
             }
@@ -1755,14 +1789,20 @@ fn template_reference_records(
         if key.is_empty() {
             continue;
         }
-        records
-            .entry(key)
-            .or_insert_with(|| TemplateReferenceCatalog {
-                file_path: path.to_owned(),
-                references: Vec::new(),
-            })
-            .references
-            .push(reference);
+        let mut record = |name, usage| {
+            records
+                .entry(name)
+                .or_insert_with(|| TemplateReferenceCatalog {
+                    file_path: path.to_owned(),
+                    references: Vec::new(),
+                })
+                .references
+                .push(usage);
+        };
+        if let Some(alias) = reference.response_view_alias() {
+            record(alias, reference.clone());
+        }
+        record(key, reference);
     }
     records
 }

@@ -30,14 +30,14 @@ struct Candidate {
 struct Group {
     candidates: Vec<Candidate>,
     range: TextRange,
-    /// Whether the reference renders the template (a PHP render call), as
-    /// opposed to extending or including it.
-    renders: bool,
+    /// Response views use the public Twig loader even inside a script.
+    response_view: bool,
 }
 
 pub struct TemplateAnalyzer {
     twig_index: Option<Arc<TwigIndexer>>,
     php_index: Option<PhpIndex>,
+    workspace_root: Option<String>,
 }
 
 impl TemplateAnalyzer {
@@ -45,7 +45,22 @@ impl TemplateAnalyzer {
         Self {
             twig_index,
             php_index,
+            workspace_root: None,
         }
+    }
+
+    pub(crate) fn with_workspace_root(mut self, root: &str) -> Self {
+        self.workspace_root = Some(root.to_owned());
+        self
+    }
+
+    // An open script can live in an excluded directory, e.g. a test app.
+    // Its sibling views are then absent from the catalog even when they exist.
+    fn excluded_script(&self, path: &str) -> bool {
+        self.workspace_root
+            .as_deref()
+            .and_then(|root| swlsp_uriutil::filepath::rel_within(root, path))
+            .is_some_and(|relative| swlsp_indexer::should_skip_relative_path(&relative))
     }
 }
 
@@ -65,10 +80,12 @@ impl ProblemAnalyzer for TemplateAnalyzer {
         let (Some(twig_index), Some(root)) = (&self.twig_index, document.root()) else {
             return Ok(Vec::new());
         };
+        let path = uri_path(&document.uri);
         let mut groups = Vec::new();
-        match lower_ext(&document.uri).as_str() {
+        let extension = lower_ext(&document.uri);
+        match extension.as_str() {
             ".twig" => {
-                for target_group in swlsp_twig::twig_template_target_groups(&root) {
+                for target_group in twig_index.template_target_groups(&path, &root) {
                     if !target_group.exact
                         || target_group.ignore_missing
                         || target_group.targets.is_empty()
@@ -88,7 +105,7 @@ impl ProblemAnalyzer for TemplateAnalyzer {
                         groups.push(Group {
                             candidates,
                             range: target_group.range,
-                            renders: false,
+                            response_view: target_group.kind == TemplateReferenceKind::Render,
                         });
                     }
                 }
@@ -98,31 +115,34 @@ impl ProblemAnalyzer for TemplateAnalyzer {
                     groups.push(Group {
                         candidates: vec![Candidate { name, node: None }],
                         range,
-                        renders: true,
+                        response_view: false,
                     });
                 }
             }
             _ => return Ok(Vec::new()),
         }
 
-        let path = uri_path(&document.uri);
         let mut result = Vec::new();
         let mut seen = HashSet::new();
-        let mut candidate_names: Option<Vec<String>> = None;
+        let mut templates = None;
+        let mut views = None;
         for group in groups {
             if ctx.is_cancelled() {
                 return Ok(Vec::new());
             }
             let mut found = false;
             for candidate in &group.candidates {
-                let files = twig_index
-                    .get_twig_files_from(&path, candidate.node.as_ref(), &candidate.name)
-                    .map_err(|error| {
-                        LookupError::new(format!("query Twig template {:?}", candidate.name), error)
-                    })?;
+                let files = if group.response_view {
+                    twig_index.response_view_files(&candidate.name)
+                } else {
+                    twig_index.get_twig_files_from(&path, candidate.node.as_ref(), &candidate.name)
+                }
+                .map_err(|error| {
+                    LookupError::new(format!("query Twig template {:?}", candidate.name), error)
+                })?;
                 if !files.is_empty() {
                     found = true;
-                    if group.renders
+                    if extension == ".php"
                         && files
                             .iter()
                             .any(|file| swlsp_twig::template_file_is_abstract(&file.path))
@@ -142,14 +162,23 @@ impl ProblemAnalyzer for TemplateAnalyzer {
                     break;
                 }
             }
-            if found {
+            if found || (group.response_view && self.excluded_script(&path)) {
                 continue;
             }
+            // A single script can both import local helpers and render views.
+            let candidate_names = if group.response_view {
+                &mut views
+            } else {
+                &mut templates
+            };
             if candidate_names.is_none() {
-                candidate_names = Some(
-                    twig_index
-                        .template_files_for_document(&path)
-                        .map_err(|error| LookupError::new("query Twig templates", error))?,
+                *candidate_names = Some(
+                    if group.response_view {
+                        twig_index.render_view_names("")
+                    } else {
+                        twig_index.template_files_for_document(&path)
+                    }
+                    .map_err(|error| LookupError::new("query Twig templates", error))?,
                 );
             }
             let missing_names: Vec<String> =

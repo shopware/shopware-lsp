@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use swlsp_parser_twig::{query, syntax::*};
 use swlsp_php_resolver::{MemberResolver, ResolvedMember};
-use swlsp_php_semantic::{Snapshot, SymbolKind};
+use swlsp_php_semantic::{Flags, Snapshot, SymbolKind};
 use swlsp_php_types::{Kind, Type};
-use swlsp_syntax::SyntaxNode;
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 use crate::macros::{direct_child, literal_name};
 use crate::php_call::accessor_call;
@@ -35,6 +35,66 @@ pub struct ScriptCriteriaUses {
 }
 
 impl PhpAccessResolver<'_> {
+    /// A deprecated read can move through `entities` only if the installed
+    /// result exposes the collection and the same read exists on it.
+    pub fn can_delegate_search_read(
+        &self,
+        path: &str,
+        accessor: &SyntaxNode,
+        access: &crate::PhpMemberResolution,
+    ) -> bool {
+        let [member] = access.members.as_slice() else {
+            return false;
+        };
+        let method = match access.name.as_str() {
+            "first" => "first",
+            "getElements" | "elements" => "getElements",
+            _ => return false,
+        };
+        if member.symbol.kind != SymbolKind::Method
+            || member.symbol.name.as_str() != method
+            || !member.symbol.flags.has(Flags::DEPRECATED)
+            || access.receiver.kind() != Kind::Object
+            || !self.is_app_script(path)
+            || accessor.child_token_of_kind(TK_DOT).is_none()
+            || !self
+                .snapshot()
+                .symbol(member.symbol.container.as_str())
+                .is_some_and(|class| class.fully_qualified.trim_start_matches('\\') == RESULT)
+        {
+            return false;
+        }
+        if let Some(call) = accessor_call(accessor)
+            && !direct_child(&call, TWIG_ARGUMENTS).is_some_and(|args| {
+                args.first_child().is_none()
+                    && args.child_token_of_kind(TK_CLOSE_PARENTHESIS).is_some()
+            })
+        {
+            return false;
+        }
+        let entities = self.php_members(&access.receiver, "entities");
+        let [getter] = entities.members.as_slice() else {
+            return false;
+        };
+        if getter.symbol.name.as_str() != "getEntities"
+            || getter.symbol.flags.has(Flags::DEPRECATED)
+        {
+            return false;
+        }
+        let collection = self.cached_php_member_type(&access.receiver, "entities");
+        if collection.kind() != Kind::Object
+            || !self.snapshot().is_subtype_of(collection.name(), COLLECTION)
+            || self.snapshot().is_subtype_of(collection.name(), RESULT)
+        {
+            return false;
+        }
+        let target = self.php_members(&collection, &access.name);
+        matches!(target.members.as_slice(), [read]
+            if read.symbol.kind == SymbolKind::Method
+                && read.symbol.name.as_str() == method
+                && !read.symbol.flags.has(Flags::DEPRECATED))
+    }
+
     /// The receiver may be a local alias. Require a repository available
     /// in this hook, and a literal passed to this particular search call.
     pub(crate) fn script_result_type(

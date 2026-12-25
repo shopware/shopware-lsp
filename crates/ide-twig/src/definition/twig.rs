@@ -115,7 +115,8 @@ impl TwigDefinitionProvider {
                 .collect();
         }
         if let Some(suggestions) = literal_path
-            .and_then(|path| twig.include_suggestions(&path, node, &|| ctx.is_cancelled()))
+            .as_deref()
+            .and_then(|path| twig.include_suggestions(path, node, &|| ctx.is_cancelled()))
         {
             let mut defaults = BTreeSet::new();
             let mut paths = BTreeSet::new();
@@ -139,6 +140,18 @@ impl TwigDefinitionProvider {
                 .into_iter()
                 .chain(paths)
                 .map(|path| zero_line_location(&path, 0))
+                .collect();
+        }
+        if let Some(literal) = literal_path
+            .as_deref()
+            .and_then(|path| twig.script_render_view_at(path, node))
+        {
+            let value = twigquery::string_value(&literal).unwrap_or_default();
+            return twig
+                .response_view_files(&value)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|file| zero_line_location(&file.path, 0))
                 .collect();
         }
         if swlsp_twig::is_twig_template_string(node) {

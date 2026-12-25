@@ -6,9 +6,7 @@ use std::sync::Arc;
 use swlsp_lsp::{Context, FileRenameProvider, FileRenameRequest, ProviderResult, TextDocument};
 use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::LineIndex;
-use swlsp_twig::{
-    TemplateReference, TwigIndexer, php_template_references, twig_template_references,
-};
+use swlsp_twig::{TemplateReference, TwigIndexer, php_template_references};
 use swlsp_uriutil::{file_uri, filepath};
 
 use crate::refactor::{lower_ext, protocol_range};
@@ -44,7 +42,7 @@ impl FileRenameProvider for TwigTemplateRenameProvider {
         let Some(index) = &self.index else {
             return Ok(None);
         };
-        let (overlays, mut sources) = template_reference_overlays(&request.documents);
+        let (overlays, mut sources) = template_reference_overlays(index, &request.documents);
         type EditKey = (String, (u32, u32), (u32, u32));
         let mut edits: HashMap<EditKey, protocol::TextEdit> = HashMap::new();
 
@@ -169,6 +167,7 @@ fn unambiguous_template_names(
 }
 
 fn template_reference_overlays(
+    index: &TwigIndexer,
     documents: &[Arc<TextDocument>],
 ) -> (HashMap<String, Overlay>, HashMap<String, EditSource>) {
     let mut overlays = HashMap::new();
@@ -181,7 +180,7 @@ fn template_reference_overlays(
             continue;
         };
         let references = match lower_ext(&path).as_str() {
-            ".twig" => twig_template_references(&path, &root),
+            ".twig" => index.twig_references(&path, &root),
             ".php" => php_template_references(&path, &root),
             _ => continue,
         };

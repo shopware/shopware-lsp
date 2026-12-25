@@ -70,6 +70,9 @@ impl TwigCompletionProvider {
         if let Some(items) = self.slot_completions(request, node) {
             return items;
         }
+        if let Some(items) = self.response_views(ctx, request) {
+            return items;
+        }
         if swlsp_twig::is_twig_template_string(node) {
             let path = swlsp_uriutil::path(&request.params.text_document.uri).unwrap_or_default();
             return self.template_file_items(&path);
@@ -169,6 +172,59 @@ impl TwigCompletionProvider {
             return self.script_variables(ctx, request).unwrap_or_default();
         }
         Vec::new()
+    }
+
+    fn response_views(
+        &self,
+        ctx: &Context,
+        request: &CompletionRequest,
+    ) -> Option<Vec<protocol::CompletionItem>> {
+        use swlsp_parser_twig::ast::{AstNode, TwigLiteralString};
+
+        let uri = &request.params.text_document.uri;
+        if !uri.contains("scripts") || ctx.is_cancelled() {
+            return None;
+        }
+        let index = self.twig_indexer.as_ref()?;
+        let path = swlsp_uriutil::path(uri).ok()?;
+        let literal = index.script_render_view_at(&path, request.node.as_ref()?)?;
+        let range = swlsp_ide::hover::twig_string_content_range(&literal)?;
+        let offset = request_offset(request)?.into();
+        if !range.contains_inclusive(offset) {
+            return None;
+        }
+        let prefix = request
+            .source()
+            .get(usize::from(range.start())..usize::from(offset))?;
+        let string = TwigLiteralString::cast(literal)?;
+        let quote = string.opening_quote()?;
+        let closed = string.closing_quote().is_some();
+        let end = if closed { range.end() } else { offset };
+        let edit = protocol_range(TextRange::new(range.start(), end), request.line_index()?);
+        if edit.start.line != edit.end.line {
+            return None;
+        }
+        Some(
+            index
+                .render_view_names(prefix)
+                .ok()?
+                .into_iter()
+                .take_while(|_| !ctx.is_cancelled())
+                .filter(|name| !name.contains(quote.text()))
+                .map(|label| {
+                    let mut value = label.clone();
+                    if !closed {
+                        value.push_str(quote.text());
+                    }
+                    protocol::CompletionItem {
+                        label,
+                        kind: Some(CompletionItemKind::FILE),
+                        text_edit: Some(text_edit(edit, value)),
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+        )
     }
 
     fn script_variables(

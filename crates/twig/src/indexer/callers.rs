@@ -3,7 +3,7 @@ use super::{DYNAMIC_INCLUDE_KEY, TwigIndexer, read, write};
 use crate::path::{clean, without_bundle};
 use crate::{
     TemplateReference, TemplateReferenceKind, TemplateVariableCatalog, computed_includes,
-    include_matches, twig_template_references,
+    include_matches,
 };
 use std::{
     collections::BTreeMap,
@@ -33,9 +33,9 @@ impl Live {
         }
     }
 
-    fn direct(&self) -> &[TemplateReference] {
+    fn direct(&self, index: &TwigIndexer) -> &[TemplateReference] {
         self.direct
-            .get_or_init(|| twig_template_references(&self.path, &self.tree.root()))
+            .get_or_init(|| index.twig_references(&self.path, &self.tree.root()))
     }
 
     fn computed(&self) -> &[TemplateReference] {
@@ -103,7 +103,7 @@ impl TwigIndexer {
         others
             .into_iter()
             .filter(|(_, doc)| {
-                doc.direct().iter().any(|r| {
+                doc.direct(self).iter().any(|r| {
                     matches!(
                         r.kind,
                         TemplateReferenceKind::Include | TemplateReferenceKind::Embed
@@ -162,8 +162,11 @@ impl TwigIndexer {
         patterns: bool,
     ) -> swlsp_indexer::Result<Vec<TemplateReference>> {
         let mut references = self.get_template_references(names)?;
-        let matches =
-            |r: &&TemplateReference| names.iter().any(|name| include_matches(&r.template, name));
+        let matches = |r: &&TemplateReference| {
+            names.iter().any(|name| include_matches(&r.template, name))
+                || r.response_view_alias()
+                    .is_some_and(|alias| names.contains(&alias))
+        };
         if patterns {
             references.extend(self.computed_references().iter().filter(matches).cloned());
         }
@@ -174,7 +177,7 @@ impl TwigIndexer {
                 open.values().cloned().collect()
             };
             for doc in docs {
-                references.extend(doc.direct().iter().filter(matches).cloned());
+                references.extend(doc.direct(self).iter().filter(matches).cloned());
                 if patterns {
                     references.extend(doc.computed().iter().filter(matches).cloned());
                 }

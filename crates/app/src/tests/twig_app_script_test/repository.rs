@@ -6,6 +6,7 @@ use super::{
 use std::path::Path;
 
 mod aggregation_results;
+mod deprecations;
 mod navigation;
 
 pub(in crate::tests) const SCRIPT: &str = "custom/apps/Demo/Resources/scripts/sample/main.twig";

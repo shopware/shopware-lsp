@@ -1,7 +1,7 @@
 //! Shopware renders a script with a hook argument and a hook-specific
 //! services global. Function hooks can differ between blocks in one file.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -386,11 +386,40 @@ pub fn script_route_parameter(path: &str, call: &SyntaxNode) -> Option<&'static 
     if !path.contains("scripts") || !is_script_path(path) {
         return None;
     }
-    let (receiver, method) = method(call)?;
-    if literal_name(&method).0 != "redirect" {
+    response_call(call, "redirect", &OnceCell::new()).then_some("route")
+}
+
+fn response_call(call: &SyntaxNode, expected: &str, bindings: &OnceCell<SetIndex>) -> bool {
+    let Some((receiver, name)) = method(call) else {
+        return false;
+    };
+    if literal_name(&name).0 != expected {
+        return false;
+    }
+    let Some(root) = call.ancestors().last() else {
+        return false;
+    };
+    let sets = bindings.get_or_init(|| crate::inference::set_index(&root));
+    service_member(&receiver, sets).is_some_and(|node| literal_name(&node).0 == "response")
+}
+
+/// Render takes a Storefront view, unlike the private paths in script imports.
+pub(crate) fn render_view(call: &SyntaxNode, bindings: &OnceCell<SetIndex>) -> Option<SyntaxNode> {
+    if !response_call(call, "render", bindings) {
         return None;
     }
-    let root = call.ancestors().last()?;
-    let member = service_member(&receiver, &crate::inference::set_index(&root))?;
-    (literal_name(&member).0 == "response").then_some("route")
+    let argument = query::call_argument(call, 0, "view")?;
+    let literal = direct_child(&argument, TWIG_LITERAL_STRING)?;
+    query::string_is_static(&literal).then_some(literal)
+}
+
+impl crate::TwigIndexer {
+    pub fn script_render_view_at(&self, path: &str, node: &SyntaxNode) -> Option<SyntaxNode> {
+        if !self.is_app_script(path) {
+            return None;
+        }
+        let literal = query::literal_string_at(node)?;
+        let call = query::function_call_at(&literal)?;
+        (render_view(&call, &OnceCell::new())? == literal).then_some(literal)
+    }
 }

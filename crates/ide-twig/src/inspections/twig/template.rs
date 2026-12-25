@@ -53,7 +53,9 @@ pub fn new_template(
                 })
                 .collect(),
         },
-        analyzers: vec![Arc::new(TemplateAnalyzer::new(twig_index, php_index))],
+        analyzers: vec![Arc::new(
+            TemplateAnalyzer::new(twig_index, php_index).with_workspace_root(&root),
+        )],
         fixes: vec![Arc::new(SuggestionFix), Arc::new(CreateTemplateFix)],
         bind: Some(Arc::new(move |code, payload| {
             if code.as_str() != "twig.template.missing" {

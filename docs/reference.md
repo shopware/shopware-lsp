@@ -1054,6 +1054,15 @@ but an editor may still move the file without updating references.
   fix that preserves the value. The fix for missing keys inserts same-named
   variables for review. Extra query parameters are allowed. Dynamic keys,
   unpacked arguments and ambiguous routes are skipped.
+- In `services.response.render('@Demo/storefront/card.html.twig', {title: title})`,
+  complete the view name, jump to its template or find references to it.
+  The `view` argument also works by name. A missing static view is reported
+  by `twig.template.missing` for scripts in scanned directories. Scripts in
+  excluded directories such as `tests/` can still navigate to indexed views.
+  Render calls use the public Twig catalog,
+  including Storefront overrides of the same relative path. Imports and
+  includes still use the app's private script directory.
+  Computed view names and calls on a local `services` binding are skipped.
 - An endpoint that discards the result of `services.response.redirect()`,
   `json()` or `render()` gets a warning. The quick fix passes the response to
   `hook.setResponse()`. A variable read by other code can escape and is left alone.
@@ -1197,6 +1206,12 @@ but an editor may still move the file without updating references.
   also checks shorthand filters and requires non-empty interval strings
   for `since` and `until`. It skips computed expressions and leaves interval
   parsing to Shopware.
+- For the Shopware 6.8 migration, the `twig.member.deprecated` quick fix
+  changes `result.first` to `result.entities.first` in app scripts. It also
+  handles `first()`, `elements` and `getElements()`. It requires the deprecated
+  PHP method on `EntitySearchResult` and a matching read on the collection
+  returned by `getEntities()`. Calls with arguments and collection writes
+  are left alone.
 - In repository filters, completion offers enum values, DAL choices and
   booleans for `equals`, `equalsAny`, `equalsAll` and shorthand maps. For
   example, inside `filter: {aiOrigin: ''}` on media, choose `ai_generated`

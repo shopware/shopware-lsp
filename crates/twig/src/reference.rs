@@ -7,7 +7,7 @@ use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{
     PHP_ATTRIBUTE, PHP_FUNCTION_CALL, PHP_MEMBER_CALL, PHP_SCOPED_CALL, PHP_STRING, TK_STRING,
 };
-use swlsp_parser_twig::ast::{AstNode, TwigBinaryExpression};
+use swlsp_parser_twig::ast::{AstNode, TwigBinaryExpression, TwigLiteralString};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::rowan::{NodeOrToken, SyntaxKind};
@@ -145,6 +145,12 @@ pub(crate) fn twig_template_lookup_name(node: Option<&SyntaxNode>, template: &st
     if !matches!(name.as_deref(), Some("sw_include" | "sw_extends")) {
         return template.to_owned();
     }
+    storefront_template_name(template)
+}
+
+/// TemplateFinder strips the requested namespace before searching the
+/// Storefront hierarchy. The original view is the last fallback.
+pub(crate) fn storefront_template_name(template: &str) -> String {
     let mut template = template;
     if template.starts_with('@') {
         let Some((_, relative)) = template.split_once('/') else {
@@ -153,6 +159,18 @@ pub(crate) fn twig_template_lookup_name(node: Option<&SyntaxNode>, template: &st
         template = relative;
     }
     format!("@Storefront/{template}")
+}
+
+impl TemplateReference {
+    /// Additional lookup key only. The original name and range still describe
+    /// the written literal for references and file renames.
+    pub fn response_view_alias(&self) -> Option<String> {
+        if self.kind != TemplateReferenceKind::Render || !crate::is_script_path(&self.file_path) {
+            return None;
+        }
+        let name = storefront_template_name(&self.template);
+        (name != self.template).then_some(name)
+    }
 }
 
 pub fn is_twig_template_string(node: &SyntaxNode) -> bool {
@@ -236,24 +254,43 @@ pub fn twig_template_strings(root: &SyntaxNode) -> Vec<SyntaxNode> {
 }
 
 pub fn twig_template_references(path: &str, root: &SyntaxNode) -> Vec<TemplateReference> {
+    template_references(path, twig_template_target_groups(root))
+}
+
+impl crate::TwigIndexer {
+    pub fn template_target_groups(
+        &self,
+        path: &str,
+        root: &SyntaxNode,
+    ) -> Vec<TwigTemplateTargetGroup> {
+        target_groups(root, self.is_app_script(path))
+    }
+
+    pub fn twig_references(&self, path: &str, root: &SyntaxNode) -> Vec<TemplateReference> {
+        template_references(path, self.template_target_groups(path, root))
+    }
+}
+
+fn template_references(path: &str, groups: Vec<TwigTemplateTargetGroup>) -> Vec<TemplateReference> {
     let mut result = Vec::new();
-    for group in twig_template_target_groups(root) {
+    for group in groups {
         for target in group.targets {
             // A constant concatenation is useful for validation, but its range
             // is not safe for reference rename or file-move edits.
             if !target.direct_literal || target.template.is_empty() {
                 continue;
             }
-            let template = if crate::is_script_path(path) {
-                let Some(key) = crate::path::script_template_key(path, &target.template) else {
+            let template =
+                if group.kind != TemplateReferenceKind::Render && crate::is_script_path(path) {
+                    let Some(key) = crate::path::script_template_key(path, &target.template) else {
+                        continue;
+                    };
+                    key
+                } else if target.template.starts_with(crate::path::SCRIPT_PREFIX) {
                     continue;
+                } else {
+                    target.template
                 };
-                key
-            } else if target.template.starts_with(crate::path::SCRIPT_PREFIX) {
-                continue;
-            } else {
-                target.template
-            };
             result.push(TemplateReference {
                 template,
                 file_path: path.to_owned(),
@@ -282,10 +319,26 @@ const TEMPLATE_TARGET_KINDS: [swlsp_syntax::Kind; 10] = [
 /// concatenations, preserves fallback arrays as groups, and marks expressions
 /// involving runtime values as inexact.
 pub fn twig_template_target_groups(root: &SyntaxNode) -> Vec<TwigTemplateTargetGroup> {
+    target_groups(root, false)
+}
+
+fn target_groups(root: &SyntaxNode, script: bool) -> Vec<TwigTemplateTargetGroup> {
     let mut result = Vec::new();
+    let bindings = std::cell::OnceCell::new();
     for node in twigquery::iterate_nodes(root, &TEMPLATE_TARGET_KINDS) {
         if node.kind() == TWIG_FUNCTION_CALL {
-            if let Some(group) = twig_function_template_target_group(&node) {
+            if script && let Some(view) = crate::app_script::render_view(&node, &bindings) {
+                if TwigLiteralString::cast(view.clone())
+                    .and_then(|s| s.closing_quote())
+                    .is_some()
+                {
+                    result.push(new_twig_template_target_group(
+                        &view,
+                        TemplateReferenceKind::Render,
+                        false,
+                    ));
+                }
+            } else if let Some(group) = twig_function_template_target_group(&node) {
                 result.push(group);
             }
             continue;
