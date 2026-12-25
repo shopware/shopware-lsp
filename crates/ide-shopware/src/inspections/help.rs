@@ -1062,8 +1062,19 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "",
     ),
     help(
+        "shopware.composer.asset-dependency",
+        "Name shopware/administration or shopware/storefront in composer.json. Quick fixes add it \
+         to require (every shop needs it), require-dev (installed for development and analysis \
+         only) or suggest (optional), with the constraint of shopware/core. Without the package \
+         installed, the names it registers cannot be checked.",
+        "Needs an indexed main.js or main.ts of the plugin. Packages in require, require-dev or \
+         suggest and plugins requiring shopware/platform are skipped. An extension with \
+         validation.store_compliance: true gets shopware.store.asset-dependency instead.",
+        "List an optional integration in suggest.",
+    ),
+    help(
         "shopware.store.asset-dependency",
-        "Declare shopware/administration or shopware/storefront in Composer require when the plugin ships that entry point.",
+        "Declare shopware/administration or shopware/storefront in Composer require when the plugin ships that entry point. Quick fixes add it to require or suggest.",
         "Requires Store validation and an indexed main.js or main.ts. Packages declared in suggest and plugins requiring shopware/platform are skipped.",
         "List a genuinely optional integration in suggest.",
     ),

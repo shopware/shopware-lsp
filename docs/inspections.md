@@ -1003,6 +1003,22 @@ Languages: twig. Domain: `shopware.appScripts`.
 - Exceptions: Checks literal upsert, delete and sync rows and follows known associations. Dynamic targets, ambiguous bindings and free-form JSON keys are skipped.
 - Opt out: Suppress the warning for fields supplied outside the indexed definitions.
 
+## `shopware.composer.asset_dependency`
+
+Plugins that ship Administration or Storefront scripts while their composer.json does not mention shopware/administration or shopware/storefront.
+
+Languages: json. Domain: `shopware`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.composer.asset-dependency` | hint | yes |
+
+**`shopware.composer.asset-dependency`**
+
+- Fix: Name shopware/administration or shopware/storefront in composer.json. Quick fixes add it to require (every shop needs it), require-dev (installed for development and analysis only) or suggest (optional), with the constraint of shopware/core. Without the package installed, the names it registers cannot be checked.
+- Exceptions: Needs an indexed main.js or main.ts of the plugin. Packages in require, require-dev or suggest and plugins requiring shopware/platform are skipped. An extension with validation.store_compliance: true gets shopware.store.asset-dependency instead.
+- Opt out: List an optional integration in suggest.
+
 ## `shopware.criteria`
 
 Criteria built with an ID equality filter that should pass the IDs to the Criteria constructor.
@@ -1923,7 +1939,7 @@ Languages: json. Domain: `shopware.store`.
 
 **`shopware.store.asset-dependency`**
 
-- Fix: Declare shopware/administration or shopware/storefront in Composer require when the plugin ships that entry point.
+- Fix: Declare shopware/administration or shopware/storefront in Composer require when the plugin ships that entry point. Quick fixes add it to require or suggest.
 - Exceptions: Requires Store validation and an indexed main.js or main.ts. Packages declared in suggest and plugins requiring shopware/platform are skipped.
 - Opt out: List a genuinely optional integration in suggest.
 

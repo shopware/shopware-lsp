@@ -63,7 +63,13 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 16] = [
+const CHANGES: [(&str, Option<&str>, &str); 17] = [
+    (
+        // An entry point of a plugin that is not checked for the Store.
+        "Hint/src/Resources/app/administration/src/main.js",
+        None,
+        "export default {};",
+    ),
     (
         "src/composer.json",
         None,
@@ -225,6 +231,11 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     write_file(root, "Other.php", "<?php readonly class Other {}");
     write_file(
         root,
+        "Hint/composer.json",
+        r#"{"name":"acme/hint","type":"shopware-platform-plugin","require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    write_file(
+        root,
         ".shopware-extension.yml",
         "validation:\n  store_compliance: true\n",
     );
@@ -274,6 +285,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     let uris = [
         open(&client, root, "src/Consumer.php"),
         open(&client, root, "Other.php"),
+        open(&client, root, "Hint/composer.json"),
         open(&client, root, "composer.json"),
         open(&client, root, "src/Resources/snippet/acme.en-GB.json"),
         open(&client, root, "src/Migration/Migration1700000000.php"),
@@ -371,6 +383,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "shopware.admin.route_privilege",
         "shopware.snippet_collisions",
         "shopware.store_composer",
+        "shopware.composer.asset_dependency",
         "shopware.migration_step.timestamps",
     ] {
         assert!(

@@ -4,6 +4,7 @@ mod admin_api_contract;
 mod app_script;
 mod app_script_criteria;
 mod app_script_writer;
+mod asset_dependency;
 mod dal_definition;
 mod dal_entity;
 mod dal_field;

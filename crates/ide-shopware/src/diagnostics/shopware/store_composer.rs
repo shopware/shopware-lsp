@@ -9,6 +9,7 @@ use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, Tex
 use swlsp_syntax::SyntaxNode;
 use swlsp_uriutil::filepath;
 
+use super::asset_dependency::{dependency_payload, shipped_assets, undeclared_packages};
 use super::disk_stamp::file_stamp;
 use super::json_keys::nearest_key_range;
 use super::store_metadata::{icon_path, metadata_problems};
@@ -55,30 +56,9 @@ impl ShopwareStoreComposerAnalyzer {
         self.paths = Some(paths);
         self
     }
-
-    /// Editing an existing entry file cannot change the package requirement.
-    fn assets(&self, dir: &str) -> Result<u64, BoxError> {
-        let Some(index) = &self.paths else {
-            return Ok(0);
-        };
-        let mut bits = 0;
-        for (bit, app) in ASSETS {
-            'layouts: for base in ["src/Resources/app", "Resources/app"] {
-                for main in ["main.js", "main.ts"] {
-                    let path = filepath::join(&[dir, base, app, "src", main]);
-                    if index.is_indexed(&path)? {
-                        bits |= bit;
-                        break 'layouts;
-                    }
-                }
-            }
-        }
-        Ok(bits)
-    }
 }
 
-const ASSETS: [(u64, &str); 2] = [(1, "administration"), (2, "storefront")];
-const ASSET_DEPENDENCY: &str = "shopware.store.asset-dependency";
+pub(crate) const ASSET_DEPENDENCY: &str = "shopware.store.asset-dependency";
 
 /// Whether the extension rooted at `dir` opted into the Store checks.
 pub(crate) fn store_compliance_enabled(
@@ -144,7 +124,7 @@ impl ProblemAnalyzer for ShopwareStoreComposerAnalyzer {
             revision
                 .wrapping_add(file_stamp(&icon))
                 .wrapping_mul(4)
-                .wrapping_add(self.assets(&dir).ok()?),
+                .wrapping_add(shipped_assets(self.paths.as_deref(), &dir).ok()?),
         )
     }
 
@@ -243,32 +223,20 @@ impl ProblemAnalyzer for ShopwareStoreComposerAnalyzer {
                 "Store: composer require must contain shopware/core",
             ));
         }
-        let assets = self.assets(&extension_root)?;
-        let requires = |package: &str| {
-            composer
-                .get("require")
-                .and_then(|r| r.get(package))
-                .and_then(Value::as_str)
-                .is_some_and(|constraint| !constraint.trim().is_empty())
-        };
-        if assets != 0 && !requires("shopware/platform") {
-            let missing: Vec<_> = ASSETS
-                .into_iter()
-                .filter(|(bit, _)| assets & bit != 0)
-                .map(|(_, app)| format!("shopware/{app}"))
-                .filter(|package| {
-                    !requires(package)
-                        && composer
-                            .get("suggest")
-                            .and_then(|s| s.get(package))
-                            .is_none()
-                })
-                .collect();
-            if !missing.is_empty() {
-                result.push(problem(ASSET_DEPENDENCY, "require", &format!(
-                    "This plugin ships application entry points. Declare {} in Composer require or document optional integrations in suggest", missing.join(" and ")
-                )));
-            }
+        let assets = shipped_assets(self.paths.as_deref(), &extension_root)?;
+        // The Store wants the package required, or its absence explained.
+        let missing = undeclared_packages(&composer, assets, &["require", "suggest"]);
+        if !missing.is_empty() {
+            let mut dependency = problem(
+                ASSET_DEPENDENCY,
+                "require",
+                &format!(
+                    "This plugin ships application entry points. Declare {} in Composer require or document optional integrations in suggest",
+                    missing.join(" and ")
+                ),
+            );
+            dependency.payload = Some(dependency_payload(&composer, &missing));
+            result.push(dependency);
         }
         result.extend(metadata_problems(&root, &composer, &extension_root));
         Ok(result)

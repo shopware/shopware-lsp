@@ -177,6 +177,12 @@ or `Resources/app/storefront/src` signals a dependency on the corresponding
 Composer package. Both the root and `src/` layouts are supported. The
 check respects `shopware/platform` and skips optional packages in `suggest`.
 
+Without Store validation the same plugin gets the hint
+`shopware.composer.asset-dependency`, which also accepts `require-dev`. Quick
+fixes add the package to `require`, `require-dev` (hint only) or `suggest`,
+the first two with the constraint of `shopware/core`. They are never applied by
+`check --fix`: requiring the package makes it mandatory for every shop.
+
 ## Opting out of the privilege check
 
 A missing `_acl` does not prove a missing check: when the route writes

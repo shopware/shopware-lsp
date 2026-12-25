@@ -14,6 +14,7 @@ mod app_manifest;
 mod app_script;
 mod app_script_criteria;
 mod app_script_writer;
+mod asset_dependency;
 mod dal_definition;
 mod dal_entity;
 mod dal_field;
@@ -61,6 +62,8 @@ pub use app_manifest::AppManifestAnalyzer;
 pub use app_script::AppScriptAnalyzer;
 pub(crate) use app_script_criteria::AppScriptCriteria;
 pub(crate) use app_script_writer::AppScriptWriter;
+pub(crate) use asset_dependency::ASSET_DEPENDENCY;
+pub use asset_dependency::AssetDependencyAnalyzer;
 pub use dal_definition::DalDefinitionAnalyzer;
 pub use dal_entity::DalEntityAnalyzer;
 pub(crate) use dal_field::DalFieldAnalyzer;
@@ -93,6 +96,7 @@ pub(crate) use snippet_files::{
     MISSING_CODE as SNIPPET_FILE_MISSING_CODE, is_snippet_file, main_snippet_file,
     translated_snippet_files,
 };
+
 pub use store_composer::{ShopwareStoreComposerAnalyzer, StoreComplianceResolver};
 pub use store_theme::StoreThemeAnalyzer;
 pub use storefront_js::{STOREFRONT_JAVASCRIPT_CODES, StorefrontJavaScriptAnalyzer};

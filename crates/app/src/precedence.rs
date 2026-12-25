@@ -219,6 +219,7 @@ pub(crate) const PRECEDENCE: Precedence = Precedence(&[
             "shopware.criteria",
             "shopware.decoration",
             "shopware.store_composer",
+            "shopware.composer.asset_dependency",
             "shopware.entity_snapshot",
             "shopware.app_script",
         ],
