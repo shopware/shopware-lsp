@@ -21,6 +21,7 @@ use swlsp_textutil::case::snake_to_camel;
 use swlsp_textutil::{eq_ignore_case, lowercase};
 use swlsp_uriutil::filepath::normalized_key;
 
+use crate::composed_name::{self, COMPOSED_NAME_KEY, ComposedName, NameExpression};
 use crate::extension::{
     ConstantNames, DEFINITION_KIND_EXTENSION, apply_extensions, parse_extensions, string_constants,
 };
@@ -66,6 +67,10 @@ pub struct Definition {
     /// The string constants of a classic definition class. Extensions name
     /// entities and associations through them.
     pub constants: BTreeMap<String, String>,
+    /// The expression that names the entity through a constant of another
+    /// definition. `name` is empty in the stored record and filled in when
+    /// it is read.
+    pub composed_name: Option<ComposedName>,
 }
 
 impl Definition {
@@ -262,6 +267,7 @@ impl Index {
     /// Resolved entity, mapping and translation definitions.
     pub fn definitions(&self) -> Result<Vec<Definition>> {
         let mut all = self.definitions.get_all_values()?;
+        composed_name::resolve(&mut all);
         all.retain(|definition| {
             definition.kind != DEFINITION_KIND_UNRESOLVED
                 && definition.kind != DEFINITION_KIND_EXTENSION
@@ -292,6 +298,7 @@ impl Index {
                 records.extend_from_slice(definitions);
             }
         }
+        composed_name::resolve(&mut records);
         let (extensions, mut definitions): (Vec<_>, Vec<_>) = records
             .into_iter()
             .filter(|definition| definition.kind != DEFINITION_KIND_UNRESOLVED)
@@ -321,6 +328,7 @@ impl Index {
     /// ordinary DAL consumers until that proof is available.
     pub fn unresolved_definitions(&self) -> Result<Vec<Definition>> {
         let mut all = self.definitions.get_all_values()?;
+        composed_name::resolve(&mut all);
         all.retain(|definition| definition.kind == DEFINITION_KIND_UNRESOLVED);
         Ok(all)
     }
@@ -332,6 +340,26 @@ impl Index {
             return Ok(Vec::new());
         }
         let mut definitions = self.definitions.get_values(name)?;
+        let composed = self.definitions.get_values_view(COMPOSED_NAME_KEY)?;
+        let mut composed = composed
+            .iter()
+            .filter(|definition| {
+                definition
+                    .composed_name
+                    .as_ref()
+                    .is_some_and(|expression| expression.may_be(name))
+            })
+            .peekable();
+        if composed.peek().is_some() {
+            let all = self.definitions.get_all_values_view()?;
+            for definition in composed {
+                if composed_name::resolved_name(&all, definition).as_deref() == Some(name) {
+                    let mut definition = definition.clone();
+                    name.clone_into(&mut definition.name);
+                    definitions.push(definition);
+                }
+            }
+        }
         definitions.retain(|definition| definition.kind != DEFINITION_KIND_EXTENSION);
         drop_test_doubles(&mut definitions);
         Ok(definitions)
@@ -339,16 +367,20 @@ impl Index {
 
     /// The resolved definitions the file at `path` declares.
     pub fn definitions_in_file(&self, path: &str) -> Result<Vec<Definition>> {
-        Ok(self
-            .definitions
-            .get_values_by_path_view(path)?
-            .iter()
-            .filter(|definition| {
-                definition.kind != DEFINITION_KIND_UNRESOLVED
-                    && definition.kind != DEFINITION_KIND_EXTENSION
-            })
-            .cloned()
-            .collect())
+        let mut definitions = self.definitions.get_values_by_path(path)?;
+        definitions.retain(|definition| {
+            definition.kind != DEFINITION_KIND_UNRESOLVED
+                && definition.kind != DEFINITION_KIND_EXTENSION
+        });
+        if definitions.iter().any(|d| d.composed_name.is_some()) {
+            let all = self.definitions.get_all_values_view()?;
+            for definition in &mut definitions {
+                definition.name =
+                    composed_name::resolved_name(&all, definition).unwrap_or_default();
+            }
+            definitions.retain(|definition| !definition.name.is_empty());
+        }
+        Ok(definitions)
     }
 
     /// The first field of each distinct name across resolved definitions.
@@ -463,7 +495,8 @@ fn drop_test_doubles<D: Borrow<Definition>>(definitions: &mut Vec<D>) {
     });
 }
 
-fn in_test_directory(path: &str) -> bool {
+/// Whether a directory of `path` is named `test` or `tests`.
+pub fn in_test_directory(path: &str) -> bool {
     path.rsplit(['/', '\\'])
         .skip(1)
         .any(|part| part.eq_ignore_ascii_case("tests") || part.eq_ignore_ascii_case("test"))
@@ -517,7 +550,7 @@ impl Index {
                 extracted
                     .definitions
                     .iter()
-                    .map(|definition| (definition.name.as_str(), definition)),
+                    .map(|definition| (record_key(definition), definition)),
             )],
         )?;
         let key = normalized_key(file.path());
@@ -533,6 +566,14 @@ impl Index {
             file.add_workspace_symbols(extracted.symbols.iter().cloned());
         }
         Ok(())
+    }
+}
+
+fn record_key(definition: &Definition) -> &str {
+    if definition.composed_name.is_some() {
+        COMPOSED_NAME_KEY
+    } else {
+        &definition.name
     }
 }
 
@@ -596,7 +637,9 @@ fn php_definitions<'a>(
             for definition in parsed {
                 // A repeated entity name keeps the last definition.
                 match definitions.iter_mut().find(|existing| {
-                    existing.name == definition.name && existing.kind != DEFINITION_KIND_EXTENSION
+                    existing.name == definition.name
+                        && existing.composed_name == definition.composed_name
+                        && existing.kind != DEFINITION_KIND_EXTENSION
                 }) {
                     Some(existing) => *existing = definition,
                     None => definitions.push(definition),
@@ -756,7 +799,10 @@ fn parse_definition(
     for method in phpquery::methods(class) {
         match phpquery::method_name(&method).as_str() {
             "getEntityName" => {
-                if let Some(string) = phpquery::nodes(&method, &[php::PHP_STRING]).first() {
+                // A part of a concatenation is not the name.
+                if composed_name::returned_concatenation(&method).is_none()
+                    && let Some(string) = phpquery::nodes(&method, &[php::PHP_STRING]).first()
+                {
                     name = phpquery::string_value(string);
                     name_range = phpquery::string_content_range(string);
                 }
@@ -800,7 +846,20 @@ fn parse_definition(
     if let Some(value) = explicit_version_aware {
         version_aware = value;
     }
+    let fully_qualified_class = resolver.resolve(&class_name);
+    let constants = string_constants(class);
+    let mut composed_name = None;
     if name.is_empty() {
+        let names = ConstantNames::new(&resolver, &fully_qualified_class, &constants);
+        if let Some((expression, range)) = composed_name::name_expression(class, &names) {
+            name_range = range;
+            match expression {
+                NameExpression::Literal(value) => name = value,
+                NameExpression::Composed(value) => composed_name = Some(value),
+            }
+        }
+    }
+    if name.is_empty() && composed_name.is_none() {
         let text = class.text().to_string();
         if let Some(group) = ENTITY_NAME_CONSTANT_PATTERN
             .captures(&text)
@@ -814,10 +873,11 @@ fn parse_definition(
             );
         }
     }
-    if name.is_empty() || definition_kind == DEFINITION_KIND_UNRESOLVED && !defines_fields {
+    if name.is_empty() && composed_name.is_none()
+        || definition_kind == DEFINITION_KIND_UNRESOLVED && !defines_fields
+    {
         return None;
     }
-    let fully_qualified_class = resolver.resolve(&class_name);
     if definition_kind != "mapping"
         && let Some(base) = fully_qualified_class.strip_suffix("Definition")
     {
@@ -860,7 +920,8 @@ fn parse_definition(
         sales_channel_fields: Vec::new(),
         translation_parent,
         reference_versions,
-        constants: string_constants(class),
+        constants,
+        composed_name,
         version_aware,
         inheritance_aware,
         entity_class_declared,
@@ -1362,8 +1423,14 @@ fn definition_workspace_symbols(
         if definition.kind == DEFINITION_KIND_EXTENSION {
             continue;
         }
+        // A composed name depends on another file, a symbol only on its own.
+        let entity = if definition.composed_name.is_some() {
+            &definition.class
+        } else {
+            &definition.name
+        };
         result.push(WorkspaceSymbol {
-            name: definition.name.clone(),
+            name: entity.clone(),
             container_name: format!("Shopware DAL entity · {}", definition.class),
             aliases: vec![definition.class.clone()],
             path: definition.file.clone(),
@@ -1375,10 +1442,7 @@ fn definition_workspace_symbols(
         for field in &definition.fields {
             result.push(WorkspaceSymbol {
                 name: field.name.clone(),
-                container_name: format!(
-                    "Shopware DAL field · {} · {}",
-                    definition.name, field.type_
-                ),
+                container_name: format!("Shopware DAL field · {entity} · {}", field.type_),
                 aliases: Vec::new(),
                 path: definition.file.clone(),
                 domain: "shopware.dal.field".to_owned(),

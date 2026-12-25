@@ -735,6 +735,10 @@ Consequences that are easy to get wrong:
   whether a model ever sees a resource. Both call `shopware/admin/components/*`.
   `resources/list` names one overview and `resources/templates/list` one
   template, never each component, and neither starts the workspace session.
+- **MCP DAL entities** (`crates/cli/src/mcp/dal_entities.rs`) are one tool over
+  `shopware/dal/entities/*`. A tool over a catalog command names its
+  configuration domain in `crates/cli/src/mcp/catalog.rs`, so it is hidden
+  when the command is not registered.
 - **`lsp workspace-symbol` keeps its fast direct FTS path** unless `--fresh` is
   requested; do not make it restore semantic graphs by default.
 - **CLI mode changes behavior in a few places** (`initializationOptions.cliMode`):
