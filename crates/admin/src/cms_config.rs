@@ -138,15 +138,18 @@ fn constants(root: &SyntaxNode) -> Constants {
     constants
 }
 
-pub(crate) fn config_constants(root: &SyntaxNode, source: &str) -> HashMap<String, ConfigConstant> {
+pub(crate) fn config_constants(
+    root: &SyntaxNode,
+    source: &str,
+) -> BTreeMap<String, ConfigConstant> {
     if !source.contains("export")
         || !source.contains("const")
         || !(source.contains("value") || source.contains("source"))
     {
-        return HashMap::new();
+        return BTreeMap::new();
     }
     let mut local = constants(root);
-    let mut exported = HashMap::new();
+    let mut exported = BTreeMap::new();
     if local.is_empty() {
         return exported;
     }

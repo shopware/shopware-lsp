@@ -17,7 +17,7 @@ pub(crate) struct LiveLegacyDocument {
     pub directives: Vec<AdminDirective>,
     pub filters: Vec<AdminFilter>,
     pub cms: Vec<AdminCMSRegistration>,
-    pub cms_constants: HashMap<String, cms_config::ConfigConstant>,
+    pub cms_constants: BTreeMap<String, cms_config::ConfigConstant>,
     pub cms_source: Option<Arc<str>>,
     pub privileges: Vec<AdminPrivilege>,
 }

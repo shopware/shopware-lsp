@@ -283,7 +283,7 @@ impl AdminComponentIndexer {
         prepared.usages = Some(encoded);
     }
 
-    fn encode_map<T>(repo: &DataIndexer<T>, map: HashMap<String, T>) -> Vec<(String, Vec<u8>)>
+    fn encode_map<T>(repo: &DataIndexer<T>, map: BTreeMap<String, T>) -> Vec<(String, Vec<u8>)>
     where
         T: Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
     {
@@ -313,7 +313,7 @@ impl AdminComponentIndexer {
         if is_meteor_declaration_path(file_path) {
             prepared.invalidate_caches = true;
             self.save_type_file(&mut prepared, file_path, file.source(), file.line_index());
-            let mut components = HashMap::new();
+            let mut components = BTreeMap::new();
             if let Some(component) = parse_meteor_declaration(file_path, file.source()) {
                 add_admin_component_workspace_symbols(
                     &mut prepared,
@@ -381,8 +381,8 @@ impl AdminComponentIndexer {
             .map(|export| parse_component_definition_from_export(&root, export, line_index));
         let default_definition = default_parsed.as_ref().map(|(def, _)| def);
 
-        let mut components: HashMap<String, VueComponent> = HashMap::new();
-        let mut definitions: HashMap<String, ComponentDefinition> = HashMap::new();
+        let mut components: BTreeMap<String, VueComponent> = BTreeMap::new();
+        let mut definitions: BTreeMap<String, ComponentDefinition> = BTreeMap::new();
         let mut inline_object_ranges: Vec<(TextRange, usize)> = Vec::new();
         let registered = parse_component_registrations_with_objects(
             &root,
@@ -525,8 +525,8 @@ impl AdminComponentIndexer {
     /// Returns whether the file was such a wrapper.
     fn extract_wrapped_component(
         prepared: &mut PreparedAdminFile,
-        components: &mut HashMap<String, VueComponent>,
-        definitions: &mut HashMap<String, ComponentDefinition>,
+        components: &mut BTreeMap<String, VueComponent>,
+        definitions: &mut BTreeMap<String, ComponentDefinition>,
         file_path: &str,
         root: &SyntaxNode,
         line_index: &LineIndex,
@@ -699,12 +699,12 @@ impl AdminComponentIndexer {
 }
 
 /// Builds `key -> value` items where later values with the same key win.
-fn keyed<T: Clone>(values: &[T], key: impl Fn(&T) -> String) -> HashMap<String, T> {
-    let mut result = HashMap::with_capacity(values.len());
-    for value in values {
-        result.insert(key(value), value.clone());
-    }
-    result
+/// Rows are saved, and later listed, in the order of this map.
+fn keyed<T: Clone>(values: &[T], key: impl Fn(&T) -> String) -> BTreeMap<String, T> {
+    values
+        .iter()
+        .map(|value| (key(value), value.clone()))
+        .collect()
 }
 
 /// Parses a Vue SFC's Options API and `<script setup>` definition plus its
@@ -850,16 +850,16 @@ pub(crate) struct PreparedAdminFile {
     symbols: Vec<swlsp_indexer::WorkspaceSymbol>,
     components: Option<Vec<(String, Vec<u8>)>>,
     definitions: Option<Vec<(String, Vec<u8>)>>,
-    mixins: Option<HashMap<String, AdminMixin>>,
-    directives: Option<HashMap<String, AdminDirective>>,
-    filters: Option<HashMap<String, AdminFilter>>,
-    cms: Option<HashMap<String, AdminCMSRegistration>>,
-    cms_constants: Option<HashMap<String, cms_config::ConfigConstant>>,
-    modules: Option<HashMap<String, AdminModule>>,
-    services: Option<HashMap<String, AdminService>>,
-    stores: Option<HashMap<String, AdminStore>>,
+    mixins: Option<BTreeMap<String, AdminMixin>>,
+    directives: Option<BTreeMap<String, AdminDirective>>,
+    filters: Option<BTreeMap<String, AdminFilter>>,
+    cms: Option<BTreeMap<String, AdminCMSRegistration>>,
+    cms_constants: Option<BTreeMap<String, cms_config::ConfigConstant>>,
+    modules: Option<BTreeMap<String, AdminModule>>,
+    services: Option<BTreeMap<String, AdminService>>,
+    stores: Option<BTreeMap<String, AdminStore>>,
     store_factories: Option<Vec<(String, AdminStoreFactory)>>,
-    privileges: Option<HashMap<String, AdminPrivilege>>,
+    privileges: Option<BTreeMap<String, AdminPrivilege>>,
     usages: Option<Vec<(String, Vec<u8>)>>,
     types: Option<Vec<(String, Vec<u8>)>>,
 }
@@ -902,7 +902,7 @@ impl PreparedAdminFile {
             repo: &DataIndexer<T>,
             mutation: Option<&Mutation>,
             path: &str,
-            items: Option<&HashMap<String, T>>,
+            items: Option<&BTreeMap<String, T>>,
             bit: u16,
             prev_mask: u16,
             next_mask: &mut u16,
