@@ -17,18 +17,30 @@ use crate::index::{ClassResolver, Definition, Field, parse_fields, short_name};
 pub const DEFINITION_KIND_EXTENSION: &str = "extension";
 
 /// The class constant that holds the name of every classic definition.
-const ENTITY_NAME_CONSTANT: &str = "ENTITY_NAME";
+pub(crate) const ENTITY_NAME_CONSTANT: &str = "ENTITY_NAME";
 
 /// Resolves the names an extension gives by class constant.
 pub(crate) struct ConstantNames<'a> {
     resolver: &'a ClassResolver,
     /// The fully qualified class being parsed.
-    class: String,
+    class: &'a str,
     /// Its own string constants.
-    constants: BTreeMap<String, String>,
+    constants: &'a BTreeMap<String, String>,
 }
 
-impl ConstantNames<'_> {
+impl<'a> ConstantNames<'a> {
+    pub(crate) fn new(
+        resolver: &'a ClassResolver,
+        class: &'a str,
+        constants: &'a BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            resolver,
+            class,
+            constants,
+        }
+    }
+
     /// The name `expression` stands for: the value of a constant of the
     /// class itself, or a `Class::CONSTANT` reference that
     /// [`apply_extensions`] resolves once every definition is known.
@@ -49,7 +61,7 @@ impl ConstantNames<'_> {
             .iter()
             .any(|keyword| eq_ignore_case(class, keyword));
         let class = if own {
-            self.class.clone()
+            self.class.to_owned()
         } else {
             self.resolver.resolve(class)
         };
@@ -95,11 +107,8 @@ pub(crate) fn parse_extensions(
     }
     let resolver = ClassResolver::new(root, &class_name);
     let fully_qualified_class = resolver.resolve(&class_name);
-    let names = ConstantNames {
-        resolver: &resolver,
-        class: fully_qualified_class.clone(),
-        constants: string_constants(class),
-    };
+    let constants = string_constants(class);
+    let names = ConstantNames::new(&resolver, &fully_qualified_class, &constants);
     let class_range = class.range_trimmed_trivia();
     let (line, _) = lines.position(class_range.start().into());
     let record = |target: String, fields: Vec<Field>| Definition {
