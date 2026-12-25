@@ -1,7 +1,7 @@
 //! Types that reach a template from other templates: the values an
-//! `include` or `embed` passes, the context of the templates that include or
-//! extend it, variables its parent assigns, and macro arguments at their
-//! call sites.
+//! `include`, an `embed` or the response of an app script passes, the
+//! context of the templates that include or extend it, variables its parent
+//! assigns, and macro arguments at their call sites.
 //!
 //! Other templates are read from disk through the reference index; a hop
 //! limit keeps chains of includes and cycles bounded.
@@ -151,6 +151,8 @@ const INCLUDE_KINDS: &[swlsp_syntax::Kind] = &[
 /// name has no statically traceable value.
 pub(crate) enum Provided {
     Expression(SyntaxNode),
+    /// A shorthand key reads the variable of the same name where it stands.
+    Shorthand(SyntaxNode),
     Context,
     Child,
 }
@@ -291,11 +293,9 @@ impl PhpAccessResolver<'_> {
             };
             let value = other_root.and_then(|other_root| {
                 let tag = Self::caller_tag(&other_root, site)?;
-                let provided = Self::provided_value(&tag, name)?;
-                Some(
-                    self.in_template(&site.file_path, &other_root)
-                        .provided_type(&site.file_path, &other_root, &tag, name, &provided),
-                )
+                let other = self.in_template(&site.file_path, &other_root);
+                let provided = other.provided_value(&other_root, &tag, name)?;
+                Some(other.provided_type(&site.file_path, &other_root, &tag, name, &provided))
             });
             if let Some(value) = value.filter(|ty| !ty.is_unknown()) {
                 if stop_on_first {
@@ -335,7 +335,7 @@ impl PhpAccessResolver<'_> {
                     TemplateReferenceKind::Include
                         | TemplateReferenceKind::Embed
                         | TemplateReferenceKind::Extends
-                )
+                ) || is_script_render(twig, reference)
             })
             .collect();
         // A pattern can also happen to match a statically included helper
@@ -370,17 +370,30 @@ impl PhpAccessResolver<'_> {
                 self.root_name_type(template_path, root, name)
             }
             Provided::Expression(value) => self.expression_type(template_path, root, Some(value)),
+            Provided::Shorthand(key) => self.name_type_at(template_path, root, key, name),
             Provided::Context => self.name_type_at(template_path, root, tag, name),
         }
     }
 
-    pub(crate) fn provided_value(tag: &SyntaxNode, name: &str) -> Option<Provided> {
+    pub(crate) fn provided_value(
+        &self,
+        root: &SyntaxNode,
+        tag: &SyntaxNode,
+        name: &str,
+    ) -> Option<Provided> {
         let (hash, has_with, passes_context) = match tag.kind() {
             TWIG_EXTENDS | SHOPWARE_TWIG_SW_EXTENDS => return Some(Provided::Child),
             TWIG_FUNCTION_CALL => {
                 let callee = twigquery::function_name(tag).unwrap_or_default();
                 if !matches!(callee.as_str(), "include" | "sw_include") {
-                    return None;
+                    let argument = self
+                        .render_arguments(root, tag)?
+                        .into_iter()
+                        .find(|argument| argument.name == name)?;
+                    return Some(match argument.value {
+                        Some(value) => Provided::Expression(value),
+                        None => Provided::Shorthand(argument.key),
+                    });
                 }
                 let arguments = direct_child(tag, TWIG_ARGUMENTS)
                     .map(|arguments| twigquery::list_items(&arguments).count())
@@ -411,6 +424,14 @@ impl PhpAccessResolver<'_> {
             return Some(Provided::Expression(value));
         }
         passes_context.then_some(Provided::Context)
+    }
+
+    pub(crate) fn render_arguments(
+        &self,
+        root: &SyntaxNode,
+        call: &SyntaxNode,
+    ) -> Option<Vec<crate::HashArgument>> {
+        crate::app_script::render_arguments(call, &self.sets_for(root))
     }
 
     /// The type of the last assignment to `name` at the top level of the
@@ -585,6 +606,15 @@ impl PhpAccessResolver<'_> {
         }
         all_known(values)
     }
+}
+
+/// Whether an app script renders the view through its response service. PHP
+/// render calls supply their variables through the PHP index instead.
+pub(crate) fn is_script_render(
+    twig: &crate::TwigIndexer,
+    reference: &crate::TemplateReference,
+) -> bool {
+    reference.kind == TemplateReferenceKind::Render && twig.is_app_script(&reference.file_path)
 }
 
 /// Whether the second argument of an `include()` call is named, so no

@@ -11,7 +11,10 @@ use swlsp_php_types::{Kind, ShapeField, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 use crate::macros::direct_child;
-use crate::{PhpAccessResolver, inference::SetIndex, is_variable_use, macros::literal_name};
+use crate::{
+    HashArgument, PhpAccessResolver, hash_arguments, inference::SetIndex, is_variable_use,
+    macros::literal_name,
+};
 
 pub struct ScriptContext {
     pub hook: Type,
@@ -390,17 +393,44 @@ pub fn script_route_parameter(path: &str, call: &SyntaxNode) -> Option<&'static 
 }
 
 fn response_call(call: &SyntaxNode, expected: &str, bindings: &OnceCell<SetIndex>) -> bool {
-    let Some((receiver, name)) = method(call) else {
+    let Some(receiver) = method_receiver(call, expected) else {
         return false;
     };
-    if literal_name(&name).0 != expected {
-        return false;
-    }
     let Some(root) = call.ancestors().last() else {
         return false;
     };
     let sets = bindings.get_or_init(|| crate::inference::set_index(&root));
-    service_member(&receiver, sets).is_some_and(|node| literal_name(&node).0 == "response")
+    is_response_service(&receiver, sets)
+}
+
+fn method_receiver(call: &SyntaxNode, expected: &str) -> Option<SyntaxNode> {
+    let (receiver, name) = method(call)?;
+    (literal_name(&name).0 == expected).then_some(receiver)
+}
+
+fn is_response_service(receiver: &SyntaxNode, sets: &SetIndex) -> bool {
+    service_member(receiver, sets).is_some_and(|node| literal_name(&node).0 == "response")
+}
+
+/// The inputs a response passes to its view, following a uniquely assigned
+/// map. `None` means that the map is opaque or `call` renders no response.
+/// The view never sees the variables of the script itself.
+pub(crate) fn render_arguments(call: &SyntaxNode, sets: &SetIndex) -> Option<Vec<HashArgument>> {
+    let receiver = method_receiver(call, "render")?;
+    if !is_response_service(&receiver, sets) {
+        return None;
+    }
+    let Some(parameters) = query::call_argument(call, 1, "parameters") else {
+        // Only a lone view argument proves that the call passes no inputs.
+        let arguments = direct_child(call, TWIG_ARGUMENTS)?;
+        arguments.child_token_of_kind(TK_CLOSE_PARENTHESIS)?;
+        return (query::list_items(&arguments).count() == 1).then(Vec::new);
+    };
+    let (_, map) = crate::literal_value::assigned_value(sets, parameters)?;
+    if map.kind() != TWIG_LITERAL_HASH {
+        return None;
+    }
+    hash_arguments(&map)
 }
 
 /// Render takes a Storefront view, unlike the private paths in script imports.

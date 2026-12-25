@@ -26,7 +26,7 @@ pub struct HashArgument {
     pub name: String,
     pub range: TextRange,
     pub value: Option<SyntaxNode>,
-    key: SyntaxNode,
+    pub(crate) key: SyntaxNode,
 }
 
 pub fn include_calls(root: &SyntaxNode) -> impl Iterator<Item = IncludeCall> + '_ {

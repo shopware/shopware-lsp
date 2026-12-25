@@ -1063,6 +1063,14 @@ but an editor may still move the file without updating references.
   including Storefront overrides of the same relative path. Imports and
   includes still use the app's private script directory.
   Computed view names and calls on a local `services` binding are skipped.
+- Values passed to `services.response.render()` type the variables of the view.
+  With `{% set result = services.repository.search('product', {}) %}` and
+  `services.response.render('@Demo/listing.html.twig', {products: result.entities})`,
+  `{% for product in products %}` in `listing.html.twig` completes
+  `product.productNumber` and hover names `ProductEntity`. The `parameters`
+  argument also works by name or through a variable assigned once. Other
+  script variables stay private to the script. Unsaved scripts count, and a
+  computed map or a map with dynamic keys supplies no types.
 - An endpoint that discards the result of `services.response.redirect()`,
   `json()` or `render()` gets a warning. The quick fix passes the response to
   `hook.setResponse()`. A variable read by other code can escape and is left alone.
@@ -1390,8 +1398,8 @@ but an editor may still move the file without updating references.
   `item is defined and item is not null` to check both. Reassigning the
   variable or shadowing it in a nested scope ends the guard.
 - Template context follows indexed `include`, `sw_include`, `embed` and
-  inheritance links, including unsaved callers, explicit `with` values and
-  `only` boundaries. Inference follows up to three levels and eight callers
+  inheritance links and the response renders of app scripts, including
+  unsaved callers, explicit `with` values and `only` boundaries. Inference follows up to three levels and eight callers
   per template. Known alternatives contribute a union. When only some
   callers supply a known type, completion, hover, Go to Definition and
   semantic highlighting use those callers. Diagnostics, Find References
@@ -1476,7 +1484,8 @@ but an editor may still move the file without updating references.
 - In the template receiving the data, choose **Generate Twig types from callers**
   from the editor’s refactoring menu. The action adds missing declarations for
   inputs the template reads, using indexed PHP renders and Twig callers such
-  as `sw_include`, `include()` and `embed`. It keeps existing declarations,
+  as `sw_include`, `include()`, `embed` and the `services.response.render()`
+  calls of app scripts. It keeps existing declarations,
   comments and `@var` annotations. Local variables and globals are excluded.
   For example, if two callers pass a string `title` and only one also passes
   an integer `count`, the action proposes
