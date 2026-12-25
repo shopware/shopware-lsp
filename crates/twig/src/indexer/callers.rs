@@ -1,6 +1,7 @@
 //! Caller lookup overlays the reference index with the open documents.
 use super::{DYNAMIC_INCLUDE_KEY, TwigIndexer, read, write};
 use crate::path::{clean, without_bundle};
+use crate::struct_extension::{StructExtension, struct_extensions_in_document};
 use crate::{
     TemplateReference, TemplateReferenceKind, TemplateVariableCatalog, computed_includes,
     include_matches,
@@ -20,6 +21,7 @@ struct Live {
     direct: OnceLock<Vec<TemplateReference>>,
     computed: OnceLock<Vec<TemplateReference>>,
     catalog: OnceLock<TemplateVariableCatalog>,
+    extensions: OnceLock<Vec<StructExtension>>,
 }
 
 impl Live {
@@ -30,6 +32,7 @@ impl Live {
             direct: OnceLock::new(),
             computed: OnceLock::new(),
             catalog: OnceLock::new(),
+            extensions: OnceLock::new(),
         }
     }
 
@@ -114,6 +117,30 @@ impl TwigIndexer {
             })
             .map(|(caller, _)| caller)
             .collect()
+    }
+
+    /// Replace the writers of open templates with their unsaved contents.
+    pub(super) fn overlay_struct_extensions(
+        &self,
+        extensions: &mut Vec<StructExtension>,
+        name: Option<&str>,
+    ) {
+        let docs: Vec<Arc<Live>> = {
+            let open = read(&self.callers.live);
+            extensions.retain(|e| !open.contains_key(&clean(&e.file_path)));
+            open.values().cloned().collect()
+        };
+        for doc in docs {
+            let found = doc
+                .extensions
+                .get_or_init(|| struct_extensions_in_document(&doc.path, &doc.tree.root()));
+            extensions.extend(
+                found
+                    .iter()
+                    .filter(|e| name.is_none_or(|name| e.name == name))
+                    .cloned(),
+            );
+        }
     }
 
     pub(super) fn open_template_paths(&self) -> Vec<String> {

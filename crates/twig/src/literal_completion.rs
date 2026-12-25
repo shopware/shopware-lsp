@@ -5,6 +5,7 @@ use swlsp_parser_twig::ast::{AstNode, TwigLiteralString};
 use swlsp_parser_twig::{query, syntax::*};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, SyntaxToken, TextRange, TextSize};
 
+use crate::literal_value::value_node;
 use crate::macros::direct_child;
 use crate::template_variable::static_hash_key;
 
@@ -31,6 +32,48 @@ pub(crate) fn completion_token(root: &SyntaxNode, cursor: TextSize) -> Option<Sy
         token = root.token_at_offset(start).left_biased()?;
     }
     Some(token)
+}
+
+/// The literal, or the place to insert one, in a call's first argument.
+pub(crate) fn argument_range(
+    call: &SyntaxNode,
+    parameter: &str,
+    cursor: TextSize,
+) -> Option<(TextRange, bool)> {
+    let arguments = direct_child(call, TWIG_ARGUMENTS)?;
+    if let Some(argument) = query::call_argument(call, 0, parameter) {
+        let literal = value_node(&argument).filter(|node| node.kind() == TWIG_LITERAL_STRING)?;
+        let range = direct_child(&literal, TWIG_LITERAL_STRING_INNER)?.text_range();
+        return (range.contains_inclusive(cursor) && query::string_is_static(&literal))
+            .then_some((range, true));
+    }
+    let open_end = arguments
+        .child_token_of_kind(TK_OPEN_PARENTHESIS)?
+        .text_range()
+        .end();
+    let close_start = arguments
+        .child_token_of_kind(TK_CLOSE_PARENTHESIS)
+        .map(|close| close.text_range().start());
+    if cursor < open_end || close_start.is_some_and(|close| cursor > close) {
+        return None;
+    }
+    let mut items = query::list_items(&arguments);
+    match (items.next(), items.next()) {
+        (None, _) => Some((TextRange::empty(cursor), false)),
+        (Some(named), None)
+            if named.kind() == TWIG_NAMED_ARGUMENT
+                && named
+                    .child_token_of_kind(TK_WORD)
+                    .is_some_and(|token| token.text() == parameter)
+                && direct_child(&named, TWIG_EXPRESSION).is_none()
+                && named
+                    .child_token_of_kinds(&[TK_COLON, TK_EQUAL])
+                    .is_some_and(|sep| cursor >= sep.text_range().end()) =>
+        {
+            Some((TextRange::empty(cursor), false))
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn supplied_keys(hash: &SyntaxNode, edited: Option<TextRange>) -> HashSet<String> {

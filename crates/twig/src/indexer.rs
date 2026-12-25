@@ -52,12 +52,14 @@ use crate::reference::{
     TemplateReference, TemplateReferenceCatalog, normalize_template_reference,
     twig_template_lookup_name, unique_template_references,
 };
+use crate::struct_extension::{StructExtension, struct_extensions_in_document};
 use crate::template_variable::{TemplateVariable, TemplateVariableCatalog};
 use crate::token_parser::{TwigTag, is_twig_token_parser_candidate, parse_twig_token_parsers};
 
 mod callers;
 mod cms;
 pub(crate) mod php_usages;
+mod struct_extensions;
 use php_usages::php_usage_records;
 
 type Records<T> = BTreeMap<String, T>;
@@ -99,6 +101,7 @@ pub struct TwigIndexer {
     template_references: DataIndexer<TemplateReferenceCatalog>,
     constant_usages: DataIndexer<ConstantUsageCatalog>,
     php_usages: DataIndexer<PhpUsageCatalog>,
+    struct_extensions: DataIndexer<Vec<StructExtension>>,
     callers: callers::Callers,
     extension_usages: DataIndexer<ExtensionUsageCatalog>,
     dependencies: RwLock<Dependencies>,
@@ -124,6 +127,7 @@ struct PreparedTemplate {
     constants: Records<ConstantUsageCatalog>,
     extension_usages: Records<ExtensionUsageCatalog>,
     php_usages: Records<PhpUsageCatalog>,
+    struct_extensions: Records<Vec<StructExtension>>,
     symbols: Vec<WorkspaceSymbol>,
 }
 
@@ -131,6 +135,7 @@ struct PreparedTemplate {
 #[derive(Default)]
 struct PreparedPhp {
     cms_data: Records<cms::DataSource>,
+    struct_extensions: Records<Vec<StructExtension>>,
     functions: Records<TwigFunction>,
     filters: Records<TwigFilter>,
     tests: Records<TwigTest>,
@@ -145,6 +150,7 @@ struct PreparedPhp {
 impl PreparedPhp {
     fn has_non_global_records(&self) -> bool {
         !self.cms_data.is_empty()
+            || !self.struct_extensions.is_empty()
             || !self.functions.is_empty()
             || !self.filters.is_empty()
             || !self.tests.is_empty()
@@ -237,6 +243,12 @@ impl TwigIndexer {
                 store,
             )?,
             php_usages: repository(dir, "twig_php_usage.index", "twig.php_usages", store)?,
+            struct_extensions: repository(
+                dir,
+                "twig_struct_extension.index",
+                "twig.struct_extensions",
+                store,
+            )?,
             callers: Default::default(),
             extension_usages: repository(
                 dir,
@@ -258,6 +270,7 @@ impl TwigIndexer {
             indexer.operators.get_all_file_paths()?,
             indexer.tags.get_all_file_paths()?,
             indexer.cms_data.get_all_file_paths()?,
+            indexer.struct_extensions.get_all_file_paths()?,
             indexer.template_references.get_all_file_paths()?,
         ] {
             for path in paths {
@@ -411,6 +424,7 @@ impl TwigIndexer {
             self.template_references.revision(),
             self.constant_usages.revision(),
             self.php_usages.revision(),
+            self.struct_extensions.revision(),
             self.extension_usages.revision(),
         ]
         .iter()
@@ -470,6 +484,7 @@ impl TwigIndexer {
             constants: Records::new(),
             extension_usages: Records::new(),
             php_usages: Records::new(),
+            struct_extensions: Records::new(),
             symbols: Vec::new(),
         };
         let versioned = to_slash(path).contains("/Resources/views/");
@@ -603,6 +618,10 @@ impl TwigIndexer {
                 .push(usage);
         }
         prepared.php_usages = php_usage_records(path, &root);
+        if struct_extensions::may_add_extension(parsed.source()) {
+            prepared.struct_extensions =
+                struct_extensions::records(struct_extensions_in_document(path, &root));
+        }
         prepared.symbols = template_workspace_symbols(parsed, &prepared.file, &macros);
         PreparedFile::Template(Box::new(prepared))
     }
@@ -616,6 +635,7 @@ impl TwigIndexer {
         let token_parser_candidate = is_twig_token_parser_candidate(content);
         let has_get_globals = content.contains("getGlobals");
         let cms_candidate = content.contains("enrich") && content.contains("setData");
+        let extension_candidate = struct_extensions::may_add_extension(content);
         let render_parameters = crate::global::may_set_render_parameters(content);
         let reference_candidate = crate::reference::is_php_template_reference_candidate(content);
         let tracked = self.has_php_path(path) || self.has_global_path(path);
@@ -627,6 +647,7 @@ impl TwigIndexer {
             && !render_parameters
             && !reference_candidate
             && !cms_candidate
+            && !extension_candidate
         {
             return tracked.then(PreparedPhp::default);
         }
@@ -637,6 +658,11 @@ impl TwigIndexer {
         };
         if cms_candidate && let Some(php) = self.php_index() {
             prepared.cms_data = cms::data_sources(&root, &php.analyze_parsed_file(file));
+        }
+        if extension_candidate && let Some(php) = self.php_index() {
+            prepared.struct_extensions = struct_extensions::records(
+                struct_extensions::extensions_in_php(path, &root, &php.analyze_parsed_file(file)),
+            );
         }
         if callable_candidate {
             let callables = parse_twig_extension_tree(path, &root, content, file.line_index());
@@ -709,6 +735,7 @@ impl TwigIndexer {
                 save(&self.constant_usages, mutation, path, &Records::new()),
                 save(&self.php_usages, mutation, path, &Records::new()),
                 save(&self.extension_usages, mutation, path, &Records::new()),
+                save(&self.struct_extensions, mutation, path, &Records::new()),
             ]),
             PreparedFile::Template(template) => {
                 let files: Records<TwigFile> = template_keys(path)
@@ -740,6 +767,12 @@ impl TwigIndexer {
                     &template.extension_usages,
                 )?;
                 save(&self.php_usages, mutation, path, &template.php_usages)?;
+                save(
+                    &self.struct_extensions,
+                    mutation,
+                    path,
+                    &template.struct_extensions,
+                )?;
                 file.add_workspace_symbols(template.symbols.iter().cloned());
                 Ok(())
             }
@@ -750,6 +783,12 @@ impl TwigIndexer {
                 save(&self.operators, mutation, path, &php.operators)?;
                 save(&self.tags, mutation, path, &php.tags)?;
                 save(&self.cms_data, mutation, path, &php.cms_data)?;
+                save(
+                    &self.struct_extensions,
+                    mutation,
+                    path,
+                    &php.struct_extensions,
+                )?;
                 file.add_workspace_symbols(php.symbols.iter().cloned());
                 self.save_globals_or_clear(file, php.globals.as_deref(), &[])?;
                 save(&self.template_references, mutation, path, &php.references)?;
@@ -882,6 +921,8 @@ impl TwigIndexer {
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.extension_usages
                 .batch_delete_by_file_paths_in(mutation, paths),
+            self.struct_extensions
+                .batch_delete_by_file_paths_in(mutation, paths),
         ])?;
         let global_paths = self.global_paths.clone();
         let php_paths = self.php_paths.clone();
@@ -927,6 +968,7 @@ impl TwigIndexer {
             self.constant_usages.clear_in(mutation),
             self.php_usages.clear_in(mutation),
             self.extension_usages.clear_in(mutation),
+            self.struct_extensions.clear_in(mutation),
         ])?;
         let global_paths = self.global_paths.clone();
         let php_paths = self.php_paths.clone();
@@ -1978,6 +2020,7 @@ impl Indexer for TwigIndexer {
             self.constant_usages.close(),
             self.php_usages.close(),
             self.extension_usages.close(),
+            self.struct_extensions.close(),
         ])
     }
 
