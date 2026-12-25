@@ -463,7 +463,8 @@ fn drop_test_doubles<D: Borrow<Definition>>(definitions: &mut Vec<D>) {
     });
 }
 
-fn in_test_directory(path: &str) -> bool {
+/// Whether a directory of `path` is named `test` or `tests`.
+pub fn in_test_directory(path: &str) -> bool {
     path.rsplit(['/', '\\'])
         .skip(1)
         .any(|part| part.eq_ignore_ascii_case("tests") || part.eq_ignore_ascii_case("test"))

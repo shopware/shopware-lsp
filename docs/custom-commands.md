@@ -141,6 +141,16 @@ document snapshot; no custom request is required.
 * **Action:** Builds the edit that adds the entity to the Administration module description of its plugin (`src/Resources/shopware-lsp/admin-modules.yaml`, see [generated Administration modules](admin-modules.md)). It creates the description when the plugin has none, and otherwise adds the module below `modules` with the indentation the file uses. The module is named after the entity (`acme_review` gives `acme-review`). It fails when the file declares no entity of a plugin, the entity name has no prefix, the entity has a module already, or the description cannot be decoded. The edit uses the unsaved content of an open description. The server writes nothing itself; the client must apply the returned edit.
 * **Returns:** `{ "edit": WorkspaceEdit, "primaryFileUri": string, "created": boolean, "module": string }`: the description, whether it is new, and the name of the module.
 
+### `shopware/dal/entities/list`
+* **Parameters:** `{ "search": string, "limit": number }`, both optional. An entity matches when its name contains every word of `search`. A `limit` of 0 returns all matches.
+* **Action:** Lists the indexed DAL entities, mappings and translations, best match first. Entities only tests define are left out. Only registered when the `shopware.dal` domain is enabled.
+* **Returns:** `{ "total": number, "entities": [{ "name", "kind", "fileUri", "fields", "associations" }] }`. `total` counts the matches beyond `limit` too; `fields` and `associations` are numbers.
+
+### `shopware/dal/entities/get`
+* **Parameters:** `{ "entity": string, "path": string }`. `path` is optional: dot-separated associations to follow from the entity.
+* **Action:** Describes the entity reached, with the associations entity extensions add. It uses the unsaved content of open definitions.
+* **Returns:** `{ "entity": object | null, "error"?: string, "similar"?: string[] }`. The entity has `name`, `kind`, `definitionClass`, `entityClass`, `fileUri`, `line`, `otherDefinitions`, `versionAware`, `inheritanceAware`, `fields`, `associations` and `salesChannelFields`. An entry has an `extensionUri` only when an entity extension declares it; its `line` is one-based. For an unknown entity or path segment, `entity` is `null`, `error` says what failed and `similar` suggests names.
+
 ## Notifications
 
 ### `$/progress` (indexing)

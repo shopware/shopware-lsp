@@ -294,6 +294,16 @@ Markdown: `shopware-admin://components` lists all names, and the template
 also disables its resource, and both need the `administration` domain. Listing
 resources does not index the workspace; reading one does.
 
+`shopware_dal_entities` looks up DAL entities. With `entity` it returns the
+fields and associations the entity has at runtime, including those entity
+extensions add: columns, primary keys, what a create requires, allowed values
+and the entity behind each association. `associationPath` follows
+associations first, so `order` with `lineItems.product` describes `product`; a
+wrong segment is reported with similar associations. With `search`, or without
+arguments, it lists entity names. It only reads and needs the `shopware.dal`
+domain; the `shopware_entity_schema_*` tools below create and edit
+definitions.
+
 The server also exposes the production
 Shopware/Symfony scaffold generators through `shopware_scaffold_catalog` and
 `shopware_scaffold`. A scaffold call previews a unified diff by default; pass

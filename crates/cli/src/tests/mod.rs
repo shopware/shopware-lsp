@@ -8,6 +8,7 @@ mod extraction;
 mod format;
 mod mcp;
 mod mcp_admin_components;
+mod mcp_dal_entities;
 mod mcp_skills;
 mod php;
 mod serve;

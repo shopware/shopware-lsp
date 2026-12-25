@@ -71,6 +71,10 @@ fn register(server: &Registrar<'_>, s: &Services) {
         })
     });
     if server.domain_enabled("shopware.dal") {
+        server.command(Arc::new(commands::DalEntityCatalogProvider::new(
+            s.root.clone(),
+            catalog.clone(),
+        )));
         dal_criteria::observer::register(
             server,
             catalog.clone(),

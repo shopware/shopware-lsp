@@ -8,15 +8,14 @@ use std::fmt::Write as _;
 use rmcp::model::{Resource, ResourceTemplate};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use swlsp_projectconfig::Effective;
 
+use super::catalog::{entries, with_paths, with_similar};
 use super::tools::bounded_limit;
 use super::{McpRuntime, ToolCall};
 use crate::CliError;
 
 pub(super) const LIST_TOOL: &str = "shopware_admin_components";
 pub(super) const GET_TOOL: &str = "shopware_admin_component";
-pub(super) const TOOLS: [&str; 2] = [LIST_TOOL, GET_TOOL];
 
 const OVERVIEW_URI: &str = "shopware-admin://components";
 const COMPONENT_URI_PREFIX: &str = "shopware-admin://component/";
@@ -29,11 +28,6 @@ const SECTIONS: [&str; 9] = [
 ];
 /// What a consumer of the component needs; the rest matters to extensions.
 const DEFAULT_SECTIONS: &[&str] = &["props", "events", "models", "slots", "blocks"];
-
-/// Whether the language server registers the component commands.
-pub(super) fn available(configuration: &Effective) -> bool {
-    configuration.domain_enabled("administration") && configuration.feature_enabled("commands")
-}
 
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -111,46 +105,8 @@ fn component(
     if let Value::Object(component) = with_paths(runtime, found["component"].take()) {
         return Ok(Ok(component));
     }
-    let mut message = format!("unknown Administration component {name:?}");
-    let similar: Vec<&str> = entries(&found["similar"])
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    if !similar.is_empty() {
-        let _ = write!(message, "; similar components: {}", similar.join(", "));
-    }
-    Ok(Err(message))
-}
-
-/// Replaces the file URIs of a command result with workspace paths:
-/// `fileUri` becomes `path` and `definitionUri` becomes `definitionPath`.
-fn with_paths(runtime: &McpRuntime, value: Value) -> Value {
-    match value {
-        Value::Array(items) => items
-            .into_iter()
-            .map(|item| with_paths(runtime, item))
-            .collect(),
-        Value::Object(members) => members
-            .into_iter()
-            .map(|(key, value)| match (key.strip_suffix("Uri"), &value) {
-                (Some(stem), Value::String(uri)) => {
-                    let key = if stem == "file" {
-                        "path".to_owned()
-                    } else {
-                        format!("{stem}Path")
-                    };
-                    (key, Value::String(runtime.output_uri(uri)))
-                }
-                _ => (key, with_paths(runtime, value)),
-            })
-            .collect::<Map<_, _>>()
-            .into(),
-        other => other,
-    }
-}
-
-fn entries(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
+    let message = format!("unknown Administration component {name:?}");
+    Ok(Err(with_similar(message, "components", &found["similar"])))
 }
 
 // ---------------------------------------------------------------------------
