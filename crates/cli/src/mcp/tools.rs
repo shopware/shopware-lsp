@@ -12,7 +12,7 @@ use swlsp_lsp_protocol::{
 };
 use swlsp_uriutil::filepath;
 
-use super::{McpRuntime, ToolCall, output, scaffold};
+use super::{McpRuntime, ToolCall, admin_components, output, scaffold};
 use crate::edit::{EditMode, apply_workspace_edit};
 use crate::features_write::{action_kind, matches_code_action_kind};
 use crate::session::{
@@ -71,6 +71,8 @@ pub(crate) fn dispatch(
         )?),
         "shopware_workspace_symbols" => output(&workspace_symbols(runtime, decode(arguments)?)?),
         "shopware_explain_diagnostic" => output(&explain_diagnostic(runtime, decode(arguments)?)?),
+        admin_components::LIST_TOOL => admin_components::list(runtime, decode(arguments)?),
+        admin_components::GET_TOOL => admin_components::get(runtime, decode(arguments)?),
         _ => scaffold::dispatch(runtime, name, arguments),
     }
 }
