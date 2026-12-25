@@ -1,5 +1,6 @@
 //! Entity definition indexing.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
@@ -324,12 +325,15 @@ impl Index {
         Ok(all)
     }
 
+    /// The definitions of the entity `name`, without fakes in tests that
+    /// stand in for a real one.
     pub fn definition(&self, name: &str) -> Result<Vec<Definition>> {
         if name.is_empty() {
             return Ok(Vec::new());
         }
         let mut definitions = self.definitions.get_values(name)?;
         definitions.retain(|definition| definition.kind != DEFINITION_KIND_EXTENSION);
+        drop_test_doubles(&mut definitions);
         Ok(definitions)
     }
 
@@ -418,10 +422,51 @@ pub fn entity_definition<'a>(
     definitions: &'a [Definition],
     entity: &str,
 ) -> Option<&'a Definition> {
-    definitions
+    entity_candidates(definitions, entity).into_iter().next()
+}
+
+/// Every definition that can stand for `entity`: those of the kind
+/// [`entity_definition`] selects, without fakes in tests.
+pub fn entity_candidates<'a>(definitions: &'a [Definition], entity: &str) -> Vec<&'a Definition> {
+    let mut found: Vec<_> = definitions
         .iter()
         .filter(|definition| definition.name == entity)
+        .collect();
+    if let Some(preferred) = found
+        .iter()
         .min_by_key(|definition| definition.kind != "entity")
+        .map(|definition| definition.kind.as_str())
+    {
+        found.retain(|definition| definition.kind == preferred);
+    }
+    drop_test_doubles(&mut found);
+    found
+}
+
+/// Shopware's own tests declare fakes named `product` or `media`. They must
+/// not make the shipped entity ambiguous. A definition that only exists in
+/// tests stays, as do several definitions outside of them. `definitions`
+/// share one name; only the same kind of record counts as the real one.
+fn drop_test_doubles<D: Borrow<Definition>>(definitions: &mut Vec<D>) {
+    if definitions.len() < 2 {
+        return;
+    }
+    let real: HashSet<String> = definitions
+        .iter()
+        .map(Borrow::borrow)
+        .filter(|definition| !in_test_directory(&definition.file))
+        .map(|definition| definition.kind.clone())
+        .collect();
+    definitions.retain(|definition| {
+        let definition = definition.borrow();
+        !real.contains(&definition.kind) || !in_test_directory(&definition.file)
+    });
+}
+
+fn in_test_directory(path: &str) -> bool {
+    path.rsplit(['/', '\\'])
+        .skip(1)
+        .any(|part| part.eq_ignore_ascii_case("tests") || part.eq_ignore_ascii_case("test"))
 }
 
 /// Follows `associations` from `entity`, one association field per segment.

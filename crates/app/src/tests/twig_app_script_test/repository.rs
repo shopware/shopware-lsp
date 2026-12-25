@@ -701,3 +701,49 @@ fn aggregation_completions_follow_the_live_type_and_nested_criteria() {
     drop(request);
     client.shutdown().unwrap();
 }
+
+#[test]
+fn search_ignores_fake_definitions_in_test_directories() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fixture(root);
+    let fake = |class: &str| {
+        format!(
+            r"<?php namespace App\Test;
+class {class} extends EntityDefinition {{
+    protected function defineFields(): FieldCollection {{return new FieldCollection([
+        new StringField('fake', 'fake'),
+    ]);}}
+    public function getEntityName(): string {{return 'product';}}
+}}"
+        )
+    };
+    write_file(root, "src/Test/FakeDefinition.php", &fake("FakeDefinition"));
+    let script = file_uri(&root.join(SCRIPT));
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let mut request = live_requests(&client, &script);
+    let member = "{{ services.repository.search('product', {}).entities.first.<caret> }}";
+    let items = request("textDocument/completion", member);
+    assert!(has_label(&items, "productNumber"), "{items}");
+    let items = request(
+        "textDocument/completion",
+        "{{ services.repository.search('product', {fields: ['<caret>']}) }}",
+    );
+    assert!(has_label(&items, "productNumber"), "{items}");
+    assert!(!has_label(&items, "fake"), "{items}");
+    let target = request(
+        "textDocument/definition",
+        "{{ services.repository.search('prod<caret>uct', {}) }}",
+    );
+    assert_eq!(target.as_array().map(Vec::len), Some(1), "{target}");
+    assert_eq!(
+        target[0]["uri"],
+        file_uri(&root.join("src/ProductDefinition.php"))
+    );
+    drop(request);
+    client.shutdown().unwrap();
+}

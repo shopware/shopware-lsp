@@ -1174,7 +1174,9 @@ but an editor may still move the file without updating references.
   the product entity. The same applies to `services.store.search()`,
   `foreach`, and direct iteration or `.first()` where Shopware supports
   them. Both facades use the indexed DAL entity class. Dynamic names
-  and missing or ambiguous definitions keep the PHP return type.
+  and missing or ambiguous definitions keep the PHP return type. A fake
+  definition in a `tests` or `Test` directory does not make an entity
+  ambiguous when a real one exists.
 - In app scripts, `services.repository` and `services.store` complete search
   criteria for `search`, `ids`, and `aggregate`. For example, in
   `{% set criteria = {filter: [{type: 'equals', field: 'manufacturer.name', value: 'Acme'}]} %}`
