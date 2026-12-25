@@ -13,7 +13,7 @@ use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, TextRange, TextSize};
 
-use crate::context::{load_template, node_at};
+use crate::context::{is_script_render, load_template, node_at};
 use crate::inference::macro_parameter_names;
 use crate::macros::{direct_child, literal_name};
 use crate::narrowing::tolerates_null;
@@ -199,6 +199,13 @@ impl PhpAccessResolver<'_> {
                 family.names.extend(bound_names(&other));
             }
             for reference in twig.get_template_references(&names).unwrap_or_default() {
+                if is_script_render(twig, &reference) {
+                    match Self::script_render_names(&reference) {
+                        Some(provided) => family.names.extend(provided),
+                        None => family.open = true,
+                    }
+                    continue;
+                }
                 if !matches!(
                     reference.kind,
                     TemplateReferenceKind::Include
@@ -234,6 +241,17 @@ impl PhpAccessResolver<'_> {
             current = parent_root;
         }
         family
+    }
+
+    /// The inputs an app script passes to the view it renders, unless the
+    /// script is unreadable or passes an opaque map.
+    fn script_render_names(site: &crate::TemplateReference) -> Option<Vec<String>> {
+        let root = load_template(&site.file_path)?;
+        let call = Self::caller_tag(&root, site)?;
+        // Keep this saved tree out of the cache of (possibly unsaved) callers.
+        let sets = crate::inference::set_index(&root);
+        let arguments = crate::app_script::render_arguments(&call, &sets)?;
+        Some(arguments.into_iter().map(|a| a.name).collect())
     }
 
     /// The path of the single template `root` extends.

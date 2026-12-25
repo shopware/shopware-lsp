@@ -440,10 +440,10 @@ impl Site<'_> {
             let Some(tag) = PhpAccessResolver::caller_tag(&root, site) else {
                 continue;
             };
-            let Some(value) = PhpAccessResolver::provided_value(&tag, name) else {
+            let resolver = self.resolver.in_template(path, &root);
+            let Some(value) = resolver.provided_value(&root, &tag, name) else {
                 continue;
             };
-            let resolver = self.resolver.in_template(path, &root);
             let caller = Site {
                 path,
                 root: &root,
@@ -460,6 +460,7 @@ impl Site<'_> {
                     format!("{name}: {}", snippet(expr)),
                     expr.range_trimmed_trivia(),
                 ),
+                Provided::Shorthand(key) => (name.to_owned(), key.range_trimmed_trivia()),
                 _ => (name.to_owned(), site.range),
             };
             let ty = resolver.provided_type(path, &root, &tag, name, &value);
@@ -470,6 +471,7 @@ impl Site<'_> {
             if follow {
                 match value {
                     Provided::Expression(expr) => caller.expression(trace, &expr),
+                    Provided::Shorthand(key) => caller.name(trace, &key, name),
                     Provided::Context => caller.name(trace, &tag, name),
                     Provided::Child => caller.input(trace, name),
                 }

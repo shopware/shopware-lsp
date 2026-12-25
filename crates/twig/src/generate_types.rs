@@ -233,8 +233,10 @@ impl PhpAccessResolver<'_> {
         cancelled: &impl Fn() -> bool,
     ) -> bool {
         let child = matches!(tag.kind(), TWIG_EXTENDS | SHOPWARE_TWIG_SW_EXTENDS);
-        let call = if child {
-            None
+        let (arguments, isolated) = if child {
+            (Vec::new(), false)
+        } else if let Some(arguments) = self.render_arguments(root, tag) {
+            (arguments, true)
         } else {
             let header =
                 direct_child(tag, TWIG_EMBED_STARTING_BLOCK).unwrap_or_else(|| tag.clone());
@@ -244,7 +246,7 @@ impl PhpAccessResolver<'_> {
             let Some(call) = IncludeCall::parse(header) else {
                 return false;
             };
-            Some(call)
+            (call.arguments, call.isolated)
         };
         let caller_open = self
             .php
@@ -253,10 +255,7 @@ impl PhpAccessResolver<'_> {
             if cancelled() {
                 return false;
             }
-            if let Some(argument) = call
-                .as_ref()
-                .and_then(|c| c.arguments.iter().find(|a| a.name == *name))
-            {
+            if let Some(argument) = arguments.iter().find(|a| a.name == *name) {
                 facts
                     .values
                     .push(self.include_argument_type(path, root, argument));
@@ -264,7 +263,7 @@ impl PhpAccessResolver<'_> {
             }
             let provided = if child {
                 Provided::Child
-            } else if call.as_ref().is_some_and(|c| !c.isolated) {
+            } else if !isolated {
                 Provided::Context
             } else {
                 facts.optional = true;
