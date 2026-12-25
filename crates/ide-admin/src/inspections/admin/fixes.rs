@@ -103,9 +103,9 @@ fn anchor_node(fix: &FixContext) -> Result<Option<SyntaxNode>, BoxError> {
 }
 
 /// Whether a close name can be taken for the intended one, so that the fix is
-/// preferred and `check --fix` applies it. Without the core Administration the
-/// "misspelled" name is usually a core name, and the replacement merely the
-/// closest one the extension registers.
+/// preferred and `check --fix` applies it. Without the core Administration a
+/// component extending a core one lacks what it inherits, and the replacement
+/// is merely the closest name the extension declares.
 fn names_are_complete(index: Option<&AdminComponentIndexer>) -> Result<bool, BoxError> {
     Ok(match index {
         Some(index) => index.has_core_administration()?,
@@ -142,10 +142,8 @@ impl QuickFix for AdminSuggestionFix {
 }
 
 /// Replaces a misspelled component tag (and its end tag) or a dynamic component
-/// candidate. Preferred only when the core Administration is indexed.
-pub(super) struct AdminComponentTagFix {
-    pub index: Option<Arc<AdminComponentIndexer>>,
-}
+/// candidate.
+pub(super) struct AdminComponentTagFix;
 
 impl QuickFix for AdminComponentTagFix {
     fn id(&self) -> FixId {
@@ -161,13 +159,10 @@ impl QuickFix for AdminComponentTagFix {
         if payload.component.is_empty() || payload.replacement.is_empty() {
             return Ok(None);
         }
-        Ok(Some(FixPresentation {
-            preferred: names_are_complete(self.index.as_deref())?,
-            ..quick_fix(format!(
-                "Replace component '{}' with '{}'",
-                payload.component, payload.replacement
-            ))
-        }))
+        Ok(Some(quick_fix(format!(
+            "Replace component '{}' with '{}'",
+            payload.component, payload.replacement
+        ))))
     }
 
     fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {

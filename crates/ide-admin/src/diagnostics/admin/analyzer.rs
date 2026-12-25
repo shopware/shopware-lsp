@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use swlsp_admin::{
     AdminComponentIndexer, ComponentDefinition, JavaScriptDocumentAnalysis, VueComponent,
@@ -25,14 +26,71 @@ use crate::diagnostics::common::{admin_nearby_suggestions, javascript_string_con
 pub struct AdminAnalyzer {
     pub(super) admin_indexer: Option<Arc<AdminComponentIndexer>>,
     pub(super) suppressed_component_diagnostics: HashSet<String>,
+    /// Tells the person at the client that the core is missing.
+    notice: Option<Notice>,
+    /// Whether that was already said.
+    noticed_missing_core: Arc<AtomicBool>,
 }
+
+/// Tells the person at the client a fact about the project.
+type Notice = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Names looked up in a registry the core Administration fills. Without the
+/// core, an unknown name may well be registered by it.
+const CORE_REGISTRY_CODES: &[&str] = &[
+    "admin.component.not-found",
+    "admin.component.parent-not-found",
+    "admin.component.registry-not-found",
+    "admin.module.not-found",
+    "admin.module-route.not-found",
+    "admin.privilege.not-found",
+    "admin.directive.not-found",
+    "admin.filter.not-found",
+    "admin.cms-element.not-found",
+    "admin.cms-block.not-found",
+];
+
+const MISSING_CORE_NOTICE: &str = "Shopware's Administration is not installed: the components, \
+     modules, routes, privileges and other names it registers are unknown, so names that are not \
+     registered are not reported. Install shopware/administration, for example by adding it to \
+     require or require-dev in composer.json.";
 
 impl AdminAnalyzer {
     pub fn new(admin_indexer: Option<Arc<AdminComponentIndexer>>) -> Self {
         Self {
             admin_indexer,
             suppressed_component_diagnostics: HashSet::new(),
+            notice: None,
+            noticed_missing_core: Arc::default(),
         }
+    }
+
+    /// Reports, once, that unregistered names cannot be judged without the
+    /// core Administration.
+    pub fn with_notice(mut self, notice: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.notice = Some(Arc::new(notice));
+        self
+    }
+
+    /// Drops the claims that a name is not registered while the core
+    /// Administration, which may register it, is not indexed.
+    fn judge_registry_names(&self, diagnostics: &mut Vec<Problem>) -> Result<(), BoxError> {
+        let unregistered = |problem: &Problem| CORE_REGISTRY_CODES.contains(&problem.id.as_str());
+        if !diagnostics.iter().any(unregistered) {
+            return Ok(());
+        }
+        if let Some(indexer) = self.indexer()
+            && indexer.has_core_administration()?
+        {
+            return Ok(());
+        }
+        diagnostics.retain(|problem| !unregistered(problem));
+        if let Some(notice) = &self.notice
+            && !self.noticed_missing_core.swap(true, Ordering::Relaxed)
+        {
+            notice(MISSING_CORE_NOTICE);
+        }
+        Ok(())
     }
 
     /// Lets a more specific, version-aware migration diagnostic own selected
@@ -549,16 +607,18 @@ impl ProblemAnalyzer for AdminAnalyzer {
             return Ok(Vec::new());
         }
         let ext = lowercase(filepath::ext(uri));
-        match ext.as_str() {
-            ".js" | ".ts" => self.js_diagnostics(ctx, document),
-            ".twig" => self.twig_diagnostics(ctx, document),
+        let mut diagnostics = match ext.as_str() {
+            ".js" | ".ts" => self.js_diagnostics(ctx, document)?,
+            ".twig" => self.twig_diagnostics(ctx, document)?,
             ".vue" => {
                 let mut diagnostics = self.js_diagnostics(ctx, document)?;
                 diagnostics.extend(self.twig_diagnostics(ctx, document)?);
-                Ok(diagnostics)
+                diagnostics
             }
-            _ => Ok(Vec::new()),
-        }
+            _ => return Ok(Vec::new()),
+        };
+        self.judge_registry_names(&mut diagnostics)?;
+        Ok(diagnostics)
     }
 }
 

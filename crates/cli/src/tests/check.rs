@@ -344,7 +344,7 @@ fn check_fix_applies_the_fixes_and_reports_the_rest() {
 /// Without `shopware/administration` the routes of the core are unknown, and
 /// the only close name is the child route the extension adds itself.
 #[test]
-fn check_fix_keeps_core_admin_names_when_the_administration_is_missing() {
+fn check_does_not_judge_admin_names_when_the_administration_is_missing() {
     let (root, root_path) = workspace();
     let admin = "src/Resources/app/administration/src";
     write(
@@ -354,18 +354,24 @@ fn check_fix_keeps_core_admin_names_when_the_administration_is_missing() {
     let page = path(root.path(), &format!("{admin}/page/index.js"));
     let source = "this.$router.push({ name: 'sw.customer.detail' });\n";
     write(&page, source);
-    let check = |fix: &[&str]| {
-        let mut arguments = vec!["--root", &root_path, "check"];
-        arguments.extend(fix);
-        arguments.extend(["--only", "admin.module-route.not-found", &page]);
-        run(&arguments)
+    let fix = || {
+        run(&[
+            "--root",
+            &root_path,
+            "check",
+            "--fix",
+            "--only",
+            "admin.module-route.not-found",
+            &page,
+        ])
     };
 
-    let kept = check(&["--fix"]);
+    let kept = fix();
+    assert_eq!(kept.out, "", "{}", kept.err);
     assert!(
-        kept.out.contains("'sw.customer.detail' is not registered"),
-        "{}{}",
-        kept.out,
+        kept.err
+            .contains("note: Shopware's Administration is not installed"),
+        "{}",
         kept.err
     );
     assert_eq!(std::fs::read_to_string(&page).unwrap(), source);
@@ -378,8 +384,9 @@ fn check_fix_keeps_core_admin_names_when_the_administration_is_missing() {
         ),
         "Shopware.Component.register('sw-page', {});\n",
     );
-    let fixed = check(&["--fix"]);
+    let fixed = fix();
     assert!(fixed.err.contains("Fixed 1 problem"), "{}", fixed.err);
+    assert!(!fixed.err.contains("not installed"), "{}", fixed.err);
     assert!(
         std::fs::read_to_string(&page)
             .unwrap()

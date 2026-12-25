@@ -151,16 +151,21 @@ pub fn new_admin_inspections(
     index: Option<Arc<AdminComponentIndexer>>,
     versions: impl Into<SupportedVersions>,
 ) -> Vec<Arc<dyn Inspection>> {
-    admin_inspections_with_snippets(index, versions.into(), None)
+    admin_inspections_with_snippets(
+        index.clone(),
+        versions.into(),
+        None,
+        AdminAnalyzer::new(index),
+    )
 }
 
 pub(super) fn admin_inspections_with_snippets(
     index: Option<Arc<AdminComponentIndexer>>,
     versions: SupportedVersions,
     snippets: Option<Arc<swlsp_snippet::SnippetIndexer>>,
+    mut admin_analyzer: AdminAnalyzer,
 ) -> Vec<Arc<dyn Inspection>> {
     let version = versions.installed();
-    let mut admin_analyzer = AdminAnalyzer::new(index.clone());
     if version.at_least(6, 7, 0) {
         let names: Vec<&str> = twigmigration::rules()
             .iter()
@@ -179,9 +184,7 @@ pub(super) fn admin_inspections_with_snippets(
             Arc::new(AdminStaticPropFix),
             Arc::new(AdminSlotMigrationFix),
             Arc::new(AdminI18nTcFix),
-            Arc::new(AdminComponentTagFix {
-                index: index.clone(),
-            }),
+            Arc::new(AdminComponentTagFix),
             Arc::new(AdminTwigComponentMigrationFix),
             Arc::new(AdminSuggestionFix {
                 index: index.clone(),

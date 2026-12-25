@@ -70,6 +70,16 @@ impl Fixture {
         self.index.save_component(&component).expect("save");
     }
 
+    /// Indexes the component that marks the core Administration as present.
+    pub fn with_core(self) -> Self {
+        self.save(vue_component! {
+            name: "sw-page".into(),
+            kind: ComponentRegistrationKind::Register,
+            file_path: self.path("src/Administration/sw-page.js"),
+        });
+        self
+    }
+
     pub fn inspection(&self) -> Arc<dyn Inspection> {
         Arc::new(crate::inspections::test_support::Combined(
             new_admin_inspections(Some(self.index.clone()), ResolvedVersion::default()),
@@ -132,7 +142,7 @@ fn admin_inspection_declares_and_reports_block_override_problems() {
 
 #[test]
 fn admin_twig_privilege_inspection_builds_typo_replacement() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
         &join(&[&admin_root, "privileges.ts"]),
@@ -141,8 +151,8 @@ fn admin_twig_privilege_inspection_builds_typo_replacement() {
     assert_suggestion(
         fixture.inspection().as_ref(),
         &join(&[&admin_root, "view.html.twig"]),
-        r#"<mt-button :disabled="acl.can('{|admin.privilege.not-found:product.viwer|}')" />"#,
-        r#"<mt-button :disabled="acl.can('product.viewer')" />"#,
+        r#"<button :disabled="acl.can('{|admin.privilege.not-found:product.viwer|}')" />"#,
+        r#"<button :disabled="acl.can('product.viewer')" />"#,
     );
 }
 
@@ -259,7 +269,7 @@ fn admin_component_contract_inspection_builds_name_replacements() {
 
 #[test]
 fn admin_directive_inspection_builds_typo_replacement() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
         &join(&[&admin_root, "app/directive/tooltip.directive.ts"]),
@@ -275,7 +285,7 @@ fn admin_directive_inspection_builds_typo_replacement() {
 
 #[test]
 fn admin_filter_inspection_builds_typo_replacement() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
         &join(&[&admin_root, "app/filter/currency.ts"]),
@@ -291,7 +301,7 @@ fn admin_filter_inspection_builds_typo_replacement() {
 
 #[test]
 fn admin_cms_inspection_builds_typo_replacement() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
         &join(&[&admin_root, "cms.ts"]),
@@ -307,7 +317,7 @@ fn admin_cms_inspection_builds_typo_replacement() {
 
 #[test]
 fn admin_component_inspection_builds_tag_typo_replacement() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
         &join(&[&admin_root, "component/sw-button/index.js"]),
@@ -326,62 +336,40 @@ fn admin_component_inspection_builds_tag_typo_replacement() {
     );
 }
 
-/// An extension without `shopware/administration` only knows its own names: a
-/// core name must not be replaced by the closest of them unasked.
+/// Without `shopware/administration` a component extending a core one lacks
+/// what it inherits: a close name stays on offer, but is not preferred, so
+/// `check --fix` leaves it alone.
 #[test]
 fn close_names_are_preferred_only_with_the_core_administration() {
-    let fixture = Fixture::new();
-    let admin_root = fixture.path("src/Resources/app/administration/src");
-    fixture.index_file(
-        &join(&[&admin_root, "component/sw-product-form/index.js"]),
-        "Shopware.Component.override('sw-product-form', {});",
-    );
-    fixture.index_file(
-        &join(&[&admin_root, "module/index.js"]),
-        "Module.register('sw-customer', {
-    routes: { 'detail.archive': { path: 'archive', component: 'acme-archive' } },
-});",
-    );
-    let inspection = fixture.inspection();
-    let uri = swlsp_uriutil::file_uri(&join(&[&admin_root, "view.html.twig"]));
-    let assert_preferred = |expected: bool| {
-        for (id, source) in [
-            (
-                REPLACE_ADMIN_COMPONENT_TAG_FIX_ID,
-                "<{|admin.component.not-found:sw-product|}></sw-product>",
-            ),
-            (
-                SUGGESTION_FIX_ID,
-                r#"<router-link :to="{ name: '{|admin.module-route.not-found:sw.customer.detail|}' }" />"#,
-            ),
-        ] {
-            let (document, problems) = check_diagnostics(inspection.as_ref(), &uri, source);
-            let bound = &problems[0].fixes[0];
-            assert_eq!(bound.id.0, id);
-            let presentation = quick_fix_with_id(inspection.as_ref(), id)
-                .present(
-                    &swlsp_lsp::Context::background(),
-                    &fix_context(&document, &problems[0], bound, None),
-                )
-                .expect("present")
-                .expect("the close name stays on offer");
-            assert_eq!(presentation.preferred, expected, "{id}");
-        }
-    };
-    assert_preferred(false);
-
-    // Changing the core component is not having it.
-    fixture.index_file(
-        &join(&[&admin_root, "extension/sw-page/index.js"]),
-        "Shopware.Component.override('sw-page', {});",
-    );
-    assert_preferred(false);
-
-    fixture.index_file(
-        &fixture.path("vendor/shopware/administration/Resources/app/administration/src/app/component/structure/sw-page/index.js"),
-        "Shopware.Component.register('sw-page', {});",
-    );
-    assert_preferred(true);
+    let source = r#"<acme-wrapper><template #content="props">{{ props.{|admin.component.unknown-slot-prop:curentValue|} }}</template></acme-wrapper>"#;
+    for (fixture, expected) in [(Fixture::new(), false), (Fixture::new().with_core(), true)] {
+        fixture.save(vue_component! {
+            name: "acme-wrapper".into(),
+            file_path: fixture.path("wrapper.js"),
+            slots: vec![VueComponentSlot {
+                name: "content".into(),
+                members_complete: true,
+                members: vec![VueComponentSlotMember {
+                    name: "currentValue".into(),
+                    type_: "string".into(),
+                    ..VueComponentSlotMember::default()
+                }],
+                ..VueComponentSlot::default()
+            }],
+        });
+        let inspection = fixture.inspection();
+        let path = fixture.path("src/Resources/app/administration/src/view.html.twig");
+        let (document, problems) =
+            check_diagnostics(inspection.as_ref(), &swlsp_uriutil::file_uri(&path), source);
+        let presentation = quick_fix_with_id(inspection.as_ref(), SUGGESTION_FIX_ID)
+            .present(
+                &swlsp_lsp::Context::background(),
+                &fix_context(&document, &problems[0], &problems[0].fixes[0], None),
+            )
+            .expect("present")
+            .expect("the close name stays on offer");
+        assert_eq!(presentation.preferred, expected);
+    }
 }
 
 #[test]
@@ -435,7 +423,7 @@ fn admin_template_member_inspection_builds_typo_replacement() {
 
 #[test]
 fn admin_module_registry_inspection_builds_typo_replacement() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Administration/Resources/app/administration/src");
     fixture.index_file(
         &join(&[&admin_root, "main.ts"]),

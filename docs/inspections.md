@@ -381,12 +381,12 @@ Languages: javascript, twig, vue. Domain: `administration`.
 **`admin.cms-block.not-found`**
 
 - Fix: Use the name of a CMS block registered with registerCmsBlock(); a quick fix offers close names.
-- Exceptions: The name property of a register call declares a block and is not checked.
+- Exceptions: The name property of a register call declares a block and is not checked. Nothing is reported unless the core Administration is indexed.
 
 **`admin.cms-element.not-found`**
 
 - Fix: Use the name of a CMS element registered with registerCmsElement(); a quick fix offers close names.
-- Exceptions: The name property of a register call declares an element and is not checked.
+- Exceptions: The name property of a register call declares an element and is not checked. Nothing is reported unless the core Administration is indexed.
 
 **`admin.component.block-not-found`**
 
@@ -405,27 +405,28 @@ Languages: javascript, twig, vue. Domain: `administration`.
 **`admin.component.not-found`**
 
 - Fix: Use the name of a registered component; a quick fix offers close names. A component of the extension itself must be registered with Component.register() and imported from the module's entry file.
-- Exceptions: Only sw- and mt- tags are checked. Nothing is reported while the component index is empty.
+- Exceptions: Only sw- and mt- tags are checked. Nothing is reported unless the core Administration is indexed: without it, a core component would look unregistered.
 
 **`admin.component.parent-not-found`**
 
 - Fix: Pass the name of a registered component as the second argument of Component.extend().
+- Exceptions: Nothing is reported unless the core Administration is indexed.
 
 **`admin.component.registry-not-found`**
 
 - Fix: Use the name of a registered component; a quick fix offers close names.
-- Exceptions: Nothing is reported while the component index is empty.
+- Exceptions: Nothing is reported unless the core Administration is indexed.
 - Opt out: Guard an optional component with getComponentRegistry().has('name'); has() is not checked.
 
 **`admin.directive.not-found`**
 
 - Fix: Correct the directive name; a quick fix offers the close registered name.
-- Exceptions: Reported only when a registered name is close to the one written; a name with no close match is taken for one added at runtime.
+- Exceptions: Reported only when a registered name is close to the one written, and only when the core Administration is indexed.
 
 **`admin.filter.not-found`**
 
 - Fix: Use the name of a registered filter; a quick fix offers close names.
-- Exceptions: Only Filter.getByName() calls are checked.
+- Exceptions: Only Filter.getByName() calls are checked, and only when the core Administration is indexed.
 
 ## `shopware.admin.component_api`
 
@@ -758,18 +759,18 @@ Languages: javascript, twig, vue. Domain: `administration`.
 **`admin.module-route.not-found`**
 
 - Fix: Use the name of a route a module registers (module name, a dot, the route key, for example sw.product.detail); a quick fix offers close names.
-- Exceptions: Nothing is reported while the route index is empty, nor for a name without a dot: module routes always have one, and such a name is a route registered with the router directly.
+- Exceptions: Nothing is reported unless the core Administration is indexed, nor for a name without a dot: module routes always have one, and such a name is a route registered with the router directly.
 
 **`admin.module.not-found`**
 
 - Fix: Use the name of a registered module; a quick fix offers close names.
-- Exceptions: Nothing is reported while the module index is empty.
+- Exceptions: Nothing is reported unless the core Administration is indexed.
 - Opt out: Guard an optional module with getModuleRegistry().has('name'); has() is not checked.
 
 **`admin.privilege.not-found`**
 
 - Fix: Use a privilege key a privilege mapping registers (for example product.viewer); a quick fix offers close names.
-- Exceptions: Only acl.can() in templates is checked. Nothing is reported until the project registers privileges of its own.
+- Exceptions: Only acl.can() in templates is checked. Nothing is reported unless the core Administration is indexed.
 
 ## `shopware.admin.route_privilege`
 

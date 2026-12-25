@@ -13,7 +13,7 @@ const VIEW_URI: &str = "file:///project/Resources/app/administration/src/view.ht
 
 #[test]
 fn admin_analyzer_missing_required_props() {
-    let fixture = Fixture::in_root();
+    let fixture = Fixture::in_root().with_core();
     fixture.index(
         &fixture.path("src/Resources/app/administration/src/component/sw-button/index.js"),
         r#"
@@ -117,7 +117,7 @@ Component.register('sw-button', {
 
 #[test]
 fn admin_analyzer_unknown_shopware_component() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Resources/app/administration/src");
     fixture.index(
         &join(&[&admin_root, "component/sw-button/index.js"]),
@@ -132,6 +132,50 @@ fn admin_analyzer_unknown_shopware_component() {
     assert!(suggestions(&problems[0]).contains(&"sw-button".to_owned()));
 }
 
+/// An extension alone does not know the names of the core: it says so once
+/// instead of reporting each of them.
+#[test]
+fn admin_analyzer_does_not_judge_registry_names_without_the_core() {
+    use std::sync::{Arc, Mutex};
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("src/Resources/app/administration/src");
+    fixture.index(
+        &join(&[&admin_root, "module/index.js"]),
+        "Shopware.Component.register('sw-acme', {});
+Shopware.Module.register('sw-acme', { routes: { index: { path: 'index', component: 'sw-acme' } } });",
+    );
+    // Changing a core component is not having the core.
+    fixture.index(
+        &join(&[&admin_root, "extension/index.js"]),
+        "Shopware.Component.override('sw-page', {});",
+    );
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let sink = notices.clone();
+    let analyzer = fixture
+        .analyzer()
+        .with_notice(move |message| sink.lock().unwrap().push(message.to_owned()));
+    let check = |file: &str, source: &str| {
+        check(
+            &analyzer,
+            &swlsp_uriutil::file_uri(&join(&[&admin_root, file])),
+            source,
+        );
+    };
+    check("known.html.twig", "<sw-acme></sw-acme>");
+    assert!(notices.lock().unwrap().is_empty());
+    check(
+        "view.html.twig",
+        r#"<sw-card><router-link :to="{ name: 'sw.customer.detail' }" /></sw-card>"#,
+    );
+    check(
+        "extend.js",
+        "Shopware.Component.extend('sw-acme-list', 'sw-data-grid', {});",
+    );
+    let notices = notices.lock().unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("shopware/administration"));
+}
+
 #[test]
 fn admin_analyzer_unknown_shopware_component_needs_indexed_catalog() {
     let fixture = Fixture::in_root();
@@ -140,7 +184,7 @@ fn admin_analyzer_unknown_shopware_component_needs_indexed_catalog() {
 
 #[test]
 fn admin_analyzer_options_api_local_component_is_template_scoped() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path("src/Resources/app/administration/src");
     let template_path = join(&[&admin_root, "component/mt-card/mt-card.html.twig"]);
     fixture.index(
@@ -327,7 +371,7 @@ fn slot(name: &str, prefix: &str) -> VueComponentSlot {
 
 #[test]
 fn admin_analyzer_dynamic_component_contracts() {
-    let fixture = Fixture::in_root();
+    let fixture = Fixture::in_root().with_core();
     let definition_path =
         fixture.path("src/Resources/app/administration/src/component/sw-field/index.js");
     fixture.save(vue_component! {

@@ -91,52 +91,56 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "Use the name of a registered component; a quick fix offers close names. A \
          component of the extension itself must be registered with Component.register() and \
          imported from the module's entry file.",
-        "Only sw- and mt- tags are checked. Nothing is reported while the component index \
-         is empty.",
+        "Only sw- and mt- tags are checked. Nothing is reported unless the core Administration \
+         is indexed: without it, a core component would look unregistered.",
         "",
     ),
     help(
         "admin.component.parent-not-found",
         "Pass the name of a registered component as the second argument of Component.extend().",
-        "",
+        "Nothing is reported unless the core Administration is indexed.",
         "",
     ),
     help(
         "admin.component.registry-not-found",
         "Use the name of a registered component; a quick fix offers close names.",
-        "Nothing is reported while the component index is empty.",
+        "Nothing is reported unless the core Administration is indexed.",
         "Guard an optional component with getComponentRegistry().has('name'); has() is not checked.",
     ),
     help(
         "admin.module.not-found",
         "Use the name of a registered module; a quick fix offers close names.",
-        "Nothing is reported while the module index is empty.",
+        "Nothing is reported unless the core Administration is indexed.",
         "Guard an optional module with getModuleRegistry().has('name'); has() is not checked.",
     ),
     help(
         "admin.directive.not-found",
         "Correct the directive name; a quick fix offers the close registered name.",
-        SPELLING,
+        "Reported only when a registered name is close to the one written, and only when the \
+         core Administration is indexed.",
         "",
     ),
     help(
         "admin.filter.not-found",
         "Use the name of a registered filter; a quick fix offers close names.",
-        "Only Filter.getByName() calls are checked.",
+        "Only Filter.getByName() calls are checked, and only when the core Administration is \
+         indexed.",
         "",
     ),
     help(
         "admin.cms-element.not-found",
         "Use the name of a CMS element registered with registerCmsElement(); a quick fix \
          offers close names.",
-        "The name property of a register call declares an element and is not checked.",
+        "The name property of a register call declares an element and is not checked. Nothing is \
+         reported unless the core Administration is indexed.",
         "",
     ),
     help(
         "admin.cms-block.not-found",
         "Use the name of a CMS block registered with registerCmsBlock(); a quick fix offers \
          close names.",
-        "The name property of a register call declares a block and is not checked.",
+        "The name property of a register call declares a block and is not checked. Nothing is \
+         reported unless the core Administration is indexed.",
         "",
     ),
     help(
@@ -321,7 +325,7 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "admin.module-route.not-found",
         "Use the name of a route a module registers (module name, a dot, the route key, for \
          example sw.product.detail); a quick fix offers close names.",
-        "Nothing is reported while the route index is empty, nor for a name without a dot: \
+        "Nothing is reported unless the core Administration is indexed, nor for a name without a dot: \
          module routes always have one, and such a name is a route registered with the router \
          directly.",
         "",
@@ -330,8 +334,8 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "admin.privilege.not-found",
         "Use a privilege key a privilege mapping registers (for example product.viewer); a \
          quick fix offers close names.",
-        "Only acl.can() in templates is checked. Nothing is reported until the project \
-         registers privileges of its own.",
+        "Only acl.can() in templates is checked. Nothing is reported unless the core \
+         Administration is indexed.",
         "",
     ),
     help(

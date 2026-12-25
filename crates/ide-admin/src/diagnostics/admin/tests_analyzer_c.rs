@@ -488,20 +488,20 @@ fn admin_analyzer_treats_setup_returns_as_instance_members() {
 
 #[test]
 fn admin_analyzer_reports_unknown_twig_privilege_with_suggestion() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
         &join(&[&admin_root, "privileges.ts"]),
         "Shopware.Service('privileges').addPrivilegeMappingEntry({\n    key: 'product', roles: { viewer: { privileges: ['product:read'] } },\n});",
     );
-    let source = "<div>\n    <mt-button :disabled=\"acl.can('admin')\" />\n    <mt-button :disabled=\"acl.can('{|admin.privilege.not-found:product.viwer|}')\" />\n</div>";
+    let source = "<div>\n    <button :disabled=\"acl.can('admin')\" />\n    <button :disabled=\"acl.can('{|admin.privilege.not-found:product.viwer|}')\" />\n</div>";
     let problems = fixture.check_path(&join(&[&admin_root, "view.html.twig"]), source);
     assert!(suggestions(&problems[0]).contains(&"product.viewer".to_owned()));
 }
 
 #[test]
 fn admin_analyzer_reports_unknown_administration_module_routes() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
         &join(&[&admin_root, "module/sw-product/index.js"]),

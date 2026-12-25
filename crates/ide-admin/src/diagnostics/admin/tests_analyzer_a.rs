@@ -11,7 +11,7 @@ use super::test_fixture::*;
 
 #[test]
 fn admin_analyzer_undefined_parent() {
-    let fixture = Fixture::in_root();
+    let fixture = Fixture::in_root().with_core();
     let analyzer = fixture.analyzer();
     let cases = [
         (
@@ -318,7 +318,7 @@ fn admin_analyzer_reports_deprecated_members_in_script_and_markup() {
 
 #[test]
 fn admin_analyzer_custom_directive_diagnostics() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
         &join(&[&admin_root, "app/directive/tooltip.directive.ts"]),
@@ -358,7 +358,7 @@ fn admin_analyzer_custom_directive_diagnostics() {
 
 #[test]
 fn admin_analyzer_registry_lookup_diagnostics() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
         &join(&[&admin_root, "main.ts"]),
@@ -389,7 +389,7 @@ Shopware.Filter.getByName('{|admin.filter.not-found:currncy|}');"#;
 
 #[test]
 fn admin_analyzer_cms_registry_diagnostics() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_core();
     let admin_root = fixture.path(ADMIN_SRC);
     fixture.index(
         &join(&[&admin_root, "cms.ts"]),

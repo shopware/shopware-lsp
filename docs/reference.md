@@ -116,7 +116,11 @@ so (editors show it in the server's output). Any environment's debug container
 (`var/cache/<env>/*DebugContainer.xml`) is read: the development one is
 preferred, then the newest. Configuration parameters of a bundle that is not
 part of that container, such as a plugin that is not installed, are not
-reported. In the Shopware repository, the Storefront's SCSS libraries must
+reported. An extension checked without `shopware/administration` only knows the
+Administration names it registers itself, so unregistered components, modules,
+routes, privileges, directives, filters and CMS elements are not reported, and
+`check` prints one note saying so. In the Shopware repository, the Storefront's
+SCSS libraries must
 also be copied to its `vendor` directory (`node copy-to-vendor.js`) for
 Bootstrap's variables to resolve.
 
@@ -141,10 +145,7 @@ findings only. A finding is fixable when the server offers exactly one
 preferred quick fix for it and that fix edits nothing but the checked file.
 Fixes that need a choice between alternatives, an editor command, or a change
 to another file (creating a template, adding a service argument to
-`services.xml`) are not applied: use `lsp codeaction` for them. Neither is an
-Administration name replaced by a close one while Shopware's own Administration
-is not indexed: an extension checked without `shopware/administration` only
-knows its own names, so a core name would look misspelled. The fixes of one
+`services.xml`) are not applied: use `lsp codeaction` for them. The fixes of one
 file are applied one after another, checking the file again after each, so
 fixes that affect each other (two renamed references sharing an import) come
 out right. Review the result with `git diff`.

@@ -16,6 +16,17 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    /// Indexes the component that marks the core Administration as present,
+    /// without which unregistered names are not judged.
+    pub fn with_core(self) -> Self {
+        self.save(vue_component! {
+            name: "sw-page".into(),
+            kind: swlsp_admin::ComponentRegistrationKind::Register,
+            file_path: self.path("src/Administration/sw-page.js"),
+        });
+        self
+    }
+
     /// An indexer whose cache lives below `<root>/cache`.
     pub fn new() -> Self {
         let dir = tempfile::tempdir().expect("temporary directory");
