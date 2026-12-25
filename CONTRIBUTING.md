@@ -40,7 +40,7 @@ compiler for bundled SQLite. Run these commands from the repository root.
 mise install           # Install the pinned Node.js, Python and mbx versions
 mise tasks             # List tasks from mise.toml
 mise run rust-check    # Check the Rust workspace before submitting
-mise run check         # Also validate the VS Code and Zed clients
+mise run check         # Also validate the VS Code and Zed clients and the PhpStorm contract
 ```
 
 Rustup reads the server and Zed toolchains from their respective

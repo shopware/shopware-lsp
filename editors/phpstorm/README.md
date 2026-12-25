@@ -1,6 +1,5 @@
 # Shopware 6 Toolbox
 
-![Build](https://github.com/shyim/shopware6-phpstorm-plugin/workflows/Build/badge.svg)
 [![Version](https://img.shields.io/jetbrains/plugin/v/17632.svg)](https://plugins.jetbrains.com/plugin/17632)
 [![Downloads](https://img.shields.io/jetbrains/plugin/d/17632.svg)](https://plugins.jetbrains.com/plugin/17632)
 
@@ -40,16 +39,19 @@ if you want to downgrade immediately, reinstall the plugin from the Marketplace.
 
 ## Publishing releases
 
-- Set `pluginVersion` in `gradle.properties` to the next version, such as `0.1.2-eap.1` for a pre-release or `0.1.2` for a stable release.
-- After a successful build on `main`, the workflow creates a draft release. Versions with a pre-release suffix are automatically marked as pre-releases.
-- Review and publish the draft. GitHub releases marked **Set as a pre-release** publish only to `eap`; stable releases publish to both `default` and `eap`.
+The release workflow of this repository does not publish the plugin yet. To publish by hand, set
+`PUBLISH_TOKEN`, `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, and `PRIVATE_KEY_PASSWORD`, then sign and upload
+each platform variant from this directory:
 
-The release tag supplies the built plugin version (an optional leading `v` is removed). Use a unique pre-release version
-for each build, then publish a separate stable release with a stable version. Changing an existing release's pre-release
-checkbox does not publish another build. Only stable releases create a changelog update pull request.
+```sh
+for target in mac-arm64 mac-x86_64 linux-arm64 linux-x86_64 windows-x86_64; do
+  ./gradlew publishPlugin -PpluginVersion=0.2.1-eap.1 -PnativeTarget="$target"
+done
+```
 
-For local publishing, `./gradlew publishPlugin -PnativeTarget=mac-arm64` signs and publishes that platform variant and infers channels from `pluginVersion`.
-Override them with `-PpluginChannels=eap` or `-PpluginChannels=default,eap` if needed.
+The plugin has its own version, `pluginVersion` in `gradle.properties`. Versions with a pre-release suffix go
+to the `eap` channel, others to `default` and `eap`. Override the channels with `-PpluginChannels=eap` or
+`-PpluginChannels=default,eap`. Use a version once only.
 See [JetBrains' custom release channel documentation](https://plugins.jetbrains.com/docs/marketplace/custom-release-channels.html).
 
 ## Shopware LSP

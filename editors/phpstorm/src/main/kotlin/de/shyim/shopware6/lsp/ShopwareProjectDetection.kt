@@ -7,7 +7,7 @@ import java.nio.file.Path
 import javax.xml.stream.XMLInputFactory
 import javax.xml.stream.XMLStreamConstants
 
-/** Only the root markers shared with internal/projectdetect; never scans or indexes sources. */
+/** Only the root markers shared with crates/projectdetect; never scans or indexes sources. */
 object ShopwareProjectDetection {
     val extensions = setOf("php", "twig", "html", "js", "ts", "vue", "scss", "json", "xml", "xlf", "xliff", "yaml", "yml")
     private val shopware = setOf("shopware/core", "shopware/platform", "shopware/production", "shopware/development")
