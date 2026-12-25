@@ -96,6 +96,9 @@ impl TwigDefinitionProvider {
         if let Some(locations) = self.twig_variable_definitions(request, &mut resolver) {
             return locations;
         }
+        if let Some(locations) = self.struct_extension_definitions(request, &mut resolver) {
+            return locations;
+        }
         if let Some(locations) = self.twig_php_member_definitions(request, &mut resolver) {
             return locations;
         }
@@ -110,7 +113,7 @@ impl TwigDefinitionProvider {
             && let Some(arg) = twig.cms_slot_argument(path, root, node)
             && let Some(slot) = arg.slot()
         {
-            return cms_location(&arg.block.path, arg.block.live_source.clone(), slot.range)
+            return source_location(&arg.block.path, arg.block.live_source.clone(), slot.range)
                 .into_iter()
                 .collect();
         }
@@ -255,6 +258,32 @@ impl TwigDefinitionProvider {
         })
     }
 
+    /// The script or class that adds a struct extension, or the key it
+    /// writes there.
+    fn struct_extension_definitions<'a>(
+        &'a self,
+        request: &DefinitionRequest,
+        resolver_slot: &mut Option<PhpAccessResolver<'a>>,
+    ) -> Locations {
+        let node = request.node.as_ref()?;
+        let root = request.root.as_ref()?;
+        let path = swlsp_uriutil::path(request_uri(request)).ok()?;
+        let resolver = self.suggestion_resolver(root, resolver_slot);
+        let targets = match resolver.struct_extension_at(&path, root, request_offset(request)?) {
+            Some(read) => read.targets,
+            None => {
+                let name = twigquery::closest_node_of_kind(node, &[TWIG_LITERAL_NAME])?;
+                resolver.struct_extension_keys(&path, root, &name)
+            }
+        };
+        non_empty(
+            targets
+                .into_iter()
+                .filter_map(|t| source_location(&t.path, t.live_source, t.range))
+                .collect(),
+        )
+    }
+
     fn twig_php_member_definitions<'a>(
         &'a self,
         request: &DefinitionRequest,
@@ -287,7 +316,11 @@ impl TwigDefinitionProvider {
         if let Some(member) = resolver.cms_config_member(&resolution.receiver, &resolution.name)
             && let Some(range) = member.target
         {
-            return Some(vec![cms_location(&member.path, member.live_source, range)?]);
+            return Some(vec![source_location(
+                &member.path,
+                member.live_source,
+                range,
+            )?]);
         }
         if let Some(fields) = resolver.translated_fields(&template_path, root, &accessor) {
             return non_empty(
@@ -572,7 +605,7 @@ impl TwigDefinitionProvider {
     }
 }
 
-fn cms_location(
+fn source_location(
     path: &str,
     source: Option<Arc<str>>,
     range: TextRange,

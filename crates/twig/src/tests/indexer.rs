@@ -1337,3 +1337,35 @@ fn app_script_response_views_share_public_references_across_restart_and_edits() 
     index.close().unwrap();
     scripts.close().unwrap();
 }
+
+#[test]
+fn struct_extensions_follow_updates_and_removals() {
+    let dir = tempfile::tempdir().unwrap();
+    let php = php_index(&dir.path().join("php"));
+    let twig = TwigIndexer::new(dir.path(), None).unwrap();
+    twig.set_dependencies(Some(php), None);
+    let names = || -> Vec<String> {
+        twig.all_struct_extensions()
+            .into_iter()
+            .map(|extension| extension.name)
+            .collect()
+    };
+    let template = "/project/templates/page.html.twig";
+    let class = "/project/src/Subscriber.php";
+    let source = "{% do page.addArrayExtension('one', {a: 1}) %}{% do page.addExtension(name, x) %}
+        {% verbatim %}{% do page.addExtension('raw', x) %}{% endverbatim %}";
+    twig.index(&file(template, source)).unwrap();
+    twig.index(&file(
+        class,
+        "<?php class A { function b($page) { $page->addExtension('two', new B()); } }",
+    ))
+    .unwrap();
+    assert_eq!(names(), ["one", "two"]);
+    twig.index(&file(template, "{% do page.addExtension('three', x) %}"))
+        .unwrap();
+    twig.index(&file(class, "<?php class A {}")).unwrap();
+    assert_eq!(names(), ["three"]);
+    twig.removed_files(&[template.to_owned()]).unwrap();
+    assert!(names().is_empty());
+    twig.close().unwrap();
+}

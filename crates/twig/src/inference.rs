@@ -459,6 +459,9 @@ impl PhpAccessResolver<'_> {
     /// The type of the member `name` of `receiver`: a PHP property or
     /// method, an array element or a shape field.
     pub fn attribute_type(&self, receiver: &Type, name: &str) -> Type {
+        if let Some(value) = crate::struct_extension::struct_data_type(receiver, name) {
+            return value;
+        }
         match receiver.kind() {
             TypeKind::Union => {
                 let members: Vec<&Type> = receiver
@@ -501,6 +504,9 @@ impl PhpAccessResolver<'_> {
         root: &SyntaxNode,
         lookup: &SyntaxNode,
     ) -> Type {
+        if let Some(ty) = self.struct_extension_type(template_path, root, lookup) {
+            return ty;
+        }
         let receiver =
             direct_child(lookup, TWIG_OPERAND).and_then(|operand| first_twig_child(&operand));
         let receiver = self.expression_type(template_path, root, receiver.as_ref());
@@ -518,6 +524,11 @@ impl PhpAccessResolver<'_> {
     /// The type of `receiver[key]`; `key` is the literal string key, if the
     /// lookup uses one.
     fn offset_type(&self, receiver: &Type, key: Option<&str>) -> Type {
+        if let Some(value) =
+            key.and_then(|key| crate::struct_extension::struct_data_type(receiver, key))
+        {
+            return value;
+        }
         match receiver.kind() {
             TypeKind::Union => all_known(
                 receiver

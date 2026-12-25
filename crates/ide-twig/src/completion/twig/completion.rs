@@ -70,6 +70,9 @@ impl TwigCompletionProvider {
         if let Some(items) = self.slot_completions(request, node) {
             return items;
         }
+        if let Some(items) = self.struct_extension_names(ctx, request) {
+            return items;
+        }
         if let Some(items) = self.response_views(ctx, request) {
             return items;
         }
@@ -138,7 +141,7 @@ impl TwigCompletionProvider {
             return items;
         }
 
-        if let Some(items) = self.twig_member_completions(request) {
+        if let Some(items) = self.twig_member_completions(ctx, request) {
             return items;
         }
 
@@ -172,6 +175,53 @@ impl TwigCompletionProvider {
             return self.script_variables(ctx, request).unwrap_or_default();
         }
         Vec::new()
+    }
+
+    /// Extension names inside `page.getExtension('')`.
+    fn struct_extension_names(
+        &self,
+        ctx: &Context,
+        request: &CompletionRequest,
+    ) -> Option<Vec<protocol::CompletionItem>> {
+        let root = request.root.as_ref()?;
+        let path = swlsp_uriutil::path(&request.params.text_document.uri).ok()?;
+        let found = PhpAccessResolver::for_suggestions(
+            self.php_index.as_ref(),
+            self.twig_indexer.as_deref(),
+        )
+        .for_document(root)
+        .struct_extension_names_at(&path, root, request_offset(request)?, || ctx.is_cancelled())?;
+        let edit = protocol_range(found.range, request.line_index()?);
+        if edit.start.line != edit.end.line {
+            return None;
+        }
+        Some(
+            found
+                .names
+                .into_iter()
+                .filter(|(name, _)| !name.contains(['\'', '"', '\\']))
+                .map(|(name, path)| {
+                    let text = if found.quoted {
+                        name.clone()
+                    } else {
+                        format!("'{name}'")
+                    };
+                    protocol::CompletionItem {
+                        text_edit: Some(text_edit(edit, text)),
+                        ..self.struct_extension_item(name, &path)
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    fn struct_extension_item(&self, name: String, path: &str) -> protocol::CompletionItem {
+        protocol::CompletionItem {
+            label: name,
+            kind: Some(CompletionItemKind::FIELD),
+            detail: format!("Struct extension from {}", self.global_display_path(path)),
+            ..Default::default()
+        }
     }
 
     fn response_views(
@@ -481,6 +531,7 @@ impl TwigCompletionProvider {
 
     fn twig_member_completions(
         &self,
+        ctx: &Context,
         request: &CompletionRequest,
     ) -> Option<Vec<protocol::CompletionItem>> {
         let node = request.node.as_ref()?;
@@ -507,6 +558,23 @@ impl TwigCompletionProvider {
             return None;
         }
         let template_path = swlsp_uriutil::path(&request.params.text_document.uri).ok()?;
+        if let Some(root) = request.root.as_ref()
+            && let Some(names) = PhpAccessResolver::for_suggestions(
+                self.php_index.as_ref(),
+                self.twig_indexer.as_deref(),
+            )
+            .for_document(root)
+            .struct_extension_members(&template_path, root, &accessor, || ctx.is_cancelled())
+            && !names.is_empty()
+        {
+            return Some(
+                names
+                    .into_iter()
+                    .filter(|(name, _)| is_twig_identifier(name))
+                    .map(|(name, path)| self.struct_extension_item(name, &path))
+                    .collect(),
+            );
+        }
         if swlsp_twig::loop_accessor_in_scope(&accessor) {
             if let Some(loop_type) = swlsp_twig::loop_context_type(self.php_index.as_ref()) {
                 let php = self.php_index.as_ref()?;

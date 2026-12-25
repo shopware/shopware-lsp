@@ -68,7 +68,7 @@ impl DataSource {
 
 /// Follow a single assignment in the same block. For other control flow
 /// leave the decision to the PHP analyzer's type at the call site.
-fn local_initializer(method: &SyntaxNode, argument: &SyntaxNode) -> Option<SyntaxNode> {
+pub(super) fn local_initializer(method: &SyntaxNode, argument: &SyntaxNode) -> Option<SyntaxNode> {
     let name = query::variable_key(argument);
     let block = query::ancestor_or_self(argument, &[PHP_EXPRESSION_STATEMENT])?.parent()?;
     let mut writes = query::nodes(method, &[PHP_VARIABLE])

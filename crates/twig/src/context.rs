@@ -63,6 +63,11 @@ pub(crate) fn hop() -> Option<Hop> {
     })
 }
 
+/// The hops already taken. Results cut short by the limit differ by it.
+pub(crate) fn hop_depth() -> u32 {
+    HOPS.get()
+}
+
 impl Drop for Hop {
     fn drop(&mut self) {
         HOPS.with(|hops| hops.set(hops.get().saturating_sub(1)));
@@ -201,7 +206,7 @@ impl PhpAccessResolver<'_> {
         let Some(_hop) = hop() else {
             return Type::unknown();
         };
-        let depth = HOPS.get();
+        let depth = hop_depth();
         if let Some(cached) = self.cached_caller_type(template_path, name, depth) {
             return cached;
         }
@@ -236,7 +241,7 @@ impl PhpAccessResolver<'_> {
         let Some(_hop) = hop() else {
             return false;
         };
-        let depth = HOPS.get();
+        let depth = hop_depth();
         if let Some(cached) = self.cached_caller_type(template_path, name, depth) {
             return !cached.is_unknown();
         }

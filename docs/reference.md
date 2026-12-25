@@ -1271,6 +1271,21 @@ but an editor may still move the file without updating references.
   If `parent-ids` is the only close spelling, the quick fix replaces just
   the text between the quotes. Computed names, ambiguous assignments and
   lists with dynamic or duplicate names skip this check.
+- Storefront templates follow struct extensions to the code that adds them.
+  After a script runs
+  `hook.page.addArrayExtension('cogiCategoryName', {categoryName: category.name})`,
+  `page.getExtension('')` and `page.extensions.` complete the name, and
+  `page.getExtension('cogiCategoryName').` completes `categoryName` with its
+  inferred type. Go to Definition on the name opens the call in the script,
+  and on `categoryName` the key in its hash, including nested hashes and
+  unsaved edits. Hover lists every place that adds the extension.
+  `addExtension()` and each entry of `addExtensions({name: value})` count
+  too, also when the hash is a local variable. The same calls in PHP, such as
+  those in event subscribers, work the same way, including names from a constant in
+  the same class. Extensions of an unrelated struct are not offered, and
+  computed names are skipped. Scripts require the `shopware.appScripts`
+  domain. Diagnostics keep using the declared PHP return type, because other
+  code can replace an extension at runtime.
 - App script completion includes methods such as `hook.setResponse()`.
   In `store-api-*` scripts the `response` and `cache_key` blocks each get
   their own hook and services. Nested custom blocks inherit that context.
