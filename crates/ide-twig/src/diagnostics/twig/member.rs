@@ -99,6 +99,21 @@ impl ProblemAnalyzer for TwigMemberDeprecationAnalyzer {
                     id: DEPRECATED_TWIG_MEMBER_CODE.into(),
                     range,
                     message: deprecated_twig_member_message(&snapshot, symbol),
+                    fixes: if resolver.can_delegate_search_read(
+                        &template_path,
+                        &accessor,
+                        &resolution,
+                    ) {
+                        let replacement = format!("entities.{}", resolution.name);
+                        vec![swlsp_ide::inspections::rewrite_node_fix(
+                            format!("Use `{replacement}` on the search result"),
+                            &resolution.name,
+                            replacement,
+                            false,
+                        )]
+                    } else {
+                        Vec::new()
+                    },
                     source: "twig".into(),
                     severity: Some(protocol::DiagnosticSeverity::HINT),
                     tags: vec![protocol::DiagnosticTag::DEPRECATED],

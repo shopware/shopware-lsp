@@ -1272,3 +1272,68 @@ fn app_script_templates_are_isolated_from_storefront_and_other_apps() {
     assert!(crate::twig_template_references(app_script, &parsed.root()).is_empty());
     twig.close().unwrap();
 }
+
+#[test]
+fn app_script_response_views_share_public_references_across_restart_and_edits() {
+    let cache = tempfile::tempdir().unwrap();
+    let script = "/project/A/Resources/scripts/storefront-demo/main.twig";
+    let view = "@A/card.html.twig";
+    let source = "{% import 'include/shared.twig' as helper %}\n{% set r = services.response.render(parameters: {title:'skip.twig'}, view: '@A/card.html.twig') %}";
+    let index = TwigIndexer::new(cache.path(), None).unwrap();
+    index.index(&file(script, source)).unwrap();
+    assert!(index.get_template_references(&[view]).unwrap().is_empty());
+    let scripts = Arc::new(swlsp_appscript::Index::new(cache.path(), None).unwrap());
+    index.set_app_scripts(scripts.clone());
+    index.index(&file(script, source)).unwrap();
+    index.close().unwrap();
+
+    let index = TwigIndexer::new(cache.path(), None).unwrap();
+    index.set_app_scripts(scripts.clone());
+    let refs = index.get_template_references(&[view]).unwrap();
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].kind, TemplateReferenceKind::Render);
+    assert_eq!(
+        index
+            .get_template_references(&["@Storefront/card.html.twig", view])
+            .unwrap(),
+        refs
+    );
+    assert_eq!(&source[refs[0].range], view);
+    assert!(
+        index
+            .get_template_references(&["skip.twig", "include/shared.twig"])
+            .unwrap()
+            .is_empty()
+    );
+    let other = file(script, "{{ services.response.render('other.twig') }}");
+    index.set_open_template(script, other.syntax_tree());
+    assert!(
+        index
+            .caller_references(&[view.to_owned()], true)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        index
+            .caller_references(&["other.twig".to_owned()], true)
+            .unwrap()
+            .len(),
+        1
+    );
+    index.set_open_template(script, None);
+    assert_eq!(
+        index.caller_references(&[view.to_owned()], true).unwrap(),
+        refs
+    );
+    index.index(&other).unwrap();
+    assert!(index.get_template_references(&[view]).unwrap().is_empty());
+    index.removed_files(&[script.to_owned()]).unwrap();
+    assert!(
+        index
+            .get_template_references(&["other.twig"])
+            .unwrap()
+            .is_empty()
+    );
+    index.close().unwrap();
+    scripts.close().unwrap();
+}

@@ -611,14 +611,14 @@ impl BundleNamespaces {
         mut predicate: impl FnMut(&str) -> bool,
     ) -> Result<Vec<String>> {
         if self.rules.is_empty() {
-            let mut result: Vec<_> = files
-                .get_all_keys()?
-                .into_iter()
-                .filter(|name| name.starts_with(prefix) && predicate(name))
-                .collect();
-            result.sort_unstable();
-            result.dedup();
-            return Ok(result);
+            let keys = files.get_all_keys_view()?;
+            let start = keys.partition_point(|key| key.as_str() < prefix);
+            return Ok(keys[start..]
+                .iter()
+                .take_while(|key| key.starts_with(prefix))
+                .filter(|key| predicate(key))
+                .cloned()
+                .collect());
         }
         let paths = files.get_all_file_paths_view()?;
         let names = self.catalog.get_or_init(|| {

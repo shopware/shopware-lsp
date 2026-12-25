@@ -6,10 +6,7 @@ use std::sync::Arc;
 use swlsp_lsp::{Context, ProviderResult, ReferenceRequest, ReferencesProvider};
 use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::SyntaxNode;
-use swlsp_twig::{
-    TemplateReference, TwigIndexer, php_template_references, template_reference_at,
-    twig_template_references,
-};
+use swlsp_twig::{TemplateReference, TwigIndexer, php_template_references, template_reference_at};
 use swlsp_uriutil::filepath;
 
 use crate::reference::{FileLines, document_location, lower_ext, request_offset, unique_locations};
@@ -41,7 +38,7 @@ impl ReferencesProvider for TwigTemplateReferenceProvider {
         let Ok(path) = swlsp_uriutil::path(&request.params.text_document.uri) else {
             return Ok(Vec::new());
         };
-        let mut current_references = template_references_in_document(&path, root);
+        let mut current_references = template_references_in_document(index, &path, root);
         if lower_ext(&path) == ".twig" {
             current_references.extend(swlsp_twig::computed_includes(&path, root));
         }
@@ -55,11 +52,16 @@ impl ReferencesProvider for TwigTemplateReferenceProvider {
             vec![current.template.clone()]
         };
         let mut files = Vec::new();
-        for target in &target_names {
-            if _ctx.is_cancelled() {
-                return Ok(vec![]);
+        if let Some(alias) = current.response_view_alias() {
+            files = index.response_view_files(&current.template)?;
+            target_names.push(alias);
+        } else {
+            for target in &target_names {
+                if _ctx.is_cancelled() {
+                    return Ok(vec![]);
+                }
+                files.extend(index.get_twig_files_by_rel_path(target)?);
             }
-            files.extend(index.get_twig_files_by_rel_path(target)?);
         }
         let unique_targets: HashSet<String> = files
             .iter()
@@ -84,7 +86,11 @@ impl ReferencesProvider for TwigTemplateReferenceProvider {
             ));
         }
         for reference in &current_references {
-            if template_name_matches_any(&reference.template, &target_names) {
+            if template_name_matches_any(&reference.template, &target_names)
+                || reference
+                    .response_view_alias()
+                    .is_some_and(|name| target_names.contains(&name))
+            {
                 locations.push(document_location(request, line_index, reference.range));
             }
         }
@@ -100,9 +106,13 @@ impl ReferencesProvider for TwigTemplateReferenceProvider {
     }
 }
 
-fn template_references_in_document(path: &str, root: &SyntaxNode) -> Vec<TemplateReference> {
+fn template_references_in_document(
+    index: &TwigIndexer,
+    path: &str,
+    root: &SyntaxNode,
+) -> Vec<TemplateReference> {
     match lower_ext(path).as_str() {
-        ".twig" => twig_template_references(path, root),
+        ".twig" => index.twig_references(path, root),
         ".php" => php_template_references(path, root),
         _ => Vec::new(),
     }

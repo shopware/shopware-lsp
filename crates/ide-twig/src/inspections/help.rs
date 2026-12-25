@@ -91,7 +91,7 @@ pub(crate) const TWIG: &[RuleHelp] = &[
         "twig.template.missing",
         "Correct the template name, or create the template; quick fixes offer close names \
          and, for a name below templates/, create the file.",
-        "Names built at runtime, and includes marked `ignore missing`, are not checked.",
+        "Skips computed names, includes marked `ignore missing` and response views in app scripts outside scanned directories.",
         "Add `ignore missing` to an include whose template is optional.",
     ),
     help(
@@ -261,7 +261,7 @@ pub(crate) const TWIG: &[RuleHelp] = &[
     ),
     help(
         "twig.member.deprecated",
-        "Use the member the @deprecated note of the PHP declaration names.",
+        "Use the replacement named in the PHP declaration. In app scripts, the quick fix delegates deprecated `EntitySearchResult` reads of `first`, `elements` and `getElements` through `entities` when the indexed collection supports the same read.",
         "",
         "",
     ),

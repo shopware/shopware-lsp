@@ -413,6 +413,7 @@ fn twig_app_script_context_respects_the_domain_toggle() {
 }
 
 mod endpoints;
+mod render;
 pub(super) mod repository;
 mod resources;
 pub(super) mod writer;
