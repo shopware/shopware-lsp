@@ -12,7 +12,10 @@ const SCRIPT: &str = "{% set currentCategory = hook.page.category %}
     category: currentCategory,
     nested: {label: 'x'}
 }) %}
-{% do hook.page.addExtension('cogiCategory', currentCategory) %}";
+{% do hook.page.addExtension('cogiCategory', currentCategory) %}
+{% set currentName = currentCategory %}{% set many = {bulk: currentCategory, 'bulk-quoted': currentCategory, (dynamic): 1, currentName} %}
+{% do hook.other.addExtensions(many) %}{% do hook.page.addExtensions(many) %}
+{% do hook.page.addExtensions({direct: hook.page.category}) %}";
 const HEAD: &str =
     r"{# @var page \App\ProductPage #}{# @var other \App\Other #}{# @var file \SplFileInfo #}";
 
@@ -56,6 +59,7 @@ fn fixture(root: &Path) -> Fixture {
         class ProductHook {
             const HOOK_NAME = 'product-page-loaded';
             public function getPage(): ProductPage {}
+            public function getOther(): Other {}
         }
         class Page extends Struct {}
         class ProductPage extends Page { public function getCategory(): Category {} }
@@ -69,13 +73,18 @@ fn fixture(root: &Path) -> Fixture {
         r"<?php namespace App;
 use Shopware\Core\Framework\Struct\ArrayStruct;
 class Subscriber {
-    private const NAME = 'phpConstant';
+    private const NAME = 'phpConstant'; private const BULK = 'phpBulkConstant';
     public function onPage(PageEvent $event, Category $category): void {
         $data = new ArrayStruct(['title' => 'x', 'main' => $category]);
         $event->getPage()->addExtension('phpData', $data);
         $event->getPage()->addExtension(self::NAME, $category);
         $event->getPage()->addArrayExtension('phpArray', ['count' => 1]);
         $event->getPage()->addExtension($category->getName(), $category);
+        $event->getPage()->addExtensions([
+            'phpBulk' => $data,
+            self::BULK => new ArrayStruct(['inner' => $category]),
+            $category->getName() => $category,
+        ]);
     }
     public function onOther(Other $other): void {
         $other->addExtension('phpOther', new Category());
@@ -185,23 +194,89 @@ fn templates_follow_struct_extensions_to_scripts_and_php() {
             8,
             59,
         ),
+        (
+            "{{ page.getExtension('bu<caret>lk') }}",
+            &files.script,
+            7,
+            54,
+        ),
+        (
+            "{{ page.getExtension('bulk-<caret>quoted') }}",
+            &files.script,
+            7,
+            78,
+        ),
+        (
+            "{{ page.getExtension('dir<caret>ect') }}",
+            &files.script,
+            9,
+            31,
+        ),
+        (
+            "{{ page.getExtension('php<caret>Bulk') }}",
+            &files.subscriber,
+            11,
+            13,
+        ),
+        (
+            "{{ page.getExtension('phpBulk<caret>Constant') }}",
+            &files.subscriber,
+            12,
+            12,
+        ),
+        (
+            "{{ page.getExtension('phpBulkConstant').in<caret>ner }}",
+            &files.subscriber,
+            12,
+            44,
+        ),
+        (
+            "{{ page.extensions.bulk.na<caret>me }}",
+            &files.classes,
+            10,
+            56,
+        ),
+        (
+            "{{ page.extensions.currentName.na<caret>me }}",
+            &files.classes,
+            10,
+            56,
+        ),
+        (
+            "{{ other.extensions.bulk.na<caret>me }}",
+            &files.classes,
+            10,
+            56,
+        ),
+        (
+            "{{ page.extensions.phpBulk.main.na<caret>me }}",
+            &files.classes,
+            10,
+            56,
+        ),
+        (
+            "{{ page.extensions.phpBulkConstant.inner.na<caret>me }}",
+            &files.classes,
+            10,
+            56,
+        ),
         // Members of the stored object continue into its PHP class.
         (
             "{{ page.getExtension('cogiCategoryName').category.na<caret>me }}",
             &files.classes,
-            9,
+            10,
             56,
         ),
         (
             "{{ page.getExtension('cogiCategory').na<caret>me }}",
             &files.classes,
-            9,
+            10,
             56,
         ),
         (
             "{{ page.extensions.phpData.main.na<caret>me }}",
             &files.classes,
-            9,
+            10,
             56,
         ),
     ] {

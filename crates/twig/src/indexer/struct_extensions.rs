@@ -80,50 +80,43 @@ fn array_data(array: &SyntaxNode, document: &Document) -> Option<(Type, Vec<(Str
     (!fields.is_empty()).then(|| (Type::array_shape(fields, false), keys))
 }
 
-fn extension(call: &SyntaxNode, path: &str, document: &Document) -> Option<StructExtension> {
-    let method = query::call_method_name(call);
-    let array = eq_ignore_case(&method, "addArrayExtension");
-    if !array && !eq_ignore_case(&method, "addExtension") {
-        return None;
+/// Follow a variable to its only assignment in the same block.
+fn source(call: &SyntaxNode, argument: SyntaxNode) -> SyntaxNode {
+    if argument.kind() != PHP_VARIABLE {
+        return argument;
     }
-    let argument = |index: usize, name: &str| {
-        let position = query::arguments(call)
-            .position(|argument| eq_ignore_case(&query::argument_name(&argument), name));
-        if let Some(position) = position {
-            return query::argument_expression(call, position);
-        }
-        query::argument_name(&query::argument(call, index)?)
-            .is_empty()
-            .then(|| query::argument_expression(call, index))?
-    };
-    let (name, range) = extension_name(&argument(0, "name")?, document)?;
-    let argument = argument(1, "extension")?;
-    let source = if argument.kind() == PHP_VARIABLE {
-        query::function_like_at(call)
-            .and_then(|function| local_initializer(&function, &argument))
-            .unwrap_or(argument)
-    } else {
-        argument
-    };
-    let (value, keys) = if array {
-        match array_data(&source, document) {
-            Some((data, keys)) => (PhpValue::Known(array_extension(data)), keys),
-            None => (
-                PhpValue::Known(array_extension(document.type_of(&source).ty)),
-                Vec::new(),
-            ),
-        }
-    } else if source.kind() == PHP_OBJECT_CREATION
-        && let ty = document.type_of(&source).ty
+    query::function_like_at(call)
+        .and_then(|function| local_initializer(&function, &argument))
+        .unwrap_or(argument)
+}
+
+fn argument(call: &SyntaxNode, index: usize, name: &str) -> Option<SyntaxNode> {
+    let position = query::arguments(call)
+        .position(|argument| eq_ignore_case(&query::argument_name(&argument), name));
+    if let Some(position) = position {
+        return query::argument_expression(call, position);
+    }
+    query::argument_name(&query::argument(call, index)?)
+        .is_empty()
+        .then(|| query::argument_expression(call, index))?
+}
+
+/// The stored value, and its literal keys if it wraps an array.
+fn struct_value(source: &SyntaxNode, document: &Document) -> (PhpValue, Vec<(String, TextRange)>) {
+    if source.kind() == PHP_OBJECT_CREATION
+        && let ty = document.type_of(source).ty
         && matches!(last_name_part(ty.name()), "ArrayStruct" | "ArrayEntity")
-        && let Some(data) = query::argument_expression(&source, 0)
+        && let Some(data) = query::argument_expression(source, 0)
         && let Some((data, keys)) = array_data(&data, document)
     {
-        (PhpValue::Known(array_struct(ty.name(), data)), keys)
-    } else {
-        (value(&source, document), Vec::new())
-    };
-    Some(StructExtension {
+        return (PhpValue::Known(array_struct(ty.name(), data)), keys);
+    }
+    (value(source, document), Vec::new())
+}
+
+fn extensions(call: &SyntaxNode, path: &str, document: &Document) -> Option<Vec<StructExtension>> {
+    let method = query::call_method_name(call);
+    let extension = |(name, range), (value, keys)| StructExtension {
         name,
         file_path: path.to_owned(),
         range,
@@ -132,7 +125,38 @@ fn extension(call: &SyntaxNode, path: &str, document: &Document) -> Option<Struc
             value,
             keys,
         }),
-    })
+    };
+    if eq_ignore_case(&method, "addExtensions") {
+        let array = source(call, argument(call, 0, "extensions")?);
+        if array.kind() != PHP_ARRAY {
+            return None;
+        }
+        return Some(
+            query::array_items(&array)
+                .iter()
+                .filter_map(|item| {
+                    let name = extension_name(&query::array_item_key(item)?, document)?;
+                    let value = source(call, query::array_item_value(item)?);
+                    Some(extension(name, struct_value(&value, document)))
+                })
+                .collect(),
+        );
+    }
+    let array = eq_ignore_case(&method, "addArrayExtension");
+    if !array && !eq_ignore_case(&method, "addExtension") {
+        return None;
+    }
+    let name = extension_name(&argument(call, 0, "name")?, document)?;
+    let source = source(call, argument(call, 1, "extension")?);
+    let value = if !array {
+        struct_value(&source, document)
+    } else if let Some((data, keys)) = array_data(&source, document) {
+        (PhpValue::Known(array_extension(data)), keys)
+    } else {
+        let data = document.type_of(&source).ty;
+        (PhpValue::Known(array_extension(data)), Vec::new())
+    };
+    Some(vec![extension(name, value)])
 }
 
 fn value_of_receiver(call: &SyntaxNode, document: &Document) -> PhpValue {
@@ -149,7 +173,8 @@ pub(super) fn extensions_in_php(
 ) -> Vec<StructExtension> {
     query::nodes(root, &[PHP_MEMBER_CALL])
         .into_iter()
-        .filter_map(|call| extension(&call, path, document))
+        .filter_map(|call| extensions(&call, path, document))
+        .flatten()
         .collect()
 }
 

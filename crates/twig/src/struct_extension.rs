@@ -1,12 +1,14 @@
 //! Named extensions on Shopware structs. A script, template or PHP class
-//! writes one with `addExtension()` or `addArrayExtension()`; a template
+//! writes them with `addExtension()`, `addExtensions()` or
+//! `addArrayExtension()`; a template
 //! reads it back by name from the same object.
 //!
 //! The index stores names and locations. Twig values are typed on request
 //! against the script that wrote them, so they follow the current PHP graph
 //! and unsaved edits.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use swlsp_parser_twig::{query, syntax::*};
@@ -14,12 +16,13 @@ use swlsp_php_types::{Kind, ShapeField, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
 use crate::context::{MAX_SITES, hop, hop_depth};
-use crate::inference::{enter, hash_key};
+use crate::inference::{SetIndex, enter, hash_key};
 use crate::literal_completion::{argument_range, completion_token};
-use crate::literal_value::{literal_string, value_node};
+use crate::literal_value::{assigned_value, literal_string, value_node};
 use crate::macros::{direct_child, literal_name};
 use crate::narrowing::unwrap;
 use crate::php_access::union_known_types;
+use crate::template_variable::static_hash_key;
 use crate::{PhpAccessResolver, accessor_member_name_node};
 
 /// What `addArrayExtension()` wraps its hash in.
@@ -104,31 +107,77 @@ fn method(call: &SyntaxNode) -> Option<(SyntaxNode, String)> {
     Some((unwrap(&direct_child(&accessor, TWIG_OPERAND)?), name))
 }
 
-fn writes(root: &SyntaxNode) -> impl Iterator<Item = Write> {
-    query::iterate_nodes(root, &[TWIG_FUNCTION_CALL]).filter_map(|call| {
-        let (receiver, method) = method(&call)?;
-        let array = match method.as_str() {
-            "addArrayExtension" => true,
-            "addExtension" => false,
-            _ => return None,
+fn writes(root: &SyntaxNode) -> Vec<Write> {
+    let sets = OnceCell::new();
+    let mut result = Vec::new();
+    for call in query::iterate_nodes(root, &[TWIG_FUNCTION_CALL]) {
+        let Some((receiver, method)) = method(&call) else {
+            continue;
         };
-        if call.ancestors().any(|scope| scope.kind() == TWIG_VERBATIM) {
-            return None;
+        if !matches!(
+            method.as_str(),
+            "addExtension" | "addExtensions" | "addArrayExtension"
+        ) || call.ancestors().any(|scope| scope.kind() == TWIG_VERBATIM)
+        {
+            continue;
         }
-        let (name, range) = literal_string(&value_node(&query::call_argument(&call, 0, "name")?)?)?;
-        let value = query::call_argument(&call, 1, "extension")?;
-        (!name.is_empty()).then_some(Write {
-            name,
-            range,
-            receiver,
-            value,
-            array,
+        if method == "addExtensions" {
+            let sets = sets.get_or_init(|| crate::inference::set_index(root));
+            result.extend(hash_writes(sets, &call, &receiver));
+        } else if let Some((name, range)) = name_argument(&call)
+            && !name.is_empty()
+            && let Some(value) = query::call_argument(&call, 1, "extension")
+        {
+            result.push(Write {
+                name,
+                range,
+                receiver,
+                value,
+                array: method == "addArrayExtension",
+            });
+        }
+    }
+    result
+}
+
+/// `addExtensions({name: value})`. The hash can come from a local variable,
+/// and entries with computed keys do not hide the others.
+fn hash_writes(sets: &SetIndex, call: &SyntaxNode, receiver: &SyntaxNode) -> Vec<Write> {
+    let Some(items) = query::call_argument(call, 0, "extensions")
+        .and_then(|argument| assigned_value(sets, argument))
+        .filter(|(_, hash)| hash.kind() == TWIG_LITERAL_HASH)
+        .and_then(|(_, hash)| direct_child(&hash, TWIG_LITERAL_HASH_ITEMS))
+    else {
+        return Vec::new();
+    };
+    items
+        .children()
+        .filter_map(|pair| {
+            let key = direct_child(&pair, TWIG_LITERAL_HASH_KEY)?;
+            let (name, range) = static_hash_key(&key)?;
+            let value = match direct_child(&pair, TWIG_EXPRESSION) {
+                Some(value) => value,
+                // `{name}` is short for `{name: name}`.
+                None if pair.child_token_of_kind(TK_COLON).is_none() => key,
+                None => return None,
+            };
+            (!name.is_empty()).then(|| Write {
+                name,
+                range,
+                receiver: receiver.clone(),
+                value,
+                array: false,
+            })
         })
-    })
+        .collect()
 }
 
 pub(crate) fn struct_extensions_in_document(path: &str, root: &SyntaxNode) -> Vec<StructExtension> {
+    let mut seen = HashSet::new();
     writes(root)
+        .into_iter()
+        // Several calls can share the entries of one local hash.
+        .filter(|write| seen.insert(write.range))
         .map(|write| StructExtension {
             name: write.name,
             file_path: path.to_owned(),
@@ -235,6 +284,13 @@ pub struct StructExtensionTarget {
     pub path: String,
     pub range: TextRange,
     pub live_source: Option<Arc<str>>,
+}
+
+/// One PHP array can be passed to several calls.
+fn unique_targets(mut targets: Vec<StructExtensionTarget>) -> Vec<StructExtensionTarget> {
+    let mut seen = HashSet::new();
+    targets.retain(|target| seen.insert((target.path.clone(), target.range)));
+    targets
 }
 
 /// The extension named at the cursor and the places that add it.
@@ -347,12 +403,15 @@ impl PhpAccessResolver<'_> {
         let _hop = hop()?;
         let path = &extension.file_path;
         let root = self.caller_root(self.twig?, path)?;
+        let resolver = self.in_template(path, &root);
         let write = writes(&root)
-            .find(|write| write.range == extension.range && write.name == extension.name)?;
-        let receiver =
-            self.in_template(path, &root)
-                .expression_type(path, &root, Some(&write.receiver));
-        self.may_be_same_object(&receiver, owner).then_some(Writer {
+            .into_iter()
+            .filter(|write| write.range == extension.range && write.name == extension.name)
+            .find(|write| {
+                let receiver = resolver.expression_type(path, &root, Some(&write.receiver));
+                self.may_be_same_object(&receiver, owner)
+            })?;
+        Some(Writer {
             extension,
             site: Some((root, write)),
         })
@@ -385,9 +444,12 @@ impl PhpAccessResolver<'_> {
             return Type::unknown();
         };
         let path = &writer.extension.file_path;
-        let value = self
-            .in_template(path, root)
-            .expression_type(path, root, Some(&write.value));
+        let resolver = self.in_template(path, root);
+        let value = if write.value.kind() == TWIG_LITERAL_HASH_KEY {
+            resolver.name_type_at(path, root, &write.value, &write.name)
+        } else {
+            resolver.expression_type(path, root, Some(&write.value))
+        };
         if write.array {
             array_extension(value)
         } else {
@@ -446,7 +508,7 @@ impl PhpAccessResolver<'_> {
         }
         Some(StructExtensionRead {
             ty: self.written_types(&writers),
-            targets: writers.iter().map(Writer::target).collect(),
+            targets: unique_targets(writers.iter().map(Writer::target).collect()),
             name: read.name,
             range: read.range,
         })
@@ -497,7 +559,7 @@ impl PhpAccessResolver<'_> {
                 }
             }
         }
-        result
+        unique_targets(result)
     }
 
     fn key_sources(&self, path: &str, root: &SyntaxNode, node: &SyntaxNode) -> Vec<KeySource> {

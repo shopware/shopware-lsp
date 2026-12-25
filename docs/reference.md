@@ -1263,9 +1263,10 @@ but an editor may still move the file without updating references.
   `page.getExtension('cogiCategoryName').` completes `categoryName` with its
   inferred type. Go to Definition on the name opens the call in the script,
   and on `categoryName` the key in its hash, including nested hashes and
-  unsaved edits. Hover lists every place that adds the extension. Literal
-  `addExtension()` and `addArrayExtension()` calls in PHP, such as those in
-  event subscribers, work the same way, including names from a constant in
+  unsaved edits. Hover lists every place that adds the extension.
+  `addExtension()` and each entry of `addExtensions({name: value})` count
+  too, also when the hash is a local variable. The same calls in PHP, such as
+  those in event subscribers, work the same way, including names from a constant in
   the same class. Extensions of an unrelated struct are not offered, and
   computed names are skipped. Scripts require the `shopware.appScripts`
   domain. Diagnostics keep using the declared PHP return type, because other
