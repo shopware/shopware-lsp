@@ -52,7 +52,8 @@ Choose by the evidence below. For a focused request follow only the relevant pat
 | Store ZIP, version constraints or compiled assets | `shopware-release-review` | Does the delivered build contain the fix and run on the claimed versions? |
 | Migrations, setup helpers or owned records | `shopware-lifecycle-review` | What survives an update, deactivation or uninstall, and who owns it? |
 | DAL, DBAL or scheduled backfills | `shopware-data-access-review` | Are the intended records read and written once across batches? |
-| Broad catches, message handlers or remote calls | `shopware-failure-review` | What does the next attempt see after a partial failure? |
+| Broad catches, message handlers, payments or remote calls | `shopware-failure-review` | What does the next attempt see after a partial failure? |
+| Custom routes, exposed entities, uploads, webhooks or an app backend | `shopware-security-review` | Can a caller reach data or an action that belongs to someone else? |
 | Cart processors, collectors or promotions | `shopware-cart-review` | Does a second calculation preserve the correct items and totals? |
 | Cached pages, inherited settings or optional scripts | `shopware-storefront-review` | What changes between channels, languages or visitor choices? |
 | Administration lists, forms or overrides | `shopware-administration-review` | Does the UI show and save the intended record after navigation or a failed request? |
