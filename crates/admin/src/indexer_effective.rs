@@ -4,7 +4,21 @@ use std::sync::Arc;
 
 use crate::*;
 
+/// A component every Shopware Administration registers.
+const CORE_COMPONENT: &str = "sw-page";
+
 impl AdminComponentIndexer {
+    /// Whether Shopware's own Administration is indexed. An extension checked
+    /// without `shopware/administration` only knows its own registrations, so
+    /// a name it does not know is no evidence of a misspelling. An extension
+    /// overriding the core component does not count.
+    pub fn has_core_administration(&self) -> IndexResult<bool> {
+        Ok(self.get_all_components_view()?.iter().any(|component| {
+            component.name == CORE_COMPONENT
+                && component.kind == ComponentRegistrationKind::Register
+        }))
+    }
+
     pub fn get_all_component_names(&self) -> IndexResult<Vec<String>> {
         let components = self.get_all_components_view()?;
         let mut seen = HashSet::with_capacity(components.len());

@@ -18,7 +18,7 @@ use swlsp_rewrite::{Builder, DocumentPlan, Edit, HandleError, WorkspacePlan};
 use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::lowercase;
 
-use crate::inspections::{protocol_text_range, resolve_anchor};
+use crate::inspections::{SuggestionFix, protocol_text_range, resolve_anchor};
 
 pub(super) const ADD_ADMIN_PROP_FIX_ID: &str = "add-admin-component-prop";
 pub(super) const BIND_ADMIN_PROP_FIX_ID: &str = "bind-admin-component-prop";
@@ -102,9 +102,50 @@ fn anchor_node(fix: &FixContext) -> Result<Option<SyntaxNode>, BoxError> {
     })
 }
 
+/// Whether a close name can be taken for the intended one, so that the fix is
+/// preferred and `check --fix` applies it. Without the core Administration the
+/// "misspelled" name is usually a core name, and the replacement merely the
+/// closest one the extension registers.
+fn names_are_complete(index: Option<&AdminComponentIndexer>) -> Result<bool, BoxError> {
+    Ok(match index {
+        Some(index) => index.has_core_administration()?,
+        None => false,
+    })
+}
+
+/// [`SuggestionFix`] for Administration names, preferred only when the core
+/// Administration is indexed.
+pub(super) struct AdminSuggestionFix {
+    pub index: Option<Arc<AdminComponentIndexer>>,
+}
+
+impl QuickFix for AdminSuggestionFix {
+    fn id(&self) -> FixId {
+        SuggestionFix.id()
+    }
+
+    fn present(
+        &self,
+        ctx: &Context,
+        fix: &FixContext,
+    ) -> Result<Option<FixPresentation>, BoxError> {
+        let Some(mut presentation) = SuggestionFix.present(ctx, fix)? else {
+            return Ok(None);
+        };
+        presentation.preferred = names_are_complete(self.index.as_deref())?;
+        Ok(Some(presentation))
+    }
+
+    fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
+        SuggestionFix.as_rewrite()
+    }
+}
+
 /// Replaces a misspelled component tag (and its end tag) or a dynamic component
-/// candidate.
-pub(super) struct AdminComponentTagFix;
+/// candidate. Preferred only when the core Administration is indexed.
+pub(super) struct AdminComponentTagFix {
+    pub index: Option<Arc<AdminComponentIndexer>>,
+}
 
 impl QuickFix for AdminComponentTagFix {
     fn id(&self) -> FixId {
@@ -120,10 +161,13 @@ impl QuickFix for AdminComponentTagFix {
         if payload.component.is_empty() || payload.replacement.is_empty() {
             return Ok(None);
         }
-        Ok(Some(quick_fix(format!(
-            "Replace component '{}' with '{}'",
-            payload.component, payload.replacement
-        ))))
+        Ok(Some(FixPresentation {
+            preferred: names_are_complete(self.index.as_deref())?,
+            ..quick_fix(format!(
+                "Replace component '{}' with '{}'",
+                payload.component, payload.replacement
+            ))
+        }))
     }
 
     fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {

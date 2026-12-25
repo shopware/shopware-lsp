@@ -326,6 +326,64 @@ fn admin_component_inspection_builds_tag_typo_replacement() {
     );
 }
 
+/// An extension without `shopware/administration` only knows its own names: a
+/// core name must not be replaced by the closest of them unasked.
+#[test]
+fn close_names_are_preferred_only_with_the_core_administration() {
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("src/Resources/app/administration/src");
+    fixture.index_file(
+        &join(&[&admin_root, "component/sw-product-form/index.js"]),
+        "Shopware.Component.override('sw-product-form', {});",
+    );
+    fixture.index_file(
+        &join(&[&admin_root, "module/index.js"]),
+        "Module.register('sw-customer', {
+    routes: { 'detail.archive': { path: 'archive', component: 'acme-archive' } },
+});",
+    );
+    let inspection = fixture.inspection();
+    let uri = swlsp_uriutil::file_uri(&join(&[&admin_root, "view.html.twig"]));
+    let assert_preferred = |expected: bool| {
+        for (id, source) in [
+            (
+                REPLACE_ADMIN_COMPONENT_TAG_FIX_ID,
+                "<{|admin.component.not-found:sw-product|}></sw-product>",
+            ),
+            (
+                SUGGESTION_FIX_ID,
+                r#"<router-link :to="{ name: '{|admin.module-route.not-found:sw.customer.detail|}' }" />"#,
+            ),
+        ] {
+            let (document, problems) = check_diagnostics(inspection.as_ref(), &uri, source);
+            let bound = &problems[0].fixes[0];
+            assert_eq!(bound.id.0, id);
+            let presentation = quick_fix_with_id(inspection.as_ref(), id)
+                .present(
+                    &swlsp_lsp::Context::background(),
+                    &fix_context(&document, &problems[0], bound, None),
+                )
+                .expect("present")
+                .expect("the close name stays on offer");
+            assert_eq!(presentation.preferred, expected, "{id}");
+        }
+    };
+    assert_preferred(false);
+
+    // Changing the core component is not having it.
+    fixture.index_file(
+        &join(&[&admin_root, "extension/sw-page/index.js"]),
+        "Shopware.Component.override('sw-page', {});",
+    );
+    assert_preferred(false);
+
+    fixture.index_file(
+        &fixture.path("vendor/shopware/administration/Resources/app/administration/src/app/component/structure/sw-page/index.js"),
+        "Shopware.Component.register('sw-page', {});",
+    );
+    assert_preferred(true);
+}
+
 #[test]
 fn admin_twig_slot_member_inspection_builds_typo_replacement() {
     let fixture = Fixture::new();

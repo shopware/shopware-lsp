@@ -31,17 +31,16 @@ use swlsp_lsp_protocol::DiagnosticSeverity;
 use swlsp_shopware::SupportedVersions;
 
 use crate::inspections::{
-    BindProblems, BoundInspection, RewriteNodeFix, SuggestionFix, rewrite_node_bound_fixes,
-    suggestion_bound_fixes,
+    BindProblems, BoundInspection, RewriteNodeFix, rewrite_node_bound_fixes, suggestion_bound_fixes,
 };
 
 use fixes::{
     ADD_ADMIN_PROP_FIX_ID, AdminComponentTagFix, AdminComponentTagPayload, AdminDeclareEmitFix,
     AdminEmitPayload, AdminI18nTcFix, AdminI18nTcReplacement, AdminPropFix, AdminPropPayload,
     AdminSlotMigrationFix, AdminSlotReplacement, AdminStaticPropFix, AdminStaticPropPayload,
-    AdminTwigComponentMigrationFix, BIND_ADMIN_PROP_FIX_ID, DECLARE_ADMIN_EMIT_FIX_ID,
-    MIGRATE_ADMIN_I18N_TC_FIX_ID, MIGRATE_ADMIN_SLOT_FIX_ID, MIGRATE_ADMIN_TWIG_COMPONENT_FIX_ID,
-    REPLACE_ADMIN_COMPONENT_TAG_FIX_ID,
+    AdminSuggestionFix, AdminTwigComponentMigrationFix, BIND_ADMIN_PROP_FIX_ID,
+    DECLARE_ADMIN_EMIT_FIX_ID, MIGRATE_ADMIN_I18N_TC_FIX_ID, MIGRATE_ADMIN_SLOT_FIX_ID,
+    MIGRATE_ADMIN_TWIG_COMPONENT_FIX_ID, REPLACE_ADMIN_COMPONENT_TAG_FIX_ID,
 };
 
 /// A string value of a decoded payload, or empty.
@@ -180,9 +179,13 @@ pub(super) fn admin_inspections_with_snippets(
             Arc::new(AdminStaticPropFix),
             Arc::new(AdminSlotMigrationFix),
             Arc::new(AdminI18nTcFix),
-            Arc::new(AdminComponentTagFix),
+            Arc::new(AdminComponentTagFix {
+                index: index.clone(),
+            }),
             Arc::new(AdminTwigComponentMigrationFix),
-            Arc::new(SuggestionFix),
+            Arc::new(AdminSuggestionFix {
+                index: index.clone(),
+            }),
             Arc::new(AdminDeclareEmitFix),
             Arc::new(RewriteNodeFix),
         ]

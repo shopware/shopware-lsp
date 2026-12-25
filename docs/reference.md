@@ -141,7 +141,10 @@ findings only. A finding is fixable when the server offers exactly one
 preferred quick fix for it and that fix edits nothing but the checked file.
 Fixes that need a choice between alternatives, an editor command, or a change
 to another file (creating a template, adding a service argument to
-`services.xml`) are not applied: use `lsp codeaction` for them. The fixes of one
+`services.xml`) are not applied: use `lsp codeaction` for them. Neither is an
+Administration name replaced by a close one while Shopware's own Administration
+is not indexed: an extension checked without `shopware/administration` only
+knows its own names, so a core name would look misspelled. The fixes of one
 file are applied one after another, checking the file again after each, so
 fixes that affect each other (two renamed references sharing an import) come
 out right. Review the result with `git diff`.
