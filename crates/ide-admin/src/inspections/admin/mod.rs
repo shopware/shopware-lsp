@@ -1,11 +1,16 @@
 //! The Shopware Administration inspections and their quick fixes.
 
+mod component_loading;
 mod fixes;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_component_loading;
+#[cfg(test)]
 mod tests_fixes;
+
+pub use component_loading::new_admin_component_loading;
 
 use std::collections::HashSet;
 use std::sync::Arc;

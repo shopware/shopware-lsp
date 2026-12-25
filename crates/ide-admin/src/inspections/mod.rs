@@ -22,5 +22,6 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     server.inspection(analyzer_inspection(crate::diagnostics::Project::new(
         crate::diagnostics::RoutePrivilege(s.admin.clone()),
     )));
+    server.inspection(new_admin_component_loading(s.supported_versions.clone()));
     server.inspection(new_admin_api_routes(Some(s.routes.clone())));
 }

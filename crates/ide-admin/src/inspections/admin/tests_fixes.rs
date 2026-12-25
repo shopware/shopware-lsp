@@ -16,7 +16,7 @@ use super::tests::{Fixture, vue_component};
 use crate::inspections::test_support::{check_diagnostics, check_fix, fix_context};
 
 #[allow(clippy::field_reassign_with_default)]
-fn known_version(major: i64, minor: i64, patch: i64) -> ResolvedVersion {
+pub(super) fn known_version(major: i64, minor: i64, patch: i64) -> ResolvedVersion {
     let mut version = ResolvedVersion::default();
     version.known = true;
     version.version.major = major;
