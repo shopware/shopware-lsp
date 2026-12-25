@@ -60,6 +60,11 @@ same language server and MCP transport, normalizes editor configuration, and
 provides terminal task adapters for generators that need interactive input.
 Its contract tests exercise the locally built server and sibling VS Code manifest.
 
+The Kotlin plugin for PhpStorm lives in `editors/phpstorm/`. It bundles a pinned
+server release, runs it in the `framework` presentation profile, and provides the
+settings, scaffold and entity-designer UI. See
+[`phpstorm-integration.md`](phpstorm-integration.md).
+
 ## Non-negotiable invariants
 
 These are architectural constraints, not preferences. Breaking one is a design
@@ -602,7 +607,7 @@ because every layer it needs already exists.
 | Change PHP type or inference behavior | `crates/php-types`, `crates/php-resolver`, `crates/php-inference` | [php engine](php-semantic-engine.md) |
 | Add a setting, domain, or rule | `crates/projectconfig` (+ schema, + gating, + VS Code model) | [reference](reference.md#project-configuration) |
 | Add a CLI command | `crates/cli` (`src/args.rs` declares commands and flags) | — |
-| Change the editor client | `editors/vscode/src` | [phpstorm integration](phpstorm-integration.md) |
+| Change an editor client | `editors/vscode/src`, `editors/zed/src`, `editors/phpstorm/src` | [phpstorm integration](phpstorm-integration.md) |
 
 Two anti-patterns worth naming, because they are the ones newcomers reach for:
 
@@ -624,7 +629,7 @@ higher-level test for the boundary a unit test cannot cover.
 | Query | `crates/parser-<lang>/src/query` tests | Structural questions, including negative cases |
 | Provider / analyzer | `crates/ide-<domain>` | Domain behavior from a source string |
 | Server | `crates/lsp`, `crates/app` | Routing, UTF-16 positions, document lifecycle, lazy fixes |
-| Adapter | `crates/cli`, `editors/vscode`, `editors/zed` | One-based positions, diff previews, MCP shapes |
+| Adapter | `crates/cli`, `editors/vscode`, `editors/zed`, `editors/phpstorm` | One-based positions, diff previews, MCP shapes |
 
 Conventions: plain `#[test]` functions in a `tests` module or `src/tests/`,
 `assert_eq!`/`assert!` for comparisons, `tempfile::tempdir()` for cache

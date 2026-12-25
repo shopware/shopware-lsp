@@ -1,0 +1,73 @@
+name: PhpStorm plugin
+
+# Separate from tests.yml: the build downloads a whole IDE, and server changes
+# reach the plugin only through the release pinned in
+# editors/phpstorm/gradle/shopware-lsp.properties. tests.yml checks the
+# plugin's requests against the server of the checkout.
+on:
+  push:
+    branches: [ main ]
+    paths: &paths
+      - 'editors/phpstorm/**'
+      - '.github/workflows/phpstorm.yml'
+  pull_request:
+    branches: [ main ]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phpstorm-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: editors/phpstorm
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # Gradle runs on the runner's JDK and provisions JDK 25 for the build.
+      - name: Run tests
+        run: ./gradlew check
+
+      - name: Package every platform
+        run: |
+          ./gradlew buildNativePlugins
+          python3 scripts/check-native-distributions.py build/native-distributions
+
+      - name: Check the bundled server
+        run: python3 scripts/check-lsp-integration.py build/shopware-lsp/linux-x86_64/shopware-lsp
+
+      - name: Upload plugin packages
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phpstorm-plugin
+          path: editors/phpstorm/build/native-distributions/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: Verify IDE compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space for the verified IDEs
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - name: Run the plugin verifier
+        working-directory: editors/phpstorm
+        run: ./gradlew verifyPlugin

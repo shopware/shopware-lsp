@@ -99,10 +99,9 @@ because the pinned LSP release does not provide that executable.
 
 `-PnativeTarget=mac-arm64` selects an already-packaged native ZIP for `signPlugin`
 and `publishPlugin`. Signing happens **after** descriptor and binary selection;
-publishing a native variant requires its signed archive. The release workflow
-publishes all five variants to the channels selected by the GitHub release and
-attaches the signed native ZIPs. Channel selection uses the base release version,
-not the platform suffix.
+publishing a native variant requires its signed archive. Publish all five variants
+of a version; see the [README](../README.md#publishing-releases). Channel selection
+uses the base release version, not the platform suffix.
 
 ## Development and validation
 
@@ -114,7 +113,9 @@ python3 scripts/check-native-distributions.py build/native-distributions
 python3 scripts/check-lsp-integration.py build/shopware-lsp/mac-arm64/shopware-lsp
 ```
 
-Select your platform's executable for the last command. The test uses a temporary
+Select your platform's executable for the last command, or run
+`mise run phpstorm-contracts` from the repository root to build the server from this
+checkout and check it instead of the pinned release. The test uses a temporary
 fixture, including supported/unsupported startup, shutdown, protocol negotiation,
 catalog/configuration requests, scaffold and entity preview/apply responses,
 Twig snippet completion/navigation, unsaved diagnostics, and document closure.
@@ -127,6 +128,8 @@ generic PHP diagnostics. It uses a temporary cache outside the project.
 
 When updating LSP, update the version and every archive checksum together and
 refresh `src/main/resources/lsp/entity-designer.html` from the same release's
-`vscode-extension/src/entityDesigner.ts`. The compiled designer script and license
-are extracted from the verified release archive. Re-run the protocol tests and
+`editors/vscode/src/entityDesigner.ts`. The compiled designer script and license
+are extracted from the verified release archive. Compare the project markers with
+`crates/projectdetect`: release 0.4.0 reads `.config/shopware-lsp.yaml`
+instead of `.config/shopware/lsp.yaml`. Re-run the protocol tests and
 inspect the designer before publishing.

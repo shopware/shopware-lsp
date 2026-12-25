@@ -109,8 +109,26 @@ run = "cargo build --locked --release --target wasm32-wasip2"
 description = "Check Zed against the local server and VS Code manifest"
 run = "bash editors/zed/scripts/check-local.sh"
 
+[tasks.phpstorm-check]
+description = "Compile and test the PhpStorm plugin (needs a JDK, downloads the IDE)"
+dir = "editors/phpstorm"
+run = "./gradlew check"
+
+[tasks.phpstorm-build]
+description = "Package and check the PhpStorm plugin for every platform"
+dir = "editors/phpstorm"
+run = [
+  "./gradlew buildNativePlugins",
+  "python3 scripts/check-native-distributions.py build/native-distributions",
+]
+
+[tasks.phpstorm-contracts]
+description = "Check the requests of the PhpStorm plugin against the local server"
+run = "bash editors/phpstorm/scripts/check-local.sh"
+
 [tasks.check]
-description = "Validate the Rust server, VS Code extension and Zed extension"
+description = "Validate the Rust server, VS Code extension, Zed extension and PhpStorm contract"
+# phpstorm-check and phpstorm-build stay separate: they download a whole IDE.
 # npm test already checks types and compiles the extension.
 run = [
   { task = "rust-check" },
@@ -119,6 +137,7 @@ run = [
   { task = "zed-test" },
   { task = "zed-build" },
   { task = "zed-contracts" },
+  { task = "phpstorm-contracts" },
 ]
 
 [tasks.release]

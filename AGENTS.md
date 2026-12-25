@@ -13,8 +13,8 @@ Shopware LSP provides completion, navigation, hover, diagnostics, refactoring,
 symbols, and other IDE features for Shopware and Symfony projects. The server
 is written in Rust: a Cargo workspace under `crates/`, one crate per subsystem
 (`crates/<name>`, package `swlsp-<name>`), with the `shopware-lsp` binary in
-`crates/cli`. The VS Code client is TypeScript and the Zed client is
-Rust/WASM. `crates/CONVENTIONS.md` records the conventions the crates
+`crates/cli`. The VS Code client is TypeScript, the Zed client is Rust/WASM
+and the PhpStorm client is Kotlin. `crates/CONVENTIONS.md` records the conventions the crates
 share.
 
 Keep these invariants intact:
@@ -87,6 +87,11 @@ mise run zed-test
 mise run zed-build
 mise run zed-contracts                 # builds the server, checks LSP/MCP contracts
 
+# PhpStorm plugin (requires a JDK; downloads JDK 25 and the IDE)
+mise run phpstorm-check
+mise run phpstorm-build
+mise run phpstorm-contracts            # builds the server, checks the plugin's requests; no JDK
+
 # Releases
 mise run release                       # local VSIX build
 mise run release-dry-run               # GoReleaser snapshot of staged binaries into dist/
@@ -122,7 +127,8 @@ change. `mise run rust-check` (fmt, clippy, tests, integration-suite compile) is
 the normal backend pre-handoff check. Run the VS Code checks when protocol
 shape, configuration, commands, server startup, MCP wiring, or extension code
 changes, and the Zed checks when the Zed client or the server's LSP/MCP
-contract changes.
+contract changes. Run `phpstorm-contracts` for a contract change too, and the
+other PhpStorm checks when the plugin changes.
 
 Use `npm ci`, not `npm install`, unless intentionally changing dependencies and
 the lockfile.
@@ -154,6 +160,7 @@ the lockfile.
 | `crates/bench` | CodSpeed benchmarks |
 | `editors/vscode/src` | Thin VS Code client, command UI, configuration UI, generators, and MCP registration |
 | `editors/zed` | Rust/WASM Zed client, MCP configuration, terminal task adapters, and contract tests |
+| `editors/phpstorm` | Kotlin plugin for PhpStorm and IntelliJ IDEA Ultimate: server process, settings, scaffold and entity-designer UI |
 | `scripts` | Release and packaging helpers (`scripts/release/`), `bench/` end-to-end LSP benchmark |
 | `third_party/phpstorm-stubs` | Pinned source metadata for generated PHP runtime stubs |
 
@@ -502,7 +509,7 @@ Before handing off a change, confirm that:
 - diagnostics and actions respect configuration and domain toggles;
 - user-visible edits are represented as validated workspace edits;
 - focused regression tests pass;
-- `mise run rust-check`, and the VS Code and Zed checks, were run as
+- `mise run rust-check`, and the VS Code, Zed and PhpStorm checks, were run as
   appropriate;
 - index or request-time performance was measured for potentially expensive
   changes;

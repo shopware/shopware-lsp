@@ -7,6 +7,7 @@ on:
     paths: &test-paths
       - 'editors/vscode/**'
       - 'editors/zed/**'
+      - 'editors/phpstorm/scripts/**'
       - '**.rs'
       - 'crates/**'
       - 'docs/inspections.md'
@@ -184,6 +185,13 @@ jobs:
       env:
         SWLSP_CARGO: mbx
       run: bash scripts/check-local.sh
+
+    # Reuses the server built by the previous step. The plugin itself is built
+    # and tested in phpstorm.yml.
+    - name: Check the PhpStorm plugin's server contract
+      env:
+        SWLSP_CARGO: mbx
+      run: bash ../phpstorm/scripts/check-local.sh
 
   build:
     name: Build
