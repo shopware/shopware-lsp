@@ -4,6 +4,7 @@
 //! index; [`context`] recognizes static DAL references in JavaScript, Twig
 //! and PHP sources.
 
+mod composed_name;
 pub mod context;
 mod criteria_scope;
 mod extension;
@@ -15,6 +16,7 @@ mod write;
 
 pub use write::{CreateRequirement, WriteChoice, WriteOptions, WriteType};
 
+pub use composed_name::ComposedName;
 pub use context::*;
 pub use criteria_scope::{
     BaseCriteria, JsCriteriaScopes, js_criteria_definition, js_criteria_members, js_criteria_root,
