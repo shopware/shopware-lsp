@@ -29,6 +29,14 @@ fn entity_search_result_migration_quick_fixes() {
             "$result?->getEntities()->first();",
         ),
         (
+            "$result->{|shopware.migration.entity_search_result.get_entities:getIds|}();",
+            "$result->getEntities()->getIds();",
+        ),
+        (
+            "$result->{|shopware.migration.entity_search_result.get_entities:map|}(fn ($item) => $item->id);",
+            "$result->getEntities()->map(fn ($item) => $item->id);",
+        ),
+        (
             "count({|shopware.migration.entity_search_result.get_entities:$result|});",
             "count($result->getEntities());",
         ),
@@ -46,6 +54,27 @@ fn entity_search_result_migration_quick_fixes() {
         );
         assert!(presentation.preferred);
     }
+}
+
+#[test]
+fn entity_search_result_migrations_requiring_review_have_no_automatic_edit() {
+    let index = migration_inspection_php_index();
+    index.add(
+        "/project/vendor/EntitySearchResult.php",
+        r"<?php namespace Shopware\Core\Framework\DataAbstractionLayer\Search;
+        class EntitySearchResult {}",
+    );
+    let inspection = migration(&index, 8);
+    let (_, problems) = check_diagnostics(
+        inspection.as_ref(),
+        "file:///project/src/Migrate.php",
+        &entity_search_result_source(
+            "$result->{|shopware.migration.entity_search_result.get_entities:slice|}(0)->getTotal();
+             $result->{|shopware.migration.entity_search_result.get_entities:insert|}(0, $item);",
+        ),
+    );
+    assert_eq!(problems.len(), 2);
+    assert!(problems.iter().all(|p| p.fixes.is_empty()));
 }
 
 #[test]

@@ -641,8 +641,7 @@ pub(crate) const MIGRATION: &[RuleHelp] = &[
     ),
     help(
         "shopware.migration.entity_search_result.get_entities",
-        "Call the collection method on $result->getEntities(), and iterate or count \
-         getEntities(); a quick fix inserts the call.",
+        "Read from `$result->getEntities()` and iterate or count that collection. The quick fix handles reads. Review writes and calls such as `slice()` manually because moving the call can change the object modified or the return type.",
         "Reported from Shopware 6.8 on, and before that for the methods the installed \
          EntitySearchResult marks as deprecated.",
         "",

@@ -6,6 +6,10 @@ use swlsp_parser_twig::{query, syntax::*};
 use swlsp_php_resolver::{MemberResolver, ResolvedMember};
 use swlsp_php_semantic::{Flags, Snapshot, SymbolKind};
 use swlsp_php_types::{Kind, Type};
+use swlsp_shopware::search_result::{
+    CollectionMethod, ENTITY_COLLECTION as COLLECTION, ENTITY_SEARCH_RESULT as RESULT,
+    collection_method,
+};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 use crate::macros::{direct_child, literal_name};
@@ -19,8 +23,6 @@ pub use aggregation::{ScriptAggregation, ScriptAggregationLookup, ScriptAggregat
 const REPOSITORY: &str = r"Shopware\Core\Framework\DataAbstractionLayer\Facade\RepositoryFacade";
 const STORE: &str =
     r"Shopware\Core\Framework\DataAbstractionLayer\Facade\SalesChannelRepositoryFacade";
-const RESULT: &str = r"Shopware\Core\Framework\DataAbstractionLayer\Search\EntitySearchResult";
-const COLLECTION: &str = r"Shopware\Core\Framework\DataAbstractionLayer\EntityCollection";
 
 pub struct ScriptCriteriaUse {
     pub expression: SyntaxNode,
@@ -40,19 +42,15 @@ impl PhpAccessResolver<'_> {
     pub fn can_delegate_search_read(
         &self,
         path: &str,
+        root: &SyntaxNode,
         accessor: &SyntaxNode,
         access: &crate::PhpMemberResolution,
     ) -> bool {
         let [member] = access.members.as_slice() else {
             return false;
         };
-        let method = match access.name.as_str() {
-            "first" => "first",
-            "getElements" | "elements" => "getElements",
-            _ => return false,
-        };
+        let method = member.symbol.name.as_str();
         if member.symbol.kind != SymbolKind::Method
-            || member.symbol.name.as_str() != method
             || !member.symbol.flags.has(Flags::DEPRECATED)
             || access.receiver.kind() != Kind::Object
             || !self.is_app_script(path)
@@ -64,19 +62,16 @@ impl PhpAccessResolver<'_> {
         {
             return false;
         }
-        if let Some(call) = accessor_call(accessor)
-            && !direct_child(&call, TWIG_ARGUMENTS).is_some_and(|args| {
-                args.first_child().is_none()
-                    && args.child_token_of_kind(TK_CLOSE_PARENTHESIS).is_some()
-            })
-        {
+        if collection_method(&method.to_ascii_lowercase()) != Some(CollectionMethod::Read) {
             return false;
         }
         let entities = self.php_members(&access.receiver, "entities");
         let [getter] = entities.members.as_slice() else {
             return false;
         };
-        if getter.symbol.name.as_str() != "getEntities"
+        if getter.symbol.kind != SymbolKind::Method
+            || getter.symbol.name.as_str() != "getEntities"
+            || !getter.symbol.parameters.is_empty()
             || getter.symbol.flags.has(Flags::DEPRECATED)
         {
             return false;
@@ -92,7 +87,8 @@ impl PhpAccessResolver<'_> {
         matches!(target.members.as_slice(), [read]
             if read.symbol.kind == SymbolKind::Method
                 && read.symbol.name.as_str() == method
-                && !read.symbol.flags.has(Flags::DEPRECATED))
+                && !read.symbol.flags.has(Flags::DEPRECATED)
+                && self.can_forward_call(path, root, accessor, member, read))
     }
 
     /// The receiver may be a local alias. Require a repository available

@@ -1207,11 +1207,16 @@ but an editor may still move the file without updating references.
   for `since` and `until`. It skips computed expressions and leaves interval
   parsing to Shopware.
 - For the Shopware 6.8 migration, the `twig.member.deprecated` quick fix
-  changes `result.first` to `result.entities.first` in app scripts. It also
-  handles `first()`, `elements` and `getElements()`. It requires the deprecated
-  PHP method on `EntitySearchResult` and a matching read on the collection
-  returned by `getEntities()`. Calls with arguments and collection writes
-  are left alone.
+  changes `result.first` to `result.entities.first` in app scripts. Other
+  supported reads include `elements`, `ids`, `getIds()`, `count`, `get(id)`
+  and `map(item => item.id)`. Only the member name changes, so the original
+  arguments and following accesses stay intact. The indexed PHP method must
+  be deprecated on `EntitySearchResult` and available on the collection
+  returned by `getEntities()`. Both signatures must accept the positional
+  arguments. Named arguments, spreads and incomplete calls are skipped.
+  PHP and Twig leave writes and calls that return a new search result for
+  manual review. For example, `result.slice(0)` can expose `total` and
+  `criteria`, while `result.entities.slice(0)` returns a collection.
 - In repository filters, completion offers enum values, DAL choices and
   booleans for `equals`, `equalsAny`, `equalsAll` and shorthand maps. For
   example, inside `filter: {aiOrigin: ''}` on media, choose `ai_generated`

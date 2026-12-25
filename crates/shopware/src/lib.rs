@@ -2,6 +2,7 @@
 //! framework-neutral PHP engine: Shopware version resolution and PHP call
 //! type inference.
 
+pub mod search_result;
 mod small_entities;
 mod supported;
 mod type_extension;

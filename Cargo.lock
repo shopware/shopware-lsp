@@ -4549,6 +4549,7 @@ dependencies = [
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-shopware",
  "swlsp-symfony",
  "swlsp-syntax",
  "swlsp-textutil",

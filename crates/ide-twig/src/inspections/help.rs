@@ -261,7 +261,7 @@ pub(crate) const TWIG: &[RuleHelp] = &[
     ),
     help(
         "twig.member.deprecated",
-        "Use the replacement named in the PHP declaration. In app scripts, the quick fix delegates deprecated `EntitySearchResult` reads of `first`, `elements` and `getElements` through `entities` when the indexed collection supports the same read.",
+        "Use the replacement named in the PHP declaration. In app scripts, the quick fix moves deprecated `EntitySearchResult` reads such as `ids`, `count` and `get(id)` through `entities` when both methods accept the arguments. Writes and calls that return a new search result require manual review.",
         "",
         "",
     ),

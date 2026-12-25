@@ -36,6 +36,7 @@ use swlsp_php::PhpIndex;
 use swlsp_php_rewrite::Editor;
 use swlsp_rewrite::{Builder, DocumentPlan, Edit, WorkspacePlan};
 use swlsp_shopware::SupportedVersions;
+use swlsp_shopware::search_result::{CollectionMethod, collection_method};
 use swlsp_syntax::{Kind, SyntaxElement, SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
@@ -458,9 +459,9 @@ fn rewrite_entity_search_result_method(
         return Err(invalid("EntitySearchResult method call changed"));
     }
     let method = lowercase(&phpquery::call_method_name(call));
-    if !entity_search_result_delegated_method_for_fix(&method) {
+    if collection_method(&method) != Some(CollectionMethod::Read) {
         return Err(invalid(format!(
-            "EntitySearchResult method {method:?} is not delegated"
+            "EntitySearchResult method {method:?} is not a collection read"
         )));
     }
     let Some(receiver) = phpquery::call_receiver(call) else {
@@ -474,43 +475,6 @@ fn rewrite_entity_search_result_method(
     }
     builder.insert(end, "->getEntities()")?;
     Ok(())
-}
-
-fn entity_search_result_delegated_method_for_fix(method: &str) -> bool {
-    matches!(
-        method,
-        "count"
-            | "fill"
-            | "filter"
-            | "filterandreducebyproperty"
-            | "filterbyproperty"
-            | "filterinstance"
-            | "first"
-            | "firstwhere"
-            | "flatmap"
-            | "fmap"
-            | "get"
-            | "getat"
-            | "getcustomfieldsvalue"
-            | "getcustomfieldsvalues"
-            | "getelements"
-            | "getids"
-            | "getkeys"
-            | "getlist"
-            | "has"
-            | "insert"
-            | "isempty"
-            | "last"
-            | "map"
-            | "merge"
-            | "reduce"
-            | "remove"
-            | "set"
-            | "setcustomfields"
-            | "slice"
-            | "sort"
-            | "sortbyidarray"
-    )
 }
 
 fn can_append_php_member_call_for_fix(expression: &SyntaxNode) -> bool {
