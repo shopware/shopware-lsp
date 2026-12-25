@@ -16,6 +16,7 @@ const SOURCES: &[&str] = &[
     include_str!("../../skills/shopware-lifecycle-review/SKILL.md"),
     include_str!("../../skills/shopware-data-access-review/SKILL.md"),
     include_str!("../../skills/shopware-failure-review/SKILL.md"),
+    include_str!("../../skills/shopware-security-review/SKILL.md"),
     include_str!("../../skills/shopware-cart-review/SKILL.md"),
     include_str!("../../skills/shopware-storefront-review/SKILL.md"),
     include_str!("../../skills/shopware-administration-review/SKILL.md"),

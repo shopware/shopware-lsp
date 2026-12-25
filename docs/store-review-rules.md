@@ -19,7 +19,8 @@ creates and what happens to each field when the merchant keeps user data.
 | [`shopware-release-review`](../crates/cli/skills/shopware-release-review/SKILL.md) | Match the submitted package to the review, trace fixes into shipped assets and check declared version bounds. |
 | [`shopware-lifecycle-review`](../crates/cli/skills/shopware-lifecycle-review/SKILL.md) | Map resource ownership across upgrades, deactivation, both uninstall choices and reinstall. |
 | [`shopware-data-access-review`](../crates/cli/skills/shopware-data-access-review/SKILL.md) | Evaluate DAL and SQL alternatives and check whether changing a batch's input skips records. |
-| [`shopware-failure-review`](../crates/cli/skills/shopware-failure-review/SKILL.md) | Follow partial writes, retry decisions and the outcome shown to a merchant. |
+| [`shopware-failure-review`](../crates/cli/skills/shopware-failure-review/SKILL.md) | Follow partial writes, retry decisions, payment callbacks and the outcome shown to a merchant. |
+| [`shopware-security-review`](../crates/cli/skills/shopware-security-review/SKILL.md) | Trace untrusted input through authorization, ownership and rendering, and check shop isolation in app backends. |
 | [`shopware-cart-review`](../crates/cli/skills/shopware-cart-review/SKILL.md) | Compare repeated calculations, mixed items, quantity changes and cart merges. |
 | [`shopware-storefront-review`](../crates/cli/skills/shopware-storefront-review/SKILL.md) | Isolate channel, language, cache and visitor-choice effects on the rendered page. |
 | [`shopware-administration-review`](../crates/cli/skills/shopware-administration-review/SKILL.md) | Follow asynchronous form state across navigation, failed saves and retries. |
