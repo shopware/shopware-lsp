@@ -67,6 +67,8 @@ pub use script_repository::{
     ScriptCriteriaUses,
 };
 mod security;
+mod struct_extension;
+pub use struct_extension::{StructExtensionNames, StructExtensionRead, StructExtensionTarget};
 mod see;
 mod symfony_types;
 mod template_variable;

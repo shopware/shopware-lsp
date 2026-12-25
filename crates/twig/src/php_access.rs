@@ -145,6 +145,8 @@ pub(crate) struct CrossTemplateCache {
     pub callers: RefCell<crate::context::CallerTypes>,
     pub parents: RefCell<HashMap<String, Option<String>>>,
     pub blocks: RefCell<HashMap<String, Option<Rc<crate::CmsBlock>>>>,
+    /// By read site and the hops left to reach its writers.
+    pub extensions: RefCell<HashMap<(String, TextSize, u32), Option<Type>>>,
     pub configs: RefCell<HashMap<String, Option<Rc<crate::cms_config::ConfigTypes>>>>,
 }
 
@@ -551,6 +553,7 @@ impl<'a> PhpAccessResolver<'a> {
                 keys.extend(ty.fields().iter().map(|f| f.name.to_string()));
             }
         }
+        Self::struct_keys(receiver, &mut keys);
         keys.into_iter()
             .map(|key| {
                 let ty = self.attribute_type(receiver, &key);
@@ -607,6 +610,9 @@ impl<'a> PhpAccessResolver<'a> {
                 let Some(name_node) = accessor_member_name_node(node) else {
                     return Type::unknown();
                 };
+                if let Some(ty) = self.struct_extension_type(template_path, root, node) {
+                    return ty;
+                }
                 let receiver = self.accessor_receiver_type(template_path, root, node);
                 let text = name_node.text_string();
                 let name = text.trim();
@@ -669,6 +675,9 @@ impl<'a> PhpAccessResolver<'a> {
                     return self
                         .builtin_function_type(template_path, root, node, name)
                         .unwrap_or_else(|| self.twig_function_type(name));
+                }
+                if let Some(ty) = self.struct_extension_type(template_path, root, node) {
+                    return ty;
                 }
                 let ty = self.expression_type(template_path, root, name_expression.as_ref());
                 if ty.is_unknown()

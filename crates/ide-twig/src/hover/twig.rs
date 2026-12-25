@@ -19,7 +19,7 @@ use swlsp_twig::{OriginKind, PhpAccessResolver, TwigIndexer};
 use swlsp_uriutil::filepath;
 
 use crate::hover::{
-    hover_protocol_range, markdown_hover, rel_or, request_byte_range, request_uri,
+    hover_protocol_range, markdown_hover, rel_or, request_byte_range, request_offset, request_uri,
     twig_string_content_range,
 };
 
@@ -379,6 +379,31 @@ impl TwigHoverProvider {
         Ok(Some(markdown_hover(markdown, range)))
     }
 
+    fn struct_extension_hover(&self, request: &HoverRequest) -> Option<protocol::Hover> {
+        let root = request.root.as_ref()?;
+        let path = swlsp_uriutil::path(request_uri(request)).ok()?;
+        let read = PhpAccessResolver::for_suggestions(self.php.as_ref(), self.twig.as_deref())
+            .for_document(root)
+            .struct_extension_at(&path, root, request_offset(request)?)?;
+        let mut text = format!("**Struct extension** `{}`", read.name);
+        if !read.ty.is_unknown() {
+            let _ = write!(text, " · `{}`", read.ty);
+        }
+        text.push_str("\n\n**Added by**\n");
+        for target in &read.targets {
+            text.push_str("\n- ");
+            text.push_str(&super::origin::source_link(
+                &target.path,
+                target.range,
+                target.live_source.clone(),
+            ));
+        }
+        Some(markdown_hover(
+            text,
+            request_byte_range(request, Some(read.range)),
+        ))
+    }
+
     fn icon_hover(&self, request: &HoverRequest, node: &SyntaxNode) -> HoverResult {
         if !twigquery::string_in_tag(node, &["sw_icon"]) {
             return Ok(None);
@@ -483,6 +508,9 @@ impl HoverProvider for TwigHoverProvider {
                 format!("**Possible templates ({})**\n\n{items}", names.len()),
                 None,
             )));
+        }
+        if let Some(hover) = self.struct_extension_hover(request) {
+            return Ok(append_twig_documentation(Some(hover), &documentation));
         }
         if let Some(hover) = self.name_hover(ctx, request, node)? {
             return Ok(append_twig_documentation(Some(hover), &documentation));

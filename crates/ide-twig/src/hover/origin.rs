@@ -84,6 +84,25 @@ pub(super) fn append_origins(
     }
 }
 
+/// `file:line`, linked to the exact position when the source is readable.
+pub(super) fn source_link(
+    path: &str,
+    range: swlsp_syntax::TextRange,
+    live_source: Option<Arc<str>>,
+) -> String {
+    let name = filepath::base_name(path);
+    let source = live_source.or_else(|| std::fs::read_to_string(path).ok().map(Into::into));
+    match source.map(LineIndex::new) {
+        Some(index) if usize::from(range.end()) <= index.source().len() => {
+            let (line, column) = index.position_utf16(range.start().into());
+            let (line, column) = (line + 1, column + 1);
+            let label = inline_code(&format!("{name}:{line}"));
+            format!("[{label}]({}#L{line},{column})", file_uri(path))
+        }
+        _ => inline_code(name),
+    }
+}
+
 type Indexes = HashMap<String, Option<Arc<LineIndex>>>;
 
 /// Rebind only the indexed targets in open PHP documents. Their old byte

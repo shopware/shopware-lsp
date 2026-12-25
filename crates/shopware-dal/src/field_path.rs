@@ -2,7 +2,7 @@
 //! range and decide whether their syntax permits an entity prefix.
 use swlsp_syntax::{TextRange, TextSize};
 
-use crate::{Definition, Field, association_target, entity_definition, follow_associations};
+use crate::{Definition, Field, association_target, entity_candidates, follow_associations};
 
 /// The entity a field path starts at.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -173,10 +173,8 @@ impl<'s> FieldPath<'s> {
         allow_entity_prefix: bool,
         offset: u32,
     ) -> Option<FieldStep<'s, 'd>> {
-        let preferred = entity_definition(definitions, entity)?;
-        let steps = definitions
-            .iter()
-            .filter(|root| root.name == entity && root.kind == preferred.kind)
+        let steps = entity_candidates(definitions, entity)
+            .into_iter()
             .filter_map(|root| follow_associations(definitions, root, associations))
             .filter_map(|root| self.resolve_at(definitions, root, allow_entity_prefix, offset));
         unique_step(steps)
@@ -277,13 +275,10 @@ pub fn unique_entity_definition<'a>(
     definitions: &'a [Definition],
     name: &str,
 ) -> Option<&'a Definition> {
-    let selected = entity_definition(definitions, name)?;
-    let ambiguous = definitions
-        .iter()
-        .filter(|d| d.name == name && d.kind == selected.kind)
-        .nth(1)
-        .is_some();
-    (!ambiguous).then_some(selected)
+    match entity_candidates(definitions, name).as_slice() {
+        [definition] => Some(definition),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
