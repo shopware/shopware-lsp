@@ -224,3 +224,44 @@ fn unscoped_path_stays_unresolved_when_another_entity_has_scalar_field_of_same_n
         FieldResolution::Unresolved
     ));
 }
+
+#[test]
+fn fakes_in_tests_do_not_make_a_real_entity_ambiguous() {
+    let at = |file: &str, kind: &str| Definition {
+        file: file.into(),
+        kind: kind.into(),
+        ..definition("product", "product")
+    };
+    let real = "/shop/src/Core/ProductDefinition.php";
+    let unit = "/shop/tests/unit/ProductTest.php";
+    let selected = |definitions: &[Definition]| {
+        unique_entity_definition(definitions, "product").map(|found| found.file.clone())
+    };
+    for fake in [
+        unit,
+        "/shop/src/Core/Framework/Test/ProductDefinition.php",
+        r"C:\shop\tests\ProductTest.php",
+    ] {
+        let definitions = [at(fake, "entity"), at(real, "entity"), at(unit, "entity")];
+        assert_eq!(selected(&definitions).as_deref(), Some(real), "{fake}");
+        let path = FieldPath {
+            value: "product.name",
+            start: 0.into(),
+        };
+        let step = path.unscoped_at(&definitions, 9, || false).step().unwrap();
+        assert_eq!(step.definition.file, real);
+    }
+    // Only a directory marks a test, and another kind of record is no
+    // replacement for an entity.
+    assert_eq!(
+        selected(&[at(real, "entity"), at("/shop/src/Tests.php", "entity")]),
+        None
+    );
+    assert_eq!(
+        selected(&[at(real, "translation"), at(unit, "entity")]).as_deref(),
+        Some(unit)
+    );
+    // Without a real definition, one fake is usable and two are ambiguous.
+    assert_eq!(selected(&[at(unit, "entity")]).as_deref(), Some(unit));
+    assert_eq!(selected(&[at(unit, "entity"), at(unit, "entity")]), None);
+}

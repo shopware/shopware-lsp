@@ -240,6 +240,34 @@ final class AcmeDefinition extends EntityDefinition {
 }
 
 #[test]
+fn named_definition_skips_test_fakes_until_the_real_one_is_removed() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let source = "<?php
+class AcmeDefinition extends EntityDefinition {
+    public const ENTITY_NAME = 'acme';
+    protected function defineFields(): FieldCollection { return new FieldCollection([]); }
+}";
+    let real = "/project/src/AcmeDefinition.php";
+    let fake = "/project/tests/unit/AcmeTest.php";
+    index(source, fake, &idx);
+    index(source, real, &idx);
+    let files = || -> Vec<String> {
+        let found = idx.definition("acme").unwrap();
+        found
+            .into_iter()
+            .map(|definition| definition.file)
+            .collect()
+    };
+    assert_eq!(files(), [real]);
+    // The catalog still lists both, so tests can use their own definitions.
+    assert_eq!(idx.definitions().unwrap().len(), 2);
+    idx.removed_files(&[real.to_owned()]).unwrap();
+    assert_eq!(files(), [fake]);
+    idx.close().unwrap();
+}
+
+#[test]
 fn index_explicit_version_awareness_overrides_field_inference() {
     let directory = tempfile::tempdir().unwrap();
     let idx = Index::new(directory.path(), None).unwrap();

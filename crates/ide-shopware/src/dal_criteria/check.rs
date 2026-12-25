@@ -1,6 +1,6 @@
 //! Shared field-path validation for repository criteria in every language.
 use swlsp_shopware_dal::{
-    CriteriaRoot, Definition, Field, FieldPath, association_target, entity_definition,
+    CriteriaRoot, Definition, Field, FieldPath, association_target, entity_candidates,
     follow_associations, unique_entity_definition,
 };
 use swlsp_suggestion::{Case, unique_closest_by};
@@ -118,11 +118,9 @@ pub(crate) fn check_criteria_path<'d>(
     if !identifier(name) || runtime_property(name) {
         return None;
     }
-    let preferred = entity_definition(definitions, &root.entity)?;
     let mut target: Option<&Definition> = None;
-    for field in definitions
-        .iter()
-        .filter(|d| d.name == root.entity && d.kind == preferred.kind)
+    for field in entity_candidates(definitions, &root.entity)
+        .into_iter()
         .flat_map(|d| d.fields.iter())
         .filter(|field| field.name == name)
     {
