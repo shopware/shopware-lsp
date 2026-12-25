@@ -31,7 +31,8 @@ fn mcp_skills_match_shipped_files_and_round_trip_over_stdio() {
     assert!(list["result"]["nextCursor"].is_null());
     let skills = list["result"]["skills"].as_array().unwrap();
     let resources = client.request("resources/list", json!({}));
-    let files = resources["result"]["resources"].as_array().unwrap();
+    let mut files = resources["result"]["resources"].as_array().unwrap().clone();
+    files.retain(|file| file["uri"].as_str().unwrap().starts_with("skill://"));
     assert_eq!(files.len(), skills.len());
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills");
     let mut expected: BTreeSet<_> = fs::read_dir(&dir)
@@ -39,7 +40,7 @@ fn mcp_skills_match_shipped_files_and_round_trip_over_stdio() {
         .map(|entry| entry.unwrap().path())
         .filter(|p| p.is_dir())
         .collect();
-    for (skill, resource) in skills.iter().zip(files) {
+    for (skill, resource) in skills.iter().zip(&files) {
         let name = skill["frontmatter"]["name"].as_str().unwrap();
         let uri = format!("skill://{name}/SKILL.md");
         assert!(expected.remove(&dir.join(name)), "unexpected skill {name}");

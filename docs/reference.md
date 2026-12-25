@@ -281,7 +281,20 @@ type definitions (`shopware_type_definition`), declarations
 fix a finding, what the rule deliberately leaves alone, how to opt out in the
 code, and how to configure or suppress it: the explanations of the
 [inspection reference](inspections.md), so an agent does not have to guess
-from a one-line message. It also exposes the production
+from a one-line message.
+
+`shopware_admin_components` searches the registered Administration components
+by name, and `shopware_admin_component` returns the contract of one: props,
+events, `v-model` bindings, slots and Twig blocks after parents, mixins and
+overrides are applied, with the file of everything another file declares. Pass
+`sections` to select parts; `methods`, `computed`, `data` and `inject` are only
+returned on request. Clients that attach resources can read the same data as
+Markdown: `shopware-admin://components` lists all names, and the template
+`shopware-admin://component/{name}` describes one component. Disabling a tool
+also disables its resource, and both need the `administration` domain. Listing
+resources does not index the workspace; reading one does.
+
+The server also exposes the production
 Shopware/Symfony scaffold generators through `shopware_scaffold_catalog` and
 `shopware_scaffold`. A scaffold call previews a unified diff by default; pass
 `write: true` to create its validated files. `shopware_admin_api_service`

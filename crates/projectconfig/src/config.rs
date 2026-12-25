@@ -559,6 +559,11 @@ pub static MCP_TOOL_CATALOG: &[CatalogEntry] = &[
     entry("shopware_definition", "Definitions"),
     entry("shopware_references", "References"),
     entry("shopware_workspace_symbols", "Workspace Symbols"),
+    entry("shopware_admin_components", "Administration Components"),
+    entry(
+        "shopware_admin_component",
+        "Administration Component Contract",
+    ),
     entry("shopware_scaffold_catalog", "Scaffold Catalog"),
     entry("shopware_scaffold", "Create Scaffold"),
     entry(

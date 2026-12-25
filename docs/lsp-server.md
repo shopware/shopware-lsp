@@ -730,6 +730,11 @@ Consequences that are easy to get wrong:
   self-contained `SKILL.md` in `crates/cli/skills/<name>/` and include it
   in `crates/cli/src/mcp/skills.rs`. The native YAML parser reads the frontmatter
   and `rmcp` computes the manifest from the same embedded bytes served to clients.
+- **MCP Administration components** (`crates/cli/src/mcp/admin_components.rs`)
+  are two tools and the same data as Markdown resources, because clients decide
+  whether a model ever sees a resource. Both call `shopware/admin/components/*`.
+  `resources/list` names one overview and `resources/templates/list` one
+  template, never each component, and neither starts the workspace session.
 - **`lsp workspace-symbol` keeps its fast direct FTS path** unless `--fresh` is
   requested; do not make it restore semantic graphs by default.
 - **CLI mode changes behavior in a few places** (`initializationOptions.cliMode`):

@@ -136,6 +136,8 @@
   ],
   "mcpTools": [
     "shopware_admin_api_service",
+    "shopware_admin_component",
+    "shopware_admin_components",
     "shopware_apply_code_action",
     "shopware_code_actions",
     "shopware_declaration",
@@ -207,6 +209,8 @@
   ],
   "serverCommands": [
     "shopware/admin/api-service/generate",
+    "shopware/admin/components/get",
+    "shopware/admin/components/list",
     "shopware/admin/module/describe",
     "shopware/admin/twig/override",
     "shopware/cache/clear",

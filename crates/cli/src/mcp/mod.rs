@@ -2,12 +2,13 @@
 //!
 //! `rmcp` owns the protocol: framing, version negotiation, the
 //! initialization gate, cancellation and pagination. This module supplies
-//! embedded review skills and tools. The handler filters the definitions in
+//! embedded review skills, Administration component resources and tools. The handler filters the definitions in
 //! `tools.json` by the configured MCP tool switches, so it lists and dispatches
 //! them by hand instead of through `rmcp`'s macros. Arguments are validated
 //! against the advertised input schemas before a tool runs; tools run on a
 //! blocking thread against the shared, lazily indexed `CliSession`.
 
+mod admin_components;
 pub(crate) mod scaffold;
 mod schema;
 mod skills;
@@ -18,9 +19,9 @@ use std::sync::{Arc, Mutex};
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetSkillRequestParams,
-    GetSkillResult, Implementation, ListResourcesResult, ListSkillsResult, ListToolsResult,
-    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-    ResourceContents, ServerCapabilities, ServerConfig,
+    GetSkillResult, Implementation, ListResourceTemplatesResult, ListResourcesResult,
+    ListSkillsResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, ResourceContents, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
@@ -38,6 +39,7 @@ pub(crate) const INSTRUCTIONS: &str = "Use Shopware MCP generators instead of ma
 For plugin/artifact requests always use shopware_scaffold with family=\"shopware\", kind=\"plugin\" for plugins. \
 For DAL entity, definition, mapping, EntityExtension, or BulkEntityExtension requests, always run shopware_entity_schema_bootstrap, optionally field-types/search/load, then shopware_entity_schema_preview and shopware_entity_schema_apply; never handwrite entity PHP, services, migrations, or snapshots, and do not use shopware_scaffold for entities. \
 For an Administration API service or TypeScript types of the Admin API actions of a PHP controller always use shopware_admin_api_service with the controller path; it creates the service or adds the missing actions to the existing one, so never handwrite those methods or types. \
+Before writing or changing an Administration template or component, find existing components with shopware_admin_components and read their props, events, slots and blocks with shopware_admin_component instead of guessing them. \
 Bootstrap is intentionally compact. Call shopware_entity_schema_field_types to list field ids or fetch one exact copyable template; never inspect content.json or temporary MCP payload files. \
 Only choose definition kinds advertised by bootstrap.definitionKinds. Set spec.definitionKind=\"mapping\" for MappingEntityDefinition requests, spec.definitionKind=\"extension\" plus an indexed extendedDefinitionClass/entityName for EntityExtension requests, or spec.definitionKind=\"bulk-extension\" with one bulkExtensions entry per indexed target. \
 Each bulk target has its own entityName, extendedDefinitionClass, fields, and indexes; leave top-level fields/indexes empty. A loaded collectMethodRaw is losslessly preserved and must not be changed or combined with structured targets. \
@@ -125,7 +127,10 @@ impl McpRuntime {
     }
 
     pub fn tool_enabled(&self, name: &str) -> bool {
-        self.inactive.is_none() && self.configuration.mcp_tool_enabled(name)
+        self.inactive.is_none()
+            && self.configuration.mcp_tool_enabled(name)
+            && (!admin_components::TOOLS.contains(&name)
+                || admin_components::available(&self.configuration))
     }
 
     /// Runs `operation` on the shared, indexed session,
@@ -404,6 +409,27 @@ impl McpServer {
             .iter()
             .filter(|tool| self.runtime.tool_enabled(&tool.name))
     }
+
+    /// Runs `operation` on a blocking thread. It is cancelled by the client
+    /// (`notifications/cancelled`) or the CLI; the running analysis is
+    /// cancelled on the language server too.
+    async fn run_blocking<T: Send + 'static>(
+        &self,
+        context: &RequestContext<RoleServer>,
+        operation: impl FnOnce(&McpRuntime, &Cancel) -> T + Send + 'static,
+    ) -> Result<T, tokio::task::JoinError> {
+        let cancel = self.runtime.cancel.child();
+        let runtime = self.runtime.clone();
+        let call_cancel = cancel.clone();
+        let mut call = tokio::task::spawn_blocking(move || operation(&runtime, &call_cancel));
+        tokio::select! {
+            outcome = &mut call => outcome,
+            () = context.ct.cancelled() => {
+                cancel.cancel();
+                call.await
+            }
+        }
+    }
 }
 
 impl ServerHandler for McpServer {
@@ -463,10 +489,28 @@ impl ServerHandler for McpServer {
         request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        Ok(ListResourcesResult::with_all_items(
-            self.skills(request)?
-                .iter()
-                .map(skills::EmbeddedSkill::resource)
+        // Built without the workspace session: clients list resources when
+        // they connect, which must not index the project.
+        let mut resources: Vec<_> = self
+            .skills(request)?
+            .iter()
+            .map(skills::EmbeddedSkill::resource)
+            .collect();
+        resources.extend(admin_components::overview_resource(&self.runtime));
+        Ok(ListResourcesResult::with_all_items(resources))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+        if request.and_then(|params| params.cursor).is_some() {
+            return Err(ErrorData::invalid_params("unknown cursor", None));
+        }
+        Ok(ListResourceTemplatesResult::with_all_items(
+            admin_components::resource_template(&self.runtime)
+                .into_iter()
                 .collect(),
         ))
     }
@@ -474,13 +518,25 @@ impl ServerHandler for McpServer {
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        let skill = self
-            .skill(&request.uri)?
-            .ok_or_else(|| ErrorData::resource_not_found("unknown skill resource", None))?;
-        let content =
-            ResourceContents::text(skill.text, request.uri).with_mime_type("text/markdown");
+        let text = if let Some(target) =
+            admin_components::ResourceTarget::parse(&self.runtime, &request.uri)
+        {
+            self.run_blocking(&context, move |runtime, cancel| {
+                target.read(&ToolCall::new(runtime, cancel))
+            })
+            .await
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))?
+            .map_err(|error| ErrorData::internal_error(error.message, None))?
+            .map_err(|message| ErrorData::resource_not_found(message, None))?
+        } else {
+            self.skill(&request.uri)?
+                .ok_or_else(|| ErrorData::resource_not_found("unknown resource", None))?
+                .text
+                .to_owned()
+        };
+        let content = ResourceContents::text(text, request.uri).with_mime_type("text/markdown");
         Ok(ReadResourceResult::new(vec![content]).into())
     }
 
@@ -511,21 +567,11 @@ impl ServerHandler for McpServer {
             return Ok(tool_error(format!("invalid arguments: {error}")));
         }
         let arguments = normalize_arguments(arguments);
-        // Cancelled by the client (`notifications/cancelled`) or the CLI; the
-        // running analysis is cancelled on the language server too.
-        let cancel = self.runtime.cancel.child();
-        let runtime = self.runtime.clone();
-        let call_cancel = cancel.clone();
-        let mut call = tokio::task::spawn_blocking(move || {
-            tools::dispatch(&runtime, &name, arguments, &call_cancel)
-        });
-        let outcome = tokio::select! {
-            outcome = &mut call => outcome,
-            () = context.ct.cancelled() => {
-                cancel.cancel();
-                call.await
-            }
-        };
+        let outcome = self
+            .run_blocking(&context, move |runtime, cancel| {
+                tools::dispatch(runtime, &name, arguments, cancel)
+            })
+            .await;
         Ok(match outcome {
             Ok(Ok(output)) => {
                 let text = serde_json::to_string(&output).unwrap_or_else(|_| "null".into());

@@ -4,6 +4,7 @@
 pub mod callhierarchy;
 pub mod codeaction;
 pub mod codelens;
+pub mod commands;
 pub mod completion;
 pub mod definition;
 pub mod diagnostics;
@@ -62,6 +63,9 @@ fn register(server: &Registrar<'_>, s: &Services) {
         return;
     };
     let index = || admin.clone();
+    server.command(Arc::new(commands::AdminComponentCatalogProvider::new(
+        index(),
+    )));
     server.completion(Arc::new(crate::completion::AdminCompletionProvider::new(
         index(),
     )));
