@@ -19,6 +19,21 @@ impl AdminComponentIndexer {
         Ok(result)
     }
 
+    /// The names of all components a file other than a test registers,
+    /// sorted.
+    pub fn get_runtime_component_names(&self) -> IndexResult<Vec<String>> {
+        let components = self.get_all_components_view()?;
+        let names: BTreeSet<&str> = components
+            .iter()
+            .filter(|component| {
+                !component.name.is_empty()
+                    && !runtime_registry::is_admin_test_path(&component.file_path)
+            })
+            .map(|component| component.name.as_str())
+            .collect();
+        Ok(names.into_iter().map(str::to_owned).collect())
+    }
+
     /// Effective components whose inline or imported configuration is owned
     /// by `file_path`.
     pub fn get_components_by_definition_path(
@@ -146,6 +161,16 @@ impl AdminComponentIndexer {
             .to_vec())
     }
 
+    /// The registrations of `name` that exist at runtime. Those of test
+    /// files, which override or stub production components, only count when
+    /// there are no others.
+    pub fn get_runtime_component(&self, name: &str) -> IndexResult<Vec<VueComponent>> {
+        Ok(runtime_registry::prefer_runtime_definitions(
+            &self.get_component(name)?,
+            |component| &component.file_path,
+        ))
+    }
+
     /// The component definition stored for a definition path.
     pub fn get_component_definition(
         &self,
@@ -200,7 +225,8 @@ impl AdminComponentIndexer {
     }
 
     /// The effective component: the extends chain, mixins and every
-    /// registration and override overlaid with source locations retained.
+    /// runtime registration and override overlaid with source locations
+    /// retained.
     pub fn get_effective_component(&self, name: &str) -> IndexResult<Option<VueComponent>> {
         let mut resolving = HashSet::new();
         Ok(self
@@ -242,7 +268,7 @@ impl AdminComponentIndexer {
         name: &str,
         resolving: &mut HashSet<String>,
     ) -> IndexResult<Option<VueComponent>> {
-        let mut components = self.get_component(name)?;
+        let mut components = self.get_runtime_component(name)?;
         if components.is_empty() {
             return Ok(None);
         }

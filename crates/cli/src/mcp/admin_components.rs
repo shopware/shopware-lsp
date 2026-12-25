@@ -333,12 +333,7 @@ fn item_markdown(result: &mut String, item: &Value) {
     };
     let allowed = joined("allowedValues", |value| value.as_str().unwrap_or_default());
     if !allowed.is_empty() {
-        let label = if item["allowedValuesComplete"] == json!(true) {
-            "one of"
-        } else {
-            "for example"
-        };
-        details.push(format!("{label} {allowed}"));
+        details.push(format!("one of {allowed}"));
     }
     let scope = joined("scope", |value| text(value, "name"));
     if !scope.is_empty() {

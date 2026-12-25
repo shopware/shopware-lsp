@@ -106,11 +106,9 @@ pub struct AdminComponentPropEntry {
     pub required: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub default: String,
+    /// Every accepted value, when the declaration lists them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allowed_values: Vec<String>,
-    /// Whether `allowed_values` lists every accepted value.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub allowed_values_complete: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -180,7 +178,7 @@ impl AdminComponentCatalogProvider {
     ) -> Result<AdminComponentList> {
         let search = lowercase(search.trim());
         let terms: Vec<&str> = search.split_whitespace().collect();
-        let mut names = self.index.get_all_component_names()?;
+        let mut names = self.index.get_runtime_component_names()?;
         names.retain(|name| {
             let name = lowercase(name);
             terms.iter().all(|term| name.contains(term))
@@ -252,7 +250,10 @@ impl AdminComponentCatalogProvider {
         let (Some(component), Some(base)) = (component, registrations.first()) else {
             return Ok(AdminComponentLookup {
                 component: None,
-                similar: swlsp_suggestion::similar(name, &self.index.get_all_component_names()?),
+                similar: swlsp_suggestion::similar(
+                    name,
+                    &self.index.get_runtime_component_names()?,
+                ),
             });
         };
         check(ctx)?;
@@ -292,7 +293,7 @@ impl AdminComponentCatalogProvider {
     /// The registrations of `name` in the order they are applied: overrides
     /// last.
     fn registrations(&self, name: &str) -> Result<Vec<VueComponent>> {
-        let mut registrations = self.index.get_component(name)?;
+        let mut registrations = self.index.get_runtime_component(name)?;
         registrations.sort_by(|left, right| {
             is_override(left)
                 .cmp(&is_override(right))
@@ -397,8 +398,12 @@ fn contract(component: &VueComponent, definition: &str, template: &str) -> Admin
         },
         required: prop.required,
         default: prop.default.clone(),
-        allowed_values: prop.allowed_values.clone(),
-        allowed_values_complete: prop.allowed_values_complete,
+        // An incomplete list only holds the literal the default shows.
+        allowed_values: if prop.allowed_values_complete {
+            prop.allowed_values.clone()
+        } else {
+            Vec::new()
+        },
     });
     let events = component.component_events();
     let events = events.iter().map(|event| AdminComponentItem {

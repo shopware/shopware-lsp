@@ -124,7 +124,7 @@ document snapshot; no custom request is required.
   { "search": string, "limit": number, "namesOnly": boolean }
   ```
   All are optional. A component matches when its name contains every word of `search`. A `limit` of 0 returns all matches. `namesOnly` returns only the names, which is cheap for the whole project.
-* **Action:** Lists the registered Administration components, best match first. Only registered when the `administration` domain is enabled.
+* **Action:** Lists the registered Administration components, best match first. Components only test files register are left out. Only registered when the `administration` domain is enabled.
 * **Returns:** `{ "total": number, "components": [{ "name", "extends"?, "deprecated"?, "fileUri"?, "props", "events", "slots", "overrides"? }] }`. `total` counts the matches beyond `limit` too; `props`, `events`, `slots` and `overrides` are numbers.
 
 ### `shopware/admin/components/get`

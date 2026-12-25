@@ -23,6 +23,7 @@ fn provider() -> (tempfile::TempDir, AdminComponentCatalogProvider) {
         label: { type: String, required: true },
         size: { type: String, default: 'small', validValues: ['small', 'large'] },
         value: { type: String },
+        variant: { type: String, default: 'plain' },
     },
     emits: ['update:value'],
 });",
@@ -48,6 +49,11 @@ fn provider() -> (tempfile::TempDir, AdminComponentCatalogProvider) {
         (
             "component/a-sw-child-list/index.js",
             "Component.register('a-sw-child-list', {});",
+        ),
+        (
+            "component/a-spec/sw-child.spec.js",
+            "Component.override('sw-child', { props: { stubbed: Boolean } });
+Component.register('sw-child-stub', {});",
         ),
     ] {
         let path = format!("{ADMIN}/{path}");
@@ -94,7 +100,7 @@ fn lists_components_by_match_quality_and_limit() {
     let child = &listed["components"][0];
     assert_eq!(child["extends"], "sw-parent");
     assert_eq!(child["overrides"], 1);
-    assert_eq!(child["props"], 5);
+    assert_eq!(child["props"], 6);
     assert!(
         child["fileUri"]
             .as_str()
@@ -151,6 +157,8 @@ fn describes_the_effective_contract_with_the_owners_of_inherited_parts() {
             .unwrap()
             .contains("a-extension")
     );
+    // The default alone says nothing about the accepted values.
+    assert!(named(props, "variant")["allowedValues"].is_null());
     named(&component["events"], "update:value");
     assert_eq!(
         component["models"],
@@ -158,6 +166,19 @@ fn describes_the_effective_contract_with_the_owners_of_inherited_parts() {
     );
     named(&component["methods"], "notify");
     named(&component["methods"], "save");
+}
+
+#[test]
+fn ignores_registrations_of_test_files() {
+    let listed = call(LIST_ADMIN_COMPONENTS_COMMAND, json!({"search": "stub"})).unwrap();
+    assert_eq!(listed["total"], 0);
+    let found = call(GET_ADMIN_COMPONENT_COMMAND, json!({"name": "sw-child"})).unwrap();
+    let component = &found["component"];
+    assert_eq!(component["registrations"].as_array().unwrap().len(), 2);
+    assert!(
+        !names(&component["props"]).contains(&"stubbed"),
+        "{component}"
+    );
 }
 
 #[test]
