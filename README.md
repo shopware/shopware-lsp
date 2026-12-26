@@ -233,6 +233,19 @@ Clients supporting the [MCP Skills extension](https://skills.extensions.modelcon
 can discover the skills directly. In a client with MCP resources, open
 `skill://shopware-store-review/SKILL.md` to read the same guide.
 
+### Replacing route decorators
+
+Core Store API routes publish extension events that a subscriber can use
+instead of decorating the route. The `shopware-route-decorator-migration`
+prompt has your agent read each route decorator of a plugin, look up the
+event in the installed Shopware version and move the logic to a subscriber
+where that keeps the behavior. Decorators that need to stay are listed with
+the reason.
+
+Start it from your client's prompt or slash command menu, optionally with the
+`path` of one plugin. The same guide is available as a skill, so you can also
+ask for it in your own words.
+
 ## Configuration
 
 Projects work without a configuration file. To share settings with your team,

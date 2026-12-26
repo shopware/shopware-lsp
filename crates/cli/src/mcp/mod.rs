@@ -2,7 +2,7 @@
 //!
 //! `rmcp` owns the protocol: framing, version negotiation, the
 //! initialization gate, cancellation and pagination. This module supplies
-//! embedded review skills, Administration component resources and tools. The handler filters the definitions in
+//! embedded skills and prompts, Administration component resources and tools. The handler filters the definitions in
 //! `tools.json` by the configured MCP tool switches, so it lists and dispatches
 //! them by hand instead of through `rmcp`'s macros. Arguments are validated
 //! against the advertised input schemas before a tool runs; tools run on a
@@ -11,6 +11,7 @@
 mod admin_components;
 mod catalog;
 mod dal_entities;
+mod prompts;
 pub(crate) mod scaffold;
 mod schema;
 mod skills;
@@ -20,10 +21,11 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetSkillRequestParams,
-    GetSkillResult, Implementation, ListResourceTemplatesResult, ListResourcesResult,
-    ListSkillsResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, ResourceContents, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
+    GetPromptResponse, GetSkillRequestParams, GetSkillResult, Implementation, ListPromptsResult,
+    ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult, ListToolsResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    ResourceContents, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
@@ -51,7 +53,8 @@ An ordinary scalar field needs id, kind, propertyName, storageName, and editable
 Use one kind=\"hierarchy\" field for native parent/children trees. For variant-style inheritance set spec.inheritanceAware=true and use typed inherited/associationInherited/translationInherited/reverseInheritedProperty values. \
 Use spec.definitionBehavior for aggregate parents and awareness/default/base-field behavior, and spec.definitionMetadata for since/defaults/child defaults/hydrators. Preserve loaded *MethodRaw values exactly. \
 An explicit create/edit request permits non-destructive apply after a clean preview; destructive changes require explicit confirmation. The plugin parent directory is usually \"custom/plugins\". Paths may be workspace-relative or absolute, and positions use one-based lines and columns. List a code action before applying it. \
-For Shopware Store submission reviews, start with skill://shopware-store-review/SKILL.md when skills or resources are available.";
+For Shopware Store submission reviews, start with skill://shopware-store-review/SKILL.md when skills or resources are available. \
+To move decorators of core Store API routes to extension events, follow skill://shopware-route-decorator-migration/SKILL.md.";
 
 const EDITOR_CONFIGURATION_ENV: &str = "SHOPWARE_LSP_EDITOR_CONFIGURATION";
 
@@ -440,6 +443,7 @@ impl ServerHandler for McpServer {
             ServerCapabilities::default()
         } else {
             let builder = ServerCapabilities::builder()
+                .enable_prompts()
                 .enable_resources()
                 .enable_skills();
             if self.enabled_tools().next().is_some() {
@@ -484,6 +488,22 @@ impl ServerHandler for McpServer {
             .skill(&request.uri)?
             .ok_or_else(|| ErrorData::invalid_params("unknown skill", None))?;
         Ok(GetSkillResult::new(skill.manifest.clone()))
+    }
+
+    async fn list_prompts(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        Ok(ListPromptsResult::with_all_items(self.prompts(request)?))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        Ok(self.prompt(&request)?.into())
     }
 
     async fn list_resources(
