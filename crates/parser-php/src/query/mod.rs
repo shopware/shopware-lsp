@@ -105,7 +105,7 @@ fn contains(parent: &SyntaxNode, child: &SyntaxNode) -> bool {
     parent.text_range().contains_range(child.text_range())
 }
 
-fn is_type_node(kind: Kind) -> bool {
+pub fn is_type_node(kind: Kind) -> bool {
     matches!(
         kind,
         PHP_TYPE | PHP_NULLABLE_TYPE | PHP_UNION_TYPE | PHP_INTERSECTION_TYPE

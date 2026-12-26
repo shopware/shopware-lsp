@@ -20,13 +20,14 @@ use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 use swlsp_textutil::lowercase;
 
 use crate::Provider;
-use crate::completion_imports::GlobalCompletionContext;
+use crate::completion_imports::{GlobalCompletionContext, completion_prefix};
 use crate::helpers::{
     active_argument, compact_name, completion_kind, completion_label, completion_rank,
     completion_snippet, direct_nodes, first_direct_kind, format_symbol, is_php, markdown,
     member_expression, member_visible, name_context_at, object_creation_at, range_from_text,
     static_receiver_type, type_detail,
 };
+use crate::parameter_types::ParameterTypePosition;
 
 pub(crate) fn request_offset(
     line_index: &LineIndex,
@@ -49,6 +50,11 @@ impl Provider {
             return self.assistant_class_completions(mode, reference, request.line_index());
         }
         if let Some(items) = method_literal_completions(&context, request) {
+            return items;
+        }
+        if !completion_suppressed(request)
+            && let Some(items) = self.parameter_type_completions(&context, request)
+        {
             return items;
         }
         let items = expected_argument_completions(&context, request);
@@ -156,74 +162,130 @@ impl Provider {
             }
         }
 
-        if !include_globals {
-            return items;
-        }
-        let project = self.index.as_ref().and_then(|index| index.project());
-        let completion_context =
-            GlobalCompletionContext::new(Some(request), Some(document), project.as_deref(), offset);
-        for view in context.snapshot.global_symbol_views() {
-            if !view.container().is_empty()
-                || !matches!(
-                    view.kind(),
-                    SymbolKind::Class
-                        | SymbolKind::Interface
-                        | SymbolKind::Trait
-                        | SymbolKind::Enum
-                        | SymbolKind::Function
-                )
-            {
-                continue;
-            }
-            let key = format!(
-                "{}:{}",
-                view.kind() as u8,
-                lowercase(view.fully_qualified())
+        if include_globals {
+            let project = self.index.as_ref().and_then(|index| index.project());
+            let completion_context = GlobalCompletionContext::new(
+                Some(request),
+                Some(document),
+                project.as_deref(),
+                offset,
             );
-            if !seen.insert(key) {
-                continue;
-            }
-            let symbol = completion_symbol(&view);
-            let mut label = symbol.fully_qualified.to_string();
-            let mut insert_text = label.clone();
-            let mut imported = false;
-            let mut class_edit = None;
-            if symbol.is_class_like() {
-                let plan = completion_context.class_plan(&symbol);
-                label = symbol.name.to_string();
-                insert_text = plan.qualifier;
-                imported = plan.imported;
-                class_edit = plan.edit;
-            }
-            if label.is_empty() {
-                label = symbol.name.to_string();
-            }
-            let mut item = CompletionItem {
-                label,
-                filter_text: format!("{} {}", symbol.name, symbol.fully_qualified),
-                kind: Some(completion_kind(&symbol)),
-                detail: format_symbol(&symbol),
-                deprecated: symbol.flags.has(Flags::DEPRECATED),
-                sort_text: completion_context.sort_text(&symbol, imported),
-                ..CompletionItem::default()
-            };
-            if symbol.is_class_like() {
-                item.text_edit = Some(TextEdit::new(
-                    range_from_text(line_index, completion_context.replacement),
-                    insert_text,
-                ));
-                if let Some(edit) = class_edit {
-                    item.additional_text_edits = vec![edit];
-                }
-            } else if symbol.kind == SymbolKind::Function {
-                item.insert_text = completion_snippet(&symbol);
-                item.insert_text_format = Some(InsertTextFormat::SNIPPET);
-            }
-            items.push(item);
+            items.extend(global_completions(
+                context,
+                &completion_context,
+                line_index,
+                None,
+            ));
+            items.sort_by(|left, right| left.sort_text.cmp(&right.sort_text));
         }
-        items.sort_by(|left, right| left.sort_text.cmp(&right.sort_text));
         items
     }
+
+    /// The types a parameter can declare, when the cursor stands at one.
+    fn parameter_type_completions(
+        &self,
+        context: &PhpContext,
+        request: &CompletionRequest,
+    ) -> Option<Vec<CompletionItem>> {
+        let line_index = request.line_index()?;
+        let offset = request_offset(line_index, request.params.position);
+        let (_, name, _) = completion_prefix(request.source().as_bytes(), offset);
+        let position =
+            ParameterTypePosition::at(context, request.root.as_ref()?, name.start().into())?;
+        let project = self.index.as_ref().and_then(|index| index.project());
+        let completion_context = GlobalCompletionContext::new(
+            Some(request),
+            Some(&context.document),
+            project.as_deref(),
+            offset,
+        );
+        let mut items = position.builtin_items(&completion_context, line_index);
+        items.extend(global_completions(
+            context,
+            &completion_context,
+            line_index,
+            Some(&position),
+        ));
+        items.sort_by(|left, right| left.sort_text.cmp(&right.sort_text));
+        Some(items)
+    }
+}
+
+/// Classes and functions of the project, or only the types when completing
+/// the type of a parameter.
+fn global_completions(
+    context: &PhpContext,
+    completion_context: &GlobalCompletionContext<'_>,
+    line_index: &LineIndex,
+    parameter_type: Option<&ParameterTypePosition>,
+) -> Vec<CompletionItem> {
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for view in context.snapshot.global_symbol_views() {
+        if !view.container().is_empty()
+            || !matches!(
+                view.kind(),
+                SymbolKind::Class
+                    | SymbolKind::Interface
+                    | SymbolKind::Trait
+                    | SymbolKind::Enum
+                    | SymbolKind::Function
+            )
+            || parameter_type.is_some_and(|position| !position.accepts(view.kind()))
+        {
+            continue;
+        }
+        let key = format!(
+            "{}:{}",
+            view.kind() as u8,
+            lowercase(view.fully_qualified())
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        let symbol = completion_symbol(&view);
+        let mut label = symbol.fully_qualified.to_string();
+        let mut insert_text = label.clone();
+        let mut imported = false;
+        let mut class_edit = None;
+        if symbol.is_class_like() {
+            let plan = completion_context.class_plan(&symbol);
+            label = symbol.name.to_string();
+            insert_text = plan.qualifier;
+            imported = plan.imported;
+            class_edit = plan.edit;
+        }
+        if label.is_empty() {
+            label = symbol.name.to_string();
+        }
+        let mut sort_text = completion_context.sort_text(&symbol, imported);
+        if let Some(position) = parameter_type {
+            sort_text = position.sort_text(&symbol.fully_qualified, sort_text);
+        }
+        let mut item = CompletionItem {
+            label,
+            filter_text: format!("{} {}", symbol.name, symbol.fully_qualified),
+            kind: Some(completion_kind(&symbol)),
+            detail: format_symbol(&symbol),
+            deprecated: symbol.flags.has(Flags::DEPRECATED),
+            sort_text,
+            ..CompletionItem::default()
+        };
+        if symbol.is_class_like() {
+            item.text_edit = Some(TextEdit::new(
+                range_from_text(line_index, completion_context.replacement),
+                insert_text,
+            ));
+            if let Some(edit) = class_edit {
+                item.additional_text_edits = vec![edit];
+            }
+        } else if symbol.kind == SymbolKind::Function {
+            item.insert_text = completion_snippet(&symbol);
+            item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+        }
+        items.push(item);
+    }
+    items
 }
 
 /// The declaration a global completion item renders. Class-like items only
