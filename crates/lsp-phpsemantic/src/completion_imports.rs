@@ -28,7 +28,7 @@ pub(crate) struct GlobalCompletionContext<'a> {
     namespace: String,
     prefix: String,
     pub(crate) replacement: TextRange,
-    explicitly_scoped: bool,
+    pub(crate) explicitly_scoped: bool,
     imports_by_target: HashMap<String, String>,
     imports_by_alias: HashMap<String, String>,
     local_classes: HashMap<String, String>,
@@ -201,6 +201,12 @@ impl<'a> GlobalCompletionContext<'a> {
             "10-{matched}-{relation}-{deprecated}-{}",
             lowercase(&symbol.fully_qualified)
         )
+    }
+
+    /// Ranks a builtin type like a class of the current namespace.
+    pub(crate) fn builtin_sort_text(&self, name: &str) -> String {
+        let matched = completion_match(&self.prefix, name, name);
+        format!("10-{matched}-0-0-{name}")
     }
 }
 
