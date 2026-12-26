@@ -11,7 +11,6 @@ name = "swlsp_symfony"
 
 [dependencies]
 swlsp-syntax.workspace = true
-rowan = { workspace = true, features = ["serde1"] }
 swlsp-indexer = { path = "../indexer" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-xml = { path = "../parser-xml" }
@@ -27,13 +26,12 @@ swlsp-pathmatch = { path = "../pathmatch" }
 swlsp-textutil = { path = "../textutil" }
 thiserror.workspace = true
 swlsp-uriutil = { path = "../uriutil" }
-swlsp-admin-twigmigration = { path = "../admin-twigmigration" }
 memchr = "2"
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 regex = "1"
-log = "0.4"
+log.workspace = true
 url = "2"
 
 [dev-dependencies]
 tempfile = "3"
-serde_json = "1"
+serde_json.workspace = true

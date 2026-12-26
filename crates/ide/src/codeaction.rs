@@ -618,7 +618,6 @@ where
 }
 
 /// Fixtures for the code action tests of the domain crates.
-#[cfg(feature = "testing")]
 pub mod testing {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
@@ -791,7 +790,7 @@ pub mod testing {
             plan: &WorkspacePlan,
         ) -> Result<protocol::WorkspaceEdit, BoxError> {
             *self.plan.lock().unwrap() = Some(plan.clone());
-            Ok(plan.workspace_edit()?)
+            Ok(swlsp_lsp::compile_workspace_edit(plan)?)
         }
     }
 

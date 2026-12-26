@@ -15,52 +15,50 @@ use crate::diagnostics;
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     let php = || s.php();
+    let services = s.require::<swlsp_symfony::ServiceIndex>();
+    let routes = s.require::<swlsp_symfony::RouteIndexer>();
     server.rule_help("symfony", help::SYMFONY);
     let add = |inspection| server.inspection(inspection);
 
     add(analyzer(diagnostics::EmbeddedLanguageAnalyzer::new(php())));
     add(analyzer(diagnostics::ConsoleAnalyzer::new(
-        Some(s.console.clone()),
+        Some(s.require::<swlsp_console::Index>()),
         php(),
     )));
     add(new_invokable_command(php()));
     add(new_request_get(php()));
     add(new_event_constant(php()));
     add(analyzer(diagnostics::DoctrineAnalyzer::new(
-        Some(s.doctrine.clone()),
+        Some(s.require::<swlsp_doctrine::Index>()),
         php(),
-        Some(s.dal.clone()),
+        Some(s.require::<swlsp_shopware_dal::Index>()),
     )));
     add(analyzer(diagnostics::AssetAnalyzer::new(
-        Some(s.assets.clone()),
+        Some(s.require::<swlsp_asset::Index>()),
         php(),
     )));
     add(new_event(
-        Some(s.events.clone()),
+        Some(s.require::<swlsp_event::Index>()),
         php(),
-        Some(s.services.clone()),
+        Some(services.clone()),
     ));
     add(analyzer(diagnostics::MessengerAnalyzer::new(php())));
     add(analyzer(diagnostics::SerializerAnalyzer::new(
-        Some(s.serializer.clone()),
+        Some(s.require::<swlsp_serializer::Index>()),
         php(),
     )));
     add(analyzer(diagnostics::ValidationAnalyzer::new(php())));
     add(analyzer(diagnostics::DuplicateAnalyzer::new()));
     add(analyzer(diagnostics::Project::new(
-        diagnostics::RouteRedefinedAnalysis::new(Some(s.routes.clone())),
+        diagnostics::RouteRedefinedAnalysis::new(Some(routes.clone())),
     )));
-    add(new_controller(
-        Some(s.routes.clone()),
-        Some(s.services.clone()),
-        php(),
-    ));
+    add(new_controller(Some(routes), Some(services.clone()), php()));
     let client = server.server.downgrade();
     add(analyzer(
-        diagnostics::ServiceAnalyzer::new(Some(s.services.clone()), php())
+        diagnostics::ServiceAnalyzer::new(Some(services.clone()), php())
             .with_notice(move |message| client.notice(message)),
     ));
     add(analyzer(diagnostics::TaggedServiceAnalyzer::new(php())));
     add(analyzer(diagnostics::ContainerConstantAnalyzer::new(php())));
-    add(new_service_argument(Some(s.services.clone()), php()));
+    add(new_service_argument(Some(services), php()));
 }

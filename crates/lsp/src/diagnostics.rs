@@ -842,7 +842,7 @@ impl ProblemReporter for InspectionProblemReporter<'_> {
 }
 
 /// Converts a byte range to an LSP UTF-16 range.
-pub use swlsp_rewrite::protocol_range;
+pub use crate::rewrite::protocol_range;
 
 /// Converts an LSP UTF-16 range to a byte range (clamping like the line
 /// index).

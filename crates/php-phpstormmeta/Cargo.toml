@@ -10,4 +10,3 @@ swlsp-textutil = { path = "../textutil" }
 swlsp-syntax.workspace = true
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-php-semantic = { path = "../php-semantic" }
-swlsp-php-types = { path = "../php-types" }

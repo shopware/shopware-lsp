@@ -7,4 +7,3 @@ publish.workspace = true
 
 [dependencies]
 swlsp-textutil = { path = "../textutil" }
-swlsp-php-types = { path = "../php-types" }

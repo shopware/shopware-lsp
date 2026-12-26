@@ -1,14 +1,87 @@
 use super::indexer::{index_php, php_index};
 use crate::macros::direct_child;
-use crate::{PhpAccessResolver, TwigIndexer};
-use std::sync::Arc;
+use crate::{ContainerGlobal, PhpAccessResolver, ServiceProvider, ServiceTarget, TwigIndexer};
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
 use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_twig::{
     query,
     syntax::{TWIG_EXPRESSION, TWIG_VAR},
 };
 use swlsp_php::PhpIndex;
-use swlsp_symfony::ServiceIndex;
+
+#[derive(Default)]
+struct MockServicesState {
+    revision: u64,
+    entries: BTreeMap<String, (ServiceTarget, Vec<String>)>,
+}
+
+#[derive(Default)]
+struct MockServices {
+    state: RwLock<MockServicesState>,
+}
+
+impl MockServices {
+    fn set(&self, entries: &[(&str, &str, &[&str])]) {
+        let mut guard = self.state.write().unwrap();
+        guard.revision += 1;
+        guard.entries.clear();
+        for (id, class, tags) in entries {
+            guard.entries.insert(
+                (*id).to_owned(),
+                (
+                    ServiceTarget {
+                        class: (*class).to_owned(),
+                        alias_target: String::new(),
+                    },
+                    tags.iter().map(|tag| (*tag).to_owned()).collect(),
+                ),
+            );
+        }
+    }
+
+    fn clear(&self) {
+        self.set(&[]);
+    }
+}
+
+impl ServiceProvider for MockServices {
+    fn revision(&self) -> u64 {
+        self.state.read().unwrap().revision
+    }
+
+    fn twig_globals(&self) -> Vec<ContainerGlobal> {
+        Vec::new()
+    }
+
+    fn service_by_id(&self, id: &str) -> swlsp_indexer::Result<Option<ServiceTarget>> {
+        Ok(self
+            .state
+            .read()
+            .unwrap()
+            .entries
+            .get(id)
+            .map(|(target, _)| target.clone()))
+    }
+
+    fn services_by_tag(&self, tag: &str) -> swlsp_indexer::Result<Vec<String>> {
+        Ok(self
+            .state
+            .read()
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|(_, (_, tags))| tags.iter().any(|t| t == tag))
+            .map(|(id, _)| id.clone())
+            .collect())
+    }
+}
+
+const TEASER_SERVICE: &[(&str, &str, &[&str])] = &[(
+    "plugin.teaser",
+    r"App\TeaserResolver",
+    &["shopware.cms.data_resolver"],
+)];
 
 const SLOT: &str = r"<?php
 namespace Shopware\Core\Content\Cms\Aggregate\CmsSlot;
@@ -29,11 +102,6 @@ class TeaserResolver {
         $item->setData($data);
     }
 }";
-const SERVICES: &str = r"services:
-  plugin.teaser:
-    class: App\TeaserResolver
-    tags: ['shopware.cms.data_resolver']
-";
 const TEMPLATE: &str = "/project/custom/plugins/Theme/src/Resources/views/storefront/element/cms-element-my-teaser.html.twig";
 
 fn file(path: &str, source: &str) -> ParsedFile {
@@ -57,14 +125,13 @@ fn cms_resolver_types_follow_services_php_and_cache_restarts() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path();
     let php = php_index(cache);
-    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let services = Arc::new(MockServices::default());
     let open = || {
         let twig = TwigIndexer::new(cache, None).unwrap();
         twig.set_dependencies(Some(php.clone()), Some(services.clone()));
         twig
     };
     let resolver = "/project/src/TeaserResolver.php";
-    let service = "/project/config/services.yaml";
     index_php(&php, "/project/src/Slot.php", SLOT);
     index_php(
         &php,
@@ -87,7 +154,7 @@ fn cms_resolver_types_follow_services_php_and_cache_restarts() {
     let first = open();
     update(&first, RESOLVER);
     assert_eq!(types(&first), ["unknown", "unknown"]);
-    services.index(&file(service, SERVICES)).unwrap();
+    services.set(TEASER_SERVICE);
     assert_eq!(types(&first), [r"Plugin\TeaserStruct", "string"]);
     first.close().unwrap();
 
@@ -127,9 +194,9 @@ fn cms_resolver_types_follow_services_php_and_cache_restarts() {
         printed(&php, &twig, TEMPLATE, shadow),
         [r"App\BaseStruct", r"App\BaseStruct"]
     );
-    services.removed_files(&[service.to_owned()]).unwrap();
+    services.clear();
     assert_eq!(types(&twig), ["unknown", "unknown"]);
-    services.index(&file(service, SERVICES)).unwrap();
+    services.set(TEASER_SERVICE);
     assert_eq!(types(&twig), [r"Plugin\TeaserStruct", "string"]);
 
     let direct = RESOLVER
@@ -145,7 +212,6 @@ fn cms_resolver_types_follow_services_php_and_cache_restarts() {
     twig.removed_files(&[resolver.to_owned()]).unwrap();
     assert_eq!(types(&twig), [r"App\BaseStruct", "unknown"]);
     twig.close().unwrap();
-    services.close().unwrap();
     php.close().unwrap();
 }
 
@@ -154,13 +220,12 @@ fn cms_dispatch_uses_inherited_enrich_and_rejects_competing_resolvers() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path();
     let php = php_index(cache);
-    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let services = Arc::new(MockServices::default());
     let twig = TwigIndexer::new(cache, None).unwrap();
     twig.set_dependencies(Some(php.clone()), Some(services.clone()));
     index_php(&php, "/project/Slot.php", SLOT);
     let types = || printed(&php, &twig, TEMPLATE, "{{ element.data }}");
-    let service = "/project/config/services.yaml";
-    services.index(&file(service, SERVICES)).unwrap();
+    services.set(TEASER_SERVICE);
     let source = r"<?php
         namespace App;
         use Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity;
@@ -186,11 +251,20 @@ fn cms_dispatch_uses_inherited_enrich_and_rejects_competing_resolvers() {
     };
     update(source);
     assert_eq!(types(), [r"App\Promotion"]);
-    let competing =
-        format!("{SERVICES}  App\\OtherResolver:\n    tags: ['shopware.cms.data_resolver']\n");
-    services.index(&file(service, &competing)).unwrap();
+    services.set(&[
+        (
+            "plugin.teaser",
+            r"App\TeaserResolver",
+            &["shopware.cms.data_resolver"],
+        ),
+        (
+            r"App\OtherResolver",
+            r"App\OtherResolver",
+            &["shopware.cms.data_resolver"],
+        ),
+    ]);
     assert_eq!(types(), ["unknown"]);
-    services.index(&file(service, SERVICES)).unwrap();
+    services.set(TEASER_SERVICE);
     assert_eq!(types(), [r"App\Promotion"]);
     update(&source.replace("Names::PROMO", "$this->unresolved()"));
     assert_eq!(types(), ["unknown"]);
@@ -200,7 +274,6 @@ fn cms_dispatch_uses_inherited_enrich_and_rejects_competing_resolvers() {
     ));
     assert_eq!(types(), [r"App\BaseStruct"]);
     twig.close().unwrap();
-    services.close().unwrap();
     php.close().unwrap();
 }
 
@@ -209,13 +282,11 @@ fn cms_loader_return_types_follow_the_php_snapshot() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path();
     let php = php_index(cache);
-    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let services = Arc::new(MockServices::default());
     let twig = TwigIndexer::new(cache, None).unwrap();
     twig.set_dependencies(Some(php.clone()), Some(services.clone()));
     index_php(&php, "/project/Slot.php", SLOT);
-    services
-        .index(&file("/project/config/services.yaml", SERVICES))
-        .unwrap();
+    services.set(TEASER_SERVICE);
     let source = r"<?php namespace App;
         use Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity;
         class TeaserResolver {
@@ -245,7 +316,6 @@ fn cms_loader_return_types_follow_the_php_snapshot() {
     php.removed_files(&[loader.to_owned()]).unwrap();
     assert_eq!(types(), [r"App\BaseStruct"]);
     twig.close().unwrap();
-    services.close().unwrap();
     php.close().unwrap();
 }
 
@@ -281,7 +351,7 @@ fn cms_block_defaults_specialize_data_only_for_unambiguous_suggestions() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path();
     let php = php_index(cache);
-    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let services = Arc::new(MockServices::default());
     let twig = TwigIndexer::new(cache, None).unwrap();
     twig.set_dependencies(Some(php.clone()), Some(services.clone()));
     twig.set_cms_config_provider(Arc::new(BlockRegistry));
@@ -294,9 +364,7 @@ fn cms_block_defaults_specialize_data_only_for_unambiguous_suggestions() {
     let parsed = file("/project/TeaserResolver.php", RESOLVER);
     twig.index(&parsed).unwrap();
     php.index(&parsed).unwrap();
-    services
-        .index(&file("/project/config/services.yaml", SERVICES))
-        .unwrap();
+    services.set(TEASER_SERVICE);
     let suggestions = |source: &str| {
         let root = swlsp_parser_twig::parse(source).root();
         let resolver =
@@ -333,7 +401,6 @@ fn cms_block_defaults_specialize_data_only_for_unambiguous_suggestions() {
         assert_ne!(suggestions(source), [r"Plugin\TeaserStruct"], "{source}");
     }
     twig.close().unwrap();
-    services.close().unwrap();
     php.close().unwrap();
 }
 
@@ -375,7 +442,7 @@ fn guards_specialize_a_cms_slot_by_its_actual_element_type() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path();
     let php = php_index(cache);
-    let services = Arc::new(ServiceIndex::new("/project", cache, None).unwrap());
+    let services = Arc::new(MockServices::default());
     let twig = TwigIndexer::new(cache, None).unwrap();
     twig.set_dependencies(Some(php.clone()), Some(services.clone()));
     index_php(&php, "/project/Slot.php", SLOT);
@@ -387,9 +454,7 @@ fn guards_specialize_a_cms_slot_by_its_actual_element_type() {
     let parsed = file("/project/TeaserResolver.php", RESOLVER);
     twig.index(&parsed).unwrap();
     php.index(&parsed).unwrap();
-    services
-        .index(&file("/project/config/services.yaml", SERVICES))
-        .unwrap();
+    services.set(TEASER_SERVICE);
     let source = r"{# @var slot \Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity #}
 {# @var other \Shopware\Core\Content\Cms\Aggregate\CmsSlot\CmsSlotEntity #}
 {% if slot.type == 'my-teaser' %}
@@ -421,6 +486,5 @@ fn guards_specialize_a_cms_slot_by_its_actual_element_type() {
         ]
     );
     twig.close().unwrap();
-    services.close().unwrap();
     php.close().unwrap();
 }

@@ -177,7 +177,7 @@ Crate names below drop the `swlsp-` prefix; each lives in `crates/<name>`.
 | --- | --- |
 | `syntax` | Language-neutral lossless tree (rowan green trees), `Kind` registry, byte `TextRange`, `LineIndex`, the event/marker `Parser` with recovery and diagnostics |
 | `parser-php`, `parser-twig`, `parser-yaml`, `parser-xml`, `parser-json`, `parser-js`, `parser-scss`, `parser-vue`, `parser-xpath` | One frontend each: `lexer` / `parser` / `syntax` / `query` modules |
-| `language` | Extension → frontend registry |
+| `language` | `LanguageId` and extension → parser registry (parsers register via `inventory` so crates do not pull every parser) |
 
 See [`parser-architecture.md`](parser-architecture.md).
 
@@ -323,7 +323,7 @@ Symfony's generated routes.
 | `lsp` | JSON-RPC server, method dispatch, document manager, capabilities, inspection/quick-fix infrastructure, protocol conversion |
 | `lsp-protocol` | Wire DTOs on top of `lsp-types`. No parser or domain state |
 | `ide` | The contract of the domain crates (`Registrar`, `Services`, `Domain`), the analyzer and inspection contracts, and per request kind the helpers the domains share |
-| `ide-php`, `ide-symfony`, `ide-twig`, `ide-style`, `ide-admin`, `ide-shopware` | One domain each: its providers for every request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, …), its analyzers (`diagnostics`) and inspections with quick fixes (`inspections`), and the `register` function that adds them to the server |
+| `ide-php`, `ide-symfony`, `ide-twig`, `ide-style`, `ide-admin`, `ide-format`, `ide-shopware`, `ide-shopware-migration`, `ide-shopware-review`, `ide-shopware-scaffold` | One domain each: its providers for every request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, …), its analyzers (`diagnostics`) and inspections with quick fixes (`inspections`), and the `register` function that adds them to the server |
 | `lsp-phpsemantic`, `lsp-phpanalysis` | Adapters from the PHP semantic graph to LSP features |
 
 See [`lsp-server.md`](lsp-server.md) and

@@ -275,6 +275,7 @@ pub struct Runner {
 
 impl Runner {
     pub fn new(mut options: Options) -> Self {
+        swlsp_app::ensure_parsers_linked();
         if options.version.is_empty() {
             options.version = "dev".into();
         }

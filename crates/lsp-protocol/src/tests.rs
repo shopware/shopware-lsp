@@ -90,7 +90,10 @@ fn initialize_params_decode_leniently() {
     let options = &params.initialization_options;
     assert_eq!(options.php_extensions, ["redis"]);
     assert!(options.cli_mode);
-    assert!(!options.configuration.as_ref().unwrap().features["hover"]);
+    assert_eq!(
+        options.configuration.as_ref().unwrap()["features"]["hover"],
+        false
+    );
     assert_eq!(
         options.shopware_client.as_ref().unwrap().protocol_version,
         2

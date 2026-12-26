@@ -141,8 +141,15 @@ fn join_all(errors: impl IntoIterator<Item = Option<String>>) -> Option<String> 
 
 /// Builds the editor overlay from initialization options; explicit
 /// configuration wins over the legacy PHP/Shopware option fields.
-pub(crate) fn editor_configuration(options: &protocol::InitializationOptions) -> Partial {
-    let mut result = options.configuration.clone().unwrap_or_default();
+pub(crate) fn editor_configuration(
+    options: &protocol::InitializationOptions,
+) -> Result<Partial, String> {
+    let mut result = match &options.configuration {
+        Some(value) if !value.is_null() => {
+            serde_json::from_value::<Partial>(value.clone()).map_err(|error| error.to_string())?
+        }
+        _ => Partial::default(),
+    };
     let mut php = result.php.take().unwrap_or_default();
     if php.extensions.is_none() && !options.php_extensions.is_empty() {
         php.extensions = Some(options.php_extensions.clone());
@@ -164,7 +171,7 @@ pub(crate) fn editor_configuration(options: &protocol::InitializationOptions) ->
             .get_or_insert_with(Default::default)
             .target_version = Some(options.shopware_target_version.clone());
     }
-    result
+    Ok(result)
 }
 
 fn scope_configuration_issues(scopes: &[Scope]) -> Vec<ConfigurationIssue> {
@@ -257,7 +264,19 @@ impl Server {
                 (Partial::default(), Some(error.to_string()))
             }
         };
-        let mut editor = editor_configuration(options);
+        let mut editor = match editor_configuration(options) {
+            Ok(editor) => editor,
+            Err(error) => {
+                if options.cli_mode {
+                    return Err(format!("invalid editor configuration: {error}"));
+                }
+                load_error = join_errors(
+                    load_error,
+                    Some(format!("invalid editor configuration: {error}")),
+                );
+                Partial::default()
+            }
+        };
         if let Err(error) = projectconfig::validate(&editor) {
             if options.cli_mode {
                 return Err(format!("invalid editor configuration: {error}"));

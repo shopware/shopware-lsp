@@ -110,25 +110,6 @@ pub fn is_yaml_file(uri: &str) -> bool {
     extension == ".yaml" || extension == ".yml"
 }
 
-/// The completion detail of a component prop: its type and live/writable
-/// marker.
-pub fn component_prop_detail(prop: &swlsp_twigcomponent::Prop) -> String {
-    let suffix = if prop.live && prop.writable {
-        "writable live prop"
-    } else if prop.live {
-        "live prop"
-    } else {
-        ""
-    };
-    if prop.ty.is_empty() {
-        return suffix.to_string();
-    }
-    if suffix.is_empty() {
-        return prop.ty.clone();
-    }
-    format!("{} • {}", prop.ty, suffix)
-}
-
 /// The request's PHP analysis: the memoized document analysis, or a fresh unnamed
 /// analysis when the document has no file path. `None` outside PHP
 /// documents or without a tree.

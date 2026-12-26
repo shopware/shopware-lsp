@@ -12,7 +12,8 @@ swlsp-parser-scss = { path = "../parser-scss" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-theme = { path = "../theme" }
 swlsp-uriutil = { path = "../uriutil" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 
 [dev-dependencies]
+swlsp-parser-vue = { path = "../parser-vue" }
 tempfile = "3"

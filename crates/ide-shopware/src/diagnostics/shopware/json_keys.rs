@@ -40,28 +40,3 @@ pub(crate) fn pair_value(pair: &SyntaxNode) -> Option<SyntaxNode> {
         )
     })
 }
-
-/// The key at `path` (object keys from the document root) when every
-/// segment exists, otherwise the deepest key that does, otherwise the whole
-/// document.
-pub(crate) fn nearest_key_range(root: &SyntaxNode, path: &[&str]) -> TextRange {
-    let mut found = root.text_range();
-    let Some(mut object) = root_object(root) else {
-        return found;
-    };
-    for key in path {
-        let Some(pair) =
-            pairs(&object).find(|pair| pair_key(pair).is_some_and(|(text, _)| text == *key))
-        else {
-            break;
-        };
-        if let Some((_, range)) = pair_key(&pair) {
-            found = range;
-        }
-        match pair_value(&pair) {
-            Some(value) if value.kind() == JSON_OBJECT => object = value,
-            _ => break,
-        }
-    }
-    found
-}

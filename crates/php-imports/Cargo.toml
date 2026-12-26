@@ -13,7 +13,6 @@ swlsp-parser-php = { path = "../parser-php" }
 swlsp-php-phpdoc = { path = "../php-phpdoc" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-semantic = { path = "../php-semantic" }
-swlsp-php-types = { path = "../php-types" }
 swlsp-rewrite = { path = "../rewrite" }
 swlsp-php-binder = { path = "../php-binder" }
 rustc-hash = "2"

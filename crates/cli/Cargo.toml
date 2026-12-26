@@ -16,9 +16,11 @@ cpu-profile = ["dep:pprof"]
 [[bin]]
 name = "shopware-lsp"
 path = "src/main.rs"
+test = false
 
 [dependencies]
-swlsp-ide-shopware = { path = "../ide-shopware" }
+swlsp-ide-shopware-review = { path = "../ide-shopware-review" }
+swlsp-ide-shopware-scaffold = { path = "../ide-shopware-scaffold" }
 tokio.workspace = true
 tokio-util.workspace = true
 rmcp.workspace = true
@@ -36,11 +38,11 @@ swlsp-projectdetect = { path = "../projectdetect" }
 swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-textutil = { path = "../textutil" }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde.workspace = true
+serde_json.workspace = true
 crossbeam-channel = "0.5"
 regex = "1"
-log = { version = "0.4", features = ["std"] }
+log.workspace = true
 # Command-line parsing (src/args.rs). Only plain help and diagnostics: the CLI
 # declares no flatten_help/HelpAll actions and ships no completions yet.
 usage-rs = { version = "7.3.0", default-features = false, features = ["help", "diagnostics"] }

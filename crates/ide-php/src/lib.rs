@@ -62,7 +62,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
     if server.framework_presentation() {
         return;
     }
-    let features = &s.php_features;
+    let features = s.require::<swlsp_lsp_phpsemantic::Provider>();
     server.completion(features.clone());
     server.definition(features.clone());
     server.type_definition(Arc::new(swlsp_lsp_phpsemantic::TypeDefinition(

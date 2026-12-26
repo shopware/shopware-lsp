@@ -33,7 +33,7 @@ pub fn parse_xml_routes_tree(
         let attributes = xmlquery::attribute_values(&node);
         let get = |name: &str| attributes.get(name).cloned().unwrap_or_default();
         let name = get("id");
-        let path = swlsp_admin_twigmigration::unescape_string(&get("path"));
+        let path = xmlquery::unescape_xml(&get("path"));
         if name.is_empty() || path.is_empty() {
             continue;
         }

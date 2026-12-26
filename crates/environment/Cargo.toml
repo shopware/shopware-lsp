@@ -10,7 +10,7 @@ swlsp-uriutil = { path = "../uriutil" }
 swlsp-syntax.workspace = true
 swlsp-indexer = { path = "../indexer" }
 swlsp-parser-php = { path = "../parser-php" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

@@ -104,6 +104,13 @@ modules:
 /// its language.
 #[test]
 fn generated_files_have_no_syntax_errors() {
+    let parsers: [fn(&str) -> _; 4] = [
+        swlsp_parser_js::parse,
+        swlsp_parser_json::parse,
+        swlsp_parser_scss::parse,
+        swlsp_parser_twig::parse,
+    ];
+    std::hint::black_box(parsers);
     let minimal = "modules:\n  acme-review:\n    entity: acme_review\n";
     let unmanaged = "modules:\n  acme-review:\n    entity: acme_review\n    acl: { enable: false }\n    navigation: { enable: false }\n    listing: { managed: false }\n    detail: { managed: false }\n";
     for source in [minimal, FULL, unmanaged] {

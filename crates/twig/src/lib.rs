@@ -60,6 +60,8 @@ mod php_access;
 mod php_call;
 mod php_members;
 mod php_usage;
+mod providers;
+pub use providers::{ContainerGlobal, RouteProvider, RouteTarget, ServiceProvider, ServiceTarget};
 mod reference;
 mod render_block;
 mod scope;

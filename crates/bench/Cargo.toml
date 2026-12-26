@@ -8,6 +8,7 @@ description = "CodSpeed benchmarks for the Rust server's hot paths."
 
 [lib]
 path = "src/lib.rs"
+test = false
 
 [dev-dependencies]
 criterion = { package = "codspeed-criterion-compat", version = "6" }
@@ -28,7 +29,7 @@ swlsp-php-binder = { path = "../php-binder" }
 swlsp-php-inference = { path = "../php-inference" }
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-cli = { path = "../cli" }
-serde_json = "1"
+serde_json.workspace = true
 tempfile = "3"
 
 [[bench]]

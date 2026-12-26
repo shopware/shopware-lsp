@@ -422,8 +422,8 @@ fn admin_test_path_detects_unix_and_windows_test_directories() {
 
 #[test]
 fn cms_config_keeps_literal_defaults_and_exact_definition_ranges() {
+    use crate::CmsValueKind;
     use swlsp_indexer::Indexer;
-    use swlsp_twig::{CmsConfigProvider, CmsValueKind};
     let root = temp_dir();
     let idx = new_indexer(root.path());
     let path = path_string(&admin_src(root.path()), "cms.js");
@@ -471,7 +471,6 @@ fn cms_config_keeps_literal_defaults_and_exact_definition_ranges() {
 #[test]
 fn cms_config_follows_named_imports_and_local_spreads_across_updates() {
     use swlsp_indexer::Indexer;
-    use swlsp_twig::CmsConfigProvider;
     let root = temp_dir();
     let path = path_string(&admin_src(root.path()), "cms.ts");
     let constants = path_string(&admin_src(root.path()), "config.constant.ts");
@@ -524,7 +523,6 @@ fn cms_config_follows_named_imports_and_local_spreads_across_updates() {
 #[test]
 fn cms_block_slots_keep_static_keys_and_ranges_across_restarts() {
     use swlsp_indexer::Indexer;
-    use swlsp_twig::CmsConfigProvider;
     let root = temp_dir();
     let cache = root.path().join("cache");
     let path = path_string(

@@ -8,60 +8,59 @@ use swlsp_symfony::IndexedResourcePaths;
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     let php = || s.php();
+    let services = s.require::<swlsp_symfony::ServiceIndex>();
+    let routes = s.require::<swlsp_symfony::RouteIndexer>();
     server.completion(Arc::new(ResponseConstantCompletionProvider::new(php())));
     server.completion(Arc::new(HttpClientCompletionProvider::new(php())));
     server.completion(Arc::new(ConsoleHelperCompletionProvider::new(php())));
     server.completion(Arc::new(ConsoleCompletionProvider::new(
-        s.console.clone(),
+        s.require::<swlsp_console::Index>(),
         php(),
     )));
     server.completion(Arc::new(DoctrineCompletionProvider::new(
-        s.doctrine.clone(),
+        s.require::<swlsp_doctrine::Index>(),
         php(),
     )));
     server.completion(Arc::new(AssetCompletionProvider::new(
-        s.assets.clone(),
+        s.require::<swlsp_asset::Index>(),
         php(),
     )));
     server.completion(Arc::new(EventCompletionProvider::new(
-        s.events.clone(),
+        s.require::<swlsp_event::Index>(),
         php(),
-        Some(s.services.clone()),
+        Some(services.clone()),
     )));
     server.completion(Arc::new(MessengerCompletionProvider::new(
         php(),
-        Some(s.messenger.clone()),
+        Some(s.require::<swlsp_messenger::Index>()),
     )));
     server.completion(Arc::new(EnvironmentCompletionProvider::new(
-        s.environment.clone(),
+        s.require::<swlsp_environment::Index>(),
     )));
     server.completion(Arc::new(SymfonyConfigCompletionProvider::new(
-        s.configuration.clone(),
+        s.require::<swlsp_symfonyconfig::Index>(),
     )));
     server.completion(Arc::new(YamlServiceAuthoringCompletionProvider::new(
         s.php.project(),
     )));
     server.completion(Arc::new(YamlRouteAuthoringCompletionProvider::new(Some(
-        s.routes.clone(),
+        routes.clone(),
     ))));
     server.completion(Arc::new(ValidationCompletionProvider::new(php())));
     server.completion(Arc::new(ServiceCompletionProvider::new(
-        Some(s.services.clone()),
+        Some(services.clone()),
         php(),
     )));
     server.completion(Arc::new(TranslationCompletionProvider::new(
-        Some(s.translations.clone()),
+        Some(s.require::<swlsp_translation::Index>()),
         php(),
     )));
     server.completion(Arc::new(ControllerCompletionProvider::new(
         php(),
-        Some(s.services.clone()),
-        Some(s.routes.clone()),
+        Some(services),
+        Some(routes.clone()),
     )));
-    server.completion(Arc::new(RouteCompletionProvider::new(
-        s.routes.clone(),
-        php(),
-    )));
+    server.completion(Arc::new(RouteCompletionProvider::new(routes, php())));
     let paths: Arc<dyn IndexedResourcePaths> = s.paths.clone();
     server.completion(Arc::new(BundleResourceCompletionProvider::new(
         php(),

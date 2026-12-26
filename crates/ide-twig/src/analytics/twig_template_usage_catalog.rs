@@ -17,9 +17,8 @@ use swlsp_uriutil::filepath;
 use crate::analytics::request::{Field, decode, present};
 use crate::analytics::{
     Result, SourceLineResolver, ant_path_match, check, enclosing_template_method, errorf, is_zero,
-    range_len, range_start, relative_inside,
+    normalized_route_methods, range_len, range_start, relative_inside,
 };
-use swlsp_ide_symfony::analytics::route_catalog::normalized_route_methods;
 use swlsp_textutil::lowercase;
 
 pub const LIST_TWIG_TEMPLATE_USAGES_COMMAND: &str =

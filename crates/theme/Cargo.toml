@@ -12,7 +12,7 @@ swlsp-indexer = { path = "../indexer" }
 swlsp-parser-json = { path = "../parser-json" }
 swlsp-extension = { path = "../extension" }
 swlsp-uriutil = { path = "../uriutil" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

@@ -807,6 +807,20 @@ fn every_domain_registers_and_the_precedence_lists_only_registered_providers() {
         registered("suppressions"),
         ["php", "twig", "yaml", "xml", "javascript", "scss"]
     );
-    assert_eq!(crate::DOMAINS.len(), 6);
+    assert!(!crate::DOMAINS.is_empty());
+    let domain_ids: std::collections::HashSet<&str> =
+        crate::DOMAINS.iter().map(|domain| domain.id).collect();
+    assert_eq!(domain_ids.len(), crate::DOMAINS.len());
     workspace.close_workspace().unwrap();
+}
+
+#[test]
+fn all_builtin_languages_have_registered_parsers() {
+    crate::ensure_parsers_linked();
+    for language in swlsp_language::LanguageId::ALL {
+        assert!(
+            language.parse("").is_some(),
+            "missing parser registration for {language:?}"
+        );
+    }
 }

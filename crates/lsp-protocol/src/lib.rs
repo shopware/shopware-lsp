@@ -719,7 +719,7 @@ pub struct InitializationOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub php_line_width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configuration: Option<swlsp_projectconfig::Partial>,
+    pub configuration: Option<serde_json::Value>,
     #[serde(
         default,
         deserialize_with = "nullable",

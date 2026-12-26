@@ -115,7 +115,9 @@ mod object_binding;
 mod patterns;
 mod privilege;
 mod runtime_context;
-pub use cms_config::AdminCmsConfig;
+pub use cms_config::{
+    AdminCmsConfig, CmsBlock, CmsBlockSlot, CmsConfig, CmsConfigField, CmsValueKind,
+};
 mod runtime_registry;
 mod script_setup;
 mod script_setup_contract;
@@ -218,7 +220,7 @@ pub use slot_scope::*;
 #[allow(unused_imports)]
 pub use static_member::*;
 #[allow(unused_imports)]
-pub(crate) use swlsp_twig::block_deprecation;
+pub(crate) use swlsp_parser_twig::query::block_deprecation;
 #[allow(unused_imports)]
 pub use twig_reference::*;
 #[allow(unused_imports)]

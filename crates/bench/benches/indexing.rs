@@ -311,6 +311,7 @@ const summary = computed(() => `${{props.variant}}:${{props.label}}`);
 }
 
 fn admin_parsed_files() -> Vec<ParsedFile> {
+    swlsp_app::ensure_parsers_linked();
     let files = vec![
         ParsedFile::from_source(
             "/bench/src/Resources/app/administration/src/module/acme-product/page/acme-product-detail/index.js",

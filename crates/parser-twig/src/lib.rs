@@ -10,3 +10,11 @@ pub mod query;
 pub mod syntax;
 
 pub use parser::{parse, parse_green, parse_shared};
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::ParserSpec {
+        language: swlsp_language::LanguageId::Twig,
+        parse,
+        parse_shared,
+    }
+}

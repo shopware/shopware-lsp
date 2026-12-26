@@ -26,11 +26,28 @@ thread_local! {
 
 /// Runs `use_bytes` with the stored form of `encoded`: compressed when that
 /// is smaller, otherwise `encoded` itself.
+#[cfg(test)]
 pub(crate) fn with_stored<R>(
     encoded: &[u8],
     compress: bool,
     use_bytes: impl FnOnce(&[u8]) -> Result<R>,
 ) -> Result<R> {
+    let mut out = None;
+    let mut use_bytes = Some(use_bytes);
+    with_stored_dyn(encoded, compress, &mut |bytes| {
+        out = Some((use_bytes.take().expect("called once"))(bytes)?);
+        Ok(())
+    })?;
+    Ok(out.expect("callback always runs on Ok"))
+}
+
+/// Non-generic form of `with_stored` so callers outside `swlsp-indexer` do not
+/// monomorphize LZ4 compression or buffer pooling per value type.
+pub(crate) fn with_stored_dyn(
+    encoded: &[u8],
+    compress: bool,
+    use_bytes: &mut dyn FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
     if !compress || encoded.len() < MIN_COMPRESSED_INPUT || encoded.len() > u32::MAX as usize {
         return use_bytes(encoded);
     }
@@ -44,10 +61,26 @@ pub(crate) fn with_stored<R>(
 }
 
 /// Runs `use_bytes` with the MessagePack bytes of a stored value.
+#[cfg(test)]
 pub(crate) fn with_decoded<R>(
     stored: &[u8],
     use_bytes: impl FnOnce(&[u8]) -> Result<R>,
 ) -> Result<R> {
+    let mut out = None;
+    let mut use_bytes = Some(use_bytes);
+    with_decoded_dyn(stored, &mut |bytes| {
+        out = Some((use_bytes.take().expect("called once"))(bytes)?);
+        Ok(())
+    })?;
+    Ok(out.expect("callback always runs on Ok"))
+}
+
+/// Non-generic form of `with_decoded` so callers outside `swlsp-indexer` do not
+/// monomorphize LZ4 decompression or buffer pooling per value type.
+pub(crate) fn with_decoded_dyn(
+    stored: &[u8],
+    use_bytes: &mut dyn FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
     if stored.first() != Some(&COMPRESSED_VALUE) {
         return use_bytes(stored);
     }

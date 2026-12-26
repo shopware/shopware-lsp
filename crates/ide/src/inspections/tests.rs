@@ -37,6 +37,7 @@ fn range(start: u32, end: u32) -> TextRange {
 
 #[test]
 fn analyzer_inspection_binds_distinct_suggestions_and_replaces_range() {
+    std::hint::black_box(swlsp_parser_json::parse as fn(&str) -> _);
     let inspection = new_analyzer_inspection(
         SPEC,
         vec![Arc::new(Fixed(|| {

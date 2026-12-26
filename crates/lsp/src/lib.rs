@@ -38,6 +38,7 @@ mod fix_all;
 pub mod fixture;
 mod inspection;
 mod providers;
+mod rewrite;
 mod server;
 mod transport;
 mod vue_context;
@@ -69,6 +70,7 @@ pub use inspection::{
     RewriteQuickFix, RuleHelp, SuppressionReader, Suppressions, bind_fix,
 };
 pub use providers::*;
+pub use rewrite::compile_workspace_edit;
 pub use server::{CloseError, Server, WeakServer};
 pub use transport::CallError;
 pub use vue_context::effective_syntax_language;

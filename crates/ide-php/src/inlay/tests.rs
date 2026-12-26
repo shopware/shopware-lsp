@@ -503,3 +503,13 @@ class Product {
     assert!(actual.is_empty());
     php.close().unwrap();
 }
+
+#[test]
+fn phpunit_provider_inlay_hint_is_empty_without_php_index() {
+    let php_request = request(TextDocument::new(
+        "file:///project/tests/ProductTest.php",
+        "<?php\nfinal class ProductTest extends \\PHPUnit\\Framework\\TestCase {}\n",
+        1,
+    ));
+    assert!(hints(&PhpUnitProviderProvider::new(None), &php_request).is_empty());
+}

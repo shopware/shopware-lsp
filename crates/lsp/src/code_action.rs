@@ -276,7 +276,7 @@ impl WorkspaceEditHost for Server {
         plan: &WorkspacePlan,
     ) -> Result<protocol::WorkspaceEdit, BoxError> {
         self.validate_workspace_plan(ctx, plan)?;
-        Ok(plan.workspace_edit()?)
+        Ok(crate::compile_workspace_edit(plan)?)
     }
 }
 
@@ -679,7 +679,7 @@ impl Server {
         if self.validate_workspace_plan(ctx, &plan).is_err() {
             return disabled_code_action(action, "The generated edit is no longer valid");
         }
-        match plan.workspace_edit() {
+        match crate::compile_workspace_edit(&plan) {
             Ok(edit) => {
                 action.disabled = None;
                 action.edit = Some(edit);
@@ -860,7 +860,7 @@ impl Server {
             disable(action, "The generated edit is no longer valid");
             return;
         }
-        match plan.workspace_edit() {
+        match crate::compile_workspace_edit(&plan) {
             Ok(edit) => {
                 action.disabled = None;
                 action.edit = Some(edit);

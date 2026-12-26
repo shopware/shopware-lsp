@@ -24,10 +24,10 @@ swlsp-indexer = { path = "../indexer" }
 swlsp-rewrite = { path = "../rewrite" }
 swlsp-parser-vue = { path = "../parser-vue" }
 crossbeam-channel = "0.5"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 sha2 = "0.10"
-log = "0.4"
+log.workspace = true
 
 [dev-dependencies]
 # The test client speaks JSON-RPC to the server through its own framing.

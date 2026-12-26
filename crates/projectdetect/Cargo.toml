@@ -8,8 +8,8 @@ publish.workspace = true
 [dependencies]
 swlsp-projectconfig = { path = "../projectconfig" }
 swlsp-uriutil = { path = "../uriutil" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

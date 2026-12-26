@@ -6,7 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-swlsp-ide-symfony = { path = "../ide-symfony" }
 swlsp-syntax.workspace = true
 swlsp-ide = { path = "../ide" }
 swlsp-lsp = { path = "../lsp" }
@@ -25,7 +24,7 @@ swlsp-symfonyconfig = { path = "../symfonyconfig" }
 swlsp-translation = { path = "../translation" }
 swlsp-twigcomponent = { path = "../twigcomponent" }
 swlsp-uriutil = { path = "../uriutil" }
-serde_json = "1"
+serde_json.workspace = true
 swlsp-extension = { path = "../extension" }
 swlsp-parser-js = { path = "../parser-js" }
 swlsp-php-languagelevel = { path = "../php-languagelevel" }
@@ -34,22 +33,18 @@ swlsp-php-types = { path = "../php-types" }
 swlsp-rewrite = { path = "../rewrite" }
 swlsp-snippet = { path = "../snippet" }
 regex = "1"
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 thiserror.workspace = true
 swlsp-indexer = { path = "../indexer" }
 swlsp-suggestion = { path = "../suggestion" }
 swlsp-theme = { path = "../theme" }
-unicode-general-category = "1.1.0"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
-flate2 = "1"
 url = "2"
 
 [dev-dependencies]
-swlsp-ide = { path = "../ide", features = ["testing"] }
 swlsp-indexer = { path = "../indexer" }
 swlsp-php-project = { path = "../php-project" }
 tempfile = "3"
-swlsp-ide-php = { path = "../ide-php" }
 swlsp-lsp-phpsemantic = { path = "../lsp-phpsemantic" }

@@ -1,9 +1,50 @@
 //! Shopping Experiences defaults shared with Storefront Twig. Keep imports
 //! symbolic so changes to a constants file do not require reindexing users.
+use std::sync::Arc;
+
 use crate::*;
-use swlsp_twig::{
-    CmsBlock, CmsBlockSlot, CmsConfig, CmsConfigField, CmsConfigProvider, CmsValueKind,
-};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CmsBlock {
+    pub name: String,
+    pub path: String,
+    pub live_source: Option<Arc<str>>,
+    pub slots: BTreeMap<String, CmsBlockSlot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CmsBlockSlot {
+    pub element: String,
+    pub range: TextRange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CmsConfig {
+    pub path: String,
+    pub fields: Vec<CmsConfigField>,
+    /// The source corresponding to the byte ranges of an unsaved definition.
+    pub live_source: Option<Arc<str>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CmsConfigField {
+    pub name: String,
+    pub range: TextRange,
+    pub source_range: Option<TextRange>,
+    pub value_range: Option<TextRange>,
+    pub default_value: Option<String>,
+    pub kind: CmsValueKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CmsValueKind {
+    String,
+    Integer,
+    Float,
+    Boolean,
+    Array,
+    Mixed,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AdminCmsConfig {
@@ -208,8 +249,8 @@ pub(crate) fn registration_config(
         .map(AdminCmsConfig::Imported)
 }
 
-impl CmsConfigProvider for AdminComponentIndexer {
-    fn cms_block(&self, name: &str) -> Option<CmsBlock> {
+impl AdminComponentIndexer {
+    pub fn cms_block(&self, name: &str) -> Option<CmsBlock> {
         let documents = self.live_legacy_document_snapshots();
         let registrations = self
             .cms_registration_with_documents(AdminCMSRegistrationKind::Block, name, &documents)
@@ -255,7 +296,7 @@ impl CmsConfigProvider for AdminComponentIndexer {
         })
     }
 
-    fn cms_config(&self, element: &str) -> Option<CmsConfig> {
+    pub fn cms_config(&self, element: &str) -> Option<CmsConfig> {
         let documents = self.live_legacy_document_snapshots();
         let live = |path: &str| {
             documents

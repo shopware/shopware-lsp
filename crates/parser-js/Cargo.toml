@@ -8,6 +8,12 @@ publish.workspace = true
 [lib]
 name = "swlsp_parser_js"
 
+[[bin]]
+name = "dump-cst-js"
+path = "src/bin/dump-cst-js.rs"
+test = false
+
 [dependencies]
+swlsp-language = { path = "../language" }
 swlsp-syntax.workspace = true
 memchr = "2"

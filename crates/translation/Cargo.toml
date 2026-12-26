@@ -16,7 +16,7 @@ swlsp-parser-xml = { path = "../parser-xml" }
 swlsp-parser-yaml = { path = "../parser-yaml" }
 swlsp-php = { path = "../php" }
 swlsp-php-types = { path = "../php-types" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 regex = "1"
 
 [dev-dependencies]

@@ -23,8 +23,12 @@ swlsp-extension = { path = "../extension" }
 swlsp-feature = { path = "../feature" }
 swlsp-ide = { path = "../ide" }
 swlsp-ide-admin = { path = "../ide-admin" }
+swlsp-ide-format = { path = "../ide-format" }
 swlsp-ide-php = { path = "../ide-php" }
 swlsp-ide-shopware = { path = "../ide-shopware" }
+swlsp-ide-shopware-migration = { path = "../ide-shopware-migration" }
+swlsp-ide-shopware-review = { path = "../ide-shopware-review" }
+swlsp-ide-shopware-scaffold = { path = "../ide-shopware-scaffold" }
 swlsp-ide-style = { path = "../ide-style" }
 swlsp-ide-symfony = { path = "../ide-symfony" }
 swlsp-ide-twig = { path = "../ide-twig" }
@@ -33,6 +37,14 @@ swlsp-integration = { path = "../integration" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-lsp-phpsemantic = { path = "../lsp-phpsemantic" }
 swlsp-messenger = { path = "../messenger" }
+swlsp-parser-js = { path = "../parser-js" }
+swlsp-parser-json = { path = "../parser-json" }
+swlsp-parser-php = { path = "../parser-php" }
+swlsp-parser-scss = { path = "../parser-scss" }
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-parser-vue = { path = "../parser-vue" }
+swlsp-parser-xml = { path = "../parser-xml" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
 swlsp-php = { path = "../php" }
 swlsp-php-inference = { path = "../php-inference" }
 swlsp-serializer = { path = "../serializer" }
@@ -43,26 +55,27 @@ swlsp-snippet = { path = "../snippet" }
 swlsp-style = { path = "../style" }
 swlsp-symfony = { path = "../symfony" }
 swlsp-symfonyconfig = { path = "../symfonyconfig" }
+swlsp-syntax.workspace = true
 swlsp-systemconfig = { path = "../systemconfig" }
+swlsp-textutil = { path = "../textutil" }
 swlsp-theme = { path = "../theme" }
 swlsp-translation = { path = "../translation" }
 swlsp-twig = { path = "../twig" }
 swlsp-twigcomponent = { path = "../twigcomponent" }
 swlsp-uriutil = { path = "../uriutil" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 sha2 = "0.10"
-log = "0.4"
+log.workspace = true
 
 # Marks new workspace cache directories no-copy-on-write (`cache.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 
 [dev-dependencies]
-swlsp-syntax.workspace = true
+swlsp-language = { path = "../language" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
-swlsp-parser-twig = { path = "../parser-twig" }
 tempfile = "3"
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-rewrite = { path = "../rewrite" }

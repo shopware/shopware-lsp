@@ -31,7 +31,7 @@ domain). The list covers every release target.
 
 | License | Crates |
 |---|---:|
-| MIT License | 337 |
+| MIT License | 341 |
 | Unicode License v3 | 20 |
 | Apache License 2.0 | 7 |
 | ISC License | 5 |
@@ -4650,8 +4650,12 @@ Used by:
 - [swlsp-httpclient 0.1.0](https://crates.io/crates/swlsp-httpclient)
 - [swlsp-ide 0.1.0](https://crates.io/crates/swlsp-ide)
 - [swlsp-ide-admin 0.1.0](https://crates.io/crates/swlsp-ide-admin)
+- [swlsp-ide-format 0.1.0](https://crates.io/crates/swlsp-ide-format)
 - [swlsp-ide-php 0.1.0](https://crates.io/crates/swlsp-ide-php)
 - [swlsp-ide-shopware 0.1.0](https://crates.io/crates/swlsp-ide-shopware)
+- [swlsp-ide-shopware-migration 0.1.0](https://crates.io/crates/swlsp-ide-shopware-migration)
+- [swlsp-ide-shopware-review 0.1.0](https://crates.io/crates/swlsp-ide-shopware-review)
+- [swlsp-ide-shopware-scaffold 0.1.0](https://crates.io/crates/swlsp-ide-shopware-scaffold)
 - [swlsp-ide-style 0.1.0](https://crates.io/crates/swlsp-ide-style)
 - [swlsp-ide-symfony 0.1.0](https://crates.io/crates/swlsp-ide-symfony)
 - [swlsp-ide-twig 0.1.0](https://crates.io/crates/swlsp-ide-twig)

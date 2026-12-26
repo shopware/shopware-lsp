@@ -242,15 +242,4 @@ impl CommandProvider for RouteCatalogProvider {
     }
 }
 
-pub fn normalized_route_methods(methods: &[String]) -> Vec<String> {
-    let mut result = Vec::with_capacity(methods.len());
-    let mut seen = HashSet::with_capacity(methods.len());
-    for method in methods {
-        let method = swlsp_textutil::uppercase(method.trim());
-        if method.is_empty() || !seen.insert(method.clone()) {
-            continue;
-        }
-        result.push(method);
-    }
-    result
-}
+pub use swlsp_ide::analytics::normalized_route_methods;

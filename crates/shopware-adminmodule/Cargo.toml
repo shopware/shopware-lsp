@@ -8,9 +8,13 @@ publish.workspace = true
 [dependencies]
 swlsp-parser-yaml = { path = "../parser-yaml" }
 swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 swlsp-language = { path = "../language" }
+swlsp-parser-js = { path = "../parser-js" }
+swlsp-parser-json = { path = "../parser-json" }
+swlsp-parser-scss = { path = "../parser-scss" }
+swlsp-parser-twig = { path = "../parser-twig" }

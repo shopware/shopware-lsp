@@ -301,3 +301,11 @@ mod tests {
         assert_eq!(parse.errors[0].expected, "closing quote");
     }
 }
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::ParserSpec {
+        language: swlsp_language::LanguageId::Xml,
+        parse,
+        parse_shared,
+    }
+}

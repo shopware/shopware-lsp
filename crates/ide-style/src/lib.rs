@@ -60,23 +60,25 @@ fn register(server: &Registrar<'_>, s: &Services) {
             },
         ],
     );
+    let styles = s.get::<swlsp_style::Index>();
+    let supported_versions = s.value::<swlsp_shopware::SupportedVersions>().clone();
     server.inspection(inspections::new_scss_import());
     server.inspection(inspections::new_scss_css_variable(
-        s.styles.clone(),
-        s.supported_versions.clone(),
+        styles.clone(),
+        supported_versions,
     ));
     server.inspection(inspections::new_scss_variable(
-        s.styles.clone(),
+        styles.clone(),
         Some(s.symbols.clone()),
     ));
     if !server.domain_enabled("scss") {
         return;
     }
     server.definition(Arc::new(
-        crate::definition::StyleClassDefinitionProvider::new(s.styles.clone()),
+        crate::definition::StyleClassDefinitionProvider::new(styles.clone()),
     ));
     server.references(Arc::new(
-        crate::reference::StyleClassReferenceProvider::new(s.styles.clone()),
+        crate::reference::StyleClassReferenceProvider::new(styles),
     ));
     if !server.framework_presentation() {
         server.document_color(Arc::new(crate::color::AdminScssColorProvider::new()));

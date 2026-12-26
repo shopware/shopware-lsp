@@ -52,7 +52,7 @@ impl TwigTypesProvider {
         Some(CodeAction {
             title: "Generate Twig types from callers".to_owned(),
             kind: Some(CodeActionKind::REFACTOR_REWRITE),
-            edit: Some(plan.workspace_edit().ok()?),
+            edit: Some(swlsp_lsp::compile_workspace_edit(&plan).ok()?),
             ..Default::default()
         })
     }

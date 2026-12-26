@@ -2,7 +2,6 @@ use super::*;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
-use swlsp_ide_php::inlay::PhpUnitProviderProvider;
 use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, InlayHintProvider, InlayHintRequest, TextDocument};
 use swlsp_lsp_protocol::{self as protocol};
@@ -136,13 +135,7 @@ fn twig_variable_inlay_hint_only_appears_at_document_top() {
 }
 
 #[test]
-fn php_index_backed_hints_are_empty_without_php_index() {
-    let php_request = request(TextDocument::new(
-        "file:///project/tests/ProductTest.php",
-        "<?php\nfinal class ProductTest extends \\PHPUnit\\Framework\\TestCase {}\n",
-        1,
-    ));
-    assert!(hints(&PhpUnitProviderProvider::new(None), &php_request).is_empty());
+fn twig_variable_inlay_hint_is_empty_without_php_index() {
     let twig_request = request(TextDocument::new(
         "file:///project/templates/product.html.twig",
         "{{ product }}",

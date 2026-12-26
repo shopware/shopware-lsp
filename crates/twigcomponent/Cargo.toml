@@ -10,7 +10,6 @@ name = "swlsp_twigcomponent"
 
 [dependencies]
 swlsp-syntax.workspace = true
-rowan = { workspace = true, features = ["serde1"] }
 swlsp-indexer = { path = "../indexer" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-php = { path = "../parser-php" }
@@ -22,7 +21,7 @@ swlsp-php-types = { path = "../php-types" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-symfony = { path = "../symfony" }
 swlsp-twig = { path = "../twig" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 regex = "1"
 
 [dev-dependencies]

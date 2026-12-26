@@ -6,11 +6,37 @@ use swlsp_parser_twig::{query, syntax::*};
 use swlsp_php_resolver::{MemberResolver, ResolvedMember};
 use swlsp_php_semantic::{Flags, Snapshot, SymbolKind};
 use swlsp_php_types::{Kind, Type};
-use swlsp_shopware::search_result::{
-    CollectionMethod, ENTITY_COLLECTION as COLLECTION, ENTITY_SEARCH_RESULT as RESULT,
-    collection_method,
-};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
+
+/// Mirrors `swlsp_shopware::search_result::ENTITY_SEARCH_RESULT` so `swlsp-twig`
+/// stays independent of `swlsp-shopware`.
+const RESULT: &str = r"Shopware\Core\Framework\DataAbstractionLayer\Search\EntitySearchResult";
+/// Mirrors `swlsp_shopware::search_result::ENTITY_COLLECTION`.
+const COLLECTION: &str = r"Shopware\Core\Framework\DataAbstractionLayer\EntityCollection";
+
+/// Mirrors `swlsp_shopware::search_result::CollectionMethod::Read`.
+fn is_collection_read_method(name: &str) -> bool {
+    matches!(
+        name,
+        "count"
+            | "first"
+            | "firstwhere"
+            | "flatmap"
+            | "fmap"
+            | "get"
+            | "getat"
+            | "getcustomfieldsvalue"
+            | "getcustomfieldsvalues"
+            | "getelements"
+            | "getids"
+            | "getkeys"
+            | "has"
+            | "isempty"
+            | "last"
+            | "map"
+            | "reduce"
+    )
+}
 
 use crate::macros::{direct_child, literal_name};
 use crate::php_call::accessor_call;
@@ -62,7 +88,7 @@ impl PhpAccessResolver<'_> {
         {
             return false;
         }
-        if collection_method(&method.to_ascii_lowercase()) != Some(CollectionMethod::Read) {
+        if !is_collection_read_method(&method.to_ascii_lowercase()) {
             return false;
         }
         let entities = self.php_members(&access.receiver, "entities");

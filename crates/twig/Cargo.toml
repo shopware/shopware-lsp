@@ -11,7 +11,7 @@ name = "swlsp_twig"
 [dependencies]
 swlsp-appscript = { path = "../appscript" }
 swlsp-syntax.workspace = true
-rowan = { workspace = true, features = ["serde1"] }
+rowan.workspace = true
 swlsp-indexer = { path = "../indexer" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-php = { path = "../parser-php" }
@@ -20,12 +20,10 @@ swlsp-php = { path = "../php" }
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-types = { path = "../php-types" }
-swlsp-shopware = { path = "../shopware" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
-swlsp-symfony = { path = "../symfony" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 regex = "1"
 memchr = "2"
 sha2 = "0.10"
