@@ -9,6 +9,7 @@ mod compiled_catalog_index;
 mod compiled_route_catalog;
 mod constructor_bindings;
 mod container_catalog;
+mod iterated_tags;
 mod model;
 mod path_match;
 mod reference;
@@ -160,9 +161,9 @@ pub use compiled_route_catalog::{
 pub use constructor_bindings::ConstructorBindings;
 pub use container_catalog::ContainerCatalog;
 pub use model::{
-    ContainerTwigComponent, ContainerTwigGlobal, Location, Parameter, PhpServiceConfig, Route,
-    RouteDefaults, Service, ServiceArgumentReference, ServiceMethodReference, ServicePrototype,
-    TagMap,
+    ContainerTwigComponent, ContainerTwigGlobal, IteratedTag, Location, Parameter,
+    PhpServiceConfig, Route, RouteDefaults, Service, ServiceArgumentReference,
+    ServiceMethodReference, ServicePrototype, TagMap,
 };
 pub use reference::{normalize_service_reference, parameter_references, parse_service_reference};
 pub use service_index::ServiceIndex;

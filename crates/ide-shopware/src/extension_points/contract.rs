@@ -64,7 +64,7 @@ fn vendor_interface<'a>(
 }
 
 /// The first segment of a namespace.
-pub(super) fn vendor(class: &str) -> &str {
+pub(crate) fn vendor(class: &str) -> &str {
     let class = class.trim_start_matches('\\');
     class.split_once('\\').map_or("", |(vendor, _)| vendor)
 }

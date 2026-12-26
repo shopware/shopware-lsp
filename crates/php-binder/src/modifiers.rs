@@ -171,10 +171,24 @@ pub(crate) fn bind_attributes(
 /// migration inspections read their arguments.
 const BC_CHANGE_NAMESPACE: &str = "shopware\\core\\framework\\deprecation\\bcchange\\";
 
+const DEPENDENCY_INJECTION_NAMESPACE: &str = "symfony\\component\\dependencyinjection\\attribute\\";
+
+/// The attributes that decide which services run around or after each other.
+const CONTAINER_ATTRIBUTES: [&str; 5] = [
+    "asdecorator",
+    "astaggeditem",
+    "autoconfiguretag",
+    "autowireiterator",
+    "taggediterator",
+];
+
 fn retain_attribute_arguments(name: &str) -> bool {
     let name = lowercase(name.trim_matches('\\'));
     if name.starts_with(BC_CHANGE_NAMESPACE)
         || name == "phpunit\\framework\\attributes\\coversclass"
+        || name
+            .strip_prefix(DEPENDENCY_INJECTION_NAMESPACE)
+            .is_some_and(|name| CONTAINER_ATTRIBUTES.contains(&name))
     {
         return true;
     }

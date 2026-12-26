@@ -1,8 +1,10 @@
 //! Statement evaluation of the PHP service configurator.
 
 use swlsp_parser_php::query as phpquery;
+use swlsp_parser_php::syntax::PHP_ARRAY;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
+use crate::iterated_tags::{php_argument, php_arguments, php_priority};
 use crate::model::Service;
 use crate::php_services::{PhpServiceEvaluator, method_calls, php_argument_content_range};
 
@@ -119,7 +121,15 @@ impl PhpServiceEvaluator<'_> {
                 continue;
             }
             if let Some(tag) = self.argument_value(&call, 0) {
+                let mut priorities = std::mem::take(&mut self.default_priorities);
+                self.add_tag_priority(&mut priorities, &tag, &call);
+                self.default_priorities = priorities;
                 self.default_tags.insert(tag, String::new());
+            }
+        }
+        for call in method_calls(calls, "autoconfigure") {
+            if self.call_has_configurator(&phpquery::call_name(&call), "defaults") {
+                self.default_autoconfigure = self.php_autowire_call(&call).0;
             }
         }
     }
@@ -201,9 +211,16 @@ impl PhpServiceEvaluator<'_> {
             if targets(&call)
                 && let Some(tag) = self.argument_value(&call, 0)
             {
+                self.add_tag_priority(&mut service.tag_priorities, &tag, &call);
                 service.tags.insert(tag, String::new());
             }
         }
+        for call in method_calls(calls, "autoconfigure") {
+            if targets(&call) {
+                service.autoconfigure = self.php_autowire_call(&call).0;
+            }
+        }
+        self.configure_iterated_tags(service, calls, &targets);
         for call in method_calls(calls, "autowire") {
             if targets(&call) {
                 (service.autowire, service.autowire_set) = self.php_autowire_call(&call);
@@ -215,6 +232,14 @@ impl PhpServiceEvaluator<'_> {
             {
                 service.decorates = target;
                 service.decorates_range = php_argument_content_range(&call, 0);
+                let position = phpquery::arguments(&call)
+                    .position(|argument| phpquery::argument_name(&argument) == "priority")
+                    .unwrap_or(2);
+                service.decoration_priority = php_priority(
+                    phpquery::argument_expression(&call, position).as_ref(),
+                    self.resolver,
+                    self.path,
+                );
             }
         }
         for call in method_calls(calls, "parent") {
@@ -233,6 +258,31 @@ impl PhpServiceEvaluator<'_> {
             service.deprecated_range = call.range_trimmed_trivia();
             if let Some(message) = self.argument_value(&call, 2) {
                 service.deprecation = message;
+            }
+        }
+    }
+
+    fn configure_iterated_tags(
+        &self,
+        service: &mut Service,
+        calls: &[SyntaxNode],
+        targets: &dyn Fn(&SyntaxNode) -> bool,
+    ) {
+        for call in method_calls(calls, "args") {
+            if targets(&call)
+                && let Some(arguments) = phpquery::argument_expression(&call, 0)
+                    .filter(|arguments| arguments.kind() == PHP_ARRAY)
+            {
+                service.iterates = php_arguments(&arguments, self.resolver, self.path);
+            }
+        }
+        for call in method_calls(calls, "arg") {
+            if targets(&call)
+                && let Some(argument) = self.argument_value(&call, 0)
+            {
+                let value = phpquery::argument_expression(&call, 1);
+                let iterated = php_argument(argument, value.as_ref(), self.resolver, self.path);
+                service.iterates.extend(iterated);
             }
         }
     }

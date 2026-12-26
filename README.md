@@ -229,6 +229,16 @@ subscriber, listener or decorator. In VS Code the same list is behind the
 **Shopware: How do I change …?** code action.
 [What it covers](docs/reference.md#extension-points)
 
+### What runs here, and in what order?
+
+Name an event, a service tag such as `shopware.cart.processor`, a route or a
+service, and the `shopware_run_order` tool shows the whole chain: listeners,
+tagged services and decorators in the order they run, with their priorities.
+Your own classes are marked, and listeners of yours that never run are listed
+with the reason. In VS Code the same list is behind the
+**Shopware: What runs for …, in what order?** code action.
+[How the order is found](docs/reference.md#run-order)
+
 ### Store review skills
 
 The server ships [Store review skills](docs/store-review-rules.md#review-skills)

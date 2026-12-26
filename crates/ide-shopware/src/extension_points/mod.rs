@@ -6,7 +6,9 @@
 //! the scaffold that writes it, see [`crate::scaffold`].
 
 pub(crate) mod contract;
-mod lookup;
+pub(crate) mod cursor;
+pub(crate) mod lookup;
+pub(crate) mod offers;
 mod provider;
 mod source;
 

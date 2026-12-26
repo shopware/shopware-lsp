@@ -7,8 +7,9 @@ use regex::Regex;
 use swlsp_indexer::ParsedFile;
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{
-    PHP_ARRAY, PHP_CLASS_CONST_DECLARATION, PHP_EXPRESSION_STATEMENT, PHP_OBJECT_CREATION,
-    PHP_RETURN_STATEMENT, PHP_STRING, PHP_VARIABLE,
+    PHP_ARRAY, PHP_ARRAY_ACCESS, PHP_ASSIGNMENT_EXPRESSION, PHP_CLASS_CONST_DECLARATION,
+    PHP_EXPRESSION_STATEMENT, PHP_MEMBER_ACCESS, PHP_OBJECT_CREATION, PHP_RETURN_STATEMENT,
+    PHP_STRING, PHP_VARIABLE,
 };
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_parser_yaml::query as yamlquery;
@@ -26,6 +27,8 @@ pub(crate) const EVENT_SUBSCRIBER_INTERFACE: &str =
     "Symfony\\Component\\EventDispatcher\\EventSubscriberInterface";
 const AS_EVENT_LISTENER_ATTRIBUTE: &str =
     "Symfony\\Component\\EventDispatcher\\Attribute\\AsEventListener";
+
+const EXTENSION_DISPATCHER: &str = "Shopware\\Core\\Framework\\Extensions\\ExtensionDispatcher";
 
 const DISPATCHER_INTERFACES: [&str; 3] = [
     "Symfony\\Contracts\\EventDispatcher\\EventDispatcherInterface",
@@ -152,11 +155,13 @@ fn has_subscriber_method(class: &SyntaxNode) -> bool {
         .any(|method| eq_ignore_case(&phpquery::method_name(method), "getSubscribedEvents"))
 }
 
-/// The string-valued class constants of `class` (`NAME = 'value'`).
+/// The class constants of `class` that name an event: `NAME = 'value'` and
+/// `NAME = Event::class`.
 pub(crate) fn parse_class_constants(
     class: &SyntaxNode,
     class_name: &str,
     path: &str,
+    resolver: &NameResolver,
 ) -> Vec<Constant> {
     let Some(body) = phpquery::class_body(class) else {
         return Vec::new();
@@ -168,7 +173,7 @@ pub(crate) fn parse_class_constants(
         }
         let text = child.text().to_string();
         let child_start = u32::from(child.text_range().start());
-        for literal in phpquery::nodes(&child, &[PHP_STRING]) {
+        for literal in phpquery::nodes(&child, &[PHP_STRING, PHP_MEMBER_ACCESS]) {
             let relative = (u32::from(literal.text_range().start()) - child_start) as usize;
             let Some(prefix) = text.get(..relative) else {
                 continue;
@@ -176,7 +181,11 @@ pub(crate) fn parse_class_constants(
             let Some(captures) = CLASS_CONSTANT_NAME_PATTERN.captures(prefix) else {
                 continue;
             };
-            let value = phpquery::string_value(&literal);
+            let value = if literal.kind() == PHP_STRING {
+                phpquery::string_value(&literal)
+            } else {
+                php_event_spec(Some(&literal), resolver, class_name).name
+            };
             if value.is_empty() {
                 continue;
             }
@@ -202,42 +211,82 @@ fn parse_subscriber(
         if !eq_ignore_case(&phpquery::method_name(&method), "getSubscribedEvents") {
             continue;
         }
-        for statement in phpquery::nodes(&method, &[PHP_RETURN_STATEMENT]) {
-            if phpquery::function_like_at(&statement).as_ref() != Some(&method) {
+        for (key, value) in subscribed_events(&method) {
+            let spec = php_event_spec(Some(&key), resolver, class_name);
+            if spec.name.is_empty() && spec.expression.is_empty() {
                 continue;
             }
-            let Some(array) = phpquery::direct_child(&statement, PHP_ARRAY) else {
-                continue;
-            };
-            for item in phpquery::array_items(&array) {
-                let Some(key) = phpquery::array_item_key(&item) else {
-                    continue;
-                };
-                let spec = php_event_spec(Some(&key), resolver, class_name);
-                if spec.name.is_empty() && spec.expression.is_empty() {
-                    continue;
-                }
-                for listener in subscriber_methods(phpquery::array_item_value(&item).as_ref()) {
-                    let event_type =
-                        listener_event_type(methods.get(&lowercase(&listener.name)), resolver);
-                    collector.add(
-                        &spec,
-                        Occurrence {
-                            kind: OccurrenceKind::Listener,
-                            source: SourceKind::Subscriber,
-                            range: spec.range,
-                            method_range: listener.range,
-                            class: class_name.to_owned(),
-                            method: listener.name,
-                            priority: listener.priority,
-                            event_type,
-                            ..Occurrence::default()
-                        },
-                    );
-                }
+            for listener in subscriber_methods(value.as_ref()) {
+                let event_type =
+                    listener_event_type(methods.get(&lowercase(&listener.name)), resolver);
+                collector.add(
+                    &spec,
+                    Occurrence {
+                        kind: OccurrenceKind::Listener,
+                        source: SourceKind::Subscriber,
+                        range: spec.range,
+                        method_range: listener.range,
+                        class: class_name.to_owned(),
+                        method: listener.name,
+                        priority: listener.priority,
+                        event_type,
+                        ..Occurrence::default()
+                    },
+                );
             }
         }
     }
+}
+
+/// The events `method` returns with their listeners: the items of a returned
+/// array, or of a returned variable with everything added to it by key.
+fn subscribed_events(method: &SyntaxNode) -> Vec<(SyntaxNode, Option<SyntaxNode>)> {
+    let own = |node: &SyntaxNode| phpquery::function_like_at(node).as_ref() == Some(method);
+    let mut result = Vec::new();
+    let mut returned = Vec::new();
+    let add_items = |array: &SyntaxNode, result: &mut Vec<_>| {
+        for item in phpquery::array_items(array) {
+            if let Some(key) = phpquery::array_item_key(&item) {
+                result.push((key, phpquery::array_item_value(&item)));
+            }
+        }
+    };
+    for statement in phpquery::nodes(method, &[PHP_RETURN_STATEMENT]) {
+        if !own(&statement) {
+            continue;
+        }
+        if let Some(array) = phpquery::direct_child(&statement, PHP_ARRAY) {
+            add_items(&array, &mut result);
+        } else if let Some(variable) = phpquery::direct_child(&statement, PHP_VARIABLE) {
+            returned.push(phpquery::variable_name(&variable));
+        }
+    }
+    if returned.is_empty() {
+        return result;
+    }
+    for assignment in phpquery::nodes(method, &[PHP_ASSIGNMENT_EXPRESSION]) {
+        let mut operands = assignment.children();
+        let (Some(target), Some(value)) = (operands.next(), operands.last()) else {
+            continue;
+        };
+        if !own(&assignment) {
+            continue;
+        }
+        if target.kind() == PHP_VARIABLE {
+            if value.kind() == PHP_ARRAY && returned.contains(&phpquery::variable_name(&target)) {
+                add_items(&value, &mut result);
+            }
+        } else if target.kind() == PHP_ARRAY_ACCESS {
+            let mut parts = target.children();
+            if let (Some(variable), Some(key)) = (parts.next(), parts.next())
+                && variable.kind() == PHP_VARIABLE
+                && returned.contains(&phpquery::variable_name(&variable))
+            {
+                result.push((key, Some(value)));
+            }
+        }
+    }
+    result
 }
 
 struct SubscriberMethod {
@@ -627,7 +676,19 @@ fn php_event_spec(
             ..EventSpec::default()
         };
     }
-    let text = compact_php_expression(&node.text().to_string());
+    let mut text = compact_php_expression(&trimmed_text(node));
+    // `ExtensionDispatcher::pre(Extension::NAME)` appends the phase.
+    for phase in ["pre", "post", "error"] {
+        let name = text
+            .split_once(&format!("::{phase}("))
+            .filter(|(class, _)| normalize_name(&resolver.resolve(class)) == EXTENSION_DISPATCHER)
+            .and_then(|(_, name)| name.strip_suffix(')'));
+        if let Some(name) = name {
+            text = format!("{name}.'.{phase}'");
+            break;
+        }
+    }
+    let (prefix, text) = split_literal_prefix(&text);
     let Some(separator) = text.rfind("::") else {
         return EventSpec::default();
     };
@@ -640,6 +701,13 @@ fn php_event_spec(
     if class_name.is_empty() || member.is_empty() {
         return EventSpec::default();
     }
+    if !prefix.is_empty() && eq_ignore_case(member, "class") {
+        return EventSpec {
+            name: format!("{prefix}{class_name}"),
+            range: node.range_trimmed_trivia(),
+            ..EventSpec::default()
+        };
+    }
     if eq_ignore_case(member, "class") {
         return EventSpec {
             event_type: class_name.clone(),
@@ -649,10 +717,25 @@ fn php_event_spec(
         };
     }
     EventSpec {
-        expression: format!("{class_name}::{member}"),
+        expression: if prefix.is_empty() {
+            format!("{class_name}::{member}")
+        } else {
+            format!("'{prefix}'.{class_name}::{member}")
+        },
         range: node.range_trimmed_trivia(),
         ..EventSpec::default()
     }
+}
+
+/// Splits the literal off `'prefix.'.Class::CONSTANT`.
+pub(crate) fn split_literal_prefix(text: &str) -> (&str, &str) {
+    let split = text.chars().next().and_then(|quote| {
+        let rest = text.get(1..).filter(|_| matches!(quote, '\'' | '"'))?;
+        rest.split_once(&format!("{quote}."))
+    });
+    split
+        .filter(|(prefix, _)| !prefix.contains(['\'', '"', '$', '\\']))
+        .unwrap_or(("", text))
 }
 
 fn compact_php_expression(value: &str) -> String {
@@ -758,8 +841,16 @@ pub(crate) fn php_string_value(node: Option<&SyntaxNode>) -> String {
 }
 
 fn expression_text(node: Option<&SyntaxNode>) -> String {
-    node.map(|node| node.text().to_string().trim().to_owned())
-        .unwrap_or_default()
+    node.map(trimmed_text).unwrap_or_default()
+}
+
+/// The source of `node` without the whitespace and comments before it.
+fn trimmed_text(node: &SyntaxNode) -> String {
+    let start = node.text_range().start();
+    let range = node.range_trimmed_trivia();
+    node.text()
+        .slice(range.start() - start..range.end() - start)
+        .to_string()
 }
 
 fn node_range(node: Option<&SyntaxNode>) -> TextRange {

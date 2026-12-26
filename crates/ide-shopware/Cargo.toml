@@ -10,6 +10,7 @@ swlsp-ide = { path = "../ide" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-format = { path = "../format" }
 swlsp-language = { path = "../language" }
+swlsp-event = { path = "../event" }
 swlsp-extension = { path = "../extension" }
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-textutil = { path = "../textutil" }
