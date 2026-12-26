@@ -39,7 +39,8 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_php::{PhpContext, PhpIndex};
 
 pub use diagnostics::{
-    ADD_ARMS, DIAGNOSTIC_IDS, IMPLEMENT_METHODS_FIX_ID, INSPECTION, REMOVE_ARM, SOURCE,
+    ADD_ARMS, CORRECT_CLASS_FIX_ID, ClassCorrection, DIAGNOSTIC_IDS, IMPLEMENT_METHODS_FIX_ID,
+    INSPECTION, REMOVE_ARM, SOURCE,
 };
 
 /// Exposes the PHP semantic graph through LSP features. Without an index

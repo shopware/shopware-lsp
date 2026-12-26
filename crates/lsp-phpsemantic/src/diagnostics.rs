@@ -1,11 +1,13 @@
 //! PHP semantic diagnostics.
 
+mod class_typo;
 mod matching;
 mod redundant_override;
 pub use matching::{ADD_ARMS, REMOVE_ARM};
 
 use std::collections::HashSet;
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
@@ -43,6 +45,19 @@ pub const SOURCE: &str = "shopware-php";
 
 /// Quick fix ID bound to `php.abstract` problems.
 pub const IMPLEMENT_METHODS_FIX_ID: &str = "php.implement-missing-methods";
+
+/// Quick fix ID bound to `php.undefined` problems about a class with one
+/// close match.
+pub const CORRECT_CLASS_FIX_ID: &str = "php.correct-class-name";
+
+/// The payload of [`CORRECT_CLASS_FIX_ID`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ClassCorrection {
+    /// The fully qualified class to use instead.
+    pub class: String,
+    /// The class as the message names it.
+    pub label: String,
+}
 
 /// The `php.semantic` inspection: every diagnostic in [`DIAGNOSTIC_IDS`].
 pub const INSPECTION: InspectionSpec = InspectionSpec {
@@ -113,6 +128,7 @@ impl Provider {
             snapshot: &analysis.snapshot,
             suppressions: swlsp_php_suppression::parse(document.source()),
             phpunit_ten_or_newer: None,
+            classes: None,
             diagnostics: Vec::new(),
         };
         let problems = run.analyze(ctx);
@@ -190,6 +206,8 @@ struct DiagnosticRun<'a> {
     snapshot: &'a Snapshot,
     suppressions: Suppressions,
     phpunit_ten_or_newer: Option<bool>,
+    /// Listed for the first undefined class.
+    classes: Option<class_typo::Classes<'a>>,
     diagnostics: Vec<Problem>,
 }
 
@@ -464,12 +482,33 @@ impl DiagnosticRun<'_> {
         if self.suppressed(reference.range, "php.undefined") {
             return;
         }
-        self.diagnostics.push(problem(
+        let mut problem = problem(
             "php.undefined",
             reference.range,
             DiagnosticSeverity::WARNING,
             message,
-        ));
+        );
+        if reference.kind == NameKind::Class
+            && !reference.origin.is_literal()
+            && let Some(typo) = self
+                .classes
+                .get_or_insert_with(|| class_typo::Classes::new(self.snapshot))
+                .closest_to(self.semantic, reference)
+        {
+            let label = typo.label().to_owned();
+            problem
+                .message
+                .push_str(&format!(". Did you mean '{label}'?"));
+            problem.payload = Some(json!({ "suggestions": [&typo.class] }));
+            problem.fixes.push(swlsp_lsp::bind_fix(
+                CORRECT_CLASS_FIX_ID,
+                ClassCorrection {
+                    class: typo.class,
+                    label,
+                },
+            ));
+        }
+        self.diagnostics.push(problem);
     }
 
     fn undefined_reference_message(&mut self, reference: &Reference) -> Option<String> {

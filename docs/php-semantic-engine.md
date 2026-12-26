@@ -111,7 +111,8 @@ only semantic refinements belong in the overlay.
 The engine currently reports:
 
 - parser recovery errors;
-- undefined classes, variables, methods, properties, and class constants;
+- undefined classes, variables, methods, properties, and class constants, with
+  a correction for a misspelled class name that has one close match;
 - deprecated symbol use;
 - inaccessible private/protected/asymmetric-write members;
 - argument, named-argument, variadic, template-bound, and constructor

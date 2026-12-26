@@ -1404,7 +1404,7 @@ impl Snapshot {
     }
 
     /// Visits class-like global declaration views without collecting them.
-    pub fn visit_global_class_views(&self, mut visit: impl FnMut(SymbolView<'_>)) {
+    pub fn visit_global_class_views<'a>(&'a self, mut visit: impl FnMut(SymbolView<'a>)) {
         if self.is_direct() {
             for &reference in &self.layer.packed.globals {
                 let view = self.packed_view(&self.layer.packed, reference);

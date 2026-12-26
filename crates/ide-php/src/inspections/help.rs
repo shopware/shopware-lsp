@@ -152,7 +152,7 @@ pub(crate) const PHP: &[RuleHelp] = &[
     help(
         "php.undefined",
         "Correct the name, import the class with a use statement, or declare the member. \
-         For a class of an optional package, guard the use with class_exists().",
+         A class with one close match has a quick fix that corrects the name or its import. For a class of an optional package, guard the use with class_exists().",
         "Functions and constants are never reported. Not reported: members on a receiver of \
          unknown type, on classes with a matching magic method (__call, __get, ...), on \
          stdClass and #[AllowDynamicProperties] classes, and static:: on a class that is not \

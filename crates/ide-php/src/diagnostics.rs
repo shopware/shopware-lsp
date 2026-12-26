@@ -1,5 +1,6 @@
 //! PHP inspections.
 
+mod class_name;
 mod implement_methods;
 mod match_arms;
 
@@ -115,6 +116,7 @@ fn semantic_inspection(features: Arc<PhpFeatures>) -> Arc<dyn swlsp_lsp::Inspect
     Arc::new(BoundInspection {
         definition: PhpSemanticAnalyzer::INSPECTION.definition(),
         fixes: vec![
+            Arc::new(class_name::CorrectClassName(features.clone())),
             Arc::new(implement_methods::ImplementMethods(features.clone())),
             Arc::new(match_arms::MatchFix::Add(features.clone())),
             Arc::new(match_arms::MatchFix::Remove(features.clone())),
