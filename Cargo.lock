@@ -3862,6 +3862,7 @@ dependencies = [
 name = "swlsp-lsp-phpsemantic"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "swlsp-indexer",
  "swlsp-language",
@@ -3878,6 +3879,7 @@ dependencies = [
  "swlsp-php-stubs",
  "swlsp-php-suppression",
  "swlsp-php-types",
+ "swlsp-suggestion",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",

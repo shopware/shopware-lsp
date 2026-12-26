@@ -133,7 +133,7 @@ Languages: php. Domain: `php`.
 
 **`php.undefined`**
 
-- Fix: Correct the name, import the class with a use statement, or declare the member. For a class of an optional package, guard the use with class_exists().
+- Fix: Correct the name, import the class with a use statement, or declare the member. A class with one close match has a quick fix that corrects the name or its import. For a class of an optional package, guard the use with class_exists().
 - Exceptions: Functions and constants are never reported. Not reported: members on a receiver of unknown type, on classes with a matching magic method (__call, __get, ...), on stdClass and #[AllowDynamicProperties] classes, and static:: on a class that is not final.
 - Opt out: Guard an optional class with class_exists(), interface_exists(), trait_exists() or enum_exists(), and an optional method with method_exists(); guarded uses are not reported.
 
