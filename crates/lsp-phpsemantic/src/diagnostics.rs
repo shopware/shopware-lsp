@@ -1641,7 +1641,11 @@ fn class_directly_uses_trait(
     found
 }
 
-fn enclosing_class(document: &Document, snapshot: &Snapshot, offset: u32) -> Option<Symbol> {
+pub(crate) fn enclosing_class(
+    document: &Document,
+    snapshot: &Snapshot,
+    offset: u32,
+) -> Option<Symbol> {
     visit_scope_owners(document, snapshot, offset, |owner| {
         if owner.is_class_like() {
             return Some(owner.clone());

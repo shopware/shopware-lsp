@@ -1365,6 +1365,15 @@ fn global_completions(
     )
 }
 
+/// Completions at the cursor marker of `source`: `§` if present, else the
+/// first `|`.
+fn completions_at_marker(index: &PhpIndex, root: &Path, source: &str) -> Vec<CompletionItem> {
+    let marker = if source.contains('§') { '§' } else { '|' };
+    let offset = source.find(marker).unwrap() as u32;
+    let document = document(&root.join("Usage.php"), &source.replacen(marker, "", 1), 1);
+    completions(&Provider::new(Some(index.clone())), &document, offset)
+}
+
 fn completion_for_detail<'a>(
     items: &'a [CompletionItem],
     fully_qualified: &str,
@@ -1486,6 +1495,141 @@ class Consumer { public function run(): void { Pro } }
     for pair in ranked.windows(2) {
         assert!(pair[0].sort_text < pair[1].sort_text);
     }
+    index.close().unwrap();
+}
+
+#[test]
+fn php_parameter_type_completion_offers_only_types() {
+    let root = tempdir();
+    let (_cache, index) = open_index();
+    let declarations = "<?php
+namespace { function abs(int $num): int { return $num; } }
+namespace Vendor\\Package {
+    class Alpha {}
+    interface Contract {}
+    enum Status {}
+    trait Helper {}
+    function helper(): void {}
+}
+";
+    index_file(&index, &root.path().join("Declarations.php"), declarations);
+
+    let class =
+        |member: &str| format!("<?php\nnamespace App;\nclass Consumer {{\n    {member}\n}}\n");
+    for source in [
+        class("public function run(|"),
+        class("public function run(|)"),
+        class("public function run(|) {}\n    public function other(): void {}"),
+        class("public function run(\n        |\n    ) {}"),
+        class("public function run(/* first */ |) {}"),
+        class("public function run(Al|"),
+        class("public function run(Al|pha $alpha): void {}"),
+        class("public function run(int $a, |) {}"),
+        class("public function run(int $a, |"),
+        class("public function run(?|) {}"),
+        class("public function run(?Al| $a) {}"),
+        class("public function run(int|Al§ $a) {}"),
+        class("public function run(Contract&Al| $a) {}"),
+        class("public function run((Contract&Al|)|null $a) {}"),
+        class("public function __construct(private readonly |) {}"),
+        class("public function __construct(public private(set) Al| $a) {}"),
+        class("public function run(#[Marker] Al| $a) {}"),
+        "<?php function run(|) {}".to_owned(),
+        "<?php $run = function (Al|) {};".to_owned(),
+        "<?php $run = fn (Al| $a) => 1;".to_owned(),
+        "<?php strlen(function (|) {});".to_owned(),
+    ] {
+        let items = completions_at_marker(&index, root.path(), &source);
+        let labels = labels(&items);
+        for expected in ["Alpha", "Contract", "Status", "string", "array"] {
+            assert!(
+                labels.contains(&expected.to_owned()),
+                "{expected}: {source}"
+            );
+        }
+        for unexpected in ["abs", "Vendor\\Package\\helper", "Helper", "$a", "$alpha"] {
+            assert!(
+                !labels.contains(&unexpected.to_owned()),
+                "{unexpected}: {source}"
+            );
+        }
+        assert_eq!(
+            labels.contains(&"self".to_owned()),
+            source.contains("class Consumer"),
+            "{source}"
+        );
+    }
+
+    // Other positions of a declaration keep their completions.
+    for source in [
+        class("public function run(int $a = a|) {}"),
+        class("public function run(int $a) { a| }"),
+        class("public function run(#[Marker(a|)] int $a) {}"),
+        "<?php strlen(a|);".to_owned(),
+    ] {
+        let items = completions_at_marker(&index, root.path(), &source);
+        let labels = labels(&items);
+        assert!(labels.contains(&"abs".to_owned()), "{source}");
+        assert!(!labels.contains(&"string".to_owned()), "{source}");
+    }
+
+    // A qualified name is never a builtin type.
+    let source = class("public function run(\\Vendor\\Package\\Al| $a) {}");
+    let labels = labels(&completions_at_marker(&index, root.path(), &source));
+    assert!(labels.contains(&"Alpha".to_owned()));
+    assert!(!labels.contains(&"string".to_owned()));
+    index.close().unwrap();
+}
+
+#[test]
+fn php_parameter_type_completion_ranks_overridden_types_first() {
+    let root = tempdir();
+    let (_cache, index) = open_index();
+    let declarations = "<?php
+namespace Framework\\Context;
+class InstallContext {}
+class ActivateContext {}
+namespace Framework;
+use Framework\\Context\\InstallContext;
+interface Installer { public function install(InstallContext $context, ?string $mode): void; }
+abstract class Plugin implements Installer {
+    public function install(InstallContext $context, ?string $mode): void {}
+}
+";
+    index_file(&index, &root.path().join("Plugin.php"), declarations);
+    let first = |member: &str, count: usize| {
+        let source = format!(
+            "<?php
+namespace App;
+use Framework\\Plugin;
+class Aardvark {{}}
+class MyPlugin extends Plugin {{
+    {member}
+}}
+"
+        );
+        let items = completions_at_marker(&index, root.path(), &source);
+        let mut first = labels(&items);
+        first.truncate(count);
+        (first, items)
+    };
+
+    for member in [
+        "public function install(|",
+        "public function install(|) {}",
+        "public function install(|\n\n    public function other(): void {}",
+    ] {
+        let (labels, items) = first(member, 1);
+        assert_eq!(labels, ["InstallContext"], "{member}");
+        assert_eq!(
+            additional_edits(&items[0])[0].new_text,
+            "\nuse Framework\\Context\\InstallContext;"
+        );
+    }
+    let (labels, _) = first("public function install(InstallContext $context, |) {}", 2);
+    assert_eq!(labels, ["null", "string"]);
+    let (labels, _) = first("public function unrelated(|) {}", 1);
+    assert_eq!(labels, ["Aardvark"]);
     index.close().unwrap();
 }
 
