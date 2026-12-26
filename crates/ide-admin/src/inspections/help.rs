@@ -428,6 +428,19 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "",
     ),
     help(
+        "admin.component.sync-registration",
+        "Export the configuration from the component's file and register it with \
+         () => import('./component') in the file that imports it. A quick fix does both when \
+         the file holds nothing but the component and a file above it imports it.",
+        "Reported from Shopware 6.5 on, for register() and extend() calls whose configuration \
+         and imported Twig templates add up to 4 KB or more. A smaller component is not worth \
+         a request of its own. Component.override() is left alone, because Shopware indexes \
+         the template blocks of an override at registration only when it gets an object, and \
+         so is a configuration imported from another file.",
+        "Components marked with Component.markComponentAsSync() in the same file are skipped; \
+         suppress the registration of any other component that has to load on boot.",
+    ),
+    help(
         "admin.vue-i18n.tc-deprecated",
         "Call $t() with the same arguments; it handles pluralization. A quick fix renames \
          the call.",

@@ -4,6 +4,7 @@ mod analyzer;
 mod api_route;
 mod block_override;
 mod code_quality;
+mod component_loading;
 mod components;
 mod i18n_deprecation;
 mod privilege;
@@ -44,6 +45,10 @@ pub use code_quality::{
     ADMIN_STATE_DEPRECATED_CODE, ADMIN_UNDECLARED_EMIT_CODE, AdminCodeQualityAnalyzer,
 };
 pub(crate) use code_quality::{component_object, line_indent};
+pub use component_loading::{
+    ADMIN_SYNC_REGISTRATION_CODE, AdminComponentLoadingAnalyzer, HEAVY_COMPONENT_BYTES,
+};
+pub(crate) use component_loading::{SyncRegistration, count_mentions};
 pub use i18n_deprecation::AdminI18nDeprecationAnalyzer;
 pub(crate) use route_privilege::RoutePrivilege;
 pub use slot_migration::AdminSlotMigrationAnalyzer;

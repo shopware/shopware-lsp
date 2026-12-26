@@ -202,7 +202,7 @@ fn problem(code: &str, node: &SyntaxNode, message: String) -> Problem {
 }
 
 /// Argument `index` when it is a string literal and nothing else.
-fn literal_argument(call: &SyntaxNode, index: usize) -> Option<SyntaxNode> {
+pub(super) fn literal_argument(call: &SyntaxNode, index: usize) -> Option<SyntaxNode> {
     jsquery::argument_expression(call, index).filter(|argument| {
         // A template string with an interpolation is no fixed name.
         argument.kind() == JS_STRING && !trimmed(argument).contains("${")

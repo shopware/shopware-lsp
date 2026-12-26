@@ -506,6 +506,22 @@ Languages: javascript, twig, vue. Domain: `administration`.
 - Fix: Use a prop the slot exposes; a quick fix offers close names.
 - Exceptions: Not reported when the slot's props are not fully known, or when the whole scope object is bound to one variable.
 
+## `shopware.admin.component_loading`
+
+Large Administration components registered with their configuration instead of a dynamic import, so that every page load of the Administration downloads them.
+
+Languages: javascript. Domain: `administration`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `admin.component.sync-registration` | information | yes |
+
+**`admin.component.sync-registration`**
+
+- Fix: Export the configuration from the component's file and register it with () => import('./component') in the file that imports it. A quick fix does both when the file holds nothing but the component and a file above it imports it.
+- Exceptions: Reported from Shopware 6.5 on, for register() and extend() calls whose configuration and imported Twig templates add up to 4 KB or more. A smaller component is not worth a request of its own. Component.override() is left alone, because Shopware indexes the template blocks of an override at registration only when it gets an object, and so is a configuration imported from another file.
+- Opt out: Components marked with Component.markComponentAsSync() in the same file are skipped; suppress the registration of any other component that has to load on boot.
+
 ## `shopware.admin.dataset`
 
 Admin SDK dataset selectors requiring missing app read permissions and subscriptions without selectors.
