@@ -220,6 +220,20 @@ pub fn client_commands() -> Vec<ClientCommand> {
             ),
         ),
         command(
+            "shopware.showRunOrder",
+            "Show what runs for an event, tag, service or route, in order",
+            "codeAction",
+            fields!(
+                field(
+                    "target",
+                    "Event, service tag, route name, service ID, Class or Class::method",
+                    "string",
+                    true,
+                ),
+                field("fileUri", "Source file", "uri", true),
+            ),
+        ),
+        command(
             "shopware.generateAdminApiService",
             "Generate a typed Administration API service for the controller, or add actions to it",
             "codeAction",

@@ -148,6 +148,13 @@ document snapshot; no custom request is required.
 
 The code action "Shopware: How do I change …?" runs the client command `shopware.showExtensionPoints` with the target and the URI of the document.
 
+### `shopware/run-order/get`
+* **Parameters:** `{ "target": string }`: an event name, an event class, a service tag, or a target of `shopware/extension-points/get`.
+* **Action:** Finds what runs for the target and in which order: the listeners of an event, the services with a tag, and the decorators of a service. Only registered when the `symfony.services` domain is enabled.
+* **Returns:** `{ "target", "chains", "notes" }`, or `{ "error": string, "similar"?: string[] }` when the target is unknown or stands for several services. `target` has a `kind` (`event`, `tag` or `service`), a `label` and, where they apply, `className`, `method`, `service` and `route`. A chain has a `kind` (`decoration`, `tag` or `event`), `name`, `title`, `entries` and `inactive`. The first entry runs first; in a decoration it is the outermost. An entry has `className`, `method`, `service`, `priority`, `prioritySource` (the configured priority when its value is only known at runtime; it counts as 0), `origin` (the extension or package), `own` (the class belongs to the user), `target` (the class is the one asked for), `orderUncertain` (an entry of another file has the same priority), `wraps` (the decorated services inside), `reason` (why an entry of `inactive` never runs), `fileUri`, `line`, `registeredUri` and `registeredLine`. Empty members are left out, lines are one-based. `notes` say what limits the answer.
+
+The code action "Shopware: What runs for …, in what order?" runs the client command `shopware.showRunOrder` with the target and the URI of the document.
+
 ### `shopware/dal/entities/list`
 * **Parameters:** `{ "search": string, "limit": number }`, both optional. An entity matches when its name contains every word of `search`. A `limit` of 0 returns all matches.
 * **Action:** Lists the indexed DAL entities, mappings and translations, best match first. Entities only tests define are left out. Only registered when the `shopware.dal` domain is enabled.

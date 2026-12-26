@@ -3584,6 +3584,7 @@ dependencies = [
  "swlsp-admin",
  "swlsp-appscript",
  "swlsp-console",
+ "swlsp-event",
  "swlsp-extension",
  "swlsp-feature",
  "swlsp-format",

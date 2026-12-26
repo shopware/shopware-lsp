@@ -16,6 +16,7 @@ pub mod hover;
 pub mod inlay;
 pub mod inspections;
 mod php_repository;
+pub mod run_order;
 pub mod scaffold;
 mod script_config;
 mod script_criteria;
@@ -145,6 +146,14 @@ fn register(server: &Registrar<'_>, s: &Services) {
         ));
         server.action(extension_points.clone());
         server.command(extension_points);
+        let run_order = Arc::new(run_order::RunOrderProvider::new(
+            s,
+            server.domain_enabled("symfony.routes"),
+            server.domain_enabled("symfony.events"),
+            Arc::new(server.server.downgrade()),
+        ));
+        server.action(run_order.clone());
+        server.command(run_order);
     }
     let admin_modules = Arc::new(admin_module::AdminModuleActionProvider::new(
         s.dal.clone(),

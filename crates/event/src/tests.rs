@@ -340,3 +340,78 @@ fn event_catalog_is_shared_until_records_change() {
     assert!(index.event("app.second").unwrap().is_some());
     index.close().unwrap();
 }
+
+#[test]
+fn event_names_are_resolved_through_constants_methods_and_variables() {
+    let directory = tempfile::tempdir().unwrap();
+    let php_index = PhpIndex::open(directory.path().join("php"), None).unwrap();
+    let index = Index::new(directory.path().join("event"), None).unwrap();
+    index.set_php_index(php_index.clone());
+    let sources = [
+        (
+            "Extension.php",
+            r"<?php
+namespace Shopware\Core\Framework\Extensions;
+abstract class Extension {}",
+        ),
+        (
+            "Subscriber.php",
+            r"<?php
+namespace App;
+use Shopware\Core\Framework\Extensions\ExtensionDispatcher;
+use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+class Loaded {}
+class Events { const LOADED = Loaded::class; const SAVED = 'app.saved'; }
+class Run extends \Shopware\Core\Framework\Extensions\Extension { public const NAME = 'run'; }
+class Subscriber implements EventSubscriberInterface
+{
+    public static function getName(): string { return 'app.named'; }
+    public static function getSubscribedEvents(): array
+    {
+        $events = [
+            // before the first
+            Events::LOADED => ['onLoaded', /* high */ \PHP_INT_MAX],
+            // a comment
+            Events::SAVED => 'onSaved',
+            self::getName() => 'onNamed',
+            Run::onPre() => 'onPre',
+            Run::NAME . '.post' => 'onPost',
+            ExtensionDispatcher::error(Run::NAME) => 'onError',
+            'channel.' . Events::SAVED => 'onChannel',
+            'channel.' . Loaded::class => 'onChannelLoaded',
+        ];
+        $other = ['app.unused' => 'onUnused'];
+        if (true) {
+            $events['app.added'] = ['onAdded', 9];
+        }
+        return $events;
+    }
+}",
+        ),
+    ];
+    for (name, source) in sources {
+        let path = directory.path().join(name);
+        std::fs::write(&path, source).unwrap();
+        let parsed = file(path.to_str().unwrap(), source);
+        php_index.index(&parsed).unwrap();
+        index.index(&parsed).unwrap();
+    }
+    for (event, method, priority) in [
+        (r"App\Loaded", "onLoaded", r"\PHP_INT_MAX"),
+        ("app.saved", "onSaved", ""),
+        ("app.named", "onNamed", ""),
+        ("run.pre", "onPre", ""),
+        ("run.post", "onPost", ""),
+        ("run.error", "onError", ""),
+        ("app.added", "onAdded", "9"),
+        ("channel.app.saved", "onChannel", ""),
+        (r"channel.App\Loaded", "onChannelLoaded", ""),
+    ] {
+        let event = require_event(&index, event);
+        let listener = assert_listener(&event, r"App\Subscriber", method);
+        assert_eq!(listener.priority, priority, "{method}");
+    }
+    assert!(index.event("app.unused").unwrap().is_none());
+    index.close().unwrap();
+    php_index.close().unwrap();
+}

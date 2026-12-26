@@ -63,6 +63,7 @@ async function main() {
       serverExecutable: 'src/serverExecutable.ts',
       projectDetection: 'src/projectDetection.ts',
       cacheReport: 'src/cacheReport.ts',
+      runOrder: 'src/runOrder.ts',
       languageConfigurationModel: 'src/languageConfigurationModel.ts',
       workspaceRoots: 'src/workspaceRoots.ts',
       workspaceClientManager: 'src/workspaceClientManager.ts',

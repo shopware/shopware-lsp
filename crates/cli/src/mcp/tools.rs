@@ -13,7 +13,8 @@ use swlsp_lsp_protocol::{
 use swlsp_uriutil::filepath;
 
 use super::{
-    McpRuntime, ToolCall, admin_components, dal_entities, extension_points, output, scaffold,
+    McpRuntime, ToolCall, admin_components, dal_entities, extension_points, output, run_order,
+    scaffold,
 };
 use crate::edit::{EditMode, apply_workspace_edit};
 use crate::features_write::{action_kind, matches_code_action_kind};
@@ -77,6 +78,7 @@ pub(crate) fn dispatch(
         admin_components::GET_TOOL => admin_components::get(runtime, decode(arguments)?),
         dal_entities::TOOL => dal_entities::run(runtime, decode(arguments)?),
         extension_points::TOOL => extension_points::run(runtime, decode(arguments)?),
+        run_order::TOOL => run_order::run(runtime, decode(arguments)?),
         _ => scaffold::dispatch(runtime, name, arguments),
     }
 }

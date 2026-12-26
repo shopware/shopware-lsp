@@ -747,6 +747,10 @@ Consequences that are easy to get wrong:
 - **MCP extension points** (`crates/cli/src/mcp/extension_points.rs`) are one
   tool over `shopware/extension-points/get`. The scaffolds in its answer are
   arguments of `shopware_scaffold`, so a new way needs a scaffold kind first.
+- **MCP run order** (`crates/cli/src/mcp/run_order.rs`) is one tool over
+  `shopware/run-order/get`. `crates/ide-shopware/src/run_order/container.rs`
+  repeats what Symfony's compiler passes do with tags and decorators, so a
+  change there needs a look at the pass it stands for.
 - **`lsp workspace-symbol` keeps its fast direct FTS path** unless `--fresh` is
   requested; do not make it restore semantic graphs by default.
 - **CLI mode changes behavior in a few places** (`initializationOptions.cliMode`):

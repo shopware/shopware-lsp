@@ -17,8 +17,16 @@ use swlsp_textutil::{eq_ignore_case, lowercase};
 use crate::model::{Event, Occurrence, OccurrenceKind, Record};
 use crate::parser::{
     is_php_event_candidate, parse_class_constants, parse_php, parse_xml, parse_yaml,
-    resolved_class_name,
+    resolved_class_name, split_literal_prefix,
 };
+
+const EXTENSION_CLASS: &str = "Shopware\\Core\\Framework\\Extensions\\Extension";
+/// The methods that name the events around the operation of an extension.
+const EXTENSION_PHASES: [(&str, &str); 3] = [
+    ("onPre()", ".pre"),
+    ("onPost()", ".post"),
+    ("onError()", ".error"),
+];
 
 type PathSet = Arc<RwLock<HashSet<String>>>;
 
@@ -142,7 +150,7 @@ impl Index {
             }
             let mut name = record.name.clone();
             if name.is_empty() {
-                name = self.constant_value(php_index, &record.expression);
+                name = self.expression_name(php_index, &record.expression);
             }
             if name.is_empty() && record.expression.is_empty() {
                 name = event_type.clone();
@@ -234,6 +242,65 @@ impl Index {
             .collect())
     }
 
+    /// The name behind an expression: `Class::CONSTANT`, one with a literal
+    /// around it (`Class::NAME.'.pre'`), or the phase of a Shopware extension
+    /// (`Class::onPre()`), or a method that returns a literal. Empty when it is only known at runtime.
+    pub fn event_name(&self, expression: &str) -> String {
+        self.expression_name(self.php_index().as_ref(), expression)
+    }
+
+    fn expression_name(&self, php_index: Option<&PhpIndex>, expression: &str) -> String {
+        let (prefix, constant) = split_literal_prefix(expression);
+        if !prefix.is_empty() {
+            let name = self.expression_name(php_index, constant);
+            return if name.is_empty() {
+                name
+            } else {
+                format!("{prefix}{name}")
+            };
+        }
+        let Some((class, member)) = expression.rsplit_once("::") else {
+            return String::new();
+        };
+        for (method, suffix) in EXTENSION_PHASES {
+            if eq_ignore_case(member, method) {
+                let extension =
+                    php_index.is_some_and(|php| php.is_subtype_of(class, EXTENSION_CLASS));
+                let name = if extension {
+                    self.constant_value(php_index, &format!("{class}::NAME"))
+                } else {
+                    String::new()
+                };
+                return with_suffix(name, suffix);
+            }
+        }
+        if let Some(method) = member.strip_suffix("()") {
+            return php_index
+                .and_then(|php| php.find_methods(class, method).into_iter().next())
+                .and_then(|method| match method.literal_returns() {
+                    [value] if value.ty.kind() == TypeKind::LiteralString => {
+                        Some(value.value.to_string())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default();
+        }
+        let Some((constant, suffix)) = member.split_once('.') else {
+            return self.constant_value(php_index, expression);
+        };
+        let literal = ['\'', '"'].into_iter().find_map(|quote| {
+            suffix
+                .strip_prefix(quote)?
+                .strip_suffix(quote)
+                .filter(|literal| !literal.contains([quote, '$', '\\']))
+        });
+        let Some(suffix) = literal else {
+            return String::new();
+        };
+        let name = self.constant_value(php_index, &format!("{class}::{constant}"));
+        with_suffix(name, suffix)
+    }
+
     /// The string value of a `Class::CONSTANT` expression, read from the
     /// class's source file and cached per PHP index revision.
     fn constant_value(&self, php_index: Option<&PhpIndex>, expression: &str) -> String {
@@ -285,7 +352,7 @@ impl Index {
             if !eq_ignore_case(&resolved, class_name) {
                 continue;
             }
-            for constant in parse_class_constants(&class, &resolved, &path) {
+            for constant in parse_class_constants(&class, &resolved, &path, &resolver) {
                 cache
                     .values
                     .insert(lowercase(&constant.expression), constant.value);
@@ -482,6 +549,13 @@ pub(crate) fn record_key(record: &Record) -> String {
         }
     }
     String::new()
+}
+
+fn with_suffix(mut name: String, suffix: &str) -> String {
+    if !name.is_empty() {
+        name.push_str(suffix);
+    }
+    name
 }
 
 pub(crate) fn normalize_name(name: &str) -> &str {

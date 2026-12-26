@@ -310,6 +310,12 @@ code publishes and the type a decorator implements, best way first. Every way
 carries the arguments for `shopware_scaffold` that write it. See
 [Extension Points](#extension-points). It needs the `symfony.services` domain.
 
+`shopware_run_order` answers "what runs here, and in what order?" for an event,
+a service tag, or anything `shopware_extension_points` takes: the listeners of
+an event, the services with a tag and the decorators around a service, first one
+first, with priorities, origin and where each is registered. See
+[Run Order](#run-order). It needs the `symfony.services` domain.
+
 The server also exposes the production
 Shopware/Symfony scaffold generators through `shopware_scaffold_catalog` and
 `shopware_scaffold`. A scaffold call previews a unified diff by default; pass
@@ -1835,6 +1841,40 @@ well; other services it calls are not, look those up by name. Classes marked
 The generated code registers itself through attributes and
 `EventSubscriberInterface`, so the plugin has to register the class as a service
 with `autowire` and `autoconfigure`.
+
+### Run Order
+
+The refactor action "Shopware: What runs for …, in what order?" shows
+everything that runs at one place. It is offered on event names, service tags,
+route names, service references, classes and methods, when more than one thing
+runs there or a listener of yours does not. In VS Code, "Shopware: What Runs
+Here, in What Order?" in the command palette takes an event, a service tag, a
+route name, a service ID or a class.
+
+A target can have several chains:
+
+- **Decorators** of a service, outermost first. That is the order of a call.
+- **Services with a tag**, when the target is the tag, has it, or iterates over
+  it. A decorator stands in the place of the service it decorates.
+- **Listeners** of an event. An extension of Shopware has one chain for each
+  phase. For a route or service, the events it publishes count.
+
+The order follows the rules of Symfony's container: priorities from tags,
+`#[AutoconfigureTag]`, `#[AsTaggedItem]`, `#[AsEventListener]`, `#[AsDecorator]`,
+`getDefaultPriority()` and `getSubscribedEvents()`, then the order of
+registration. Entries of your own project and extensions are marked. Your own
+listeners that never run, for example because the class is no service or has no
+`autoconfigure`, are listed with the reason.
+
+Some things are not known without a running shop:
+
+- Whether an extension is active. Every extension in the project counts.
+- The order of equal priorities across files. It is marked as assumed: services
+  of Shopware first, then those of plugins, then those of Symfony.
+- What code or a compiler pass adds or removes when the container is built, such
+  as telemetry listeners that a setting turns off. An installed Shopware with a
+  compiled container in `var/cache` helps: services it leaves out are not listed.
+- A tag whose name is a constant in a PHP service configuration.
 
 ### Feature Flag Support
 - Feature flag completion in PHP (`Feature::isActive()`), Twig (`feature()`), and SCSS files

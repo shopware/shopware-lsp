@@ -9,6 +9,7 @@ import {
 } from 'vscode-languageclient/node';
 import {registerEditorCommands} from './commands/editorCommands';
 import {registerScaffoldCommands} from './commands/scaffoldCommands';
+import {registerRunOrderCommands} from './commands/runOrderCommands';
 import {registerCacheCommands} from './commands/cacheCommands';
 import {registerSymfonyCatalogCommands} from './commands/symfonyCatalogCommands';
 import {registerSymfonyGenerationCommands} from './commands/symfonyGenerationCommands';
@@ -320,6 +321,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   registerTwigCatalogCommands(context, manager);
   registerTwigVariableCommands(context, manager);
   registerScaffoldCommands(context, manager);
+  registerRunOrderCommands(context, manager);
   registerSymfonyGenerationCommands(context, manager);
   registerEditorCommands(context, manager);
 }
