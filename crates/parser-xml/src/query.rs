@@ -213,6 +213,59 @@ fn trim_attribute_quotes(text: &str) -> &str {
     text.strip_suffix(quote).unwrap_or(text)
 }
 
+/// Unescapes standard XML predefined entities (`&lt;`, `&gt;`, `&amp;`,
+/// `&quot;`, `&apos;`) and numeric character references (`&#123;`, `&#x1A;`).
+/// Unknown or malformed references stay verbatim.
+pub fn unescape_xml(value: &str) -> String {
+    if !value.contains('&') {
+        return value.to_owned();
+    }
+    let bytes = value.as_bytes();
+    let mut out = String::with_capacity(value.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'&' {
+            let next = value[index..]
+                .find('&')
+                .map_or(bytes.len(), |offset| index + offset);
+            out.push_str(&value[index..next]);
+            index = next;
+            continue;
+        }
+        if let Some(semi_offset) = value[index + 1..].find(';') {
+            let entity = &value[index + 1..index + 1 + semi_offset];
+            let decoded = match entity {
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "amp" => Some('&'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if entity.starts_with('#') => {
+                    let digits = &entity[1..];
+                    let code = if let Some(hex) = digits
+                        .strip_prefix('x')
+                        .or_else(|| digits.strip_prefix('X'))
+                    {
+                        u32::from_str_radix(hex, 16).ok()
+                    } else {
+                        digits.parse::<u32>().ok()
+                    };
+                    code.and_then(|c| if c == 0 { None } else { char::from_u32(c) })
+                }
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                index += semi_offset + 2;
+                continue;
+            }
+        }
+        out.push('&');
+        index += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use swlsp_syntax::TextSize;
@@ -284,5 +337,19 @@ mod tests {
         assert_eq!(text_content(&root), "");
         assert_eq!(trim_attribute_quotes("'x"), "x");
         assert_eq!(trim_attribute_quotes("x"), "x");
+    }
+
+    #[test]
+    fn unescapes_xml_entities() {
+        assert_eq!(unescape_xml("/plain/path"), "/plain/path");
+        assert_eq!(
+            unescape_xml("/a&amp;b&lt;c&gt;&quot;d&quot;&apos;e&apos;"),
+            r#"/a&b<c>"d"'e'"#
+        );
+        assert_eq!(unescape_xml("&#47;x&#x2f;y&#X41;"), "/x/yA");
+        assert_eq!(
+            unescape_xml("&unknown;&amp;&#0;&no_semi"),
+            "&unknown;&&#0;&no_semi"
+        );
     }
 }

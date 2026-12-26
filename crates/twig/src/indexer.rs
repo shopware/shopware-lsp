@@ -16,8 +16,9 @@ use swlsp_indexer::{
     WorkspaceSymbol, WorkspaceSymbolKind, WorkspaceSymbolRange,
 };
 use swlsp_php::PhpIndex;
-use swlsp_symfony::ServiceIndex;
 use swlsp_syntax::{SyntaxNode, Tree};
+
+use crate::providers::{RouteProvider, ServiceProvider};
 
 use crate::bundle::{BundleCache, BundleNamespaces};
 use crate::compare_fold;
@@ -71,8 +72,8 @@ struct Dependencies {
     cms_config: Option<Arc<dyn crate::CmsConfigProvider>>,
     dal: Option<Arc<crate::translated::DalTypes>>,
     php: Option<PhpIndex>,
-    services: Option<Arc<ServiceIndex>>,
-    routes: Option<Arc<swlsp_symfony::RouteIndexer>>,
+    services: Option<Arc<dyn ServiceProvider>>,
+    routes: Option<Arc<dyn RouteProvider>>,
 }
 
 /// Twig templates, blocks, macros, references and extension callables of
@@ -288,7 +289,11 @@ impl TwigIndexer {
 
     /// Wires the PHP and service indexes used for globals, constant and
     /// PHP usage resolution.
-    pub fn set_dependencies(&self, php: Option<PhpIndex>, services: Option<Arc<ServiceIndex>>) {
+    pub fn set_dependencies(
+        &self,
+        php: Option<PhpIndex>,
+        services: Option<Arc<dyn ServiceProvider>>,
+    ) {
         self.bundles.clear();
         *write(&self.cms_elements) = cms::Elements::default();
         *write(&self.global_types) = None;
@@ -301,7 +306,7 @@ impl TwigIndexer {
 
     /// Wires the route index `app.user` is typed through: a route whose
     /// access control requires a user renders its templates with one.
-    pub fn set_route_index(&self, routes: Option<Arc<swlsp_symfony::RouteIndexer>>) {
+    pub fn set_route_index(&self, routes: Option<Arc<dyn RouteProvider>>) {
         write(&self.dependencies).routes = routes;
     }
 
@@ -312,28 +317,19 @@ impl TwigIndexer {
         let Some(routes) = read(&self.dependencies).routes.clone() else {
             return false;
         };
-        let Ok(routes) = routes.get_routes_view() else {
-            return false;
-        };
         let rules = self.access_control();
         if rules.is_empty() {
             return false;
         }
-        let controller = controller.trim_start_matches('\\');
-        let mut found = false;
-        for route in routes.iter() {
-            if !swlsp_textutil::eq_ignore_case(
-                route.controller.trim_start_matches('\\'),
-                controller,
-            ) {
-                continue;
-            }
-            found = true;
-            if !crate::security::route_requires_user(&rules, &route.name, &route.path) {
-                return false;
-            }
+        let Ok(routes) = routes.routes_for_controller(controller) else {
+            return false;
+        };
+        if routes.is_empty() {
+            return false;
         }
-        found
+        routes
+            .iter()
+            .all(|route| crate::security::route_requires_user(&rules, &route.name, &route.path))
     }
 
     /// The `security.access_control` rules of the workspace, in file and
@@ -388,7 +384,7 @@ impl TwigIndexer {
         read(&self.dependencies).php.clone()
     }
 
-    fn service_index(&self) -> Option<Arc<ServiceIndex>> {
+    fn service_index(&self) -> Option<Arc<dyn ServiceProvider>> {
         read(&self.dependencies).services.clone()
     }
 
@@ -1362,7 +1358,7 @@ impl TwigIndexer {
             .collect();
         let services = self.service_index();
         if let Some(services) = &services {
-            for value in services.get_twig_globals() {
+            for value in services.twig_globals() {
                 let mut global = Global {
                     name: value.name,
                     value: value.value,
@@ -1781,7 +1777,7 @@ fn all_deprecated<'a>(values: impl Iterator<Item = (bool, &'a String)>) -> Optio
     any.then_some(message)
 }
 
-fn resolve_global(global: &mut Global, services: Option<&ServiceIndex>) {
+fn resolve_global(global: &mut Global, services: Option<&dyn ServiceProvider>) {
     if !global.ty.is_empty() || global.service_id.is_empty() {
         return;
     }
@@ -1794,7 +1790,7 @@ fn resolve_global(global: &mut Global, services: Option<&ServiceIndex>) {
         if current.is_empty() || !visited.insert(swlsp_textutil::lowercase(&current)) {
             break;
         }
-        let Ok(Some(service)) = services.get_service_by_id(&current) else {
+        let Ok(Some(service)) = services.service_by_id(&current) else {
             break;
         };
         if !service.class.is_empty() {

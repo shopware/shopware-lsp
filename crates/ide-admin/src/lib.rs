@@ -47,19 +47,23 @@ fn register(server: &Registrar<'_>, s: &Services) {
     if !server.domain_enabled("administration") {
         return;
     }
-    register_administration_document_observer(server, s.admin.clone(), Some(s.paths.clone()));
+    let admin = s.get::<swlsp_admin::AdminComponentIndexer>();
+    let extensions = s.require::<swlsp_extension::ExtensionIndexer>();
+    let routes = s.require::<swlsp_symfony::RouteIndexer>();
+    let admin_api_requests = s.get::<swlsp_admin::ApiRequestIndex>();
+    register_administration_document_observer(server, admin.clone(), Some(s.paths.clone()));
     server.action(Arc::new(codeaction::AdminContextProvider::new()));
     let host: Arc<dyn WorkspaceEditHost> = Arc::new(server.server.downgrade());
     // Offers the override as a code action and runs it as a command.
     let twig_override = Arc::new(codeaction::AdminTwigOverrideProvider::new(
-        s.admin.clone(),
-        Some(s.extensions.clone()),
+        admin.clone(),
+        Some(extensions),
         Some(host),
     ));
     server.action(twig_override.clone());
     server.command(twig_override);
 
-    let Some(admin) = &s.admin else {
+    let Some(admin) = &admin else {
         return;
     };
     let index = || admin.clone();
@@ -73,17 +77,14 @@ fn register(server: &Registrar<'_>, s: &Services) {
         index(),
     )));
     server.definition(Arc::new(
-        crate::definition::AdminApiRouteDefinitionProvider::new(s.routes.clone()),
+        crate::definition::AdminApiRouteDefinitionProvider::new(routes.clone()),
     ));
     server.references(Arc::new(crate::reference::AdminReferenceProvider::new(
         Some(index()),
     )));
-    if let Some(requests) = &s.admin_api_requests {
+    if let Some(requests) = &admin_api_requests {
         server.references(Arc::new(
-            crate::reference::AdminApiRouteReferenceProvider::new(
-                s.routes.clone(),
-                requests.clone(),
-            ),
+            crate::reference::AdminApiRouteReferenceProvider::new(routes, requests.clone()),
         ));
     }
     server.hover(Arc::new(crate::hover::AdminHoverProvider::new(

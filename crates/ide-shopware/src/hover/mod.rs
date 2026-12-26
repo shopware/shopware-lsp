@@ -11,3 +11,6 @@ pub use snippet::{SnippetHoverProvider, extract_locale_from_path};
 // What the hover providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::hover::*;
+
+#[cfg(test)]
+mod tests;

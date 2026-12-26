@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt};
 
 use crate::ast::{
@@ -529,6 +530,59 @@ fn is_direct_string_value(literal: &SyntaxNode, scope: Option<&SyntaxNode>) -> b
             )
         });
     !nested && is_descendant_of(literal, scope)
+}
+
+/// The normalized `@deprecated` documentation from the Twig comment
+/// immediately preceding a block declaration. Administration component
+/// templates and Storefront block versioning share this source convention.
+pub fn block_deprecation(block_node: &SyntaxNode, source: &str) -> String {
+    for previous in find_previous_block_comments(block_node) {
+        let range = previous.range_trimmed_trivia();
+        let Some(comment) = source.get(usize::from(range.start())..usize::from(range.end())) else {
+            continue;
+        };
+        let deprecation = parse_block_deprecation(comment);
+        if !deprecation.is_empty() {
+            return deprecation;
+        }
+    }
+    String::new()
+}
+
+pub fn find_previous_block_comments(block_node: &SyntaxNode) -> Vec<SyntaxNode> {
+    let mut result = Vec::new();
+    let mut sibling = block_node.prev_sibling_or_token();
+    while let Some(current) = sibling {
+        match current {
+            NodeOrToken::Token(token) => sibling = token.prev_sibling_or_token(),
+            NodeOrToken::Node(node) => {
+                if node.kind() == TWIG_BLOCK {
+                    return result;
+                }
+                if node.kind() == TWIG_COMMENT {
+                    sibling = node.prev_sibling_or_token();
+                    result.push(node);
+                    continue;
+                }
+                return result;
+            }
+        }
+    }
+    result
+}
+
+fn parse_block_deprecation(comment: &str) -> String {
+    // ASCII lowercasing keeps byte offsets aligned with `comment`.
+    let lower = comment.to_ascii_lowercase();
+    let Some(index) = lower.find("@deprecated") else {
+        return String::new();
+    };
+    let message = comment[index + "@deprecated".len()..].trim();
+    let message = message.strip_suffix("#}").unwrap_or(message).trim();
+    if message.is_empty() {
+        return "This Twig block is deprecated".to_owned();
+    }
+    message.to_owned()
 }
 
 #[cfg(test)]

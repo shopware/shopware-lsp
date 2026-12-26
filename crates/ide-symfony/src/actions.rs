@@ -9,6 +9,10 @@ use swlsp_ide::{Registrar, Services};
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     let php = || s.php();
+    let services = s.require::<swlsp_symfony::ServiceIndex>();
+    let routes = s.require::<swlsp_symfony::RouteIndexer>();
+    let console = s.require::<swlsp_console::Index>();
+    let twig = s.require::<swlsp_twig::TwigIndexer>();
     server.action(Arc::new(codeaction::EventListenerContextProvider::new(
         php(),
     )));
@@ -16,16 +20,16 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         php(),
     )));
     server.action(Arc::new(
-        codeaction::XmlServiceSuggestionCodeActionProvider::new(Some(s.services.clone()), php()),
+        codeaction::XmlServiceSuggestionCodeActionProvider::new(Some(services.clone()), php()),
     ));
     server.action(Arc::new(
-        codeaction::PropertyServiceCodeActionProvider::new(php(), Some(s.services.clone()))
+        codeaction::PropertyServiceCodeActionProvider::new(php(), Some(services.clone()))
             .with_language_levels(s.php_language_levels.clone()),
     ));
     // Offers its generators as code actions and runs them as commands.
     let generators = Arc::new(codeaction::SymfonyGeneratorProvider::new(
         php(),
-        Some(s.services.clone()),
+        Some(services.clone()),
     ));
     server.action(generators.clone());
     server.command(generators);
@@ -43,23 +47,23 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     ));
 
     server.command(Arc::new(commands::ConsoleCatalogProvider::new(
-        s.console.clone(),
+        console,
         Some(&s.root),
     )));
     server.command(Arc::new(analytics::RouteCatalogProvider::new(
         &s.root,
-        Some(s.routes.clone()),
-        Some(s.services.clone()),
+        Some(routes),
+        Some(services.clone()),
         php(),
-        Some(s.twig.clone()),
+        Some(twig.clone()),
     )));
     server.command(Arc::new(analytics::ServiceLocatorProvider::new(
-        Some(s.services.clone()),
+        Some(services),
         php(),
     )));
     server.command(Arc::new(analytics::ProfilerCatalogProvider::new(
         &s.root,
         php(),
-        Some(s.twig.clone()),
+        Some(twig),
     )));
 }

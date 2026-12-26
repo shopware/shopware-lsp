@@ -11,5 +11,4 @@
 pub mod common;
 pub mod component_util;
 
-#[cfg(any(test, feature = "testing"))]
 pub mod test_support;

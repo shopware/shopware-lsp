@@ -146,7 +146,6 @@ pub fn counted_title(
 mod tests;
 
 /// Fixtures for the code lens tests of the domain crates.
-#[cfg(feature = "testing")]
 pub mod testing {
     use std::path::Path;
     use std::sync::Arc;
@@ -155,7 +154,6 @@ pub mod testing {
     use swlsp_lsp::{CodeLensProvider, CodeLensRequest, Context, TextDocument};
     use swlsp_lsp_protocol as protocol;
     use swlsp_php::PhpIndex;
-    use swlsp_symfony::ServiceIndex;
     use swlsp_uriutil::file_uri;
 
     use super::{OPEN_REFERENCES_COMMAND, related_target};
@@ -233,13 +231,5 @@ pub mod testing {
 
     pub fn php_index(cache: &Path) -> PhpIndex {
         PhpIndex::open(cache, None).unwrap()
-    }
-
-    pub fn service_index(root: &Path, cache: &Path, php: Option<&PhpIndex>) -> Arc<ServiceIndex> {
-        let services = Arc::new(ServiceIndex::new(&p(root), cache, None).unwrap());
-        if let Some(php) = php {
-            services.set_php_index(Some(php.clone()));
-        }
-        services
     }
 }

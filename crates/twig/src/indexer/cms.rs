@@ -182,8 +182,8 @@ impl TwigIndexer {
             }
         }
         let mut by_type = BTreeMap::new();
-        for id in services.get_services_by_tag(TAG).ok()? {
-            let Some(service) = services.get_service_by_id(&id).ok()? else {
+        for id in services.services_by_tag(TAG).ok()? {
+            let Some(service) = services.service_by_id(&id).ok()? else {
                 continue;
             };
             let class = Type::named(&service.class, vec![]);

@@ -10,7 +10,6 @@ use swlsp_lsp_phpanalysis::State;
 use swlsp_parser_php::{query as php, syntax::*};
 use swlsp_php::PhpIndex;
 use swlsp_php_resolver::NameContext;
-use swlsp_php_semantic::Document;
 use swlsp_php_types::{Kind, Type};
 use swlsp_shopware::entity_name_from_identifier;
 use swlsp_shopware_dal::{Definition, unique_entity_definition};
@@ -19,10 +18,7 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 use crate::diagnostics::common::{local_call_argument, php_type_is_subtype};
 
-pub(crate) const ENTITY_REPOSITORY_CLASS: &str =
-    r"Shopware\Core\Framework\DataAbstractionLayer\EntityRepository";
-pub(crate) const SALES_CHANNEL_REPOSITORY_CLASS: &str =
-    r"Shopware\Core\System\SalesChannel\Entity\SalesChannelRepository";
+pub(crate) use swlsp_shopware::{ENTITY_REPOSITORY_CLASS, SALES_CHANNEL_REPOSITORY_CLASS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Repository<'d> {
@@ -73,16 +69,6 @@ impl RepositoryResolver {
         });
         (!has_config).then_some(base)
     }
-}
-
-/// Cheap convention-based lookup for inspections that only need a hint,
-/// such as excluding known small tables from the unrestricted search check.
-pub(crate) fn repository_hint(document: &Document, receiver: &SyntaxNode) -> Option<String> {
-    let ty = &document.type_of(receiver).ty;
-    collection(ty)
-        .map(|class| entity_name_from_identifier(class, "Collection"))
-        .filter(|name| !name.is_empty())
-        .or_else(|| name_hint(receiver))
 }
 
 fn name_hint(receiver: &SyntaxNode) -> Option<String> {

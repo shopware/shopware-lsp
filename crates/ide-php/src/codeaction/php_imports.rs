@@ -52,7 +52,7 @@ impl ActionProvider for PhpImportsProvider {
             ],
             ..WorkspacePlan::default()
         };
-        let Ok(edit) = plan.workspace_edit() else {
+        let Ok(edit) = swlsp_lsp::compile_workspace_edit(&plan) else {
             return Vec::new();
         };
         vec![protocol::CodeAction {

@@ -1,0 +1,83 @@
+//! Shopware scaffolding, entity schemas, administration CRUD modules and
+//! extension point discovery.
+
+mod admin_module;
+pub mod diagnostics;
+pub mod extension_points;
+mod help;
+mod inspections;
+pub mod scaffold;
+
+use std::sync::Arc;
+
+use swlsp_ide::inspections::analyzer_inspection as analyzer;
+use swlsp_ide::{Domain, Registrar, Services};
+
+pub const DOMAIN: Domain = Domain {
+    id: "shopware-scaffold",
+    register,
+};
+
+pub(crate) fn entity_catalog(s: &Services) -> swlsp_shopware_entityschema::IndexedCatalog {
+    swlsp_shopware_entityschema::IndexedCatalog::new(
+        s.php.clone(),
+        Some(s.require::<swlsp_shopware_entityschema::SourceIndex>()),
+        Some(s.symbols.clone()),
+    )
+}
+
+fn register(server: &Registrar<'_>, s: &Services) {
+    let dal = s.require::<swlsp_shopware_dal::Index>();
+    let extensions = s.require::<swlsp_extension::ExtensionIndexer>();
+    let supported_versions = s.value::<swlsp_shopware::SupportedVersions>().clone();
+    let services = server
+        .domain_enabled("symfony.services")
+        .then(|| s.require::<swlsp_symfony::ServiceIndex>());
+
+    server.rule_help("shopware.scaffold", help::SCAFFOLD);
+    server.inspection(analyzer(diagnostics::EntitySnapshotAnalyzer::new(Some(
+        Arc::new(entity_catalog(s)),
+    ))));
+    server.inspection(admin_module::new_admin_module(
+        admin_module::Generator::new(
+            Arc::new(entity_catalog(s)),
+            dal.clone(),
+            supported_versions.clone(),
+        ),
+    ));
+
+    server.completion(Arc::new(admin_module::AdminModuleCompletionProvider::new(
+        admin_module::Generator::new(Arc::new(entity_catalog(s)), dal.clone(), supported_versions),
+        Arc::new(admin_module::AdminIcons::new(s.root.clone())),
+    )));
+
+    if let Some(services) = &services {
+        let extension_points = Arc::new(extension_points::ExtensionPointProvider::new(
+            s.php.clone(),
+            Some(services.clone()),
+            server
+                .domain_enabled("symfony.routes")
+                .then(|| s.require::<swlsp_symfony::RouteIndexer>()),
+            Arc::new(server.server.downgrade()),
+        ));
+        server.action(extension_points.clone());
+        server.command(extension_points);
+    }
+
+    let admin_modules = Arc::new(admin_module::AdminModuleActionProvider::new(
+        dal.clone(),
+        extensions,
+        Arc::new(server.server.downgrade()),
+    ));
+    server.action(admin_modules.clone());
+    server.command(admin_modules);
+
+    let mut scaffolds = scaffold::Provider::new(
+        &s.root,
+        s.php(),
+        Some(s.require::<swlsp_console::Index>()),
+        Some(dal),
+    );
+    scaffolds.set_entity_catalog(Arc::new(entity_catalog(s)));
+    server.command(Arc::new(scaffolds));
+}

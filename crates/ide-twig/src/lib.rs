@@ -38,12 +38,15 @@ pub const DOMAIN: Domain = Domain {
 pub(crate) fn versioning(server: &Registrar<'_>, s: &Services) -> Option<Arc<VersioningService>> {
     server
         .domain_enabled("shopware.twigVersioning")
-        .then(|| s.twig_versioning.clone())
+        .then(|| s.require::<VersioningService>())
 }
 
 fn register(server: &Registrar<'_>, s: &Services) {
+    let twig = s.require::<swlsp_twig::TwigIndexer>();
+    let twig_components = s.require::<swlsp_twigcomponent::Index>();
+    let configuration = s.require::<swlsp_symfonyconfig::Index>();
     if server.domain_enabled("symfony.twigComponents") {
-        component_props::register(server, &s.twig_components);
+        component_props::register(server, &twig_components);
     }
     server.suppressions(
         LanguageId::Twig,
@@ -52,17 +55,17 @@ fn register(server: &Registrar<'_>, s: &Services) {
             swlsp_parser_twig::syntax::HTML_COMMENT,
         ]),
     );
-    let twig = s.twig.clone();
+    let twig_observer = twig.clone();
     let lsp = server.server.downgrade();
     let update = move |path: &str, tree: Option<&swlsp_syntax::Tree>| {
-        twig.set_open_template(path, tree);
+        twig_observer.set_open_template(path, tree);
         let Some(lsp) = lsp.upgrade() else {
             return;
         };
         if lsp.initialization_options().cli_mode {
             return;
         }
-        let callers = twig.open_include_callers(path);
+        let callers = twig_observer.open_include_callers(path);
         if !callers.is_empty() {
             lsp.refresh_open_document_diagnostics(|doc| {
                 doc.language == Some(LanguageId::Twig)
@@ -103,35 +106,35 @@ fn register(server: &Registrar<'_>, s: &Services) {
 
     server.formatting(Arc::new(crate::formatting::TwigProvider::new()));
     server.signature_help(Arc::new(crate::signature::TwigMacroSignatureProvider::new(
-        s.twig.clone(),
+        twig.clone(),
     )));
     if !server.framework_presentation() {
         // Renaming a PHP symbol also renames its uses in templates.
-        let base: Arc<dyn RenameProvider> = s.php_features.clone();
+        let base: Arc<dyn RenameProvider> = s.php_rename.clone();
         let mut rename =
-            crate::refactor::PhpTwigRenameProvider::new(Some(base), Some(s.twig.clone()), s.php());
+            crate::refactor::PhpTwigRenameProvider::new(Some(base), Some(twig.clone()), s.php());
         rename.server = Some(server.server.downgrade());
         server.rename(Arc::new(rename));
         if server.domain_enabled("twig") {
             server.document_highlight(Arc::new(locals::LOCALS));
             server.semantic_tokens(Arc::new(crate::semantic::TwigSymbolProvider::new(
-                Some(s.twig.clone()),
+                Some(twig.clone()),
                 s.php(),
-                Some(s.twig_components.clone()),
+                Some(twig_components.clone()),
             )));
         }
     }
     server.file_rename(Arc::new(crate::refactor::TwigTemplateRenameProvider::new(
-        Some(s.twig.clone()),
+        Some(twig.clone()),
     )));
     server.inlay_hint(Arc::new(
-        crate::inlay::TwigVariableProvider::new(s.php()).with_twig(Some(s.twig.clone())),
+        crate::inlay::TwigVariableProvider::new(s.php()).with_twig(Some(twig.clone())),
     ));
-    server.inlay_hint(Arc::new(crate::inlay::LocalTypes(s.twig.clone(), s.php())));
+    server.inlay_hint(Arc::new(crate::inlay::LocalTypes(twig.clone(), s.php())));
     server.semantic_tokens(Arc::new(crate::semantic::TwigUxToolkitProvider::new()));
     server.document_link(Arc::new(crate::documentlink::RelatedProvider::new(
-        Some(s.twig.clone()),
-        Some(s.configuration.clone()),
+        Some(twig),
+        Some(configuration),
         s.php(),
     )));
 }
@@ -140,8 +143,11 @@ fn completion(server: &Registrar<'_>, s: &Services) {
     use crate::completion::*;
 
     let php = || s.php();
+    let twig = s.require::<swlsp_twig::TwigIndexer>();
+    let twig_components = s.require::<swlsp_twigcomponent::Index>();
+    let extensions = s.require::<swlsp_extension::ExtensionIndexer>();
     server.completion(Arc::new(TwigMacroCompletionProvider::new(Some(
-        s.twig.clone(),
+        twig.clone(),
     ))));
     server.completion(Arc::new(TwigEnumCompletionProvider::new(php())));
     // Attribute arguments naming Twig components, and container constants
@@ -153,35 +159,31 @@ fn completion(server: &Registrar<'_>, s: &Services) {
     server.completion(Arc::new(ContainerConstantCompletionProvider::new(php())));
     server.completion(Arc::new(TwigConstantCompletionProvider::new(
         php(),
-        Some(s.twig.clone()),
+        Some(twig.clone()),
     )));
     server.completion(Arc::new(TwigComponentCompletionProvider::new(Some(
-        s.twig_components.clone(),
+        twig_components.clone(),
     ))));
     server.completion(Arc::new(TwigComponentVariableCompletionProvider::new(
-        Some(s.twig_components.clone()),
+        Some(twig_components.clone()),
         php(),
     )));
     server.completion(Arc::new(TwigComponentPhpCompletionProvider::new()));
     server.completion(Arc::new(LiveComponentEventCompletionProvider::new(Some(
-        s.twig_components.clone(),
+        twig_components,
     ))));
     server.completion(Arc::new(TwigIncludeParameterCompletionProvider::new(
-        Some(s.twig.clone()),
+        Some(twig.clone()),
         php(),
     )));
     server.completion(Arc::new(TwigRenderBlockCompletionProvider::new(
-        Some(s.twig.clone()),
+        Some(twig.clone()),
         php(),
     )));
-    let mut twig = TwigCompletionProvider::new(
-        s.root.clone(),
-        Some(s.twig.clone()),
-        Some(s.extensions.clone()),
-        php(),
-    );
+    let mut twig_provider =
+        TwigCompletionProvider::new(s.root.clone(), Some(twig), Some(extensions), php());
     if server.framework_presentation() {
-        twig = twig.without_builtin_twig_completions();
+        twig_provider = twig_provider.without_builtin_twig_completions();
     }
-    server.completion(Arc::new(twig));
+    server.completion(Arc::new(twig_provider));
 }

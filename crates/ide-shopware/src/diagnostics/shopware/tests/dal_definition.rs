@@ -4,9 +4,20 @@ use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_shopware_dal as dal;
 use tempfile::TempDir;
 
-use super::php_semantic::php_index_with;
 use crate::diagnostics::shopware::*;
 use crate::diagnostics::test_support::check_problems;
+use swlsp_php::PhpIndex;
+
+fn php_index_with(fixtures: &[(&str, &str)]) -> (TempDir, PhpIndex) {
+    let dir = tempfile::tempdir().unwrap();
+    let index = PhpIndex::open(dir.path(), None).unwrap();
+    for (path, source) in fixtures {
+        index
+            .index(&ParsedFile::new(*path, source.as_bytes().to_vec()))
+            .unwrap();
+    }
+    (dir, index)
+}
 
 const FRAMEWORK: (&str, &str) = (
     "/project/vendor/Dal.php",

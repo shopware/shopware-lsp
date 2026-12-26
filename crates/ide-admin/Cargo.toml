@@ -7,7 +7,6 @@ publish.workspace = true
 
 [dependencies]
 swlsp-php = { path = "../php" }
-swlsp-ide-twig = { path = "../ide-twig" }
 swlsp-syntax.workspace = true
 swlsp-ide = { path = "../ide" }
 swlsp-lsp = { path = "../lsp" }
@@ -21,12 +20,12 @@ swlsp-parser-php = { path = "../parser-php" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-twig = { path = "../twig" }
-serde_json = "1"
+serde_json.workspace = true
 swlsp-extension = { path = "../extension" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-rewrite = { path = "../rewrite" }
 regex = "1"
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 thiserror.workspace = true
 strsim = "0.11"
 swlsp-admin-twigmigration = { path = "../admin-twigmigration" }
@@ -36,6 +35,5 @@ swlsp-suggestion = { path = "../suggestion" }
 unicode-general-category = "1.1.0"
 
 [dev-dependencies]
-swlsp-ide = { path = "../ide", features = ["testing"] }
 swlsp-indexer = { path = "../indexer" }
 tempfile = "3"

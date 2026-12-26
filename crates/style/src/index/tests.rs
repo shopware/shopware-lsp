@@ -44,6 +44,7 @@ fn index_connects_scss_declarations_and_twig_usages() {
 
 #[test]
 fn index_supports_vue_template_and_style_sections() {
+    std::hint::black_box(swlsp_parser_vue::parse as fn(&str) -> _);
     let cache = tempfile::tempdir().unwrap();
     let index = Index::new(cache.path(), None).unwrap();
     let source = "<template><div class=\"sw-panel\"></div></template>\n<style lang=\"scss\">.sw-panel { color: red; }</style>";

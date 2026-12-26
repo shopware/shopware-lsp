@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use swlsp_lsp::{BoxError, Context};
+use swlsp_indexer::{CancelToken, Result};
 use swlsp_textutil::lowercase;
 use swlsp_uriutil::filepath;
 
@@ -73,9 +73,9 @@ impl CatalogProvider {
         }
     }
 
-    pub fn catalog(&self, context: &Context, query: &str) -> Result<Vec<CatalogEntry>, BoxError> {
+    pub fn catalog(&self, cancel: &CancelToken, query: &str) -> Result<Vec<CatalogEntry>> {
         self.catalog_with_request(
-            context,
+            cancel,
             &CatalogRequest {
                 query: query.to_owned(),
                 ..CatalogRequest::default()
@@ -87,16 +87,16 @@ impl CatalogProvider {
     /// declaration wins), sorted case-insensitively and capped.
     pub fn catalog_with_request(
         &self,
-        context: &Context,
+        cancel: &CancelToken,
         request: &CatalogRequest,
-    ) -> Result<Vec<CatalogEntry>, BoxError> {
-        context.check()?;
+    ) -> Result<Vec<CatalogEntry>> {
+        cancel.check()?;
         let commands = self.index.get_commands()?;
         let query = lowercase(request.query.trim());
         let file_glob = request.file_glob.trim();
         let mut entries: HashMap<String, CatalogEntry> = HashMap::new();
         for command in &commands {
-            context.check()?;
+            cancel.check()?;
             if command.name.is_empty() || !command_matches(command, &query) {
                 continue;
             }

@@ -16,6 +16,7 @@ mod cache_manage;
 mod domains;
 mod integration;
 mod precedence;
+mod services;
 mod workspace;
 
 use std::io::{Read, Write};
@@ -32,6 +33,7 @@ pub use cache_manage::{
 };
 pub use domains::DOMAINS;
 pub use integration::{CATALOG_COMMAND, Provider as IntegrationProvider};
+pub use services::WorkspaceServices;
 pub use swlsp_ide::{Registration, Services};
 pub use workspace::{
     CloseError, Workspace, WorkspaceError, domain_for_indexer, workspace_factory,
@@ -50,12 +52,30 @@ pub struct Application {
     server: Server,
 }
 
+/// Ensures every built-in language parser crate is linked so its
+/// `swlsp_language::ParserSpec` registration is always present, including
+/// under link-time optimization and dead-code stripping.
+pub fn ensure_parsers_linked() {
+    let parsers: [fn(&str) -> swlsp_syntax::Parse; 8] = [
+        swlsp_parser_js::parse,
+        swlsp_parser_json::parse,
+        swlsp_parser_php::parse,
+        swlsp_parser_scss::parse,
+        swlsp_parser_twig::parse,
+        swlsp_parser_vue::parse,
+        swlsp_parser_xml::parse,
+        swlsp_parser_yaml::parse,
+    ];
+    std::hint::black_box(parsers);
+}
+
 impl Application {
     pub fn new(version: &str) -> Application {
         Self::with_options(version, Options::default())
     }
 
     pub fn with_options(version: &str, options: Options) -> Application {
+        ensure_parsers_linked();
         let server = Server::new(None, "", version);
         server.configure_project_detection(true, options.allow_unsupported_project);
         server.set_workspace_factory(workspace_factory());

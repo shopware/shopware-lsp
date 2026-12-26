@@ -47,7 +47,7 @@ impl WorkspaceEditHost for EditTestHost {
         plan: &WorkspacePlan,
     ) -> Result<protocol::WorkspaceEdit, BoxError> {
         *self.plan.lock().unwrap() = Some(plan.clone());
-        Ok(plan.workspace_edit()?)
+        Ok(swlsp_lsp::compile_workspace_edit(plan)?)
     }
 }
 

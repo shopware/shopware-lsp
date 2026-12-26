@@ -23,7 +23,6 @@ pub use rewrite_node::{
 };
 pub use suggestion::{SUGGESTION_FIX_ID, SuggestionFix, suggestion_bound_fixes};
 
-#[cfg(any(test, feature = "testing"))]
 pub mod test_support;
 #[cfg(test)]
 mod tests;

@@ -60,7 +60,6 @@ pub fn location_key(location: &protocol::Location) -> (String, u32, u32, u32, u3
     )
 }
 
-#[cfg(any(test, feature = "testing"))]
 pub mod test_support {
     use std::path::Path;
     use std::sync::Arc;

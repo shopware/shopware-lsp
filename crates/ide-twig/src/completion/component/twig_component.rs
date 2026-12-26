@@ -10,9 +10,8 @@ use swlsp_syntax::{LineIndex, TextRange, TextSize};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 use swlsp_twigcomponent::Index;
 
-use crate::completion::common::{
-    component_prop_detail, protocol_range, sort_completion_items, text_edit,
-};
+use crate::completion::common::{protocol_range, sort_completion_items, text_edit};
+use crate::completion::component_prop_detail;
 use crate::completion::component_util::{
     ascii_regex, kind, last_index_whitespace, request_offset, request_path, snippet, source_before,
 };

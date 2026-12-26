@@ -1,6 +1,7 @@
 //! `app.request`, `app.user` and form view variables.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_twig::query as twigquery;
@@ -210,12 +211,36 @@ class RoutedController
 ";
     let path = "/project/src/RoutedController.php";
     index_php(&php, path, controller);
-    let routes = std::sync::Arc::new(
-        swlsp_symfony::RouteIndexer::new(directory.path().join("cache"), None).unwrap(),
-    );
-    routes
-        .index(&ParsedFile::new(path, controller.as_bytes().to_vec()))
-        .unwrap();
+    struct MockRoutes;
+    impl RouteProvider for MockRoutes {
+        fn revision(&self) -> u64 {
+            1
+        }
+        fn routes_for_controller(
+            &self,
+            controller: &str,
+        ) -> swlsp_indexer::Result<Vec<RouteTarget>> {
+            let routes = match controller.trim_start_matches('\\') {
+                r"App\RoutedController::orders" => vec![RouteTarget {
+                    name: "account_orders".to_owned(),
+                    path: "/account/orders/{id}".to_owned(),
+                }],
+                r"App\RoutedController::shop" => vec![
+                    RouteTarget {
+                        name: "shop".to_owned(),
+                        path: "/shop".to_owned(),
+                    },
+                    RouteTarget {
+                        name: "account_shop".to_owned(),
+                        path: "/account/shop".to_owned(),
+                    },
+                ],
+                _ => Vec::new(),
+            };
+            Ok(routes)
+        }
+    }
+    let routes: Arc<dyn RouteProvider> = Arc::new(MockRoutes);
     twig.index(&ParsedFile::new(
         "/project/config/packages/security.yaml",
         b"security:\n    access_control:\n        - { path: ^/account, roles: ROLE_USER }\n"

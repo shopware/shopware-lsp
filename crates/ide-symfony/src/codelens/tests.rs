@@ -6,11 +6,23 @@ use swlsp_ide::codelens::testing::*;
 use swlsp_ide::codelens::*;
 use swlsp_indexer::Indexer;
 use swlsp_lsp::{CodeLensProvider, Context};
-use swlsp_symfony::{RouteIndexer, RouteUsageIndexer};
+use swlsp_symfony::{RouteIndexer, RouteUsageIndexer, ServiceIndex};
 use swlsp_twig::TwigIndexer;
 use swlsp_uriutil::file_uri;
 
 use super::*;
+
+fn service_index(
+    root: &std::path::Path,
+    cache: &std::path::Path,
+    php: Option<&swlsp_php::PhpIndex>,
+) -> Arc<ServiceIndex> {
+    let services = Arc::new(ServiceIndex::new(&p(root), cache, None).unwrap());
+    if let Some(php) = php {
+        services.set_php_index(Some(php.clone()));
+    }
+    services
+}
 
 // -- php service --
 

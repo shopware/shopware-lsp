@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use serde_json::json;
 use swlsp_extension::{CONFIG_LOCATIONS, ConfigIndex};
-use swlsp_ide_shopware::diagnostics::{ShopwareStoreComposerAnalyzer, StoreComplianceResolver};
+use swlsp_ide_shopware_review::diagnostics::{
+    ShopwareStoreComposerAnalyzer, StoreComplianceResolver,
+};
 use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::Server;
 

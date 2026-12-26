@@ -3,8 +3,7 @@
 //! Trees are never mutated: callers resolve an
 //! element in one document snapshot and compile the requested change to byte
 //! edits for that same snapshot. Ranges are byte offsets; conversion to LSP
-//! UTF-16 positions happens only in [`WorkspacePlan::workspace_edit`], which
-//! emits `swlsp-lsp-protocol` types directly.
+//! UTF-16 positions happens only at the LSP boundary (`swlsp_lsp::compile_workspace_edit`).
 
 mod handle;
 mod removal;
@@ -13,7 +12,6 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 
-use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::{LineIndex, SyntaxElement, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
 pub use handle::{ElementHandle, HandleError};
@@ -332,31 +330,26 @@ pub struct WorkspacePlan {
     pub deletes: Vec<DeleteFilePlan>,
 }
 
+/// A validated document edit set ready for conversion at the LSP boundary.
+#[derive(Debug, Clone)]
+pub struct CompiledDocumentPlan<'a> {
+    pub uri: &'a str,
+    pub version: Option<i32>,
+    pub source: &'a Arc<str>,
+    pub line_index: Option<&'a LineIndex>,
+    pub edits: Vec<Edit>,
+}
+
 impl WorkspacePlan {
-    /// Compiles the plan to an LSP workspace edit: creates first, then
-    /// document edits, then deletes. Every operation is emitted as an ordered
-    /// `documentChanges` entry; `changes` stays empty.
-    pub fn workspace_edit(&self) -> Result<protocol::WorkspaceEdit> {
-        let mut result = protocol::WorkspaceEdit::default();
+    /// Validates URIs and compiles every document's edits in declaration order
+    /// (creates, then documents, then deletes).
+    pub fn compile(&self) -> Result<Vec<CompiledDocumentPlan<'_>>> {
         let mut seen: HashSet<&str> =
             HashSet::with_capacity(self.creates.len() + self.documents.len() + self.deletes.len());
         for created in &self.creates {
             check_uri(&mut seen, &created.uri, "create-file")?;
-            result.document_changes.push(resource_change(
-                protocol::CREATE_FILE_OPERATION,
-                &created.uri,
-            ));
-            if !created.content.is_empty() {
-                result.document_changes.push(text_document_change(
-                    &created.uri,
-                    None,
-                    vec![protocol::TextEdit::new(
-                        protocol::Range::default(),
-                        created.content.clone(),
-                    )],
-                ));
-            }
         }
+        let mut compiled = Vec::with_capacity(self.documents.len());
         for document in &self.documents {
             check_uri(&mut seen, &document.uri, "document")?;
             let in_document = |error: RewriteError| RewriteError::InDocument {
@@ -370,61 +363,18 @@ impl WorkspacePlan {
                     .map_err(in_document)?;
             }
             let edits = builder.finish().map_err(in_document)?;
-            let owned;
-            let line_index = match &document.line_index {
-                Some(index) => index.as_ref(),
-                None => {
-                    owned = LineIndex::new(document.source.clone());
-                    &owned
-                }
-            };
-            let protocol_edits = edits
-                .into_iter()
-                .map(|edit| {
-                    protocol::TextEdit::new(protocol_range(line_index, edit.range), edit.new_text)
-                })
-                .collect();
-            result.document_changes.push(text_document_change(
-                &document.uri,
-                document.version,
-                protocol_edits,
-            ));
+            compiled.push(CompiledDocumentPlan {
+                uri: &document.uri,
+                version: document.version,
+                source: &document.source,
+                line_index: document.line_index.as_deref(),
+                edits,
+            });
         }
         for deleted in &self.deletes {
             check_uri(&mut seen, &deleted.uri, "delete-file")?;
-            result.document_changes.push(resource_change(
-                protocol::DELETE_FILE_OPERATION,
-                &deleted.uri,
-            ));
         }
-        Ok(result)
-    }
-}
-
-/// A `documentChanges` text-document edit. `version` serializes as `null`
-/// when absent, as LSP requires for versionless edits.
-fn text_document_change(
-    uri: &str,
-    version: Option<i32>,
-    edits: Vec<protocol::TextEdit>,
-) -> protocol::DocumentChange {
-    protocol::DocumentChange {
-        text_document: Some(protocol::OptionalVersionedTextDocumentIdentifier {
-            uri: uri.to_owned(),
-            version,
-        }),
-        edits,
-        ..protocol::DocumentChange::default()
-    }
-}
-
-/// A `documentChanges` resource operation with default options.
-fn resource_change(kind: &str, uri: &str) -> protocol::DocumentChange {
-    protocol::DocumentChange {
-        kind: kind.to_owned(),
-        uri: uri.to_owned(),
-        options: Some(protocol::ResourceOperationOptions::default()),
-        ..protocol::DocumentChange::default()
+        Ok(compiled)
     }
 }
 
@@ -436,22 +386,6 @@ fn check_uri<'a>(seen: &mut HashSet<&'a str>, uri: &'a str, what: &'static str) 
         return Err(RewriteError::DuplicateDocument(uri.to_owned()));
     }
     Ok(())
-}
-
-/// Converts a byte range to an LSP UTF-16 range.
-pub fn protocol_range(line_index: &LineIndex, range: TextRange) -> protocol::Range {
-    let (start_line, start_character) = line_index.position_utf16(range.start().into());
-    let (end_line, end_character) = line_index.position_utf16(range.end().into());
-    protocol::Range {
-        start: protocol::Position {
-            line: start_line,
-            character: start_character,
-        },
-        end: protocol::Position {
-            line: end_line,
-            character: end_character,
-        },
-    }
 }
 
 #[cfg(test)]

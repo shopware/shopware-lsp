@@ -5,5 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "dump-cst-json"
+path = "src/bin/dump-cst-json.rs"
+test = false
+
 [dependencies]
+swlsp-language = { path = "../language" }
 swlsp-syntax.workspace = true

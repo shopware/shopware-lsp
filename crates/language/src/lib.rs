@@ -1,7 +1,11 @@
 //! Built-in language registry: maps language ids and file extensions to
 //! parsers.
+//!
+//! Each `swlsp-parser-<language>` crate registers its parser entrypoints via
+//! [`ParserSpec`] using `swlsp_syntax::inventory::submit!`, so crates that only
+//! need [`LanguageId`] or a subset of languages do not depend on every parser.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use swlsp_syntax::Parse;
 
@@ -17,6 +21,33 @@ pub enum LanguageId {
     Yaml,
 }
 
+/// Parser entrypoints registered by a `swlsp-parser-<language>` crate.
+pub struct ParserSpec {
+    pub language: LanguageId,
+    pub parse: fn(&str) -> Parse,
+    pub parse_shared: fn(Arc<str>) -> Parse,
+}
+
+swlsp_syntax::inventory::collect!(ParserSpec);
+
+static PARSERS: OnceLock<[Option<&'static ParserSpec>; 8]> = OnceLock::new();
+
+fn parsers() -> &'static [Option<&'static ParserSpec>; 8] {
+    PARSERS.get_or_init(|| {
+        let mut table = [None; 8];
+        for spec in swlsp_syntax::inventory::iter::<ParserSpec> {
+            let slot = &mut table[spec.language.index()];
+            assert!(
+                slot.is_none(),
+                "duplicate parser registration for {:?}",
+                spec.language
+            );
+            *slot = Some(spec);
+        }
+        table
+    })
+}
+
 impl LanguageId {
     pub const ALL: [LanguageId; 8] = [
         LanguageId::JavaScript,
@@ -28,6 +59,19 @@ impl LanguageId {
         LanguageId::Xml,
         LanguageId::Yaml,
     ];
+
+    const fn index(self) -> usize {
+        match self {
+            LanguageId::JavaScript => 0,
+            LanguageId::Json => 1,
+            LanguageId::Php => 2,
+            LanguageId::Scss => 3,
+            LanguageId::Twig => 4,
+            LanguageId::Vue => 5,
+            LanguageId::Xml => 6,
+            LanguageId::Yaml => 7,
+        }
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -71,31 +115,13 @@ impl LanguageId {
 
     /// Parses `source` with the language's native lossless parser.
     pub fn parse(self, source: &str) -> Option<Parse> {
-        match self {
-            LanguageId::Json => Some(swlsp_parser_json::parse(source)),
-            LanguageId::JavaScript => Some(swlsp_parser_js::parse(source)),
-            LanguageId::Xml => Some(swlsp_parser_xml::parse(source)),
-            LanguageId::Scss => Some(swlsp_parser_scss::parse(source)),
-            LanguageId::Php => Some(swlsp_parser_php::parse(source)),
-            LanguageId::Twig => Some(swlsp_parser_twig::parse(source)),
-            LanguageId::Yaml => Some(swlsp_parser_yaml::parse(source)),
-            LanguageId::Vue => Some(swlsp_parser_vue::parse(source)),
-        }
+        parsers()[self.index()].map(|spec| (spec.parse)(source))
     }
 
     /// Like [`LanguageId::parse`], but the tree shares `source` instead of
     /// copying it, so callers that already hold the text in an `Arc<str>`
     /// keep a single copy.
     pub fn parse_shared(self, source: Arc<str>) -> Option<Parse> {
-        match self {
-            LanguageId::Json => Some(swlsp_parser_json::parse_shared(source)),
-            LanguageId::JavaScript => Some(swlsp_parser_js::parse_shared(source)),
-            LanguageId::Xml => Some(swlsp_parser_xml::parse_shared(source)),
-            LanguageId::Scss => Some(swlsp_parser_scss::parse_shared(source)),
-            LanguageId::Php => Some(swlsp_parser_php::parse_shared(source)),
-            LanguageId::Twig => Some(swlsp_parser_twig::parse_shared(source)),
-            LanguageId::Yaml => Some(swlsp_parser_yaml::parse_shared(source)),
-            LanguageId::Vue => Some(swlsp_parser_vue::parse_shared(source)),
-        }
+        parsers()[self.index()].map(|spec| (spec.parse_shared)(source))
     }
 }

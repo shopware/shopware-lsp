@@ -13,9 +13,8 @@ swlsp-parser-yaml = { path = "../parser-yaml" }
 glob = "0.3"
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-php = { path = "../php" }
-swlsp-php-types = { path = "../php-types" }
 swlsp-textutil = { path = "../textutil" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

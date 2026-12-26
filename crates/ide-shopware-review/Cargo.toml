@@ -1,0 +1,39 @@
+[package]
+name = "swlsp-ide-shopware-review"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+swlsp-admin = { path = "../admin" }
+swlsp-extension = { path = "../extension" }
+swlsp-ide = { path = "../ide" }
+swlsp-indexer = { path = "../indexer" }
+swlsp-language = { path = "../language" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-parser-js = { path = "../parser-js" }
+swlsp-parser-json = { path = "../parser-json" }
+swlsp-parser-php = { path = "../parser-php" }
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-parser-xml = { path = "../parser-xml" }
+swlsp-php = { path = "../php" }
+swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-php-semantic = { path = "../php-semantic" }
+swlsp-php-types = { path = "../php-types" }
+swlsp-rewrite = { path = "../rewrite" }
+swlsp-shopware = { path = "../shopware" }
+swlsp-sql = { path = "../sql" }
+swlsp-symfony = { path = "../symfony" }
+swlsp-syntax.workspace = true
+swlsp-textutil = { path = "../textutil" }
+swlsp-theme = { path = "../theme" }
+swlsp-uriutil = { path = "../uriutil" }
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

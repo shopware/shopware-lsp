@@ -134,7 +134,7 @@ the lockfile.
 | `crates/cli` | Shipped `shopware-lsp` binary: `serve`, `check`, `index`, feature commands, MCP; flags declared in `src/args.rs` |
 | `crates/app` | Workspace construction, ownership, indexer wiring, the list of domains (`src/domains.rs`) and the order between their providers (`src/precedence.rs`) |
 | `crates/ide` | The contract of the domain crates: `Registrar`, `Services`, `Domain`; the analyzer and inspection contracts (`diagnostics`, `inspections`); and one module per request kind with the helpers and test fixtures the domains share |
-| `crates/ide-<domain>` | One domain's IDE features (`php`, `symfony`, `twig`, `style`, `admin`, `shopware`): its `register` function and one module per request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, `diagnostics`, `inspections`, …) |
+| `crates/ide-<domain>` | One domain's IDE features (`php`, `symfony`, `twig`, `style`, `admin`, `format`, `shopware`, `shopware-migration`, `shopware-review`, `shopware-scaffold`): its `register` function and one module per request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, `diagnostics`, `inspections`, …) |
 | `crates/lsp` | JSON-RPC/LSP server, document lifecycle, configuration, protocol conversion, inspection and quick-fix infrastructure |
 | `crates/lsp-protocol` | LSP types (`lsp-types`) plus Shopware protocol extensions |
 | `crates/lsp-phpsemantic`, `crates/lsp-phpanalysis` | The PHP language features and the per-document PHP analysis they share with every domain |
@@ -257,11 +257,9 @@ Provider traits live in `crates/lsp/src/providers.rs`. IDE features are
 grouped by domain: `crates/ide-<domain>` holds a domain's providers and
 registers them (each request kind is a module of the domain crate, such as
 `crates/ide-twig/src/hover`). What several domains share for one request kind
-lives in the module of the same name in `crates/ide`. Domain crates depend
-on each other in one direction only (`ide-twig` on `ide-symfony`, `ide-admin`
-on `ide-twig`); the others depend on no domain. Do not add a dependency the
-other way round: move the shared piece into `crates/ide` instead. A normal new
-provider change should:
+lives in the module of the same name in `crates/ide`. Domain crates must not
+depend on each other: move anything shared between domains into `crates/ide`
+instead. A normal new provider change should:
 
 1. depend on domain indexes/services through its constructor;
 2. return quickly for unsupported languages or contexts;

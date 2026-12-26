@@ -22,7 +22,7 @@ use swlsp_parser_js::syntax::{JS_ARGUMENT_LIST, JS_CALL_EXPRESSION, TK_COMMA};
 use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextSize};
 use swlsp_uriutil::filepath;
 
-use swlsp_ide_twig::signature::twig_macro::markdown;
+use swlsp_ide::hover::markdown;
 
 pub struct AdminSignatureProvider {
     index: Arc<AdminComponentIndexer>,

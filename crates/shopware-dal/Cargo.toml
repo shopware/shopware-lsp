@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 swlsp-syntax.workspace = true
-rowan = { workspace = true, features = ["serde1"] }
+rowan.workspace = true
 swlsp-indexer = { path = "../indexer" }
 swlsp-parser-js = { path = "../parser-js" }
 swlsp-parser-php = { path = "../parser-php" }
@@ -17,7 +17,7 @@ swlsp-php-types = { path = "../php-types" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 regex = "1"
 
 [dev-dependencies]

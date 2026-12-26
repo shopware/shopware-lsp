@@ -7,8 +7,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use swlsp_parser_twig::ast::{AstNode, TwigBlock as TwigBlockNode};
-use swlsp_parser_twig::syntax::{TWIG_BLOCK, TWIG_COMMENT};
-use swlsp_syntax::rowan::NodeOrToken;
+use swlsp_parser_twig::query::find_previous_block_comments;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 
 use crate::documentation::documentation_before;
@@ -158,58 +157,7 @@ fn find_blocks(root: &SyntaxNode, source: &str, line_index: &LineIndex, file: &m
     }
 }
 
-/// The normalized `@deprecated` documentation from the Twig comment
-/// immediately preceding a block declaration. Administration component
-/// templates and Storefront block versioning share this source convention.
-pub fn block_deprecation(block_node: &SyntaxNode, source: &str) -> String {
-    for previous in find_previous_block_comments(block_node) {
-        let range = previous.range_trimmed_trivia();
-        let Some(comment) = source.get(usize::from(range.start())..usize::from(range.end())) else {
-            continue;
-        };
-        let deprecation = parse_block_deprecation(comment);
-        if !deprecation.is_empty() {
-            return deprecation;
-        }
-    }
-    String::new()
-}
-
-fn find_previous_block_comments(block_node: &SyntaxNode) -> Vec<SyntaxNode> {
-    let mut result = Vec::new();
-    let mut sibling = block_node.prev_sibling_or_token();
-    while let Some(current) = sibling {
-        match current {
-            NodeOrToken::Token(token) => sibling = token.prev_sibling_or_token(),
-            NodeOrToken::Node(node) => {
-                if node.kind() == TWIG_BLOCK {
-                    return result;
-                }
-                if node.kind() == TWIG_COMMENT {
-                    sibling = node.prev_sibling_or_token();
-                    result.push(node);
-                    continue;
-                }
-                return result;
-            }
-        }
-    }
-    result
-}
-
-fn parse_block_deprecation(comment: &str) -> String {
-    // ASCII lowercasing keeps byte offsets aligned with `comment`.
-    let lower = comment.to_ascii_lowercase();
-    let Some(index) = lower.find("@deprecated") else {
-        return String::new();
-    };
-    let message = comment[index + "@deprecated".len()..].trim();
-    let message = message.strip_suffix("#}").unwrap_or(message).trim();
-    if message.is_empty() {
-        return "This Twig block is deprecated".to_owned();
-    }
-    message.to_owned()
-}
+pub use swlsp_parser_twig::query::block_deprecation;
 
 /// Parses a Twig source that is not part of the index.
 pub fn parse_twig(file_path: &str, content: &str) -> TwigFile {

@@ -20,8 +20,8 @@ use crate::analytics::twig_template_usage_catalog::{
 };
 use crate::analytics::{
     Result, SourceLineResolver, check, errorf, is_zero, optional_file_uri, range_start,
+    utf8_lossy_per_byte,
 };
-use swlsp_ide_symfony::analytics::profiler::utf8_lossy_per_byte;
 use swlsp_textutil::lowercase;
 
 pub const LIST_TWIG_TEMPLATE_VARIABLES_COMMAND: &str =
