@@ -49,6 +49,8 @@ mod locals;
 mod loop_binding;
 mod macro_return;
 mod macros;
+mod missing_block;
+pub use missing_block::BlockLinks;
 mod narrowing;
 mod origin;
 pub use origin::{OriginKind, OriginTrace, VariableOrigin};

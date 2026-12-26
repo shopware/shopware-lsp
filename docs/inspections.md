@@ -2078,13 +2078,14 @@ Languages: twig. Domain: `shopware.theme`.
 
 ## `shopware.twig_versioning`
 
-Storefront block overrides whose `shopware-block` version comment is missing, outdated or unmatched, and overrides of deprecated or unchanged blocks. Opt-in.
+Storefront block overrides whose `shopware-block` version comment is missing, outdated or unmatched, and overrides of missing, deprecated or unchanged blocks. Opt-in.
 
 Languages: twig. Domain: `shopware.twigVersioning`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
 | `twig.block.deprecated` | warning | yes |
+| `twig.block.missing` | warning | yes |
 | `twig.block.redundant_override` | hint | yes |
 | `twig.versioning.comment_missing` | warning | no |
 | `twig.versioning.original_missing` | warning | yes |
@@ -2093,6 +2094,11 @@ Languages: twig. Domain: `shopware.twigVersioning`.
 **`twig.block.deprecated`**
 
 - Fix: Override the block the upstream deprecation note names instead; the deprecated block is removed with the version in the note.
+
+**`twig.block.missing`**
+
+- Fix: No parent template has the block, usually because a Shopware update removed, renamed or moved it. Move the content to a block the parent has. Delete the override only when no Shopware version the extension supports has the block.
+- Exceptions: Blocks nested in another block are new blocks and not reported, nor are overrides whose parents are not all in the project or are computed at runtime. Overrides with a versioning comment are reported as twig.versioning.original_missing.
 
 **`twig.block.redundant_override`**
 
@@ -2106,7 +2112,7 @@ Languages: twig. Domain: `shopware.twigVersioning`.
 **`twig.versioning.original_missing`**
 
 - Fix: The upstream block is gone or moved. Find where the content lives now and move the override there, or delete it.
-- Exceptions: Blocks without a versioning comment are not reported.
+- Exceptions: Blocks without a versioning comment are reported as twig.block.missing.
 
 **`twig.versioning.outdated`**
 

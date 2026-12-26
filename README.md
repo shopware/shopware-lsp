@@ -95,7 +95,7 @@ for supported platforms and global installation.
   configuration and feature flags.
 - **Twig block versioning** that follows inheritance across Shopware core,
   vendor packages, themes and your extensions, and tells you when an
-  overridden block changed upstream.
+  overridden block changed upstream or no longer exists.
 - **Administration**: components, props, slots, events, methods, computed
   properties and extension blocks.
 - **Data Abstraction Layer**: completion, navigation, type inference,

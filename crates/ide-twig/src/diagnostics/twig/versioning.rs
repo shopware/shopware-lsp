@@ -14,6 +14,7 @@ pub const TWIG_VERSIONING_ORIGINAL_MISSING_CODE: &str = "twig.versioning.origina
 pub const TWIG_VERSIONING_OUTDATED_CODE: &str = "twig.versioning.outdated";
 pub const TWIG_VERSIONING_COMMENT_MISSING_CODE: &str = "twig.versioning.comment_missing";
 pub const TWIG_BLOCK_DEPRECATED_CODE: &str = "twig.block.deprecated";
+pub const TWIG_BLOCK_MISSING_CODE: &str = "twig.block.missing";
 pub const TWIG_BLOCK_REDUNDANT_OVERRIDE_CODE: &str = "twig.block.redundant_override";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +79,7 @@ impl ProblemAnalyzer for TwigVersioningAnalyzer {
             return Ok(Vec::new());
         }
         let resolutions = versioning.resolve_blocks(&current)?;
+        let missing = versioning.missing_block_overrides(&current)?;
         let bodies = match document.root() {
             Some(root) => swlsp_twig::block_bodies(&root, document.source()),
             None => Default::default(),
@@ -113,6 +115,16 @@ impl ProblemAnalyzer for TwigVersioningAnalyzer {
                     )],
                     ..Problem::default()
                 });
+            }
+
+            // A tracked override is reported below as `original_missing`.
+            if !block.has_versioning_comment && missing.contains(&block.name) {
+                problems.push(missing_block_problem(
+                    block,
+                    &versioning.block_origins(&current, &block.name)?,
+                    payload_value(&payload),
+                ));
+                continue;
             }
 
             let body = bodies.get(&block.range);
@@ -227,6 +239,36 @@ impl ProblemAnalyzer for TwigVersioningAnalyzer {
             });
         }
         Ok(problems)
+    }
+}
+
+fn missing_block_problem(
+    block: &swlsp_twig::TwigBlock,
+    origins: &[TwigBlockHash],
+    payload: Option<serde_json::Value>,
+) -> Problem {
+    let mut message = format!(
+        "No installed parent template has the block {:?}, so this override is not rendered",
+        block.name
+    );
+    if let [origin] = origins {
+        message.push_str(&format!(
+            "; {} has a block of this name",
+            origin.relative_path
+        ));
+    }
+    Problem {
+        id: TWIG_BLOCK_MISSING_CODE.into(),
+        range: block.name_range,
+        message,
+        payload,
+        related_information: origins
+            .iter()
+            .map(|origin| {
+                block_related_information(origin, "A block with the same name exists here")
+            })
+            .collect(),
+        ..Problem::default()
     }
 }
 

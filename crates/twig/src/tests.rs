@@ -4,6 +4,7 @@ mod extension;
 mod indexer;
 mod inference;
 mod misc;
+mod missing_block;
 mod parser;
 mod references;
 mod semantic;

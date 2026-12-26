@@ -12,6 +12,7 @@ use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 
 use crate::documentation::documentation_before;
+use crate::missing_block::{BlockLinks, block_links, is_top_level};
 use crate::path::{VERSION_COMMENT_PREFIX, bundle_name_by_path, convert_to_relative_path};
 use crate::reference::{TemplateReferenceKind, twig_template_references};
 
@@ -34,6 +35,7 @@ pub struct TwigFile {
     pub blocks: BTreeMap<String, TwigBlock>,
     pub extends_file: String,
     pub extends_tag_line: i64,
+    pub links: BlockLinks,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +72,8 @@ pub struct TwigBlock {
     pub version_comment_range: Option<TextRange>,
     pub version_comment: Option<TwigVersionComment>,
     pub deprecation: String,
+    /// Written directly in the template, not inside another construct.
+    pub top_level: bool,
 }
 
 pub(crate) fn calculate_block_hash(content: &str) -> String {
@@ -148,6 +152,7 @@ fn find_blocks(root: &SyntaxNode, source: &str, line_index: &LineIndex, file: &m
                 version_comment_range,
                 version_comment,
                 deprecation,
+                top_level: is_top_level(&node),
             },
         );
     }
@@ -238,6 +243,7 @@ pub fn parse_twig_tree(file_path: &str, tree: Option<&Tree>, line_index: &LineIn
     if source.contains("block") {
         find_blocks(&root, source, line_index, &mut file);
     }
+    file.links = block_links(&root);
     if !source.contains("extends") && !source.contains("sw_extends") {
         return file;
     }
