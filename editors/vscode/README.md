@@ -155,6 +155,7 @@ entities, properties and locales of your project either way.
 | Missing required component props | Warning | Twig (admin) |
 | Invalid block references | Error | Twig (admin) |
 | Non-existent parent component | Error | JS/TS (admin) |
+| Overrides of blocks no parent template has | Warning | Twig |
 | Outdated block version | Warning | Twig |
 | Missing block version comment (opt-in) | Warning | Twig |
 

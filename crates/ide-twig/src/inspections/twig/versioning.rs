@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::diagnostics::{
-    TWIG_BLOCK_DEPRECATED_CODE, TWIG_BLOCK_REDUNDANT_OVERRIDE_CODE,
+    TWIG_BLOCK_DEPRECATED_CODE, TWIG_BLOCK_MISSING_CODE, TWIG_BLOCK_REDUNDANT_OVERRIDE_CODE,
     TWIG_VERSIONING_COMMENT_MISSING_CODE, TWIG_VERSIONING_ORIGINAL_MISSING_CODE,
     TWIG_VERSIONING_OUTDATED_CODE, TwigVersioningAnalyzer, TwigVersioningPayload,
 };
@@ -36,7 +36,7 @@ pub fn new_twig_versioning(versioning: Option<Arc<VersioningService>>) -> Arc<dy
     Arc::new(BoundInspection {
         definition: InspectionDefinition {
             id: "shopware.twig_versioning".into(),
-            description: "Storefront block overrides whose `shopware-block` version comment is missing, outdated or unmatched, and overrides of deprecated or unchanged blocks. Opt-in.",
+            description: "Storefront block overrides whose `shopware-block` version comment is missing, outdated or unmatched, and overrides of missing, deprecated or unchanged blocks. Opt-in.",
             domain: "shopware.twigVersioning",
             scope: InspectionScope::Framework,
             languages: vec![LanguageId::Twig],
@@ -47,6 +47,7 @@ pub fn new_twig_versioning(versioning: Option<Arc<VersioningService>>) -> Arc<dy
                     true,
                 ),
                 problem(TWIG_BLOCK_DEPRECATED_CODE, Severity::WARNING, false),
+                problem(TWIG_BLOCK_MISSING_CODE, Severity::WARNING, false),
                 problem(TWIG_BLOCK_REDUNDANT_OVERRIDE_CODE, Severity::HINT, false),
                 problem(
                     TWIG_VERSIONING_ORIGINAL_MISSING_CODE,

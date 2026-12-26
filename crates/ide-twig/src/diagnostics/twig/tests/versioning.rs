@@ -221,3 +221,56 @@ fn twig_versioning_analyzer_ignores_parent_delegation() {
         source,
     );
 }
+
+#[test]
+fn twig_versioning_analyzer_reports_untracked_override_of_missing_block() {
+    let root = tempdir();
+    let index = twig_index(&root.path().join("cache"));
+    index_file(
+        index.as_ref(),
+        &join(root.path(), CORE_EXAMPLE),
+        "{% block page %}{% block content %}core{% endblock %}{% endblock %}",
+    );
+    let moved = join(
+        root.path(),
+        "src/Storefront/Resources/views/storefront/layout/header.html.twig",
+    );
+    index_file(
+        index.as_ref(),
+        &moved,
+        "\n{% block moved %}header{% endblock %}",
+    );
+    index_file(
+        index.as_ref(),
+        &join(
+            root.path(),
+            "custom/plugins/Other/src/Resources/views/storefront/other.html.twig",
+        ),
+        "{% block removed %}unrelated{% endblock %}",
+    );
+    let source = "{% sw_extends '@Storefront/storefront/page/example.html.twig' %}
+{% block {|twig.versioning.comment_missing:content|} %}{% block added %}new{% endblock %}{% endblock %}
+{% block {|twig.block.missing:removed|} %}{% block inner %}gone{% endblock %}{% endblock %}
+{% block {|twig.block.missing:moved|} %}{{ parent() }}{% endblock %}";
+    let (_, problems) = check_problems(
+        &analyzer(&root.path().to_string_lossy(), &index, ""),
+        &swlsp_uriutil::file_uri(&join(root.path(), PLUGIN_EXAMPLE)),
+        source,
+    );
+    let find = |name: &str| {
+        problems
+            .iter()
+            .find(|problem| problem.message.contains(name))
+            .unwrap()
+    };
+    assert!(find("\"removed\"").related_information.is_empty());
+    let moved_problem = find("\"moved\"");
+    assert!(
+        moved_problem
+            .message
+            .contains("@Storefront/storefront/layout/header.html.twig")
+    );
+    let location = &moved_problem.related_information[0].location;
+    assert_eq!(location.uri, swlsp_uriutil::file_uri(&moved));
+    assert_eq!(location.range.start.line, 1);
+}

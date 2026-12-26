@@ -39,6 +39,10 @@ impl VersioningService {
         }
     }
 
+    pub(crate) fn index(&self) -> Option<&TwigIndexer> {
+        self.index.as_deref()
+    }
+
     pub fn resolve(
         &self,
         file: &TwigFile,

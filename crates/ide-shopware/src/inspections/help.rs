@@ -1251,6 +1251,16 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "",
     ),
     help(
+        "twig.block.missing",
+        "No parent template has the block, usually because a Shopware update removed, renamed \
+         or moved it. Move the content to a block the parent has. Delete the override only when no \
+         Shopware version the extension supports has the block.",
+        "Blocks nested in another block are new blocks and not reported, nor are overrides \
+         whose parents are not all in the project or are computed at runtime. Overrides with a \
+         versioning comment are reported as twig.versioning.original_missing.",
+        "",
+    ),
+    help(
         "twig.block.redundant_override",
         "The block repeats its parent unchanged: remove the override, or replace its body \
          with {{ parent() }}; a quick fix does the latter.",
@@ -1276,7 +1286,7 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "twig.versioning.original_missing",
         "The upstream block is gone or moved. Find where the content lives now and move the \
          override there, or delete it.",
-        "Blocks without a versioning comment are not reported.",
+        "Blocks without a versioning comment are reported as twig.block.missing.",
         "",
     ),
 ];
