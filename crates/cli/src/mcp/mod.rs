@@ -11,6 +11,7 @@
 mod admin_components;
 mod catalog;
 mod dal_entities;
+mod extension_points;
 mod prompts;
 pub(crate) mod scaffold;
 mod schema;
@@ -44,6 +45,7 @@ For plugin/artifact requests always use shopware_scaffold with family=\"shopware
 For DAL entity, definition, mapping, EntityExtension, or BulkEntityExtension requests, always run shopware_entity_schema_bootstrap, optionally field-types/search/load, then shopware_entity_schema_preview and shopware_entity_schema_apply; never handwrite entity PHP, services, migrations, or snapshots, and do not use shopware_scaffold for entities. \
 For an Administration API service or TypeScript types of the Admin API actions of a PHP controller always use shopware_admin_api_service with the controller path; it creates the service or adds the missing actions to the existing one, so never handwrite those methods or types. \
 Before writing or changing an Administration template or component, find existing components with shopware_admin_components and read their props, events, slots and blocks with shopware_admin_component instead of guessing them. \
+Before changing what a Shopware service, controller or Store API route does from an extension, call shopware_extension_points with the route name, service ID or class to see its extensions, events and decoration, then pass one of the returned scaffolds to shopware_scaffold with family=\"shopware\" and the target directory. Prefer an extension or event over a decorator when it does the job. \
 Before using DAL fields or associations in a Criteria, filter or write payload, look them up with shopware_dal_entities, for example entity=\"order\" with associationPath=\"lineItems.product\"; it is read-only and needs no entity-schema bootstrap. \
 Bootstrap is intentionally compact. Call shopware_entity_schema_field_types to list field ids or fetch one exact copyable template; never inspect content.json or temporary MCP payload files. \
 Only choose definition kinds advertised by bootstrap.definitionKinds. Set spec.definitionKind=\"mapping\" for MappingEntityDefinition requests, spec.definitionKind=\"extension\" plus an indexed extendedDefinitionClass/entityName for EntityExtension requests, or spec.definitionKind=\"bulk-extension\" with one bulkExtensions entry per indexed target. \

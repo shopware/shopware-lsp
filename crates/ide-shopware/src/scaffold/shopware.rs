@@ -251,24 +251,19 @@ impl Provider {
                 ))
             }
             "event-listener" => {
-                let event_class = option_string(options, "event", "")
-                    .trim_matches(|c| c == '\\' || c == ' ')
-                    .to_owned();
-                if event_class.is_empty() || !event_class.contains('\\') {
-                    return Err(errorf!("event-listener scaffold requires an event class"));
-                }
-                let event_short = event_class
-                    .rsplit_once('\\')
-                    .map_or(event_class.as_str(), |(_, short)| short);
-                let listener_class = pascal_name(&name);
-                let primary = join(&[&format!("{listener_class}.php")]);
-                Ok((
-                    vec![generated(
-                        primary.clone(),
-                        event_listener_php(&namespace, &listener_class, &event_class, event_short),
-                    )],
-                    primary,
-                ))
+                let primary = join(&[&format!("{class_name}.php")]);
+                let content = self.event_listener(&namespace, &class_name, options)?;
+                Ok((vec![generated(primary.clone(), content)], primary))
+            }
+            "extension-subscriber" => {
+                let primary = join(&[&format!("{class_name}.php")]);
+                let content = self.extension_subscriber(&namespace, &class_name, options)?;
+                Ok((vec![generated(primary.clone(), content)], primary))
+            }
+            "service-decorator" => {
+                let primary = join(&[&format!("{class_name}.php")]);
+                let content = self.service_decorator(&namespace, &class_name, options)?;
+                Ok((vec![generated(primary.clone(), content)], primary))
             }
             "app" => {
                 let root = join(&[&name]);
@@ -462,7 +457,7 @@ fn main_js_import_content(directory: &str, primary: &str) -> Result<String> {
     Ok(format!("import './{}';\n", paths::to_slash(&relative)))
 }
 
-fn option_string(options: &Map<String, Value>, key: &str, fallback: &str) -> String {
+pub(super) fn option_string(options: &Map<String, Value>, key: &str, fallback: &str) -> String {
     match options.get(key) {
         Some(Value::String(value)) if !value.trim().is_empty() => value.trim().to_owned(),
         _ => fallback.to_owned(),
@@ -540,17 +535,6 @@ fn scheduled_task_handler_php(namespace: &str, name: &str) -> String {
 fn migration_php(namespace: &str, class: &str, timestamp: &str) -> String {
     format!(
         "<?php declare(strict_types=1);\n\nnamespace {namespace}\\Migration;\n\nuse Doctrine\\DBAL\\Connection;\nuse Shopware\\Core\\Framework\\Migration\\MigrationStep;\n\nclass {class} extends MigrationStep\n{{\n    public function getCreationTimestamp(): int\n    {{\n        return {timestamp};\n    }}\n\n    public function update(Connection $connection): void\n    {{\n    }}\n\n    public function updateDestructive(Connection $connection): void\n    {{\n    }}\n}}\n"
-    )
-}
-
-fn event_listener_php(
-    namespace: &str,
-    class: &str,
-    event_class: &str,
-    event_short: &str,
-) -> String {
-    format!(
-        "<?php declare(strict_types=1);\n\nnamespace {namespace};\n\nuse {event_class};\nuse Symfony\\Component\\EventDispatcher\\Attribute\\AsEventListener;\n\n#[AsEventListener]\nclass {class}\n{{\n    public function __invoke({event_short} $event): void\n    {{\n    }}\n}}\n"
     )
 }
 

@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use swlsp_uriutil::file_uri;
 use tempfile::TempDir;
 
-use super::{ctx, edit_text, path_string, raw};
+use super::{ctx, edit_text, index_source, path_string, php_index, raw};
 use crate::scaffold::{Provider, ShopwareRequest, ShopwareResponse};
 
 fn provider(root: &Path) -> Provider {
@@ -189,6 +189,187 @@ fn creates_event_listener() {
     let generated = edit_text(&response.edit.unwrap());
     assert!(generated.contains("#[AsEventListener]"));
     assert!(generated.contains("ProductLoadedEvent $event"));
+}
+
+#[test]
+fn event_listener_names_the_event() {
+    let root = TempDir::new().unwrap();
+    let provider = provider(root.path());
+    let generate = |name: &str| {
+        create(
+            &provider,
+            "event-listener",
+            root.path(),
+            "MailListener",
+            json!({
+                "namespace": "Acme",
+                "event": "Shopware\\Core\\MailEvent",
+                "eventName": name,
+            }),
+        )
+        .map(|response| edit_text(&response.edit.unwrap()))
+    };
+    let constant = generate("Shopware\\Core\\MailEvents::SENT").unwrap();
+    assert!(constant.contains("use Shopware\\Core\\MailEvents;\n"));
+    assert!(constant.contains("#[AsEventListener(event: MailEvents::SENT)]"));
+    let literal = generate("mail.sent").unwrap();
+    assert!(literal.contains("#[AsEventListener(event: 'mail.sent')]"));
+    assert!(generate("x')] evil").is_err());
+}
+
+#[test]
+fn creates_extension_subscriber() {
+    let root = TempDir::new().unwrap();
+    let provider = provider(root.path());
+    let generate = |phase: &str| {
+        create(
+            &provider,
+            "extension-subscriber",
+            root.path(),
+            "ProductDetailSubscriber",
+            json!({
+                "namespace": "Acme",
+                "extension": "Shopware\\Core\\ProductDetailExtension",
+                "phase": phase,
+            }),
+        )
+        .map(|response| edit_text(&response.edit.unwrap()))
+    };
+    assert_eq!(
+        generate("post").unwrap(),
+        r#"<?php declare(strict_types=1);
+
+namespace Acme;
+
+use Shopware\Core\ProductDetailExtension;
+use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+
+class ProductDetailSubscriber implements EventSubscriberInterface
+{
+    public static function getSubscribedEvents(): array
+    {
+        return [
+            ProductDetailExtension::onPost() => 'after',
+        ];
+    }
+
+    public function after(ProductDetailExtension $extension): void
+    {
+        // Read or change $extension->result here.
+    }
+}
+"#
+    );
+    assert!(generate("pre").unwrap().contains("::onPre() => 'before'"));
+    assert!(
+        generate("error")
+            .unwrap()
+            .contains("::onError() => 'onError'")
+    );
+    assert!(generate("later").is_err());
+}
+
+#[test]
+fn extension_subscriber_of_an_older_shopware_joins_the_event_name() {
+    let root = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let php = php_index(cache.path());
+    index_source(
+        &php,
+        root.path().join("Extension.php"),
+        "<?php namespace Shopware\\Core; class ProductDetailExtension { const NAME = 'product'; }",
+    );
+    let provider = Provider::new(&path_string(root.path()), Some(php), None, None);
+    let response = create(
+        &provider,
+        "extension-subscriber",
+        root.path(),
+        "ProductDetailSubscriber",
+        json!({"namespace": "Acme", "extension": "Shopware\\Core\\ProductDetailExtension"}),
+    )
+    .unwrap();
+    assert!(
+        edit_text(&response.edit.unwrap())
+            .contains("ProductDetailExtension::NAME . '.pre' => 'before'")
+    );
+}
+
+#[test]
+fn creates_service_decorator() {
+    let root = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let php = php_index(cache.path());
+    // The defaults are read from the file.
+    let path = root.path().join("AbstractRoute.php");
+    let source = r#"<?php namespace Shopware\Core;
+use Shopware\Core\Pdf\Renderer;
+abstract class AbstractRoute {
+    const LIMIT = 5;
+    abstract protected function getDecorated(): self;
+    abstract public function load(?string $id, int|Criteria $criteria, string $type = Renderer::TYPE, int $limit = self::LIMIT, array &$more = [], string ...$rest): Response;
+    abstract public function clear(): void;
+}
+class Route extends AbstractRoute {}
+"#;
+    fs::write(&path, source).unwrap();
+    index_source(&php, &path, source);
+    let provider = Provider::new(&path_string(root.path()), Some(php), None, None);
+    let generate = |service: &str, contract: &str| {
+        create(
+            &provider,
+            "service-decorator",
+            root.path(),
+            "RouteDecorator",
+            json!({"namespace": "Acme", "service": service, "contract": contract}),
+        )
+        .map(|response| edit_text(&response.edit.unwrap()))
+    };
+    assert_eq!(
+        generate("Shopware\\Core\\Route", "Shopware\\Core\\AbstractRoute").unwrap(),
+        r#"<?php declare(strict_types=1);
+
+namespace Acme;
+
+use Shopware\Core\AbstractRoute;
+use Shopware\Core\Criteria;
+use Shopware\Core\Pdf\Renderer;
+use Shopware\Core\Response;
+use Shopware\Core\Route;
+use Symfony\Component\DependencyInjection\Attribute\AsDecorator;
+use Symfony\Component\DependencyInjection\Attribute\AutowireDecorated;
+
+#[AsDecorator(decorates: Route::class)]
+class RouteDecorator extends AbstractRoute
+{
+    public function __construct(
+        #[AutowireDecorated]
+        private readonly AbstractRoute $decorated,
+    ) {
+    }
+
+    protected function getDecorated(): AbstractRoute
+    {
+        return $this->decorated;
+    }
+
+    public function load(?string $id, Criteria|int $criteria, string $type = Renderer::TYPE, int $limit = AbstractRoute::LIMIT, array &$more = [], string ...$rest): Response
+    {
+        return $this->decorated->load($id, $criteria, $type, $limit, $more, ...$rest);
+    }
+
+    public function clear(): void
+    {
+        $this->decorated->clear();
+    }
+}
+"#
+    );
+    assert!(
+        generate("acme.route", "Shopware\\Core\\AbstractRoute")
+            .unwrap()
+            .contains("#[AsDecorator(decorates: 'acme.route')]")
+    );
+    assert!(generate("acme.route", "Shopware\\Core\\Missing").is_err());
 }
 
 #[test]

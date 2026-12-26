@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 use swlsp_projectconfig::Effective;
 
-use super::{McpRuntime, admin_components, dal_entities};
+use super::{McpRuntime, admin_components, dal_entities, extension_points};
 
 /// Whether the language server registers the command behind `tool`. True for
 /// tools that do not depend on a catalog command.
@@ -11,6 +11,7 @@ pub(super) fn available(configuration: &Effective, tool: &str) -> bool {
     let domain = match tool {
         admin_components::LIST_TOOL | admin_components::GET_TOOL => "administration",
         dal_entities::TOOL => "shopware.dal",
+        extension_points::TOOL => "symfony.services",
         _ => return true,
     };
     configuration.domain_enabled(domain) && configuration.feature_enabled("commands")

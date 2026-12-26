@@ -4,6 +4,7 @@ mod cache_test;
 mod client_profile_test;
 mod diagnostics_refresh_test;
 mod doctrine_dbal_test;
+mod extension_points_test;
 mod fix_all_test;
 mod inspection_inputs_test;
 mod inspection_reference_test;

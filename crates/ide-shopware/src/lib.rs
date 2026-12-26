@@ -10,6 +10,7 @@ mod dal_criteria;
 pub mod definition;
 pub mod diagnostics;
 mod extension_config;
+pub mod extension_points;
 pub mod formatting;
 pub mod hover;
 pub mod inlay;
@@ -133,6 +134,18 @@ fn register(server: &Registrar<'_>, s: &Services) {
         Some(Arc::new(server.server.downgrade())),
     ));
     server.action(api_services.clone());
+    if let Some(services) = &services {
+        let extension_points = Arc::new(extension_points::ExtensionPointProvider::new(
+            s.php.clone(),
+            Some(services.clone()),
+            server
+                .domain_enabled("symfony.routes")
+                .then(|| s.routes.clone()),
+            Arc::new(server.server.downgrade()),
+        ));
+        server.action(extension_points.clone());
+        server.command(extension_points);
+    }
     let admin_modules = Arc::new(admin_module::AdminModuleActionProvider::new(
         s.dal.clone(),
         s.extensions.clone(),

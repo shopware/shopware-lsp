@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use swlsp_ide::php_signature::{literal_default, render_type, resolve_native_type};
 use swlsp_lsp::{
     BoxError, Cancelled, Context, FixContext, FixId, FixPresentation, FixResolution, QuickFix,
     RewriteQuickFix,
@@ -9,11 +10,11 @@ use swlsp_lsp::{
 use swlsp_lsp_phpsemantic::IMPLEMENT_METHODS_FIX_ID;
 use swlsp_lsp_protocol::CodeActionKind;
 use swlsp_parser_php::query;
-use swlsp_parser_php::syntax::{PHP_NAMESPACE, PHP_PARAMETER, TK_NUMBER, TK_STRING};
+use swlsp_parser_php::syntax::PHP_NAMESPACE;
 use swlsp_php_resolver::MemberResolver;
 use swlsp_php_rewrite::Editor;
-use swlsp_php_semantic::{Flags, Parameter, Str, Symbol, SymbolKind, SymbolView, Visibility};
-use swlsp_php_types::{Kind, Relations, Type};
+use swlsp_php_semantic::{Flags, Str, Symbol, SymbolKind, SymbolView, Visibility};
+use swlsp_php_types::{Relations, Type};
 use swlsp_rewrite::{DocumentPlan, WorkspacePlan};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
@@ -564,55 +565,6 @@ fn satisfies(
     relations.is_subtype(&candidate.return_type, &required.return_type)
 }
 
-/// Resolves relative native types (`self`, `parent`) against `owner` without
-/// materializing `owner`, and rejects non-native types.
-fn resolve_native_type(ty: &Type, owner: SymbolView<'_>) -> Option<Type> {
-    match ty.kind() {
-        Kind::Object if !ty.name().is_empty() => Some(Type::named(ty.name(), Vec::new())),
-        Kind::SelfType if owner.kind() != SymbolKind::Trait => {
-            Some(Type::named(owner.fully_qualified(), Vec::new()))
-        }
-        Kind::Parent if owner.kind() != SymbolKind::Trait => {
-            let parent = owner.hierarchy_names().1.first()?;
-            Some(Type::named(parent.as_str(), Vec::new()))
-        }
-        Kind::Union => {
-            let args = ty
-                .arguments()
-                .iter()
-                .map(|arg| resolve_native_type(arg, owner))
-                .collect::<Option<Vec<_>>>()?;
-            Some(Type::union(args))
-        }
-        Kind::Intersection => {
-            let args = ty
-                .arguments()
-                .iter()
-                .map(|arg| resolve_native_type(arg, owner))
-                .collect::<Option<Vec<_>>>()?;
-            Some(Type::intersection(args))
-        }
-        Kind::Never
-        | Kind::Mixed
-        | Kind::Void
-        | Kind::Null
-        | Kind::Bool
-        | Kind::True
-        | Kind::False
-        | Kind::Int
-        | Kind::Float
-        | Kind::String
-        | Kind::Object
-        | Kind::Array
-        | Kind::Iterable
-        | Kind::Callable
-        | Kind::Static
-        | Kind::SelfType
-        | Kind::Parent => Some(ty.clone()),
-        _ => None,
-    }
-}
-
 fn render_method(method: &MethodContract, editor: &mut Editor<'_>) -> Result<String, BoxError> {
     let mut out = match method.visibility {
         Visibility::Protected => String::from("protected "),
@@ -665,82 +617,6 @@ fn render_method(method: &MethodContract, editor: &mut Editor<'_>) -> Result<Str
     out.push_str(&exception);
     out.push_str("('Not implemented.');\n}");
     Ok(out)
-}
-
-fn render_type(ty: &Type, editor: &mut Editor<'_>) -> Result<String, BoxError> {
-    match ty.kind() {
-        Kind::Object if !ty.name().is_empty() => Ok(editor.class_reference(ty.name())?),
-        Kind::Union | Kind::Intersection => {
-            let args = ty.arguments();
-            if ty.kind() == Kind::Union
-                && args.len() == 2
-                && args.iter().any(|a| a.kind() == Kind::Null)
-            {
-                let other = args
-                    .iter()
-                    .find(|a| a.kind() != Kind::Null)
-                    .ok_or(swlsp_rewrite::HandleError::Stale)?;
-                if !matches!(other.kind(), Kind::Intersection | Kind::False | Kind::True) {
-                    return Ok(format!("?{}", render_type(other, editor)?));
-                }
-            }
-            let mut values = Vec::with_capacity(args.len());
-            for a in args {
-                let text = render_type(a, editor)?;
-                values.push(if a.kind() == Kind::Intersection {
-                    format!("({text})")
-                } else {
-                    text
-                });
-            }
-            Ok(values.join(if ty.kind() == Kind::Union { "|" } else { "&" }))
-        }
-        _ => Ok(ty.kind().as_str().to_owned()),
-    }
-}
-
-// Only copy defaults that retain their meaning in a different namespace.
-fn literal_default(root: &SyntaxNode, parameter: &Parameter) -> Option<String> {
-    let declaration = root
-        .token_at(parameter.selection_range.start())?
-        .parent()?
-        .ancestors()
-        .find(|n| n.kind() == PHP_PARAMETER)?;
-    if query::parameter_name(&declaration) != parameter.name.as_str() {
-        return None;
-    }
-    let node = query::parameter_default(&declaration)?;
-    if node.range_trimmed_trivia() != parameter.default_range {
-        return None;
-    }
-    for token in node
-        .descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-    {
-        let text = token.text().trim();
-        if !matches!(token.kind(), TK_STRING | TK_NUMBER)
-            && !matches!(
-                text.to_ascii_lowercase().as_str(),
-                "" | "["
-                    | "]"
-                    | "("
-                    | ")"
-                    | "array"
-                    | ","
-                    | "=>"
-                    | "-"
-                    | "+"
-                    | "true"
-                    | "false"
-                    | "null"
-            )
-        {
-            return None;
-        }
-    }
-    let text = node.text().to_string();
-    // Reindenting a multiline string would change its value.
-    (!text.trim().contains(['\n', '\r'])).then(|| text.trim().to_owned())
 }
 
 fn has_crlf(source: &str) -> bool {

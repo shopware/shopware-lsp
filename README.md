@@ -220,6 +220,15 @@ it:
 Read and preview tools never modify files. Applying a code action requires its
 exact title, and every edit is validated against the workspace root.
 
+### How do I change this?
+
+Ask for a Store API route, a service or a class, and the
+`shopware_extension_points` tool lists every way to change it in the installed
+Shopware version: extensions, events and decoration, each with the generated
+subscriber, listener or decorator. In VS Code the same list is behind the
+**Shopware: How do I change …?** code action.
+[What it covers](docs/reference.md#extension-points)
+
 ### Store review skills
 
 The server ships [Store review skills](docs/store-review-rules.md#review-skills)

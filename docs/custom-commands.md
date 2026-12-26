@@ -141,6 +141,13 @@ document snapshot; no custom request is required.
 * **Action:** Builds the edit that adds the entity to the Administration module description of its plugin (`src/Resources/shopware-lsp/admin-modules.yaml`, see [generated Administration modules](admin-modules.md)). It creates the description when the plugin has none, and otherwise adds the module below `modules` with the indentation the file uses. The module is named after the entity (`acme_review` gives `acme-review`). It fails when the file declares no entity of a plugin, the entity name has no prefix, the entity has a module already, or the description cannot be decoded. The edit uses the unsaved content of an open description. The server writes nothing itself; the client must apply the returned edit.
 * **Returns:** `{ "edit": WorkspaceEdit, "primaryFileUri": string, "created": boolean, "module": string }`: the description, whether it is new, and the name of the module.
 
+### `shopware/extension-points/get`
+* **Parameters:** `{ "target": string }`: a route name, a route path, a service ID, a class or `Class::method`.
+* **Action:** Finds the ways to change what the target does: the extensions and events its code publishes, and the type a decorator implements. Only registered when the `symfony.services` domain is enabled.
+* **Returns:** `{ "target", "ways", "notes" }`, or `{ "error": string, "similar"?: string[] }` when the target is unknown or stands for several services. `target` has `className`, `fileUri`, `line` and, where they apply, `method`, `service` and `route`. A way has a `kind` (`extension`, `event` or `decorate`), `className`, `fileUri`, `line`, `publishedBy`, `publishedUri`, `publishedLine`, `eventName`, `parameters`, `resultType`, `decoratedBy`, `deprecated` and `scaffolds`; empty members are left out, lines are one-based. A scaffold has a `label` and a `detail` to show, and the `kind`, `name` and `options` of a `shopware/scaffold/create` request, which also needs a `directoryUri`. `notes` say what limits the answer.
+
+The code action "Shopware: How do I change …?" runs the client command `shopware.showExtensionPoints` with the target and the URI of the document.
+
 ### `shopware/dal/entities/list`
 * **Parameters:** `{ "search": string, "limit": number }`, both optional. An entity matches when its name contains every word of `search`. A `limit` of 0 returns all matches.
 * **Action:** Lists the indexed DAL entities, mappings and translations, best match first. Entities only tests define are left out. Only registered when the `shopware.dal` domain is enabled.
