@@ -676,7 +676,7 @@ impl Request<'_> {
             let (compiled, source): (Vec<_>, Vec<_>) = event
                 .listeners()
                 .into_iter()
-                .partition(|occurrence| occurrence.file.replace('\\', "/").contains("/var/cache/"));
+                .partition(|occurrence| in_compiled_container(&occurrence.file));
             for occurrence in source.into_iter().chain(compiled) {
                 self.ctx.check()?;
                 if !in_test_directory(&occurrence.file) {
@@ -758,7 +758,7 @@ impl Request<'_> {
                     eq_ignore_case(&listener.entry.class_name, &class)
                         && eq_ignore_case(&listener.entry.method, &occurrence.method)
                 };
-                if occurrence.file.contains("/var/cache/") && listeners.iter().any(known) {
+                if in_compiled_container(&occurrence.file) && listeners.iter().any(known) {
                     return;
                 }
                 let mut entry = self.entry(&class, &occurrence.method);
@@ -950,6 +950,10 @@ fn nothing_listens(notes: &mut Vec<String>, silent: &[String]) {
     if !silent.is_empty() {
         notes.push(format!("Nothing listens to {}.", silent.join(", ")));
     }
+}
+
+fn in_compiled_container(path: &str) -> bool {
+    path.replace('\\', "/").contains("/var/cache/")
 }
 
 /// The first `$this->name` in `source` that is not part of a longer name.
