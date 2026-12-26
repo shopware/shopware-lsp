@@ -719,17 +719,22 @@ Consequences that are easy to get wrong:
   has its own cancellation (`ToolCall`), cancelled by the client's
   `notifications/cancelled` or the CLI; a cancelled session request sends
   `$/cancelRequest`, so the analysis stops on the server too.
-- **MCP review skills** use the [Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)
+- **MCP skills** use the [Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)
   on active servers. `server/discover` advertises `io.modelcontextprotocol/skills`
   and resources. `skills/list` returns the catalog in one page. `skills/get`
   takes the full URI, for example `skill://shopware-store-review/SKILL.md`.
   Both return metadata and file manifests. Clients can also use
   `resources/list` and `resources/read` to browse and read the Markdown.
   Discovery and reads do not start the workspace session.
-  To add a [review skill](store-review-rules.md#review-skills), put a
+  To add a skill, such as a [review skill](store-review-rules.md#review-skills), put a
   self-contained `SKILL.md` in `crates/cli/skills/<name>/` and include it
   in `crates/cli/src/mcp/skills.rs`. The native YAML parser reads the frontmatter
   and `rmcp` computes the manifest from the same embedded bytes served to clients.
+- **MCP prompts** (`crates/cli/src/mcp/prompts.rs`) offer a skill as something
+  the user starts, for example as a slash command. A prompt is named after its
+  skill and sends the same Markdown, preceded by the scope from its arguments.
+  Listing and getting a prompt do not start the workspace session. To offer
+  another skill this way, add it to `PROMPTS`.
 - **MCP Administration components** (`crates/cli/src/mcp/admin_components.rs`)
   are two tools and the same data as Markdown resources, because clients decide
   whether a model ever sees a resource. Both call `shopware/admin/components/*`.

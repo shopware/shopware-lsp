@@ -20,16 +20,19 @@ const SOURCES: &[&str] = &[
     include_str!("../../skills/shopware-cart-review/SKILL.md"),
     include_str!("../../skills/shopware-storefront-review/SKILL.md"),
     include_str!("../../skills/shopware-administration-review/SKILL.md"),
+    include_str!("../../skills/shopware-route-decorator-migration/SKILL.md"),
 ];
 
 pub(super) struct EmbeddedSkill {
     pub manifest: Skill,
+    /// The Markdown after the frontmatter.
+    pub body: &'static str,
     pub text: &'static str,
 }
 
 impl EmbeddedSkill {
     fn from_markdown(text: &'static str) -> Result<Self, String> {
-        let (yaml, _) = text
+        let (yaml, body) = text
             .strip_prefix("---\n")
             .and_then(|body| body.split_once("\n---\n"))
             .ok_or("missing skill frontmatter")?;
@@ -39,6 +42,7 @@ impl EmbeddedSkill {
         let file = SkillResource::from_bytes(&uri, text.as_bytes());
         Ok(Self {
             manifest: Skill::new(uri, frontmatter, SkillResources::Files(vec![file])),
+            body: body.trim_start(),
             text,
         })
     }
