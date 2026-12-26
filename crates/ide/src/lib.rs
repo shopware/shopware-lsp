@@ -18,6 +18,7 @@ pub mod hover;
 pub mod inlay;
 pub mod inspections;
 pub mod occurrences;
+pub mod php_signature;
 pub mod refactor;
 pub mod reference;
 mod registrar;

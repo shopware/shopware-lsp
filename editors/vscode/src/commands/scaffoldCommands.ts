@@ -21,6 +21,38 @@ interface ShopwareScaffoldCreation {
   shopwareVersion?: string;
 }
 
+interface ScaffoldOffer {
+  label: string;
+  detail: string;
+  kind: string;
+  name: string;
+  options: Record<string, string>;
+}
+
+interface ExtensionWay {
+  kind: string;
+  className: string;
+  fileUri?: string;
+  line?: number;
+  publishedUri?: string;
+  publishedLine?: number;
+  deprecated?: boolean;
+  scaffolds: ScaffoldOffer[];
+}
+
+interface ExtensionPoints {
+  target?: {className: string; method?: string; route?: string};
+  ways?: ExtensionWay[];
+  notes?: string[];
+  error?: string;
+  similar?: string[];
+}
+
+interface ExtensionWayItem extends vscode.QuickPickItem {
+  offer?: ScaffoldOffer;
+  location?: {uri: string; line: number};
+}
+
 interface ShopwareScaffoldRequest {
   kind: string;
   directoryUri: string;
@@ -432,6 +464,163 @@ async function chooseShopwareTargetDirectory(
   return selected?.[0];
 }
 
+const wayTitles: Record<string, string> = {
+  extension: 'Extensions',
+  event: 'Events',
+  decorate: 'Decoration',
+};
+
+function extensionWayItems(ways: ExtensionWay[]): ExtensionWayItem[] {
+  const items: ExtensionWayItem[] = [];
+  let group = '';
+  for (const way of ways) {
+    if (way.kind !== group) {
+      group = way.kind;
+      items.push({
+        label: wayTitles[group] ?? group,
+        kind: vscode.QuickPickItemKind.Separator,
+      });
+    }
+    const uri = way.publishedUri ?? way.fileUri;
+    const line = way.publishedUri ? way.publishedLine : way.line;
+    const location = uri ? {uri, line: line ?? 1} : undefined;
+    const shared = {
+      description: way.deprecated ? 'deprecated' : undefined,
+      buttons: location
+        ? [{iconPath: new vscode.ThemeIcon('go-to-file'), tooltip: 'Open source'}]
+        : [],
+      location,
+    };
+    if (way.scaffolds.length === 0) {
+      items.push({
+        ...shared,
+        label: way.className.split('\\').pop() ?? way.className,
+        detail: 'The event name is only known at runtime. Open the source to find it.',
+      });
+    }
+    for (const offer of way.scaffolds) {
+      items.push({...shared, label: offer.label, detail: offer.detail, offer});
+    }
+  }
+  return items;
+}
+
+async function openLocation(location: {uri: string; line: number}): Promise<void> {
+  const document = await vscode.workspace.openTextDocument(
+    vscode.Uri.parse(location.uri),
+  );
+  const position = new vscode.Position(Math.max(location.line - 1, 0), 0);
+  await vscode.window.showTextDocument(document, {
+    selection: new vscode.Range(position, position),
+  });
+}
+
+function pickExtensionWay(
+  title: string,
+  placeholder: string,
+  items: ExtensionWayItem[],
+): Promise<ExtensionWayItem | undefined> {
+  return new Promise(resolve => {
+    const picker = vscode.window.createQuickPick<ExtensionWayItem>();
+    picker.title = title;
+    picker.placeholder = placeholder;
+    picker.matchOnDetail = true;
+    picker.items = items;
+    picker.onDidAccept(() => {
+      resolve(picker.selectedItems[0]);
+      picker.hide();
+    });
+    picker.onDidTriggerItemButton(({item}) => {
+      resolve({label: item.label, location: item.location});
+      picker.hide();
+    });
+    picker.onDidHide(() => {
+      resolve(undefined);
+      picker.dispose();
+    });
+    picker.show();
+  });
+}
+
+async function showExtensionPoints(
+  clientState: ClientState,
+  requestedTarget?: string,
+  sourceUri?: string,
+): Promise<void> {
+  const target = requestedTarget ?? await vscode.window.showInputBox({
+    title: 'How Do I Change This?',
+    prompt: 'Route name, service ID or class',
+    placeHolder: 'store-api.product.detail',
+  });
+  if (!target?.trim()) {
+    return;
+  }
+  const uri = sourceUri
+    ? vscode.Uri.parse(sourceUri)
+    : vscode.window.activeTextEditor?.document.uri
+      ?? vscode.workspace.workspaceFolders?.[0]?.uri;
+  const languageClient = uri && clientState.clientForUri(uri);
+  if (!languageClient) {
+    throw new Error('Shopware LSP is not running');
+  }
+  const found = await languageClient.sendRequest<ExtensionPoints>(
+    'shopware/extension-points/get',
+    {target: target.trim()},
+  );
+  if (found.error) {
+    const similar = found.similar?.length
+      ? `. Similar names: ${found.similar.join(', ')}`
+      : '';
+    vscode.window.showWarningMessage(`${found.error}${similar}`);
+    return;
+  }
+  const notes = found.notes?.join(' ') ?? '';
+  if (!found.ways?.length) {
+    vscode.window.showInformationMessage(
+      `No extension points were found for ${target}. ${notes}`.trim(),
+    );
+    return;
+  }
+  const className = found.target?.className.split('\\').pop() ?? target;
+  const method = found.target?.method ? `::${found.target.method}()` : '';
+  const selected = await pickExtensionWay(
+    `How do I change ${className}${method}?`,
+    notes || 'Choose what to create',
+    extensionWayItems(found.ways),
+  );
+  if (!selected?.offer) {
+    if (selected?.location) {
+      await openLocation(selected.location);
+    }
+    return;
+  }
+  const {offer} = selected;
+  const directory = await chooseShopwareTargetDirectory(
+    'Select the directory in your extension',
+    uri.toString(),
+  );
+  if (!directory) {
+    return;
+  }
+  const name = await vscode.window.showInputBox({
+    title: offer.label,
+    prompt: 'PHP class name',
+    value: offer.name,
+    validateInput: value => /^[A-Za-z][A-Za-z0-9_]*$/.test(value.trim())
+      ? null
+      : 'Enter a valid PHP class name',
+  });
+  if (!name) {
+    return;
+  }
+  await applyShopwareScaffoldCreation(clientState, {
+    kind: offer.kind,
+    directoryUri: directory.toString(),
+    name: name.trim(),
+    options: offer.options,
+  }, `${name.trim()}. It takes effect once it is an autoconfigured service`);
+}
+
 async function createAdminComponentExtension(
   clientState: ClientState,
   component: string,
@@ -641,6 +830,19 @@ export function registerScaffoldCommands(
       } catch (error) {
         vscode.window.showErrorMessage(
           `Failed to create event listener: ${error}`,
+        );
+      }
+    },
+  ));
+
+  context.subscriptions.push(vscode.commands.registerCommand(
+    'shopware.showExtensionPoints',
+    async (target?: string, sourceUri?: string) => {
+      try {
+        await showExtensionPoints(clientState, target, sourceUri);
+      } catch (error) {
+        vscode.window.showErrorMessage(
+          `Failed to show the extension points: ${error}`,
         );
       }
     },

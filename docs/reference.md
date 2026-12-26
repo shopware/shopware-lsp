@@ -304,6 +304,12 @@ arguments, it lists entity names. It only reads and needs the `shopware.dal`
 domain; the `shopware_entity_schema_*` tools below create and edit
 definitions.
 
+`shopware_extension_points` answers "how do I change this?" for a route name,
+route path, service ID, class or `Class::method`: the extensions and events its
+code publishes and the type a decorator implements, best way first. Every way
+carries the arguments for `shopware_scaffold` that write it. See
+[Extension Points](#extension-points). It needs the `symfony.services` domain.
+
 The server also exposes the production
 Shopware/Symfony scaffold generators through `shopware_scaffold_catalog` and
 `shopware_scaffold`. A scaffold call previews a unified diff by default; pass
@@ -1800,6 +1806,35 @@ versioning diagnostics, hover, actions, and commands as one feature domain.
   `fetch()`, Axios, `Request()`, `url`, and Axios `baseURL` contexts
 - Contextual import-aware actions for adding `Request` and `UserInterface`
   parameters to public attribute- or annotation-based route actions
+
+### Extension Points
+
+The refactor action "Shopware: How do I change …?" lists every way to change
+what a service or route does, and writes the code for the one you pick. It is
+offered on route names in PHP and Twig, on service references in XML and YAML,
+and on classes and methods in PHP, except in a class of your own. In VS Code,
+"Shopware: How Do I Change This?" in the command palette takes any route name,
+route path, service ID or class.
+
+The ways come from the source of the installed Shopware, in this order:
+
+- **Extensions** (`Shopware\Core\Framework\Extensions\Extension`): a subscriber
+  that runs before the operation, after it or when it fails. The error phase is
+  offered when the installed version has it.
+- **Events** passed to an event dispatcher: a listener, registered under the
+  name the event is dispatched with.
+- **Decoration**: a decorator of the abstract class with `getDecorated()`, or of
+  the interface of the same vendor. Every method forwards to the decorated
+  service. Services that decorate the target already are listed.
+
+For a route or a method, only what that method reaches in its own class counts.
+The parents of the class and the decorators its vendor ships are searched as
+well; other services it calls are not, look those up by name. Classes marked
+`@internal` are left out.
+
+The generated code registers itself through attributes and
+`EventSubscriberInterface`, so the plugin has to register the class as a service
+with `autowire` and `autoconfigure`.
 
 ### Feature Flag Support
 - Feature flag completion in PHP (`Feature::isActive()`), Twig (`feature()`), and SCSS files

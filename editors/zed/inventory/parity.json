@@ -13,6 +13,9 @@
     "shopware.insertUuid": {
       "action": "uuid"
     },
+    "shopware.showExtensionPoints": {
+      "gap": "worth adding; the server command and the MCP tool exist"
+    },
     "shopware.symfony.analyzeTwigTemplateUsages": {
       "action": "template-usages"
     },
@@ -109,6 +112,9 @@
     },
     "shopware.openReferences": {
       "gap": "declared in supportedCommands so the lenses render; Zed cannot execute it"
+    },
+    "shopware.showExtensionPoints": {
+      "gap": "worth adding; the server command and the MCP tool exist"
     },
     "shopware.symfony.createCompilerPass": {
       "action": "compiler-pass"

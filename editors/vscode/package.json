@@ -109,6 +109,7 @@
             "shopware_admin_components": {"type": "boolean"},
             "shopware_admin_component": {"type": "boolean"},
             "shopware_dal_entities": {"type": "boolean"},
+            "shopware_extension_points": {"type": "boolean"},
             "shopware_scaffold_catalog": {"type": "boolean"},
             "shopware_scaffold": {"type": "boolean"},
             "shopware_admin_api_service": {"type": "boolean"},
@@ -280,6 +281,10 @@
       {
         "command": "shopware.createFile",
         "title": "Shopware: New File…"
+      },
+      {
+        "command": "shopware.showExtensionPoints",
+        "title": "Shopware: How Do I Change This?…"
       },
       {
         "command": "shopware.insertUuid",

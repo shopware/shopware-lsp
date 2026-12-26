@@ -206,6 +206,20 @@ pub fn client_commands() -> Vec<ClientCommand> {
             ),
         ),
         command(
+            "shopware.showExtensionPoints",
+            "Show the ways to change a service or route and scaffold one",
+            "codeAction",
+            fields!(
+                field(
+                    "target",
+                    "Route name, service ID, Class or Class::method",
+                    "string",
+                    true,
+                ),
+                field("fileUri", "Source file", "uri", true),
+            ),
+        ),
+        command(
             "shopware.generateAdminApiService",
             "Generate a typed Administration API service for the controller, or add actions to it",
             "codeAction",
@@ -336,6 +350,43 @@ pub fn scaffolds() -> Vec<ScaffoldDefinition> {
             vec![
                 field("namespace", "PHP namespace", "string", false),
                 field("event", "Event class", "string", true),
+                field(
+                    "eventName",
+                    "Event name or Class::CONSTANT, when the event is not dispatched under its class",
+                    "string",
+                    false,
+                ),
+            ],
+        ),
+        scaffold_with_options(
+            "shopware",
+            "extension-subscriber",
+            "Extension Subscriber",
+            "Subscriber that changes, replaces or recovers a Shopware operation through its extension",
+            "workspace-edit",
+            "ProductDetailRouteSubscriber",
+            vec![
+                field("namespace", "PHP namespace", "string", false),
+                field("extension", "Extension class", "string", true),
+                choice_field("phase", "Phase", "pre", &["pre", "post", "error"]),
+            ],
+        ),
+        scaffold_with_options(
+            "shopware",
+            "service-decorator",
+            "Service Decorator",
+            "Decorator that hands every method on to the service it wraps",
+            "workspace-edit",
+            "ProductDetailRouteDecorator",
+            vec![
+                field("namespace", "PHP namespace", "string", false),
+                field("service", "Decorated service ID", "string", true),
+                field(
+                    "contract",
+                    "Abstract class or interface to implement",
+                    "string",
+                    true,
+                ),
             ],
         ),
         scaffold_with_options(

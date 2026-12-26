@@ -9,6 +9,7 @@ mod format;
 mod mcp;
 mod mcp_admin_components;
 mod mcp_dal_entities;
+mod mcp_extension_points;
 mod mcp_prompts;
 mod mcp_skills;
 mod php;

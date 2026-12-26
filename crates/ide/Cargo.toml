@@ -45,6 +45,7 @@ swlsp-twigcomponent = { path = "../twigcomponent" }
 serde = { version = "1", features = ["derive"] }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-php-rewrite = { path = "../php-rewrite" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-rewrite = { path = "../rewrite" }
 swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }

@@ -744,6 +744,9 @@ Consequences that are easy to get wrong:
   `shopware/dal/entities/*`. A tool over a catalog command names its
   configuration domain in `crates/cli/src/mcp/catalog.rs`, so it is hidden
   when the command is not registered.
+- **MCP extension points** (`crates/cli/src/mcp/extension_points.rs`) are one
+  tool over `shopware/extension-points/get`. The scaffolds in its answer are
+  arguments of `shopware_scaffold`, so a new way needs a scaffold kind first.
 - **`lsp workspace-symbol` keeps its fast direct FTS path** unless `--fresh` is
   requested; do not make it restore semantic graphs by default.
 - **CLI mode changes behavior in a few places** (`initializationOptions.cliMode`):
