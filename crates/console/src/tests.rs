@@ -1,8 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile, PreparingIndexer};
-use swlsp_lsp::{Context, TextDocument};
+use swlsp_indexer::{CancelToken, Indexer, ParsedFile, PreparingIndexer};
 use swlsp_php::PhpIndex;
 use swlsp_syntax::{SyntaxNodeExt, TextSize};
 
@@ -336,8 +335,8 @@ fn catalog_merges_and_filters_commands() {
         "<?php\n#[AsCommand(name: 'APP:gamma')]\nclass C {}\n",
     );
     let provider = CatalogProvider::new(index.clone(), Some("/project/"));
-    let context = Context::background();
-    let entries = provider.catalog(&context, "").unwrap();
+    let cancel = CancelToken::new();
+    let entries = provider.catalog(&cancel, "").unwrap();
     let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["app:alpha", "app:beta", "APP:gamma"]);
     assert_eq!(entries[0].class, "App\\A");
@@ -358,11 +357,11 @@ fn catalog_merges_and_filters_commands() {
         })
     );
 
-    let filtered = provider.catalog(&context, "FIRST").unwrap();
+    let filtered = provider.catalog(&cancel, "FIRST").unwrap();
     assert_eq!(filtered.len(), 1);
     let globbed = provider
         .catalog_with_request(
-            &context,
+            &cancel,
             &CatalogRequest {
                 file_glob: "var/**".to_owned(),
                 ..CatalogRequest::default()
@@ -380,8 +379,8 @@ fn catalog_merges_and_filters_commands() {
         serde_json::from_str(r#"{"query":"x","fileGlob":"src/**"}"#).unwrap();
     assert_eq!(request.file_glob, "src/**");
 
-    let cancelled = Context::background().child();
-    cancelled.token().cancel();
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
     assert!(provider.catalog(&cancelled, "").is_err());
     index.close().unwrap();
 }
@@ -502,8 +501,7 @@ fn helper_reference_requires_typed_console_receiver() {
     for (name, source, valid) in cases {
         let path = root.path().join(format!("{name}.php"));
         let path = path.to_str().unwrap();
-        let document = TextDocument::new(swlsp_uriutil::file_uri(path), source, 1);
-        let document_root = document.root().unwrap();
+        let document_root = swlsp_parser_php::parse(source).root();
         let offset = source.rfind("question").unwrap() + 1;
         let node = document_root
             .node_at(TextSize::from(offset as u32))
@@ -586,8 +584,7 @@ class Cmd {
         path,
         "<?php\nnamespace App;\n#[AsCommand(name: 'app:cmd')]\nclass Cmd { protected function configure(): void { $this->addArgument('target')->addOption('force'); } }",
     );
-    let document = TextDocument::new(swlsp_uriutil::file_uri(path), source, 1);
-    let document_root = document.root().unwrap();
+    let document_root = swlsp_parser_php::parse(source).root();
     let at = |needle: &str, nth: usize| {
         let offset = source.match_indices(needle).nth(nth).unwrap().0 + 1;
         document_root

@@ -90,3 +90,11 @@ pub(crate) fn eq_ignore_case(left: &str, right: &str) -> bool {
         }
     }
 }
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::ParserSpec {
+        language: swlsp_language::LanguageId::Php,
+        parse,
+        parse_shared,
+    }
+}

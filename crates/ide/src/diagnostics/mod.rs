@@ -24,7 +24,6 @@ pub use project::{Project, ProjectAnalysis, SummaryHandle};
 pub mod shared;
 pub use shared::{CodeGroup, SharedAnalysis};
 
-#[cfg(any(test, feature = "testing"))]
 pub mod test_support;
 
 #[cfg(test)]

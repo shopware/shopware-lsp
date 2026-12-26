@@ -207,3 +207,11 @@ mod tests {
         );
     }
 }
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::ParserSpec {
+        language: swlsp_language::LanguageId::Json,
+        parse,
+        parse_shared,
+    }
+}

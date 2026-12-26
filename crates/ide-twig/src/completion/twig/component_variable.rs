@@ -15,7 +15,8 @@ use super::completion::{
     compact_twig_accessor, is_twig_identifier, twig_member_type, twig_php_member_completions,
 };
 use super::lower_ext;
-use crate::completion::common::{component_prop_detail, sort_completion_items};
+use crate::completion::common::sort_completion_items;
+use crate::completion::component_prop_detail;
 use swlsp_textutil::lowercase;
 
 pub struct TwigComponentVariableCompletionProvider {

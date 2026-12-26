@@ -187,7 +187,7 @@ impl FileRenameProvider for ClassMove {
                     .into_iter()
                     .map(|edit| {
                         TextEdit::new(
-                            swlsp_rewrite::protocol_range(doc.line_index(), edit.range),
+                            swlsp_lsp::protocol_range(doc.line_index(), edit.range),
                             edit.new_text,
                         )
                     })

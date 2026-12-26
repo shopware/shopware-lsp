@@ -45,26 +45,33 @@ fn register(server: &Registrar<'_>, s: &Services) {
     inspections::register(server, s);
     actions::register(server, s);
 
+    let services = s.require::<swlsp_symfony::ServiceIndex>();
+    let routes = s.require::<swlsp_symfony::RouteIndexer>();
+    let console = s.require::<swlsp_console::Index>();
+    let twig = s.require::<swlsp_twig::TwigIndexer>();
+    let twig_components = s.require::<swlsp_twigcomponent::Index>();
+    let translations = s.require::<swlsp_translation::Index>();
+
     server.inlay_hint(Arc::new(crate::inlay::ServiceArgumentProvider::new(
-        Some(s.services.clone()),
+        Some(services.clone()),
         s.php(),
     )));
     server.inlay_hint(Arc::new(crate::inlay::RouteControllerProvider::new(
-        Some(s.services.clone()),
+        Some(services.clone()),
         s.php(),
     )));
     server.inlay_hint(Arc::new(crate::inlay::RoutePathProvider::new(
-        s.routes.clone(),
+        routes.clone(),
         s.php(),
     )));
     server.workspace_symbol_source(Arc::new(
         crate::symbol::SymfonyWorkspaceSymbolProvider::new(
-            Some(s.services.clone()),
-            Some(s.routes.clone()),
-            Some(s.console.clone()),
-            Some(s.twig.clone()),
-            Some(s.twig_components.clone()),
-            Some(s.translations.clone()),
+            Some(services),
+            Some(routes),
+            Some(console),
+            Some(twig),
+            Some(twig_components),
+            Some(translations),
             s.php(),
         ),
     ));

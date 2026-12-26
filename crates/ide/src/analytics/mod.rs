@@ -10,10 +10,8 @@ use std::collections::HashMap;
 
 pub use swlsp_lsp::BoxError;
 use swlsp_lsp::Context;
-use swlsp_php::PhpIndex;
 use swlsp_php_semantic::{Symbol, SymbolKind};
 use swlsp_syntax::TextRange;
-use swlsp_twig::{TemplateReferenceKind, TwigIndexer};
 
 pub type Result<T, E = BoxError> = std::result::Result<T, E>;
 
@@ -52,6 +50,46 @@ pub fn range_start(range: TextRange) -> u32 {
 
 pub fn range_contains(range: TextRange, offset: u32) -> bool {
     offset >= u32::from(range.start()) && offset < u32::from(range.end())
+}
+
+/// Uppercased, deduplicated HTTP method names in first-seen order.
+pub fn normalized_route_methods(methods: &[String]) -> Vec<String> {
+    let mut result = Vec::with_capacity(methods.len());
+    let mut seen = std::collections::HashSet::with_capacity(methods.len());
+    for method in methods {
+        let method = swlsp_textutil::uppercase(method.trim());
+        if method.is_empty() || !seen.insert(method.clone()) {
+            continue;
+        }
+        result.push(method);
+    }
+    result
+}
+
+/// `bytes` as text where every byte of an invalid UTF-8 sequence becomes
+/// U+FFFD (unlike [`String::from_utf8_lossy`], which replaces each maximal
+/// invalid sequence once), so the replacement count matches the bytes.
+pub fn utf8_lossy_per_byte(bytes: &[u8]) -> String {
+    let mut result = String::with_capacity(bytes.len());
+    let mut rest = bytes;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                result.push_str(valid);
+                return result;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                // The prefix was validated by `from_utf8`.
+                result.push_str(std::str::from_utf8(&rest[..valid]).unwrap_or_default());
+                let invalid = error.error_len().unwrap_or(rest.len() - valid);
+                for _ in 0..invalid {
+                    result.push('\u{FFFD}');
+                }
+                rest = &rest[valid + invalid..];
+            }
+        }
+    }
 }
 
 /// `path` relative to `root` with slash separators, or `None` when `path`
@@ -118,69 +156,6 @@ pub fn enclosing_template_method(symbols: &[Symbol], range: TextRange) -> Option
         best_width = range_len(container);
     }
     best.cloned()
-}
-
-/// Statically rendered templates per controller method, loaded per PHP file.
-pub struct RouteTemplateResolver<'a> {
-    php: Option<&'a PhpIndex>,
-    twig: Option<&'a TwigIndexer>,
-    by_path: HashMap<String, HashMap<String, Vec<String>>>,
-}
-
-impl<'a> RouteTemplateResolver<'a> {
-    pub fn new(php: Option<&'a PhpIndex>, twig: Option<&'a TwigIndexer>) -> Self {
-        Self {
-            php,
-            twig,
-            by_path: HashMap::new(),
-        }
-    }
-
-    pub fn for_method(&mut self, method: &Symbol) -> Result<Vec<String>> {
-        let (Some(php), Some(twig)) = (self.php, self.twig) else {
-            return Ok(Vec::new());
-        };
-        if method.path.is_empty() {
-            return Ok(Vec::new());
-        }
-        if !self.by_path.contains_key(method.path.as_str()) {
-            let loaded = load_route_templates(php, twig, method.path.as_str())?;
-            self.by_path.insert(method.path.to_string(), loaded);
-        }
-        Ok(self.by_path[method.path.as_str()]
-            .get(&swlsp_textutil::lowercase(&method.fully_qualified))
-            .cloned()
-            .unwrap_or_default())
-    }
-}
-
-pub fn load_route_templates(
-    php: &PhpIndex,
-    twig: &TwigIndexer,
-    path: &str,
-) -> Result<HashMap<String, Vec<String>>> {
-    let references = twig.get_template_references_by_path(path)?;
-    let symbols = php.semantic_snapshot().symbols_in(path);
-    let mut values: HashMap<String, std::collections::BTreeSet<String>> = HashMap::new();
-    for reference in references {
-        if !matches!(
-            reference.kind,
-            TemplateReferenceKind::Render | TemplateReferenceKind::Attribute
-        ) {
-            continue;
-        }
-        let Some(method) = enclosing_template_method(&symbols, reference.range) else {
-            continue;
-        };
-        values
-            .entry(swlsp_textutil::lowercase(&method.fully_qualified))
-            .or_default()
-            .insert(reference.template);
-    }
-    Ok(values
-        .into_iter()
-        .map(|(method, templates)| (method, templates.into_iter().collect()))
-        .collect())
 }
 
 #[cfg(test)]

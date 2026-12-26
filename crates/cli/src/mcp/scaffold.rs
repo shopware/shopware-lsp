@@ -4,10 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use swlsp_ide_shopware::api_service::{
+use swlsp_ide_shopware_review::api_service::{
     ApiServiceRequest, ApiServiceResponse, GENERATE_API_SERVICE_COMMAND,
 };
-use swlsp_ide_shopware::scaffold::{
+use swlsp_ide_shopware_scaffold::scaffold::{
     self as scaffold, EntitySchemaApplyRequest, EntitySchemaApplyResponse,
     EntitySchemaBootstrapRequest, EntitySchemaBootstrapResponse, EntitySchemaEditableTarget,
     EntitySchemaFieldType, EntitySchemaGraph, EntitySchemaLoadRequest, EntitySchemaPreviewRequest,

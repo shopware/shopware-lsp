@@ -33,3 +33,6 @@ pub use validation::ValidationHoverProvider;
 // What the hover providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::hover::*;
+
+#[cfg(test)]
+mod tests;

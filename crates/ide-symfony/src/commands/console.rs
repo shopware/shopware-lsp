@@ -42,7 +42,8 @@ impl ConsoleCatalogProvider {
         let Some(catalog) = &self.catalog else {
             return Err("symfony console catalog is unavailable".into());
         };
-        catalog.catalog_with_request(ctx, request)
+        let cancel = ctx.token().indexer_token();
+        Ok(catalog.catalog_with_request(&cancel, request)?)
     }
 }
 
@@ -59,7 +60,8 @@ fn list(
         Some(value) => serde_json::from_value(value.clone())
             .map_err(|error| format!("invalid console catalog request: {error}"))?,
     };
-    crate::commands::to_value(&catalog.catalog_with_request(ctx, &request)?)
+    let cancel = ctx.token().indexer_token();
+    crate::commands::to_value(&catalog.catalog_with_request(&cancel, &request)?)
 }
 
 impl CommandProvider for ConsoleCatalogProvider {

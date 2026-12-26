@@ -29,12 +29,16 @@ pub fn hover_protocol_range(range: TextRange, line_index: &LineIndex) -> protoco
     }
 }
 
+pub fn markdown(value: String) -> protocol::MarkupContent {
+    protocol::MarkupContent {
+        kind: protocol::MarkupKind::Markdown,
+        value,
+    }
+}
+
 pub fn markdown_hover(value: String, range: Option<protocol::Range>) -> protocol::Hover {
     protocol::Hover {
-        contents: protocol::MarkupContent {
-            kind: protocol::MarkupKind::Markdown,
-            value,
-        },
+        contents: markdown(value),
         range,
     }
 }

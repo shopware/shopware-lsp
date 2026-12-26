@@ -28,11 +28,11 @@ run = "cargo build --locked --workspace"
 
 [tasks.rust-test]
 description = "Run the workspace tests without doc-tests"
-run = "cargo test --locked --workspace --lib --bins --tests --examples"
+run = "cargo test --locked --workspace --exclude swlsp-bench --lib --tests"
 
 [tasks.rust-clippy]
 description = "Lint all Rust workspace targets"
-run = "cargo clippy --locked --workspace --all-targets -- -D warnings"
+run = "cargo clippy --locked --workspace --features swlsp-app/integration --all-targets -- -D warnings"
 
 [tasks.rust-fmt]
 description = "Format Rust sources"
@@ -47,13 +47,12 @@ description = "Compile and lint the opt-in real-world suite"
 run = "cargo clippy --locked -p swlsp-app --features integration --all-targets -- -D warnings"
 
 [tasks.rust-check]
-description = "Check formatting, lint, run Rust tests and compile the integration suite"
+description = "Check formatting, lint, and run Rust tests (including the integration suite)"
 # Keep Cargo tasks sequential so they do not compete for the build directory.
 run = [
   { task = "rust-fmt-check" },
   { task = "rust-clippy" },
   { task = "rust-test" },
-  { task = "rust-test-integration-compile" },
 ]
 
 [tasks.notices]

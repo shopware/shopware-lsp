@@ -236,6 +236,17 @@ mod tests {
 
     #[test]
     fn syntax_tree_shares_the_file_source() {
+        let parsers: [fn(&str) -> swlsp_syntax::Parse; 8] = [
+            swlsp_parser_js::parse,
+            swlsp_parser_json::parse,
+            swlsp_parser_php::parse,
+            swlsp_parser_scss::parse,
+            swlsp_parser_twig::parse,
+            swlsp_parser_vue::parse,
+            swlsp_parser_xml::parse,
+            swlsp_parser_yaml::parse,
+        ];
+        std::hint::black_box(parsers);
         for path in [
             "/p/a.json",
             "/p/a.js",

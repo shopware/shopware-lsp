@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 swlsp-syntax.workspace = true
 swlsp-indexer = { path = "../indexer" }
-swlsp-lsp = { path = "../lsp" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-xml = { path = "../parser-xml" }
 swlsp-pathmatch = { path = "../pathmatch" }
@@ -17,8 +16,8 @@ swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-types = { path = "../php-types" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 
 [dev-dependencies]
-serde_json = "1"
+serde_json.workspace = true
 tempfile = "3"

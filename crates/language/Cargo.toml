@@ -7,11 +7,3 @@ publish.workspace = true
 
 [dependencies]
 swlsp-syntax.workspace = true
-swlsp-parser-json = { path = "../parser-json" }
-swlsp-parser-scss = { path = "../parser-scss" }
-swlsp-parser-xml = { path = "../parser-xml" }
-swlsp-parser-js = { path = "../parser-js" }
-swlsp-parser-php = { path = "../parser-php" }
-swlsp-parser-twig = { path = "../parser-twig" }
-swlsp-parser-vue = { path = "../parser-vue" }
-swlsp-parser-yaml = { path = "../parser-yaml" }

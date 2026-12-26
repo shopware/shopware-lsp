@@ -3711,7 +3711,7 @@ mod domains {
             ..Default::default()
         };
         let catalog = swlsp_console::CatalogProvider::new(console.clone(), Some(root))
-            .catalog_with_request(&ctx(), &request)
+            .catalog_with_request(&swlsp_indexer::CancelToken::new(), &request)
             .expect("catalog");
         require_len!(catalog, 1);
         check_eq!("system:config:get", catalog[0].name);
@@ -5222,7 +5222,7 @@ mod twig_catalog {
                 .as_array()
                 .is_some_and(|b| b.iter().any(|v| v.as_str() == Some("page_content")))
         );
-        let scaffolds = swlsp_ide_shopware::scaffold::Provider::new(
+        let scaffolds = swlsp_ide_shopware_scaffold::scaffold::Provider::new(
             root,
             Some(php.clone()),
             Some(s.console.clone()),
@@ -5230,13 +5230,13 @@ mod twig_catalog {
         );
         let commands = CommandProvider::commands(&scaffolds, &ctx());
         let scaffold = commands
-            .get(swlsp_ide_shopware::scaffold::CREATE_SYMFONY_SCAFFOLD_COMMAND)
+            .get(swlsp_ide_shopware_scaffold::scaffold::CREATE_SYMFONY_SCAFFOLD_COMMAND)
             .expect("scaffold command");
         let directory = format!("{root}/src/Core/Framework/Feature/Command");
         let value = scaffold(
             &ctx(),
             Some(
-                &serde_json::to_value(swlsp_ide_shopware::scaffold::Request {
+                &serde_json::to_value(swlsp_ide_shopware_scaffold::scaffold::Request {
                     kind: "command".into(),
                     directory_uri: file_uri(&directory),
                     name: "LspScaffoldProbe".into(),
@@ -5246,7 +5246,7 @@ mod twig_catalog {
             ),
         )
         .expect("scaffold");
-        let response: swlsp_ide_shopware::scaffold::Response =
+        let response: swlsp_ide_shopware_scaffold::scaffold::Response =
             serde_json::from_value(value).expect("scaffold response");
         check_eq!(
             "Shopware\\Core\\Framework\\Feature\\Command",
@@ -5260,7 +5260,7 @@ mod twig_catalog {
         let value = scaffold(
             &ctx(),
             Some(
-                &serde_json::to_value(swlsp_ide_shopware::scaffold::Request {
+                &serde_json::to_value(swlsp_ide_shopware_scaffold::scaffold::Request {
                     kind: "services-yaml".into(),
                     directory_uri: file_uri(&format!("{root}/config")),
                     name: "lsp-scaffold-probe".into(),
@@ -5270,7 +5270,7 @@ mod twig_catalog {
             ),
         )
         .expect("scaffold");
-        let response: swlsp_ide_shopware::scaffold::Response =
+        let response: swlsp_ide_shopware_scaffold::scaffold::Response =
             serde_json::from_value(value).expect("scaffold response");
         check_str!(response.content, "  Shopware\\:");
         check_str!(response.content, "resource: '../src/'");
@@ -6039,7 +6039,7 @@ mod restore {
             &mut p,
             "console.catalog",
             swlsp_console::CatalogProvider::new(s.console.clone(), Some(root))
-                .catalog_with_request(&ctx(), &request)
+                .catalog_with_request(&swlsp_indexer::CancelToken::new(), &request)
                 .map_err(|e| e.to_string()),
         );
         push(

@@ -16,6 +16,10 @@ pub const DOMAINS: &[Domain] = &[
     swlsp_ide_style::DOMAIN,
     swlsp_ide_admin::DOMAIN,
     swlsp_ide_shopware::DOMAIN,
+    swlsp_ide_shopware_migration::DOMAIN,
+    swlsp_ide_shopware_review::DOMAIN,
+    swlsp_ide_shopware_scaffold::DOMAIN,
+    swlsp_ide_format::DOMAIN,
 ];
 
 /// Lets every domain register its providers and inspections, then applies

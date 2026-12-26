@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use swlsp_ide_shopware::extension_points::GET_EXTENSION_POINTS_COMMAND;
+use swlsp_ide_shopware_scaffold::extension_points::GET_EXTENSION_POINTS_COMMAND;
 
 use super::ToolCall;
 use super::catalog::{with_paths, with_similar};

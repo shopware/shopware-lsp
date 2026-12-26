@@ -11,8 +11,8 @@ swlsp-syntax.workspace = true
 swlsp-language = { path = "../language" }
 rusqlite = { version = "0.37", features = ["bundled"] }
 rmp-serde = "1.3"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 crossbeam-channel = "0.5"
 ignore = "0.4"
@@ -20,10 +20,18 @@ notify = "8"
 sha2 = "0.10"
 lz4_flex = "0.11"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
-log = "0.4"
+log.workspace = true
 swlsp-pathmatch = { path = "../pathmatch" }
 swlsp-phar = { path = "../phar" }
 filetime = "0.2"
 
 [dev-dependencies]
+swlsp-parser-js = { path = "../parser-js" }
+swlsp-parser-json = { path = "../parser-json" }
+swlsp-parser-php = { path = "../parser-php" }
+swlsp-parser-scss = { path = "../parser-scss" }
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-parser-vue = { path = "../parser-vue" }
+swlsp-parser-xml = { path = "../parser-xml" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
 tempfile = "3"

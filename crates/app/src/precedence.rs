@@ -334,7 +334,7 @@ pub(crate) const PRECEDENCE: Precedence = Precedence(&[
             "ide_twig.TwigComponentCatalogProvider",
             "ide_twig.TwigTemplateVariableCatalogProvider",
             "ide_symfony.ProfilerCatalogProvider",
-            "ide_shopware.Provider",
+            "ide_shopware_scaffold.Provider",
         ],
     ),
     (

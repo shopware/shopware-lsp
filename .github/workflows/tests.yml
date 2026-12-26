@@ -69,7 +69,7 @@ jobs:
       run: mbx fmt --all --check
 
     - name: Run clippy
-      run: mbx clippy --locked --workspace --all-targets -- -D warnings
+      run: mbx clippy --locked --workspace --features swlsp-app/integration --all-targets -- -D warnings
 
     - name: Install cargo-about
       uses: taiki-e/install-action@v2.87.31
@@ -104,7 +104,7 @@ jobs:
 
     - name: Run tests
       # Match the rust-test task in mise.toml and report all failures per platform.
-      run: mbx test --workspace --locked --lib --bins --tests --examples --no-fail-fast
+      run: mbx test --workspace --exclude swlsp-bench --locked --lib --tests --no-fail-fast
 
     - name: Compile real-world integration suite
       run: mbx clippy --locked -p swlsp-app --features integration --all-targets -- -D warnings

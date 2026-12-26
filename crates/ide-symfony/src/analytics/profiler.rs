@@ -602,31 +602,7 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// `bytes` as text where every byte of an invalid UTF-8 sequence becomes
-/// U+FFFD (unlike [`String::from_utf8_lossy`], which replaces each maximal
-/// invalid sequence once), so the replacement count matches the bytes.
-pub fn utf8_lossy_per_byte(bytes: &[u8]) -> String {
-    let mut result = String::with_capacity(bytes.len());
-    let mut rest = bytes;
-    loop {
-        match std::str::from_utf8(rest) {
-            Ok(valid) => {
-                result.push_str(valid);
-                return result;
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                // The prefix was validated by `from_utf8`.
-                result.push_str(std::str::from_utf8(&rest[..valid]).unwrap_or_default());
-                let invalid = error.error_len().unwrap_or(rest.len() - valid);
-                for _ in 0..invalid {
-                    result.push('\u{FFFD}');
-                }
-                rest = &rest[valid + invalid..];
-            }
-        }
-    }
-}
+pub use swlsp_ide::analytics::utf8_lossy_per_byte;
 
 /// The PHP-serialized string after `"<key>";s:<n>:"`: exactly `<n>` bytes,
 /// or an empty string when the marker or length is missing or invalid.
@@ -932,6 +908,6 @@ pub fn secure_workspace_path(root: &str, candidate: &str) -> Result<String, Work
 pub mod testing {
     pub use super::{
         parse_csv_record, parse_decimal_saturating, profiler_mail_messages,
-        profiler_serialized_string, profiler_url, utf8_lossy_per_byte,
+        profiler_serialized_string, profiler_url,
     };
 }

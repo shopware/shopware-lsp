@@ -3,8 +3,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use swlsp_ide::hover::markdown;
 use swlsp_lsp::{Context, ProviderResult, SignatureHelpProvider, SignatureHelpRequest};
-use swlsp_lsp_protocol::{self as protocol, MarkupContent, MarkupKind};
+use swlsp_lsp_protocol as protocol;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{TK_COMMA, TWIG_ARGUMENTS};
 use swlsp_syntax::{SyntaxNode, TextSize};
@@ -105,13 +106,6 @@ impl SignatureHelpProvider for TwigMacroSignatureProvider {
             return Ok(None);
         }
         Ok(Some(result))
-    }
-}
-
-pub fn markdown(value: String) -> MarkupContent {
-    MarkupContent {
-        kind: MarkupKind::Markdown,
-        value,
     }
 }
 

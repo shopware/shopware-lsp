@@ -84,7 +84,7 @@ impl ActionProvider for PhpExtractVariableProvider {
                 ],
                 ..WorkspacePlan::default()
             };
-            let Ok(edit) = plan.workspace_edit() else {
+            let Ok(edit) = swlsp_lsp::compile_workspace_edit(&plan) else {
                 continue;
             };
             let mut title = format!("Extract variable '{}'", result.name);

@@ -13,10 +13,27 @@ use swlsp_parser_json::syntax::{
 use swlsp_syntax::{SyntaxNode, TextRange};
 use swlsp_uriutil::filepath;
 
-use super::disk_stamp::json_directory_stamp;
 use super::json_keys::{pair_key, pair_value, pairs, root_object};
 use super::util::warning;
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
+
+fn json_directory_stamp(directory: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    if let Ok(entries) = std::fs::read_dir(directory) {
+        let mut stamps: Vec<_> = entries
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".json"))
+            .filter_map(|entry| {
+                let metadata = entry.metadata().ok()?;
+                Some((entry.file_name(), metadata.len(), metadata.modified().ok()))
+            })
+            .collect();
+        stamps.sort();
+        stamps.hash(&mut hasher);
+    }
+    hasher.finish()
+}
 
 pub(crate) const MISSING_CODE: &str = "shopware.snippet.file.missing-key";
 const UNKNOWN_CODE: &str = "shopware.snippet.file.unknown-key";

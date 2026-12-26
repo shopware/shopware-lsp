@@ -468,3 +468,11 @@ fn is_tag_name_byte(value: u8) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::ParserSpec {
+        language: swlsp_language::LanguageId::Vue,
+        parse,
+        parse_shared,
+    }
+}

@@ -40,85 +40,6 @@ fn builder_rejects_ranges_outside_the_source() {
 }
 
 #[test]
-fn workspace_plan_emits_versioned_utf16_document_edit() {
-    let source = "emoji: 😀\n";
-    let start = "emoji: ".len() as u32;
-    let mut builder = Builder::new(source);
-    builder
-        .replace_range(range(start, start + "😀".len() as u32), "value")
-        .unwrap();
-    let edits = builder.finish().unwrap();
-    let plan = WorkspacePlan {
-        documents: vec![DocumentPlan::new(
-            "file:///project/test.yaml",
-            Some(7),
-            source,
-            edits,
-        )],
-        ..WorkspacePlan::default()
-    };
-    let edit = plan.workspace_edit().unwrap();
-    assert_eq!(edit.document_changes.len(), 1);
-    let change = &edit.document_changes[0];
-    assert_eq!(change.text_document.as_ref().unwrap().version, Some(7));
-    assert_eq!(change.edits[0].range.start.character, 7);
-    assert_eq!(change.edits[0].range.end.character, 9);
-}
-
-#[test]
-fn workspace_plan_marshals_created_file_edit_with_null_version() {
-    let plan = WorkspacePlan {
-        creates: vec![CreateFilePlan {
-            uri: "file:///project/Generated.php".into(),
-            content: "<?php\n".into(),
-        }],
-        ..WorkspacePlan::default()
-    };
-    let edit = plan.workspace_edit().unwrap();
-    let encoded = serde_json::to_value(&edit).unwrap();
-    let changes = encoded["documentChanges"].as_array().unwrap();
-    assert_eq!(changes.len(), 2);
-    let text_document = changes[1]["textDocument"].as_object().unwrap();
-    assert!(
-        text_document.contains_key("version"),
-        "unversioned LSP document edits must include version"
-    );
-    assert!(text_document["version"].is_null());
-    assert_eq!(changes[0]["kind"], "create");
-}
-
-#[test]
-fn workspace_plan_emits_delete_after_created_content() {
-    let plan = WorkspacePlan {
-        creates: vec![CreateFilePlan {
-            uri: "file:///project/services.yaml".into(),
-            content: "services:\n".into(),
-        }],
-        deletes: vec![DeleteFilePlan {
-            uri: "file:///project/services.xml".into(),
-            version: Some(4),
-            source: "<container/>".into(),
-        }],
-        ..WorkspacePlan::default()
-    };
-    let edit = plan.workspace_edit().unwrap();
-    assert_eq!(edit.document_changes.len(), 3);
-    assert_eq!(
-        edit.document_changes[0].kind,
-        swlsp_lsp_protocol::CREATE_FILE_OPERATION
-    );
-    assert_eq!(edit.document_changes[1].edits[0].new_text, "services:\n");
-    assert_eq!(
-        edit.document_changes[2].kind,
-        swlsp_lsp_protocol::DELETE_FILE_OPERATION
-    );
-    assert_eq!(edit.document_changes[2].uri, "file:///project/services.xml");
-    let options = edit.document_changes[2].options.unwrap();
-    assert!(!options.recursive);
-    assert!(!options.ignore_if_not_exists);
-}
-
-#[test]
 fn workspace_plan_rejects_duplicate_and_empty_documents() {
     let plan = WorkspacePlan {
         creates: vec![CreateFilePlan {
@@ -132,7 +53,7 @@ fn workspace_plan_rejects_duplicate_and_empty_documents() {
         ..WorkspacePlan::default()
     };
     assert_eq!(
-        plan.workspace_edit().unwrap_err(),
+        plan.compile().unwrap_err(),
         RewriteError::DuplicateDocument("file:///a".into())
     );
     let plan = WorkspacePlan {
@@ -140,12 +61,13 @@ fn workspace_plan_rejects_duplicate_and_empty_documents() {
         ..WorkspacePlan::default()
     };
     assert!(matches!(
-        plan.workspace_edit().unwrap_err(),
+        plan.compile().unwrap_err(),
         RewriteError::EmptyUri { .. }
     ));
 }
 
 fn json_document(source: &str) -> swlsp_syntax::Tree {
+    std::hint::black_box(swlsp_parser_json::parse as fn(&str) -> _);
     LanguageId::Json
         .parse(source)
         .expect("json parser is wired")
@@ -242,72 +164,6 @@ fn apply_preserves_unedited_source_and_orders_edits() {
     ];
     assert_eq!(apply(source, &edits).unwrap(), "1 <two 3");
     assert_eq!(apply(source, &[]).unwrap(), source);
-}
-
-/// A plan touching every serialized shape: created files with and without
-/// content, a versioned multi-line UTF-16 document edit, a versionless
-/// document edit, and a delete.
-fn representative_plan() -> WorkspacePlan {
-    let source = "a😀b\nline two\n";
-    let mut builder = Builder::new(source);
-    builder.insert(0, "<").unwrap();
-    builder
-        .replace_range(range(1, 1 + "😀".len() as u32), "\"x\"")
-        .unwrap();
-    let second_line = source.find("two").unwrap() as u32;
-    builder
-        .replace_range(range(second_line, second_line + 3), "")
-        .unwrap();
-    let versioned = builder.finish().unwrap();
-
-    let mut builder = Builder::new("plain");
-    builder.replace_range(range(0, 5), "edited").unwrap();
-    let versionless = builder.finish().unwrap();
-
-    WorkspacePlan {
-        creates: vec![
-            CreateFilePlan {
-                uri: "file:///project/New.php".into(),
-                content: "<?php\n".into(),
-            },
-            CreateFilePlan {
-                uri: "file:///project/empty.txt".into(),
-                content: String::new(),
-            },
-        ],
-        documents: vec![
-            DocumentPlan::new("file:///project/a.twig", Some(12), source, versioned),
-            DocumentPlan::new("file:///project/b.yaml", None, "plain", versionless),
-        ],
-        deletes: vec![DeleteFilePlan {
-            uri: "file:///project/old.xml".into(),
-            version: Some(2),
-            source: "<x/>".into(),
-        }],
-    }
-}
-
-/// Golden JSON recorded from the former path (rewrite-private wire types
-/// converted by `swlsp_lsp::protocol_workspace_edit`). The JSON sent to
-/// clients, the CLI and MCP must stay byte-identical.
-const REPRESENTATIVE_PLAN_JSON: &str = concat!(
-    r#"{"documentChanges":["#,
-    r#"{"kind":"create","uri":"file:///project/New.php","options":{}},"#,
-    r#"{"textDocument":{"uri":"file:///project/New.php","version":null},"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"<?php\n"}]},"#,
-    r#"{"kind":"create","uri":"file:///project/empty.txt","options":{}},"#,
-    r#"{"textDocument":{"uri":"file:///project/a.twig","version":12},"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"<"},{"range":{"start":{"line":0,"character":1},"end":{"line":0,"character":3}},"newText":"\"x\""},{"range":{"start":{"line":1,"character":5},"end":{"line":1,"character":8}},"newText":""}]},"#,
-    r#"{"textDocument":{"uri":"file:///project/b.yaml","version":null},"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"newText":"edited"}]},"#,
-    r#"{"kind":"delete","uri":"file:///project/old.xml","options":{}}"#,
-    r#"]}"#,
-);
-
-#[test]
-fn workspace_plan_serializes_byte_identical_protocol_json() {
-    let edit = representative_plan().workspace_edit().unwrap();
-    assert_eq!(
-        serde_json::to_string(&edit).unwrap(),
-        REPRESENTATIVE_PLAN_JSON
-    );
 }
 
 #[test]

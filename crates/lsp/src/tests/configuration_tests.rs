@@ -53,14 +53,17 @@ fn configuration_layers_project_and_editor_values() {
     );
     let server = Server::new(None, "", "test");
     initialize_with(&server, dir.path(), |params| {
-        params.initialization_options.configuration = Some(Partial {
-            features: BTreeMap::from([("hover".to_owned(), true)]),
-            php: Some(PhpConfig {
-                extensions: Some(Vec::new()),
-                ..PhpConfig::default()
-            }),
-            ..Partial::default()
-        });
+        params.initialization_options.configuration = Some(
+            serde_json::to_value(Partial {
+                features: BTreeMap::from([("hover".to_owned(), true)]),
+                php: Some(PhpConfig {
+                    extensions: Some(Vec::new()),
+                    ..PhpConfig::default()
+                }),
+                ..Partial::default()
+            })
+            .unwrap(),
+        );
     })
     .unwrap();
     let effective = server.effective_configuration();
@@ -114,10 +117,13 @@ fn diagnostic_configuration_disables_and_overrides_rules() {
         let server = Server::new(None, "", "test");
         server.register_inspection(Arc::new(TestInspection));
         initialize_with(&server, dir.path(), |params| {
-            params.initialization_options.configuration = Some(Partial {
-                diagnostics: Some(diagnostics),
-                ..Partial::default()
-            });
+            params.initialization_options.configuration = Some(
+                serde_json::to_value(Partial {
+                    diagnostics: Some(diagnostics),
+                    ..Partial::default()
+                })
+                .unwrap(),
+            );
         })
         .unwrap();
         let items = diagnostics_for(&server, "file:///project/test.yaml");
@@ -161,10 +167,13 @@ fn inspections_run_only_while_their_declared_domain_is_enabled() {
         let server = Server::new(None, "", "test");
         server.register_inspection(Arc::new(DomainInspection));
         initialize_with(&server, dir.path(), |params| {
-            params.initialization_options.configuration = Some(Partial {
-                domains: BTreeMap::from([("scss".to_owned(), enabled)]),
-                ..Partial::default()
-            });
+            params.initialization_options.configuration = Some(
+                serde_json::to_value(Partial {
+                    domains: BTreeMap::from([("scss".to_owned(), enabled)]),
+                    ..Partial::default()
+                })
+                .unwrap(),
+            );
         })
         .unwrap();
         let items = diagnostics_for(&server, "file:///project/test.yaml");
@@ -295,17 +304,23 @@ fn editor_path_override_wins_nested_extension_configuration() {
     let server = Server::new(None, "", "test");
     server.register_inspection(Arc::new(TestInspection));
     initialize_with(&server, dir.path(), |params| {
-        params.initialization_options.configuration = Some(Partial {
-            diagnostics: Some(DiagnosticsConfig {
-                overrides: vec![DiagnosticOverride {
-                    files: vec!["custom/plugins/Example/src/Keep.yaml".into()],
-                    rules: BTreeMap::from([("test.invalid-value".to_owned(), Severity::Warning)]),
-                    ..DiagnosticOverride::default()
-                }],
-                ..DiagnosticsConfig::default()
-            }),
-            ..Partial::default()
-        });
+        params.initialization_options.configuration = Some(
+            serde_json::to_value(Partial {
+                diagnostics: Some(DiagnosticsConfig {
+                    overrides: vec![DiagnosticOverride {
+                        files: vec!["custom/plugins/Example/src/Keep.yaml".into()],
+                        rules: BTreeMap::from([(
+                            "test.invalid-value".to_owned(),
+                            Severity::Warning,
+                        )]),
+                        ..DiagnosticOverride::default()
+                    }],
+                    ..DiagnosticsConfig::default()
+                }),
+                ..Partial::default()
+            })
+            .unwrap(),
+        );
     })
     .unwrap();
     let diagnostics = diagnostics_for_path(&server, &plugin.join("src/Keep.yaml"));
@@ -394,7 +409,7 @@ fn editor_configuration_maps_legacy_options() {
         shopware_target_version: "6.7.0.0".into(),
         ..Default::default()
     };
-    let editor = editor_configuration(&options);
+    let editor = editor_configuration(&options).unwrap();
     assert_eq!(
         editor.php.unwrap().extensions,
         Some(vec!["redis".to_owned()])
@@ -404,7 +419,7 @@ fn editor_configuration_maps_legacy_options() {
         Some("6.7.0.0")
     );
     assert_eq!(
-        editor_configuration(&protocol::InitializationOptions::default()),
+        editor_configuration(&protocol::InitializationOptions::default()).unwrap(),
         Partial::default()
     );
 }

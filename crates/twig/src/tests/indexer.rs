@@ -685,13 +685,25 @@ fn twig_indexer_resolves_and_restores_typed_globals() {
     let root = dir.path();
     let cache = root.join(".cache");
     let php = php_index(&cache);
-    let services = Arc::new(swlsp_symfony::ServiceIndex::new(&s(root), &cache, None).unwrap());
-    services
-        .index(&file(
-            &s(&root.join("config/services.yaml")),
-            "services:\n  app.clock:\n    class: App\\Clock\n",
-        ))
-        .unwrap();
+    struct ClockService;
+    impl ServiceProvider for ClockService {
+        fn revision(&self) -> u64 {
+            1
+        }
+        fn twig_globals(&self) -> Vec<ContainerGlobal> {
+            Vec::new()
+        }
+        fn service_by_id(&self, id: &str) -> swlsp_indexer::Result<Option<ServiceTarget>> {
+            Ok((id == "app.clock").then(|| ServiceTarget {
+                class: r"App\Clock".to_owned(),
+                alias_target: String::new(),
+            }))
+        }
+        fn services_by_tag(&self, _: &str) -> swlsp_indexer::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+    }
+    let services: Arc<dyn ServiceProvider> = Arc::new(ClockService);
     let first = TwigIndexer::new(&cache, None).unwrap();
     first.set_dependencies(Some(php.clone()), Some(services.clone()));
     let yaml_path = s(&root.join("config/packages/twig.yaml"));

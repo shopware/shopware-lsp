@@ -985,3 +985,11 @@ fn closed_string(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::ParserSpec {
+        language: swlsp_language::LanguageId::JavaScript,
+        parse,
+        parse_shared,
+    }
+}

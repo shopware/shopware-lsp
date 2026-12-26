@@ -17,10 +17,9 @@ swlsp-shopware = { path = "../shopware" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-indexer = { path = "../indexer" }
-serde_json = "1"
+serde_json.workspace = true
 
 [dev-dependencies]
 swlsp-php = { path = "../php" }
-swlsp-ide = { path = "../ide", features = ["testing"] }
 swlsp-indexer = { path = "../indexer" }
 tempfile = "3"

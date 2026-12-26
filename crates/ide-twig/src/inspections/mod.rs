@@ -28,7 +28,11 @@ fn member_deprecations(
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     let php = || s.php();
-    let twig = || Some(s.twig.clone());
+    let twig_index = s.require::<swlsp_twig::TwigIndexer>();
+    let twig_components = s.require::<swlsp_twigcomponent::Index>();
+    let twig_versioning = s.require::<swlsp_twig::VersioningService>();
+    let translations = s.require::<swlsp_translation::Index>();
+    let twig = || Some(twig_index.clone());
     let add = |inspection| server.inspection(inspection);
 
     add(analyzer(diagnostics::TwigEnumAnalyzer::new(php())));
@@ -50,7 +54,7 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     add(new_twig_null_access(twig(), php()));
     add(new_twig_undefined_variable(twig(), php()));
     add(new_twig_dump_type(twig(), php()));
-    add(new_include(s.twig.clone(), php()));
+    add(new_include(twig_index.clone(), php()));
     add(new_template(&s.root, twig(), php()));
     add(analyzer(diagnostics::TwigRenderBlockAnalyzer::new(
         twig(),
@@ -58,23 +62,23 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     )));
     add(analyzer(diagnostics::TwigMacroAnalyzer::new(twig())));
     add(new_component_props(
-        s.twig_components.clone(),
-        s.twig.clone(),
+        twig_components.clone(),
+        twig_index.clone(),
         php(),
     ));
     add(analyzer(diagnostics::TwigComponentAnalyzer::new(Some(
-        s.twig_components.clone(),
+        twig_components.clone(),
     ))));
     add(analyzer(diagnostics::LiveComponentEventAnalyzer::new(
-        Some(s.twig_components.clone()),
+        Some(twig_components),
     )));
-    add(new_twig_versioning(Some(s.twig_versioning.clone())));
+    add(new_twig_versioning(Some(twig_versioning)));
     for inspection in new_translation_inspections(
-        s.translations.clone(),
+        translations,
         php(),
         server
             .domain_enabled("shopware.snippets")
-            .then(|| s.snippets.clone()),
+            .then(|| s.require::<swlsp_snippet::SnippetIndexer>()),
     ) {
         add(inspection);
     }

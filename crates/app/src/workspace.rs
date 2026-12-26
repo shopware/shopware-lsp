@@ -11,7 +11,8 @@ use swlsp_php::PhpIndex;
 
 use crate::cache;
 use crate::cache_manage::{self, CacheUse};
-use swlsp_ide::{Registrar, Registration, Services};
+use crate::services::WorkspaceServices;
+use swlsp_ide::{Registrar, Registration};
 
 /// The resources of one initialized workspace root.
 pub struct Workspace {
@@ -20,7 +21,7 @@ pub struct Workspace {
     scanner: Arc<FileScanner>,
     store: Store,
     indexers: Vec<Arc<dyn Indexer>>,
-    services: Services,
+    services: WorkspaceServices,
     registrations: Vec<Registration>,
     initial_force: bool,
     close_result: Mutex<Option<Result<(), CloseError>>>,
@@ -137,7 +138,7 @@ impl Workspace {
     }
 
     /// The constructed domain indexes.
-    pub fn services(&self) -> &Services {
+    pub fn services(&self) -> &WorkspaceServices {
         &self.services
     }
 
@@ -223,6 +224,7 @@ fn build(
     server: &Server,
     partial: &mut Partial,
 ) -> Result<Workspace, WorkspaceError> {
+    crate::ensure_parsers_linked();
     let mut cache_cleared = swlsp_indexer::check_and_migrate_cache(cache_dir)
         .map_err(context("migrate index cache"))?;
     let configuration = server.effective_configuration();
@@ -362,8 +364,11 @@ fn build(
     let twig = partial.push(
         swlsp_twig::TwigIndexer::new(cache_dir, store_ref).map_err(context("create Twig index"))?,
     );
-    twig.set_dependencies(Some(php.clone()), Some(services.clone()));
-    twig.set_route_index(Some(routes.clone()));
+    twig.set_dependencies(
+        Some(php.clone()),
+        Some(Arc::new(TwigServices(services.clone()))),
+    );
+    twig.set_route_index(Some(Arc::new(TwigRoutes(routes.clone()))));
     let twig_components = partial.push(
         swlsp_twigcomponent::Index::new(cache_dir, store_ref)
             .map_err(context("create Twig component index"))?,
@@ -414,7 +419,7 @@ fn build(
         None
     };
     if let Some(admin) = &admin {
-        twig.set_cms_config_provider(admin.clone());
+        twig.set_cms_config_provider(Arc::new(TwigCmsConfig(admin.clone())));
     }
     let dal = partial.push(
         swlsp_shopware_dal::Index::new(cache_dir, store_ref)
@@ -468,7 +473,7 @@ fn build(
     }
     let scanner = Arc::new(scanner);
 
-    let services = Services {
+    let services = WorkspaceServices {
         root: root.to_owned(),
         paths: scanner.clone(),
         symbols,
@@ -516,7 +521,8 @@ fn build(
     };
     // Registration panics only on invalid inspection definitions, which are
     // programming errors rather than workspace conditions.
-    let registrations = crate::domains::register_features(Registrar::new(server), &services);
+    let ide_services = services.to_ide_services();
+    let registrations = crate::domains::register_features(Registrar::new(server), &ide_services);
 
     // Release startup decompression buffers (e.g. compiled Symfony catalogs)
     // held in thread-local pools on the initialization thread.
@@ -570,6 +576,124 @@ pub fn domain_for_indexer(id: &str) -> &'static str {
 }
 
 struct TwigDal(Arc<swlsp_shopware_dal::Index>);
+
+struct TwigServices(Arc<swlsp_symfony::ServiceIndex>);
+
+impl swlsp_twig::ServiceProvider for TwigServices {
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+
+    fn twig_globals(&self) -> Vec<swlsp_twig::ContainerGlobal> {
+        self.0
+            .get_twig_globals()
+            .into_iter()
+            .map(|value| swlsp_twig::ContainerGlobal {
+                name: value.name,
+                value: value.value,
+                service_id: value.service_id,
+                path: value.path,
+                range: value.range,
+            })
+            .collect()
+    }
+
+    fn service_by_id(&self, id: &str) -> swlsp_indexer::Result<Option<swlsp_twig::ServiceTarget>> {
+        Ok(self
+            .0
+            .get_service_by_id(id)?
+            .map(|service| swlsp_twig::ServiceTarget {
+                class: service.class,
+                alias_target: service.alias_target,
+            }))
+    }
+
+    fn services_by_tag(&self, tag: &str) -> swlsp_indexer::Result<Vec<String>> {
+        self.0.get_services_by_tag(tag)
+    }
+}
+
+struct TwigRoutes(Arc<swlsp_symfony::RouteIndexer>);
+
+impl swlsp_twig::RouteProvider for TwigRoutes {
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+
+    fn routes_for_controller(
+        &self,
+        controller: &str,
+    ) -> swlsp_indexer::Result<Vec<swlsp_twig::RouteTarget>> {
+        let controller = controller.trim_start_matches('\\');
+        let routes = self.0.get_routes_view()?;
+        Ok(routes
+            .iter()
+            .filter(|route| {
+                swlsp_textutil::eq_ignore_case(
+                    route.controller.trim_start_matches('\\'),
+                    controller,
+                )
+            })
+            .map(|route| swlsp_twig::RouteTarget {
+                name: route.name.clone(),
+                path: route.path.clone(),
+            })
+            .collect())
+    }
+}
+
+struct TwigCmsConfig(Arc<swlsp_admin::AdminComponentIndexer>);
+
+impl swlsp_twig::CmsConfigProvider for TwigCmsConfig {
+    fn cms_block(&self, name: &str) -> Option<swlsp_twig::CmsBlock> {
+        let block = self.0.cms_block(name)?;
+        Some(swlsp_twig::CmsBlock {
+            name: block.name,
+            path: block.path,
+            live_source: block.live_source,
+            slots: block
+                .slots
+                .into_iter()
+                .map(|(k, v)| {
+                    (
+                        k,
+                        swlsp_twig::CmsBlockSlot {
+                            element: v.element,
+                            range: v.range,
+                        },
+                    )
+                })
+                .collect(),
+        })
+    }
+
+    fn cms_config(&self, element: &str) -> Option<swlsp_twig::CmsConfig> {
+        let config = self.0.cms_config(element)?;
+        Some(swlsp_twig::CmsConfig {
+            path: config.path,
+            live_source: config.live_source,
+            fields: config
+                .fields
+                .into_iter()
+                .map(|field| swlsp_twig::CmsConfigField {
+                    name: field.name,
+                    range: field.range,
+                    source_range: field.source_range,
+                    value_range: field.value_range,
+                    default_value: field.default_value,
+                    kind: match field.kind {
+                        swlsp_admin::CmsValueKind::String => swlsp_twig::CmsValueKind::String,
+                        swlsp_admin::CmsValueKind::Integer => swlsp_twig::CmsValueKind::Integer,
+                        swlsp_admin::CmsValueKind::Float => swlsp_twig::CmsValueKind::Float,
+                        swlsp_admin::CmsValueKind::Boolean => swlsp_twig::CmsValueKind::Boolean,
+                        swlsp_admin::CmsValueKind::Array => swlsp_twig::CmsValueKind::Array,
+                        swlsp_admin::CmsValueKind::Mixed => swlsp_twig::CmsValueKind::Mixed,
+                    },
+                })
+                .collect(),
+        })
+    }
+}
 
 impl swlsp_twig::DalProvider for TwigDal {
     fn revision(&self) -> u64 {
