@@ -1,0 +1,10 @@
+# GitHub Actions are left out: their versions are locked in
+# .github/workflows/actions.lock, which Dependabot does not regenerate.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /editors/phpstorm
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build(phpstorm)

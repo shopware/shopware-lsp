@@ -322,5 +322,6 @@ The PhpStorm plugin lives in `editors/phpstorm` and has its own version in
 `gradle.properties`. It bundles the server release pinned in
 `gradle/shopware-lsp.properties`, so publish the server first, then update the
 pin and its checksums. `.github/workflows/phpstorm.yml` builds and tests the
-plugin; the release workflows do not publish it. See
+plugin. A server tag does not publish it: run
+`.github/workflows/phpstorm-release.yml` by hand. See
 [publishing the plugin](editors/phpstorm/README.md#publishing-releases).

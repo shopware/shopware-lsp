@@ -39,20 +39,21 @@ if you want to downgrade immediately, reinstall the plugin from the Marketplace.
 
 ## Publishing releases
 
-The release workflow of this repository does not publish the plugin yet. To publish by hand, set
-`PUBLISH_TOKEN`, `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, and `PRIVATE_KEY_PASSWORD`, then sign and upload
-each platform variant from this directory:
+1. Set `pluginVersion` in `gradle.properties` to a version that is not on the Marketplace yet, and describe the
+   changes under `Unreleased` in `CHANGELOG.md`. Merge both to `main`.
+2. Run the **Publish PhpStorm plugin** workflow on `main`. It tests the plugin, then signs and uploads one variant per
+   platform. Select **dry run** to build and sign without uploading.
+3. After a stable release, run `./gradlew patchChangelog` to move the `Unreleased` entries below the version, and
+   commit the result.
 
-```sh
-for target in mac-arm64 mac-x86_64 linux-arm64 linux-x86_64 windows-x86_64; do
-  ./gradlew publishPlugin -PpluginVersion=0.2.1-eap.1 -PnativeTarget="$target"
-done
-```
+A version with a pre-release suffix, such as `0.2.1-eap.2`, goes to the `eap` channel and uses the `preview` GitHub
+environment. Other versions go to `default` and `eap` and use the `release` environment. If one platform fails, re-run
+only the failed jobs: the Marketplace rejects a variant it already has.
 
-The plugin has its own version, `pluginVersion` in `gradle.properties`. Versions with a pre-release suffix go
-to the `eap` channel, others to `default` and `eap`. Override the channels with `-PpluginChannels=eap` or
-`-PpluginChannels=default,eap`. Use a version once only.
-See [JetBrains' custom release channel documentation](https://plugins.jetbrains.com/docs/marketplace/custom-release-channels.html).
+The workflow needs the secrets `PUBLISH_TOKEN`, `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, and `PRIVATE_KEY_PASSWORD`. With the
+same environment variables, `./gradlew publishPlugin -PnativeTarget=mac-arm64` publishes one variant by hand.
+See JetBrains' documentation on [plugin signing](https://plugins.jetbrains.com/docs/intellij/plugin-signing.html) and
+[custom release channels](https://plugins.jetbrains.com/docs/marketplace/custom-release-channels.html).
 
 ## Shopware LSP
 

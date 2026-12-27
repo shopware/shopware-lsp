@@ -5,6 +5,7 @@ name: PhpStorm plugin
 # editors/phpstorm/gradle/shopware-lsp.properties. tests.yml checks the
 # plugin's requests against the server of the checkout.
 on:
+  workflow_call:
   push:
     branches: [ main ]
     paths: &paths
@@ -45,7 +46,7 @@ jobs:
           python3 scripts/check-native-distributions.py build/native-distributions
 
       - name: Check the bundled server
-        run: python3 scripts/check-lsp-integration.py build/shopware-lsp/linux-x86_64/shopware-lsp
+        run: python3 scripts/check-lsp-integration.py --pinned build/shopware-lsp/linux-x86_64/shopware-lsp
 
       - name: Upload plugin packages
         uses: actions/upload-artifact@v7.0.2
