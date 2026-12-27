@@ -47,3 +47,7 @@ harness = false
 [[bench]]
 name = "indexing"
 harness = false
+
+[[bench]]
+name = "requests"
+harness = false

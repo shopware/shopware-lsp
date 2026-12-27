@@ -8,7 +8,7 @@ use std::sync::Arc;
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
 use swlsp_admin::AdminComponentIndexer;
 use swlsp_app::Workspace;
-use swlsp_bench::PHP_DOCUMENT;
+use swlsp_bench::{PHP_DOCUMENT, write_file};
 use swlsp_indexer::{CancelToken, ParsedFile, PreparingIndexer, Store as IndexStore};
 use swlsp_lsp::{Context, Server};
 use swlsp_php_binder::Binder;
@@ -57,12 +57,6 @@ impl Drop for WorkspaceGuard {
     fn drop(&mut self) {
         self.workspace.close_workspace().expect("close workspace");
     }
-}
-
-fn write_file(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
 }
 
 fn bind_php(path: &str, source: &str) -> Document {

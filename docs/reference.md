@@ -2686,12 +2686,19 @@ Run the tests with:
 cargo test --locked --workspace
 ```
 
-Parser and PHP-engine benchmarks live in `crates/bench` and run in CI through
-CodSpeed:
+Benchmarks live in `crates/bench` and run in CI through CodSpeed. They cover
+the parsers, the PHP engine, indexing, diagnostics, and editor requests:
 
 ```bash
 cargo bench -p swlsp-bench
+cargo bench -p swlsp-bench --bench requests   # completion, hover, code lenses, saving
 ```
+
+The `requests` benchmark sends LSP requests to a session on a generated
+project of about 700 PHP files. `Typing` cases edit the document before every
+request, `Cursor` cases ask about an unchanged document, and `Save` cases
+write a file and wait until it is indexed. For latency on a real checkout use
+the tools below.
 
 The production indexing composition also has an opt-in real-world suite in
 `crates/app/src/tests/real_world`, behind the `integration` feature of

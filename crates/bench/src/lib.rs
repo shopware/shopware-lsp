@@ -2,6 +2,15 @@
 //! parser and PHP semantic paths with fixed inputs, so CodSpeed results stay
 //! comparable across revisions.
 
+use std::path::Path;
+
+/// Writes one fixture file, creating its directories.
+pub fn write_file(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+}
+
 /// Synthetic parser inputs, one per built-in language.
 pub fn parser_inputs() -> Vec<(&'static str, String)> {
     vec![

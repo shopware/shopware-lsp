@@ -8,13 +8,8 @@ use std::path::Path;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use serde_json::json;
+use swlsp_bench::write_file as write;
 use swlsp_cli::{CliSession, SessionOptions};
-
-fn write(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
-}
 
 /// A plugin whose documents reach the service, console, event,
 /// translation, snippet, Twig and PHP indexes.
