@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 use swlsp_lsp::{Context, InspectionAudit, Server};
 
 use super::support::{TestClient, file_uri, write_file};
@@ -1034,9 +1034,11 @@ fn twig_include_arguments_follow_live_types_and_php_members() {
     let uri = open(&client, root, page);
     let key = (uri.clone(), "twig.include".to_owned());
     let uris = [uri.clone()];
-    let warnings = || {
+    // A slow run publishes partial results before the complete set, so a
+    // publication can still describe the state before the last edit.
+    let wait_warnings = |expected: &dyn Fn(&[Value]) -> bool| loop {
         let publication = client.wait_diagnostics(&[&uri]);
-        publication[&uri]["diagnostics"]
+        let warnings: Vec<Value> = publication[&uri]["diagnostics"]
             .as_array()
             .unwrap()
             .iter()
@@ -1046,9 +1048,15 @@ fn twig_include_arguments_follow_live_types_and_php_members() {
                     .is_some_and(|c| c.starts_with("twig.include."))
             })
             .cloned()
-            .collect::<Vec<_>>()
+            .collect();
+        if expected(&warnings) {
+            break warnings;
+        }
     };
-    let initial = warnings();
+    let only_at = |start: Value| {
+        move |warnings: &[Value]| warnings.len() == 1 && warnings[0]["range"]["start"] == start
+    };
+    let initial = wait_warnings(&|warnings| !warnings.is_empty());
     assert_eq!(initial.len(), 1, "{initial:?}");
     assert_eq!(initial[0]["code"], "twig.include.type");
     assert_eq!(initial[0]["severity"], 1);
@@ -1060,7 +1068,7 @@ fn twig_include_arguments_follow_live_types_and_php_members() {
         1,
         "\n🎨{% types { title: 'string', count: 'string', extra: 'int' } %}",
     );
-    assert!(warnings().is_empty());
+    wait_warnings(&|warnings| warnings.is_empty());
     let edited = audit(&server, &uris);
     assert_ne!(before[&key].input_revision, edited[&key].input_revision);
     let locations = client.call(
@@ -1073,12 +1081,9 @@ fn twig_include_arguments_follow_live_types_and_php_members() {
         json!({"line":1,"character":13})
     );
     client.change(&target, 2, "{% types { title: 'int', count: 'string' } %}");
-    let changed = warnings();
-    assert_eq!(changed.len(), 1, "{changed:?}");
-    assert_eq!(changed[0]["range"]["start"], position("section.title"));
+    wait_warnings(&only_at(position("section.title")));
     client.close_document(&target);
-    let restored = warnings();
-    assert_eq!(restored.len(), 1);
+    let restored = wait_warnings(&only_at(position("'2'")));
     assert_eq!(restored[0]["range"], initial[0]["range"]);
     let saved = audit(&server, &uris);
     write_file(
