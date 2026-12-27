@@ -13,6 +13,7 @@ use swlsp_parser_php::syntax as phpsyntax;
 use swlsp_php::NameResolver;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
+use crate::iterated_tags::{add_priority, php_array_priority};
 use crate::model::{
     Parameter, PhpServiceConfig, Service, ServiceArgumentReference, ServiceMethodReference,
     ServicePrototype, TagMap,
@@ -171,6 +172,8 @@ fn parse_php_service_config_tree_with_references(
         parameter_variables: Vec::new(),
         definition_vars: Vec::new(),
         default_tags: TagMap::new(),
+        default_priorities: TagMap::new(),
+        default_autoconfigure: false,
         instanceof_tags: TagMap::new(),
         default_autowire: false,
         default_autowire_set: false,
@@ -185,6 +188,8 @@ fn parse_php_service_config_tree_with_references(
         evaluator.parameter_variables.clear();
         evaluator.definition_vars.clear();
         evaluator.default_tags.clear();
+        evaluator.default_priorities.clear();
+        evaluator.default_autoconfigure = false;
         evaluator.instanceof_tags.clear();
         evaluator.default_autowire = false;
         evaluator.default_autowire_set = false;
@@ -264,6 +269,8 @@ pub(crate) struct PhpServiceEvaluator<'a> {
     pub(crate) parameter_variables: Vec<String>,
     pub(crate) definition_vars: Vec<(String, String)>,
     pub(crate) default_tags: TagMap,
+    pub(crate) default_priorities: TagMap,
+    pub(crate) default_autoconfigure: bool,
     pub(crate) instanceof_tags: TagMap,
     pub(crate) default_autowire: bool,
     pub(crate) default_autowire_set: bool,
@@ -412,7 +419,9 @@ impl PhpServiceEvaluator<'_> {
             class: class_name,
             autowire: self.default_autowire,
             autowire_set: self.default_autowire_set,
+            autoconfigure: self.default_autoconfigure,
             tags: self.default_tags.clone(),
+            tag_priorities: self.default_priorities.clone(),
             instanceof_tags: self.instanceof_tags.clone(),
             path: self.path.to_owned(),
             line: self.line(call),
@@ -442,7 +451,9 @@ impl PhpServiceEvaluator<'_> {
             resource: config_path(self.path, &resource),
             autowire: self.default_autowire,
             autowire_set: self.default_autowire_set,
+            autoconfigure: self.default_autoconfigure,
             tags: self.default_tags.clone(),
+            tag_priorities: self.default_priorities.clone(),
             instanceof_tags: self.instanceof_tags.clone(),
             path: self.path.to_owned(),
             line: self.line(load),
@@ -469,10 +480,23 @@ impl PhpServiceEvaluator<'_> {
                 continue;
             }
             if let Some(tag) = self.argument_value(&call, 0) {
+                self.add_tag_priority(&mut prototype.tag_priorities, &tag, &call);
                 prototype.tags.insert(tag, String::new());
             }
         }
+        for call in method_calls(calls, "autoconfigure") {
+            if self.call_targets_service_configurator(&call, "load") {
+                prototype.autoconfigure = self.php_autowire_call(&call).0;
+            }
+        }
         self.prototypes.push(prototype);
+    }
+
+    /// Reads the priority of `->tag('name', ['priority' => 10])`.
+    pub(crate) fn add_tag_priority(&self, priorities: &mut TagMap, tag: &str, call: &SyntaxNode) {
+        let attributes = phpquery::argument_expression(call, 1);
+        let priority = php_array_priority(attributes.as_ref(), self.resolver, self.path);
+        add_priority(priorities, tag, priority);
     }
 
     pub(crate) fn php_autowire_call(&self, call: &SyntaxNode) -> (bool, bool) {

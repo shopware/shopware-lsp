@@ -8,6 +8,7 @@ use swlsp_parser_php::syntax as phpsyntax;
 use swlsp_php::NameResolver;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange};
 
+use crate::iterated_tags::{add_priority, php_arguments, php_array_priority, php_priority};
 use crate::model::{Parameter, PhpServiceConfig, Service, ServicePrototype, TagMap};
 use crate::php_array_context::php_array_accepted_root;
 use crate::php_services::{
@@ -121,6 +122,12 @@ fn parse_php_array_services(
         resolver,
         path,
     );
+    let default_autoconfigure = php_array_autoconfigure(
+        php_array_entry_array(Some(array), "_defaults", resolver, path).as_ref(),
+        false,
+        resolver,
+        path,
+    );
     let instanceof_tags = php_array_instanceof_tags(array, resolver, path);
     let mut prototypes = Vec::new();
     for item in phpquery::array_items(array) {
@@ -153,6 +160,7 @@ fn parse_php_array_services(
                     &instanceof_tags,
                     default_autowire,
                     default_autowire_set,
+                    default_autoconfigure,
                 ));
                 continue;
             }
@@ -160,7 +168,14 @@ fn parse_php_array_services(
                 id: id.clone(),
                 autowire: default_autowire,
                 autowire_set: default_autowire_set,
-                tags: default_tags.clone(),
+                autoconfigure: php_array_autoconfigure(
+                    Some(&definition),
+                    default_autoconfigure,
+                    resolver,
+                    path,
+                ),
+                tags: default_tags.names.clone(),
+                tag_priorities: default_tags.priorities.clone(),
                 instanceof_tags: instanceof_tags.clone(),
                 path: path.to_owned(),
                 line: php_array_line(line_index, &item),
@@ -189,6 +204,8 @@ fn parse_php_array_services(
                 service.decorates = php_array_normalize_service(target);
                 service.decorates_range =
                     php_expression_content_range(option_node("decorates").as_ref());
+                service.decoration_priority =
+                    php_priority(option_node("decoration_priority").as_ref(), resolver, path);
             }
             if let Some(parent) = option("parent") {
                 service.parent = php_array_normalize_service(parent);
@@ -206,9 +223,12 @@ fn parse_php_array_services(
                     php_expression_content_range(option_node("deprecated").as_ref());
             }
             let tags = php_array_node(option_node("tags"));
-            service
-                .tags
-                .extend(php_array_tags(tags.as_ref(), resolver, path));
+            let tags = php_array_tags(tags.as_ref(), resolver, path);
+            service.tags.extend(tags.names);
+            service.tag_priorities.extend(tags.priorities);
+            if let Some(arguments) = php_array_node(option_node("arguments")) {
+                service.iterates = php_arguments(&arguments, resolver, path);
+            }
             if service.class.is_empty()
                 && service.alias_target.is_empty()
                 && !option("abstract")
@@ -245,7 +265,7 @@ fn parse_php_array_services(
     (result, prototypes)
 }
 
-fn php_array_default_tags(array: &SyntaxNode, resolver: &NameResolver, path: &str) -> TagMap {
+fn php_array_default_tags(array: &SyntaxNode, resolver: &NameResolver, path: &str) -> Tags {
     let definition = php_array_entry_array(Some(array), "_defaults", resolver, path);
     let tags = php_array_node(php_array_option_value(
         definition.as_ref(),
@@ -272,7 +292,10 @@ fn php_array_instanceof_tags(array: &SyntaxNode, resolver: &NameResolver, path: 
             resolver,
             path,
         ));
-        for tag in php_array_tags(tags.as_ref(), resolver, path).into_keys() {
+        for tag in php_array_tags(tags.as_ref(), resolver, path)
+            .names
+            .into_keys()
+        {
             result.insert(
                 tag,
                 class_name
@@ -294,10 +317,11 @@ fn php_array_prototype(
     definition: &SyntaxNode,
     line_index: &LineIndex,
     resolver: &NameResolver,
-    default_tags: &TagMap,
+    default_tags: &Tags,
     instanceof_tags: &TagMap,
     default_autowire: bool,
     default_autowire_set: bool,
+    default_autoconfigure: bool,
 ) -> ServicePrototype {
     let option_node = |name: &str| php_array_option_value(Some(definition), name, resolver, path);
     let mut prototype = ServicePrototype {
@@ -305,7 +329,14 @@ fn php_array_prototype(
         resource: config_path(path, resource),
         autowire: default_autowire,
         autowire_set: default_autowire_set,
-        tags: default_tags.clone(),
+        autoconfigure: php_array_autoconfigure(
+            Some(definition),
+            default_autoconfigure,
+            resolver,
+            path,
+        ),
+        tags: default_tags.names.clone(),
+        tag_priorities: default_tags.priorities.clone(),
         instanceof_tags: instanceof_tags.clone(),
         path: path.to_owned(),
         line: php_array_line(line_index, definition),
@@ -337,9 +368,9 @@ fn php_array_prototype(
         prototype.excludes = vec![config_path(path, &value)];
     }
     let tags = php_array_node(option_node("tags"));
-    prototype
-        .tags
-        .extend(php_array_tags(tags.as_ref(), resolver, path));
+    let tags = php_array_tags(tags.as_ref(), resolver, path);
+    prototype.tags.extend(tags.names);
+    prototype.tag_priorities.extend(tags.priorities);
     prototype
 }
 
@@ -357,21 +388,41 @@ fn php_array_autowire(
     )
 }
 
-fn php_array_tags(array: Option<&SyntaxNode>, resolver: &NameResolver, path: &str) -> TagMap {
-    let mut result = TagMap::new();
+/// Tags and the priorities of those that have one.
+#[derive(Clone, Default)]
+struct Tags {
+    names: TagMap,
+    priorities: TagMap,
+}
+
+fn php_array_autoconfigure(
+    definition: Option<&SyntaxNode>,
+    default: bool,
+    resolver: &NameResolver,
+    path: &str,
+) -> bool {
+    php_array_option_value(definition, "autoconfigure", resolver, path).map_or(default, |value| {
+        configured_service_bool(&php_array_static_value(Some(&value), resolver, path)).0
+    })
+}
+
+fn php_array_tags(array: Option<&SyntaxNode>, resolver: &NameResolver, path: &str) -> Tags {
+    let mut result = Tags::default();
     for item in items(array) {
         let value = phpquery::array_item_value(&item);
         if let Some(config) = php_array_node(value.clone()) {
             let name_node = php_array_option_value(Some(&config), "name", resolver, path);
             let name = php_array_static_value(name_node.as_ref(), resolver, path);
             if !name.is_empty() {
-                result.insert(name, String::new());
+                let priority = php_array_priority(Some(&config), resolver, path);
+                add_priority(&mut result.priorities, &name, priority);
+                result.names.insert(name, String::new());
             }
             continue;
         }
         let name = php_array_static_value(value.as_ref(), resolver, path);
         if !name.is_empty() {
-            result.insert(name, String::new());
+            result.names.insert(name, String::new());
         }
     }
     result

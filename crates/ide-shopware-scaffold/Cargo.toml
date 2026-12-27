@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 swlsp-console = { path = "../console" }
+swlsp-event = { path = "../event" }
 swlsp-extension = { path = "../extension" }
 swlsp-ide = { path = "../ide" }
 swlsp-ide-php-support = { path = "../ide-php-support" }

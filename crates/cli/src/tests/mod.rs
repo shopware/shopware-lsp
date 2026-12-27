@@ -11,6 +11,7 @@ mod mcp_admin_components;
 mod mcp_dal_entities;
 mod mcp_extension_points;
 mod mcp_prompts;
+mod mcp_run_order;
 mod mcp_skills;
 mod php;
 mod serve;

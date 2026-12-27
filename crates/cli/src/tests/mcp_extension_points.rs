@@ -90,7 +90,7 @@ fn mcp_extension_points_lead_to_generated_code() {
     assert_declared(&found, &tool["outputSchema"]);
 }
 
-fn assert_declared(value: &Value, schema: &Value) {
+pub(super) fn assert_declared(value: &Value, schema: &Value) {
     match value {
         Value::Object(members) => {
             // The options of a scaffold depend on its kind.

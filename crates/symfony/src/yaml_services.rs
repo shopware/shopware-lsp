@@ -4,6 +4,7 @@ use swlsp_parser_yaml::query as yamlquery;
 use swlsp_parser_yaml::syntax as yamlsyntax;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 
+use crate::iterated_tags::{add_priority, yaml_arguments};
 use crate::model::{Parameter, Service, ServiceArgumentReference, ServicePrototype, TagMap};
 use crate::service_argument_reference::yaml_service_constructor_references;
 use crate::util::{
@@ -93,6 +94,7 @@ fn parse_yaml_services_mapping(
     let defaults = yamlquery::property(mapping, "_defaults");
     let (default_autowire, default_autowire_set) =
         yaml_service_autowire(yaml_property(defaults.as_ref(), "autowire").as_ref());
+    let default_autoconfigure = yaml_autoconfigure(defaults.as_ref(), false);
     for pair in yamlquery::pairs(mapping) {
         let key = yamlquery::pair_key(&pair);
         let service_id = yaml_scalar(key.as_ref());
@@ -106,7 +108,7 @@ fn parse_yaml_services_mapping(
             && let Some(value) = value.as_ref().filter(|value| yamlquery::is_mapping(value))
             && yamlquery::property(value, "resource").is_some()
         {
-            let prototype = parse_yaml_prototype(
+            let mut prototype = parse_yaml_prototype(
                 &service_id,
                 &key,
                 value,
@@ -115,6 +117,7 @@ fn parse_yaml_services_mapping(
                 default_autowire,
                 default_autowire_set,
             );
+            prototype.autoconfigure = yaml_autoconfigure(Some(value), default_autoconfigure);
             if !prototype.resource.is_empty() {
                 prototypes.push(prototype);
             }
@@ -128,6 +131,7 @@ fn parse_yaml_services_mapping(
             range: pair.range_trimmed_trivia(),
             autowire: default_autowire,
             autowire_set: default_autowire_set,
+            autoconfigure: default_autoconfigure,
             ..Service::default()
         };
         match value.as_ref() {
@@ -159,6 +163,13 @@ fn parse_yaml_services_mapping(
     (services, prototypes, references)
 }
 
+/// The `autoconfigure` option of a service, a prototype or `_defaults`.
+fn yaml_autoconfigure(mapping: Option<&SyntaxNode>, default: bool) -> bool {
+    yaml_property(mapping, "autoconfigure").map_or(default, |value| {
+        configured_service_bool(&yamlquery::scalar_value(&value)).0
+    })
+}
+
 fn trim_at(value: String) -> String {
     match value.strip_prefix('@') {
         Some(rest) => rest.to_owned(),
@@ -182,6 +193,12 @@ fn parse_yaml_service_config(service: &mut Service, mapping: &SyntaxNode) {
         service.decorates = trim_at(yamlquery::scalar_value(&value));
         service.decorates_range = yaml_scalar_content_range(Some(&value));
     }
+    service.decoration_priority =
+        yaml_scalar(yamlquery::property(mapping, "decoration_priority").as_ref());
+    service.autoconfigure = yaml_autoconfigure(Some(mapping), service.autoconfigure);
+    if let Some(arguments) = yamlquery::property(mapping, "arguments") {
+        service.iterates = yaml_arguments(&arguments);
+    }
     if let Some(value) = yamlquery::property(mapping, "parent") {
         service.parent = trim_at(yamlquery::scalar_value(&value));
         service.parent_range = yaml_scalar_content_range(Some(&value));
@@ -193,7 +210,7 @@ fn parse_yaml_service_config(service: &mut Service, mapping: &SyntaxNode) {
         service.deprecated_range = yaml_scalar_content_range(Some(&value));
     }
     if let Some(value) = yamlquery::property(mapping, "tags") {
-        parse_yaml_tags(&mut service.tags, &value);
+        parse_yaml_tags(&mut service.tags, &mut service.tag_priorities, &value);
     }
 }
 
@@ -232,7 +249,7 @@ fn parse_yaml_prototype(
         }
     }
     if let Some(tags) = yamlquery::property(mapping, "tags") {
-        parse_yaml_tags(&mut prototype.tags, &tags);
+        parse_yaml_tags(&mut prototype.tags, &mut prototype.tag_priorities, &tags);
     }
     prototype
 }
@@ -247,19 +264,19 @@ fn yaml_service_autowire(node: Option<&SyntaxNode>) -> (bool, bool) {
     }
 }
 
-fn parse_yaml_tags(tags: &mut TagMap, value: &SyntaxNode) {
+fn parse_yaml_tags(tags: &mut TagMap, priorities: &mut TagMap, value: &SyntaxNode) {
     if yamlquery::is_sequence(value) {
         for item in yamlquery::items(value) {
             if let Some(value) = yamlquery::item_value(&item) {
-                parse_yaml_tag(tags, &value);
+                parse_yaml_tag(tags, priorities, &value);
             }
         }
         return;
     }
-    parse_yaml_tag(tags, value);
+    parse_yaml_tag(tags, priorities, value);
 }
 
-fn parse_yaml_tag(tags: &mut TagMap, value: &SyntaxNode) {
+fn parse_yaml_tag(tags: &mut TagMap, priorities: &mut TagMap, value: &SyntaxNode) {
     let tag = match value.kind() {
         yamlsyntax::YAML_SCALAR => yamlquery::scalar_value(value),
         yamlsyntax::YAML_FLOW_MAPPING | yamlsyntax::YAML_MAPPING => {
@@ -268,6 +285,10 @@ fn parse_yaml_tag(tags: &mut TagMap, value: &SyntaxNode) {
         _ => String::new(),
     };
     if !tag.is_empty() {
+        if yamlquery::is_mapping(value) {
+            let priority = yaml_scalar(yamlquery::property(value, "priority").as_ref());
+            add_priority(priorities, &tag, priority);
+        }
         tags.insert(tag, String::new());
     }
 }

@@ -566,6 +566,7 @@ pub static MCP_TOOL_CATALOG: &[CatalogEntry] = &[
     ),
     entry("shopware_dal_entities", "DAL Entities"),
     entry("shopware_extension_points", "Extension Points"),
+    entry("shopware_run_order", "Run Order"),
     entry("shopware_scaffold_catalog", "Scaffold Catalog"),
     entry("shopware_scaffold", "Create Scaffold"),
     entry(

@@ -3748,6 +3748,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "swlsp-console",
+ "swlsp-event",
  "swlsp-extension",
  "swlsp-ide",
  "swlsp-ide-php-support",

@@ -82,7 +82,10 @@ impl TestClient {
 pub fn write_file(root: &Path, relative: &str, content: &str) -> std::path::PathBuf {
     let path = root.join(relative);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, content).unwrap();
+    // A plain write truncates first, and the watcher can index the empty file.
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+    std::io::Write::write_all(&mut file, content.as_bytes()).unwrap();
+    file.persist(&path).unwrap();
     path
 }
 
