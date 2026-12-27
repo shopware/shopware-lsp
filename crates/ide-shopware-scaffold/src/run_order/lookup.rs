@@ -12,10 +12,11 @@ use swlsp_lsp::{BoxError, Context, DocumentResolver};
 use swlsp_php::NameResolver;
 use swlsp_php_semantic::{Symbol, SymbolKind};
 use swlsp_shopware_dal::in_test_directory;
-use swlsp_symfony::ServiceIndex;
+use swlsp_symfony::{ServiceIndex, resolve_tag_name};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 use swlsp_uriutil::{file_uri, filepath};
 
+use super::activity::reason;
 use super::container::{Container, Priority, Rank, priority};
 use crate::extension_points::contract::vendor;
 use crate::extension_points::cursor::is_own;
@@ -116,7 +117,8 @@ pub struct Chain {
     pub title: String,
     /// The first one runs first. In a decoration it is the outermost.
     pub entries: Vec<Entry>,
-    /// The user's own listeners that never run.
+    /// What never runs: the user's own listeners, and everything of plugins
+    /// that are not active.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inactive: Vec<Entry>,
 }
@@ -224,7 +226,13 @@ impl RunOrderLookup {
             return Ok(container);
         }
         let documents = self.documents.as_ref();
-        let container = Container::read(ctx, &self.services, &self.targets.php, documents)?;
+        let container = Container::read(
+            ctx,
+            &self.services,
+            &self.extensions,
+            &self.targets.php,
+            documents,
+        )?;
         let container = Arc::new(container);
         *lock() = Some((revision, container.clone()));
         Ok(container)
@@ -252,10 +260,17 @@ impl RunOrderLookup {
             return Err("an event, service tag, route, service or class is required".into());
         }
         let mut request = self.request(ctx, "")?;
+        let container = request.container.clone();
+        // Any string constant could name an event, so tags come first.
+        let tag = resolve_tag_name(target, Some(&self.targets.php));
+        if let Some(tag) = tag.filter(|tag| tag != target)
+            && container.has_tag(&tag, &self.targets.php)
+        {
+            return request.tag_target(&tag);
+        }
         if let Some(found) = request.event_target(target)? {
             return Ok(found);
         }
-        let container = request.container.clone();
         let configured = || -> Result<bool, BoxError> {
             let tags = self.services.get_all_tags()?;
             Ok(tags.iter().any(|tag| tag == target))
@@ -427,8 +442,20 @@ impl Request<'_> {
 
         let base = &found.target.service;
         let stack = self.container.widest_stack(base, &php);
-        if stack.len() > 1 {
-            chains.push(self.decoration(base, &stack, &method));
+        let chain = self.decoration(base, &stack, &method);
+        if stack.len() > 1 || !chain.inactive.is_empty() {
+            chains.push(chain);
+        }
+        if self.container.of_class(&self.class).is_empty()
+            && let Some(service) = self.container.disabled_of_class(&self.class).first()
+        {
+            let service = &self.container.services[*service];
+            let plugin = self.container.activity.inactive_plugin(&service.path);
+            notes.extend(
+                plugin.map(|plugin| {
+                    format!("{} {}", reason(plugin), "Nothing of it runs in the shop.")
+                }),
+            );
         }
         if let Some(service) = self.container.get(base) {
             for tag in self.iterated_tags(service, &found.target.class_name) {
@@ -508,6 +535,10 @@ impl Request<'_> {
                 tags.extend(configured.into_iter().map(|(tag, _)| tag));
             }
         }
+        for service in container.disabled_of_class(&self.class) {
+            let configured = container.tags(service, php);
+            tags.extend(configured.into_iter().map(|(tag, _)| tag));
+        }
         for tag in tags {
             if !container.is_iterated(&tag) {
                 continue;
@@ -533,10 +564,29 @@ impl Request<'_> {
                     .to_owned(),
             );
         }
-        if entries().any(|entry| entry.own || entry.origin != "Shopware") {
-            notes.push(
-                "Every extension in the project counts, whether it is active or not.".to_owned(),
-            );
+        let activity = &self.container.activity;
+        let inactive = chains.iter().any(|chain| !chain.inactive.is_empty());
+        if inactive || entries().any(|entry| entry.own || entry.origin != "Shopware") {
+            notes.push(if activity.known() {
+                "Which plugins are active is read from the compiled container in var/cache. If \
+                 that is out of date, clear the cache of the shop."
+                    .to_owned()
+            } else {
+                "Every extension in the project counts, whether it is active or not: no compiled \
+                 development container in var/cache tells the state of the plugins."
+                    .to_owned()
+            });
+        }
+        let unlisted: BTreeSet<&str> = entries()
+            .map(|entry| entry.origin.as_str())
+            .filter(|origin| activity.is_unlisted(origin))
+            .collect();
+        if !unlisted.is_empty() {
+            let names: Vec<&str> = unlisted.into_iter().collect();
+            notes.push(format!(
+                "The compiled container does not know these plugins, so they count as active: {}.",
+                names.join(", ")
+            ));
         }
         RunOrder {
             target,
@@ -605,13 +655,21 @@ impl Request<'_> {
                 result.push(self.decoration(&root, &stack, ""));
             }
         }
+        for service in container.disabled_of_class(&self.class) {
+            let decorates = &container.services[service].decorates;
+            let root = container.decorated_root(decorates);
+            if !root.is_empty() && roots.insert(lowercase(&root)) {
+                let stack = container.widest_stack(&root, &php);
+                result.push(self.decoration(&root, &stack, ""));
+            }
+        }
         result
     }
 
     fn decoration(&mut self, id: &str, stack: &[usize], method: &str) -> Chain {
         let container = self.container.clone();
         let php = self.lookup.targets.php.clone();
-        let last = stack.len() - 1;
+        let last = stack.len().saturating_sub(1);
         let priorities: Vec<Priority> = stack
             .iter()
             .map(|service| container.decoration_priority(*service, &php))
@@ -641,13 +699,30 @@ impl Request<'_> {
                 entry
             })
             .collect();
+        let inactive = container
+            .disabled()
+            .filter(|service| {
+                let decorates = container.services[*service]
+                    .decorates
+                    .trim_start_matches('\\');
+                !decorates.is_empty()
+                    && (eq_ignore_case(decorates, id)
+                        || stack.iter().any(|service| {
+                            eq_ignore_case(&container.services[*service].id, decorates)
+                        }))
+            })
+            .map(|service| {
+                let priority = container.decoration_priority(service, &php);
+                self.disabled_entry(service, method, priority)
+            })
+            .collect();
         let short = id.rsplit('\\').next().unwrap_or(id);
         Chain {
             kind: "decoration".to_owned(),
             name: id.to_owned(),
             title: format!("Decorators of {short}, outermost first"),
             entries,
-            inactive: Vec::new(),
+            inactive,
         }
     }
 
@@ -678,12 +753,17 @@ impl Request<'_> {
                 entry
             })
             .collect();
+        let inactive = container
+            .disabled_with_tag(tag, &php)
+            .into_iter()
+            .map(|(service, priority)| self.disabled_entry(service, "", priority))
+            .collect();
         Ok(Chain {
             kind: "tag".to_owned(),
             name: tag.to_owned(),
             title: format!("Services tagged {tag}"),
             entries,
-            inactive: Vec::new(),
+            inactive,
         })
     }
 
@@ -763,7 +843,38 @@ impl Request<'_> {
         let start = u32::from(occurrence.range.start());
         let registered_line = self.lines.line(&occurrence.file, start) as u32;
         let subscriber = occurrence.source == SourceKind::Subscriber;
+        let own = is_own(&occurrence.class, &occurrence.file);
         let mut services: Vec<usize> = container.of_class(&occurrence.class).to_vec();
+        let class_path = php
+            .find_class(&occurrence.class)
+            .map(|class| class.path.to_string())
+            .unwrap_or_default();
+        // An older compiled container may still register the class.
+        if let Some(plugin) = [occurrence.file.as_str(), &class_path]
+            .into_iter()
+            .find_map(|path| container.activity.inactive_plugin(path))
+        {
+            let disabled = container.disabled_of_class(&occurrence.class);
+            let entry = match disabled.first() {
+                Some(service) => self.disabled_entry(*service, &occurrence.method, priority),
+                None if own => Entry {
+                    priority: Some(priority.value),
+                    priority_source: priority.unknown,
+                    reason: reason(plugin),
+                    ..self.entry(&occurrence.class, &occurrence.method)
+                },
+                None => return,
+            };
+            let known = inactive.iter().any(|known| {
+                eq_ignore_case(&known.class_name, &entry.class_name)
+                    && eq_ignore_case(&known.method, &entry.method)
+                    && known.priority == entry.priority
+            });
+            if !known {
+                inactive.push(entry);
+            }
+            return;
+        }
         match occurrence.source {
             SourceKind::ServiceTag => {
                 let service = container
@@ -804,7 +915,7 @@ impl Request<'_> {
                 let shared = php
                     .find_class(&occurrence.class)
                     .is_some_and(|class| class.kind == SymbolKind::Trait);
-                for (position, service) in container.services.iter().enumerate() {
+                for (position, service) in container.active() {
                     if !service.class.is_empty()
                         && !eq_ignore_case(&service.class, &occurrence.class)
                         && (shared || php.is_subtype_of(&service.class, &occurrence.class))
@@ -819,7 +930,6 @@ impl Request<'_> {
             }
             _ => {}
         }
-        let own = is_own(&occurrence.class, &occurrence.file);
         if services.is_empty() {
             if own {
                 let mut entry = self.entry(&occurrence.class, &occurrence.method);
@@ -906,6 +1016,20 @@ impl Request<'_> {
             service.line
         };
         entry
+    }
+
+    /// The entry of a service whose plugin is not active.
+    fn disabled_entry(&mut self, service: usize, method: &str, priority: Priority) -> Entry {
+        let container = self.container.clone();
+        let plugin = container
+            .activity
+            .inactive_plugin(&container.services[service].path);
+        Entry {
+            priority: Some(priority.value),
+            priority_source: priority.unknown,
+            reason: plugin.map(reason).unwrap_or_default(),
+            ..self.service_entry(service, method)
+        }
     }
 
     fn entry(&mut self, class_name: &str, method: &str) -> Entry {

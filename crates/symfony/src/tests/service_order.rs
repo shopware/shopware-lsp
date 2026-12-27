@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 
+use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::LineIndex;
 
-use crate::{IteratedTag, Service};
+use crate::{IteratedTag, Service, ServiceIndex};
 
 fn parse_services(name: &str, path: &str, source: &str) -> Vec<Service> {
     match name {
@@ -139,4 +141,110 @@ fn yaml_iterated_tags_are_read_from_options() {
             (r"App\Last", vec![]),
         ]
     );
+}
+
+#[test]
+fn a_tag_named_by_a_constant_is_found_by_its_value() {
+    let configurations = [
+        (
+            "/project/config/a.yaml",
+            r"services:
+  App\Yaml:
+    tags: [{ name: !php/const App\Step::TAG, priority: !php/const App\Step::FIRST }]
+  App\Plain:
+    tags:
+      - !php/const \App\Step::TAG
+  App\YamlRunner:
+    arguments: [!tagged_iterator { tag: !php/const App\Step::TAG }]
+",
+        ),
+        (
+            "/project/config/b.php",
+            r"<?php
+namespace Symfony\Component\DependencyInjection\Loader\Configurator;
+use App\Step as Contract;
+return static function (ContainerConfigurator $container): void {
+    $services = $container->services();
+    $services->set(\App\Fluent::class)->tag(Contract::TAG, ['priority' => 7]);
+    $services->set(\App\Lost::class)->tag(Contract::MISSING);
+    $services->set(\App\FluentRunner::class)->args([tagged_iterator(Contract::TAG)]);
+};",
+        ),
+        (
+            "/project/config/c.php",
+            r"<?php
+use App\Step;
+return ['services' => [App\Listed::class => ['tags' => [Step::TAG]]]];",
+        ),
+    ];
+    let cache = tempfile::tempdir().unwrap();
+    let php = PhpIndex::open(cache.path(), None).unwrap();
+    let index = ServiceIndex::new("/project", cache.path(), None).unwrap();
+    index.set_php_index(Some(php.clone()));
+    for (path, source) in configurations {
+        index
+            .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+            .unwrap();
+    }
+    assert!(index.get_all_tags().unwrap().is_empty());
+
+    // The value of the constant is read when it is asked for.
+    php.index(&ParsedFile::new(
+        "/project/src/Step.php",
+        b"<?php namespace App; interface Step { const TAG = 'app.step'; const FIRST = 9; }"
+            .to_vec(),
+    ))
+    .unwrap();
+    assert_eq!(index.get_all_tags().unwrap(), ["app.step"]);
+    assert_eq!(
+        index.get_services_by_tag("app.step").unwrap(),
+        [r"App\Fluent", r"App\Listed", r"App\Plain", r"App\Yaml"]
+    );
+    let service = |id: &str| index.get_service_by_id(id).unwrap().unwrap();
+    assert_eq!(service(r"App\Fluent").tag_priorities["app.step"], "7");
+    assert_eq!(
+        service(r"App\Yaml").tag_priorities["app.step"],
+        r"App\Step::FIRST"
+    );
+    assert!(service(r"App\Lost").tags.contains_key(r"App\Step::MISSING"));
+    for runner in [r"App\YamlRunner", r"App\FluentRunner"] {
+        assert_eq!(service(runner).iterates[0].tag, "app.step", "{runner}");
+    }
+    index.close().unwrap();
+    php.close().unwrap();
+}
+
+#[test]
+fn a_compiled_container_tells_the_state_of_the_plugins() {
+    let container = |environment: &str| {
+        format!(
+            r#"<container><parameters>
+    <parameter key="kernel.environment">{environment}</parameter>
+    <parameter key="kernel.plugin_infos" type="collection">
+      <parameter type="collection">
+        <parameter key="baseClass">Acme\On</parameter>
+        <parameter key="name">On</parameter>
+        <parameter key="active">true</parameter>
+        <parameter key="autoload" type="collection"><parameter key="name">x</parameter></parameter>
+      </parameter>
+      <parameter type="collection">
+        <parameter key="baseClass">Acme\Off</parameter>
+        <parameter key="name">Off</parameter>
+        <parameter key="active">false</parameter>
+      </parameter>
+    </parameter>
+</parameters></container>"#
+        )
+    };
+    let states = |environment: &str| -> Vec<(String, bool)> {
+        let parse = swlsp_parser_xml::parse(&container(environment));
+        crate::compiled_plugins::parse_xml_plugins_tree(Some(&parse.tree))
+            .into_iter()
+            .map(|plugin| (plugin.name, plugin.active))
+            .collect()
+    };
+    let expected = [("On".to_owned(), true), ("Off".to_owned(), false)];
+    assert_eq!(states("dev"), expected);
+    // Tests activate plugins on their own.
+    assert!(states("test").is_empty());
 }

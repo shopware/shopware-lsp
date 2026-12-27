@@ -71,6 +71,7 @@ impl ServiceIndex {
                 .filter(|service| swlsp_textutil::eq_ignore_case(&service.id, id))
                 .cloned(),
         );
+        self.resolve_tags(&mut result);
         sort_services_by_source(&mut result);
         Ok(result)
     }
@@ -79,6 +80,7 @@ impl ServiceIndex {
     /// excluded because they cannot declare parent/decorator edges.
     pub fn service_definitions(&self) -> Result<Vec<Service>> {
         let mut result = self.services.get_all_values()?;
+        self.resolve_tags(&mut result);
         sort_services_by_source(&mut result);
         Ok(result)
     }
