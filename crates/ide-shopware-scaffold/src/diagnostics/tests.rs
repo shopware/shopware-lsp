@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_php::PhpIndex;
 use swlsp_shopware_entityschema as entityschema;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_uriutil::file_uri;
 
 use crate::diagnostics::EntitySnapshotAnalyzer;

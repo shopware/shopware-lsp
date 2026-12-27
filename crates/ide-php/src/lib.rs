@@ -17,6 +17,7 @@ pub mod semantic;
 use std::sync::Arc;
 
 use swlsp_ide::{Domain, Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{Context, SyntaxContext};
 
@@ -28,7 +29,7 @@ pub const DOMAIN: Domain = Domain {
 };
 
 fn register(server: &Registrar<'_>, s: &Services) {
-    let php = s.php.clone();
+    let php = s.php_index();
     server.context_enricher(
         LanguageId::Php,
         Arc::new(move |ctx: &Context, syntax: &SyntaxContext| {
@@ -86,15 +87,15 @@ fn register(server: &Registrar<'_>, s: &Services) {
     )));
     if server.domain_enabled("php") {
         let tests = Arc::new(phpunit::PHPUnit::new(
-            s.php.clone(),
+            s.php_index(),
             server.server.downgrade(),
         ));
         server.code_lens(tests.clone());
         server.action(tests);
-        server.file_rename(Arc::new(class_move::ClassMove(s.php.clone())));
+        server.file_rename(Arc::new(class_move::ClassMove(s.php_index())));
         server.semantic_tokens(Arc::new(semantic::PhpSymbolProvider(s.php())));
         server.inlay_hint(Arc::new(inlay::ArgumentHints {
-            php: s.php.clone(),
+            php: s.php_index(),
             server: server.server.downgrade(),
         }));
         server.action(Arc::new(codeaction::PhpImportsProvider::new(s.php())));

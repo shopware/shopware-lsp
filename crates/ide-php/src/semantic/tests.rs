@@ -2,7 +2,6 @@ use super::*;
 use crate::semantic::embedded::embedded_xpath_semantic_tokens;
 use std::collections::HashMap;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{
     Context, SemanticToken, SemanticTokensProvider, SemanticTokensRequest, TextDocument,
 };
@@ -15,6 +14,7 @@ use swlsp_lsp_protocol::{
     SEMANTIC_TOKEN_VARIABLE as VARIABLE,
 };
 use swlsp_php::{EmbeddedPhpString, PhpIndex};
+use swlsp_store::{Indexer, ParsedFile};
 
 fn request(uri: &str, source: &str, version: i32) -> SemanticTokensRequest {
     SemanticTokensRequest {

@@ -31,7 +31,7 @@ pub use class_sites::{ClassSite, covered_classes, visit_class_sites};
 
 /// The revision PHP analyses depend on: published PHP data, the project
 /// model and the data type extensions answer from.
-impl swlsp_indexer::Revisioned for PhpIndex {
+impl swlsp_store::Revisioned for PhpIndex {
     fn revision(&self) -> u64 {
         PhpIndex::revision(self) + self.analysis_revision()
     }
@@ -45,17 +45,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use swlsp_indexer::{
-    BatchIndexer, CancelToken, DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared,
-    PreparingIndexer, Result, Store, SupplementalPathIndexer, SupplementalSyntaxIndexer,
-    TransactionalClearer, TransactionalRemover, WorkspaceSymbol, WorkspaceSymbolContributor,
-    WorkspaceSymbolKind, WorkspaceSymbolPosition, WorkspaceSymbolRange,
-};
+pub use swlsp_php_inference::DocumentTypeExt;
 use swlsp_php_inference::{Builtins, Extension};
 use swlsp_php_project::Model;
 use swlsp_php_semantic::{
     Document, Store as SemanticStore, SymbolKind, WorkspaceGraph, WorkspaceGraphDetacher,
     WorkspaceGraphLoader, WorkspaceRestoreCapacity,
+};
+use swlsp_store::{
+    BatchIndexer, CancelToken, DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared,
+    PreparingIndexer, Result, Store, SupplementalPathIndexer, SupplementalSyntaxIndexer,
+    TransactionalClearer, TransactionalRemover, WorkspaceSymbol, WorkspaceSymbolContributor,
+    WorkspaceSymbolKind, WorkspaceSymbolPosition, WorkspaceSymbolRange,
 };
 
 pub use assistant::{
@@ -698,7 +699,7 @@ fn workspace_symbol_is_container(kind: SymbolKind) -> bool {
 }
 
 fn workspace_symbol_kind(kind: SymbolKind) -> Option<(WorkspaceSymbolKind, i32)> {
-    use swlsp_indexer::{
+    use swlsp_store::{
         WORKSPACE_SYMBOL_PRIORITY_PHP_GLOBAL as GLOBAL,
         WORKSPACE_SYMBOL_PRIORITY_PHP_MEMBER as MEMBER, WORKSPACE_SYMBOL_PRIORITY_PHP_TYPE as TYPE,
     };

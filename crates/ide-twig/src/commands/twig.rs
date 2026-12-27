@@ -18,6 +18,13 @@ use swlsp_uriutil::{file_uri, filepath};
 
 use crate::commands::{EditHost, add_replacement, decode_args, target_snapshot};
 
+/// Fallback fetcher for historical Storefront templates when local git
+/// history is unavailable (injected by the composition root).
+pub type StorefrontFetchFn = dyn Fn(&str, &str) -> Result<String, String> + Send + Sync;
+
+#[derive(Clone)]
+pub struct StorefrontSourceFetcher(pub Arc<StorefrontFetchFn>);
+
 /// Twig template commands.
 pub struct TwigCommandProvider {
     inner: Arc<Inner>,
@@ -28,6 +35,7 @@ struct Inner {
     versioning: Option<Arc<VersioningService>>,
     project_root: String,
     host: Arc<dyn EditHost>,
+    fetcher: Option<StorefrontSourceFetcher>,
 }
 
 #[derive(Default, Deserialize)]
@@ -56,8 +64,8 @@ enum BlockHistoryError {
     StorefrontNotFound,
     #[error("block {block} not found at version {version}")]
     BlockNotFound { block: String, version: String },
-    #[error(transparent)]
-    Fetch(#[from] FetchError),
+    #[error("{0}")]
+    Fetch(String),
 }
 
 /// Why `git show` could not provide a file.
@@ -67,21 +75,6 @@ enum GitShowError {
     Spawn(#[source] std::io::Error),
     #[error("git show failed: {stderr}")]
     Failed { stderr: String },
-}
-
-/// Why a Storefront file could not be fetched from GitHub.
-#[derive(Debug, thiserror::Error)]
-enum FetchError {
-    #[error("configure TLS")]
-    Tls(#[source] rustls::Error),
-    #[error("create HTTP client")]
-    Client(#[source] reqwest::Error),
-    #[error("failed to fetch from GitHub")]
-    Request(#[source] reqwest::Error),
-    #[error("GitHub returned status {status} for version {version}")]
-    Status { status: u16, version: String },
-    #[error("failed to read GitHub response")]
-    Body(#[source] reqwest::Error),
 }
 
 fn lsp_error(message: impl Into<String>, code: &str) -> Result<Value, BoxError> {
@@ -95,12 +88,23 @@ impl TwigCommandProvider {
         versioning: Option<Arc<VersioningService>>,
         host: Arc<dyn EditHost>,
     ) -> Self {
+        Self::with_fetcher(project_root, extensions, versioning, host, None)
+    }
+
+    pub fn with_fetcher(
+        project_root: &str,
+        extensions: Option<Arc<ExtensionIndexer>>,
+        versioning: Option<Arc<VersioningService>>,
+        host: Arc<dyn EditHost>,
+        fetcher: Option<StorefrontSourceFetcher>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 extensions,
                 versioning,
                 project_root: project_root.to_owned(),
                 host,
+                fetcher,
             }),
         }
     }
@@ -275,7 +279,16 @@ impl Inner {
             .unwrap_or_else(|| filepath::to_slash(absolute_path));
         let content = match git_show(&self.project_root, &repository_path, &git_ref) {
             Ok(content) => content,
-            Err(_) => github_content(relative, &git_ref)?,
+            Err(_) => match &self.fetcher {
+                Some(fetcher) => {
+                    (fetcher.0)(relative, &git_ref).map_err(BlockHistoryError::Fetch)?
+                }
+                None => {
+                    return Err(BlockHistoryError::Fetch(
+                        "remote Storefront source fetcher is not configured".to_owned(),
+                    ));
+                }
+            },
         };
         let file = parse_twig(relative, &content);
         let Some(block) = file.blocks.get(block_name) else {
@@ -315,45 +328,6 @@ fn git_show(repository: &str, path: &str, git_ref: &str) -> Result<String, GitSh
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Fetches a Storefront file at `version` from the Shopware GitHub
-/// repository, the fallback when the project has no git history for it.
-fn github_content(relative: &str, version: &str) -> Result<String, FetchError> {
-    let url = format!(
-        "https://raw.githubusercontent.com/shopware/shopware/{version}/src/Storefront/{relative}"
-    );
-    let client = http_client()?;
-    let response = client.get(&url).send().map_err(FetchError::Request)?;
-    let status = response.status();
-    if status != reqwest::StatusCode::OK {
-        return Err(FetchError::Status {
-            status: status.as_u16(),
-            version: version.to_owned(),
-        });
-    }
-    response.text().map_err(FetchError::Body)
-}
-
-/// A blocking client with a 30 second timeout that trusts the bundled
-/// Mozilla roots. Must not be built or dropped on an async task.
-fn http_client() -> Result<reqwest::blocking::Client, FetchError> {
-    let roots = rustls::RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(FetchError::Tls)?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-    reqwest::blocking::Client::builder()
-        .use_preconfigured_tls(tls)
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(FetchError::Client)
-}
-
-/// `error` followed by each of its causes, separated by `: `.
 fn error_chain(error: &dyn std::error::Error) -> String {
     let mut message = error.to_string();
     let mut source = error.source();
@@ -363,30 +337,4 @@ fn error_chain(error: &dyn std::error::Error) -> String {
         source = cause.source();
     }
     message
-}
-
-#[cfg(test)]
-mod github_tests {
-    use super::github_content;
-
-    /// Needs network access: `cargo test -p swlsp-ide-twig -- --ignored`.
-    #[test]
-    #[ignore = "fetches from raw.githubusercontent.com"]
-    fn github_content_fetches_storefront_templates_and_reports_missing_versions() {
-        let content = github_content("Resources/views/storefront/base.html.twig", "v6.6.10.0")
-            .expect("fetch base.html.twig");
-        assert!(
-            content.contains("{% block base_doctype %}"),
-            "{content:.200}"
-        );
-        let error = github_content(
-            "Resources/views/storefront/base.html.twig",
-            "v0.0.0-missing",
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "GitHub returned status 404 for version v0.0.0-missing"
-        );
-    }
 }

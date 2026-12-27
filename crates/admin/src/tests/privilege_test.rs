@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use super::support::*;
 use crate::*;
-use swlsp_indexer::Indexer;
+use swlsp_store::Indexer;
 
 #[test]
 fn parse_admin_privileges_from_fluent_mappings() {

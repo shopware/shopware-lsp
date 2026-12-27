@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use swlsp_lsp_protocol::{DocumentChange, WorkspaceEdit};
 
 use super::common::{ENV_LOCK, McpClient, action_titles, path, temp_dir, test_options, write};
-use crate::Runner;
 use crate::mcp::McpRuntime;
 
 fn output_schema_properties(tool: &Value) -> Vec<String> {
@@ -1183,7 +1182,7 @@ fn mcp_rejects_paths_outside_workspace_before_indexing() {
 fn mcp_rejects_unsafe_workspace_edits() {
     let root = temp_dir();
     let root_path = root.path().to_str().unwrap().to_owned();
-    let runner = Runner::new(test_options());
+    let runner = crate::new_runner(test_options());
     let effective = swlsp_projectconfig::resolve(&Default::default(), &Default::default());
     let runtime = McpRuntime::new(&runner, root_path, None, effective, None);
     let outside = swlsp_uriutil::file_uri(

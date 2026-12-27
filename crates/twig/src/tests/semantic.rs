@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{TWIG_LITERAL_NAME, TWIG_LITERAL_STRING};
 use swlsp_php_semantic::{Flags, SymbolKind};
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::indexer::{index_php, php_index};
 use crate::*;

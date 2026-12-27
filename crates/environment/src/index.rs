@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     SupplementalPathIndexer, TransactionalClearer, TransactionalRemover,
 };

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
@@ -335,7 +335,7 @@ impl TransactionalClearer for Index {
 
 /// Advanced by every committed change to the indexed class declarations,
 /// usages and variables.
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         self.declarations.revision() + self.usages.revision() + self.variables.revision()
     }

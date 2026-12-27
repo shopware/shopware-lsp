@@ -11,6 +11,7 @@ use swlsp_parser_php::syntax::{
     PHP_THROW_STATEMENT, PHP_TRY_STATEMENT, PHP_UNARY_EXPRESSION, PHP_VARIABLE,
     PHP_WHILE_STATEMENT, TK_ELLIPSIS,
 };
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php_semantic::{Document, Snapshot};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::eq_ignore_case;

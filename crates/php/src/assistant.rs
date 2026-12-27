@@ -1,5 +1,6 @@
 //! PHPDoc assistant tags on resolved call parameters, such as `#Route` or `#Service`.
 
+use crate::DocumentTypeExt as _;
 use std::collections::HashSet;
 
 use swlsp_parser_php::query;

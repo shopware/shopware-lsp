@@ -1,50 +1,73 @@
-//! JSON-RPC transport and the ordered request dispatcher.
+//! JSON-RPC 2.0 `Content-Length` transport and the ordered request dispatcher.
 //!
-//! Input framing, the read loop and the routing of client responses come
-//! from `tower-lsp-server` (its [`Server`] driving a raw [`tower::Service`]
-//! over JSON-RPC requests); dispatch and output are our own:
-//!
-//! * the transport calls [`LspService::call`] once per message, in arrival
-//!   order; `call` enqueues the message for **one worker thread**
-//!   synchronously, so requests and notifications run strictly in arrival
-//!   order and a `didChange` can never race a feature request;
-//! * `$/cancelRequest` is handled in `call`, before the queue, so it cancels
-//!   queued and running requests without waiting for them; a request
-//!   cancelled before or during execution answers `-32800`;
-//! * server-to-client requests and notifications are written by
-//!   [`Connection`] the same way as responses, so the client sees them in
-//!   the order the worker sent them; client responses come back through
-//!   [`ChannelLoopback`] to the waiting [`Connection::call`];
+//! * Incoming `Content-Length` frames are read asynchronously in arrival order;
+//!   `$/cancelRequest` cancels queued and running requests before entering the
+//!   queue (a request cancelled before or during execution answers `-32800`),
+//!   client responses route directly back to waiting [`Connection::call`]s, and
+//!   requests/notifications are enqueued for **one worker thread** so a
+//!   `didChange` can never race a feature request;
+//! * server-to-client requests and notifications are written by [`Connection`]
+//!   through the same [`FrameSender`] as responses, so the client sees every
+//!   frame in the order the worker produced it;
 //! * the worker writes each response itself, as one complete frame handed to
 //!   the output thread: a large result (completion lists reach tens of
 //!   megabytes) is serialized once, written without a detour through the
 //!   runtime, and freed on the worker while the output writes it;
-//! * the end of input cancels every queued and running request.
-//!
-//! The typed `LanguageServer` trait of `tower-lsp-server` is not used: it
-//! would re-type every request and result and drop fields its types do not
-//! model.
+//! * `exit` stops reading while letting previously queued work drain; end of
+//!   input or `stop` cancels every queued and running request.
 
 use std::collections::HashMap;
-use std::convert::Infallible;
-use std::io::{Read, Write};
-use std::pin::Pin;
+use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Context as TaskContext, Poll};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
-use futures::Sink;
-use futures::future::{Ready, ready};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tower_lsp_server::Loopback;
-use tower_lsp_server::jsonrpc::{Error as JsonRpcError, ErrorCode, Id, Request, Response};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-use crate::async_io::{FrameSender, FrameWriter, Input, Output};
+use crate::async_io::{AsyncInput, FrameSender, Input, Output};
 use crate::context::{CancellationToken, RpcError, lock};
+
+/// JSON-RPC 2.0 request/response identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Id {
+    Number(i64),
+    String(String),
+}
+
+#[derive(Serialize)]
+struct OutgoingRequest<'a> {
+    jsonrpc: &'static str,
+    method: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a Id>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    params: Option<&'a Value>,
+}
+
+#[derive(Serialize)]
+struct JsonRpcError {
+    code: i32,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct OkResponse<'a> {
+    jsonrpc: &'static str,
+    id: &'a Id,
+    result: &'a Value,
+}
+
+#[derive(Serialize)]
+struct ErrorResponse<'a> {
+    jsonrpc: &'static str,
+    id: Option<&'a Id>,
+    error: JsonRpcError,
+}
 
 /// Error of an outgoing call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -82,11 +105,17 @@ impl Connection {
         }
     }
 
-    fn send(&self, request: Request) -> Result<(), CallError> {
+    fn send_message(&self, method: &str, params: Value, id: Option<&Id>) -> Result<(), CallError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(CallError::Closed);
         }
-        let frame = encode_frame(&request).map_err(|error| CallError::Io(error.to_string()))?;
+        let message = OutgoingRequest {
+            jsonrpc: "2.0",
+            method,
+            id,
+            params: (!params.is_null()).then_some(&params),
+        };
+        let frame = encode_frame(&message).map_err(|error| CallError::Io(error.to_string()))?;
         let frames = lock(&self.frames).clone();
         match frames {
             Some(frames) if frames.send(frame) => Ok(()),
@@ -94,21 +123,10 @@ impl Connection {
         }
     }
 
-    fn message(method: &str, params: impl Serialize, id: Option<Id>) -> Result<Request, CallError> {
+    pub(crate) fn notify(&self, method: &str, params: impl Serialize) -> Result<(), CallError> {
         let params =
             serde_json::to_value(params).map_err(|error| CallError::Io(error.to_string()))?;
-        let mut builder = Request::build(method.to_owned());
-        if !params.is_null() {
-            builder = builder.params(params);
-        }
-        if let Some(id) = id {
-            builder = builder.id(id);
-        }
-        Ok(builder.finish())
-    }
-
-    pub(crate) fn notify(&self, method: &str, params: impl Serialize) -> Result<(), CallError> {
-        self.send(Self::message(method, params, None)?)
+        self.send_message(method, params, None)
     }
 
     /// Sends a request and blocks until its response, cancellation or the
@@ -123,12 +141,12 @@ impl Connection {
         if cancel.is_cancelled() {
             return Err(CallError::Cancelled);
         }
+        let params =
+            serde_json::to_value(params).map_err(|error| CallError::Io(error.to_string()))?;
         let id = Id::Number(self.next_id.fetch_add(1, Ordering::Relaxed));
         let (sender, receiver) = bounded(1);
         lock(&self.pending).insert(id.clone(), sender);
-        if let Err(error) =
-            Self::message(method, params, Some(id.clone())).and_then(|request| self.send(request))
-        {
+        if let Err(error) = self.send_message(method, params, Some(&id)) {
             lock(&self.pending).remove(&id);
             return Err(error);
         }
@@ -161,18 +179,11 @@ impl Connection {
         result
     }
 
-    fn route_response(&self, response: Response) {
-        let (id, body) = response.into_parts();
+    fn route_response(&self, id: Id, body: Result<Value, RpcError>) {
         let Some(sender) = lock(&self.pending).remove(&id) else {
             return;
         };
-        let result = body.map_err(|error| {
-            CallError::Remote(RpcError::new(
-                error.code.code() as i32,
-                error.message.into_owned(),
-            ))
-        });
-        let _ = sender.try_send(result);
+        let _ = sender.try_send(body.map_err(CallError::Remote));
     }
 
     /// Marks the connection closed and fails pending calls.
@@ -236,22 +247,38 @@ impl Dispatcher {
         };
         if let Some(id) = &work.id {
             lock(&self.requests).remove(id);
-            let response = match result {
-                Ok(value) => Response::from_ok(id.clone(), value),
-                Err(error) => Response::from_error(id.clone(), json_rpc_error(error)),
-            };
-            self.respond(&response);
+            match result {
+                Ok(value) => self.respond_ok(id, &value),
+                Err(error) => self.respond_error(Some(id), error),
+            }
         } else if let Err(error) = result {
             log::warn!("notification {:?} failed: {}", work.method, error.message);
         }
         work.cancel.cancel();
     }
-}
 
-impl Dispatcher {
+    fn respond_ok(&self, id: &Id, result: &Value) {
+        self.send_response(&OkResponse {
+            jsonrpc: "2.0",
+            id,
+            result,
+        });
+    }
+
+    fn respond_error(&self, id: Option<&Id>, error: RpcError) {
+        self.send_response(&ErrorResponse {
+            jsonrpc: "2.0",
+            id,
+            error: JsonRpcError {
+                code: error.code,
+                message: error.message,
+            },
+        });
+    }
+
     /// Writes `response` as one frame. The caller drops it afterwards, so a
     /// large result is freed while the output thread writes it.
-    fn respond(&self, response: &Response) {
+    fn send_response(&self, response: &impl Serialize) {
         let frame = match encode_frame(response) {
             Ok(frame) => frame,
             Err(error) => {
@@ -266,8 +293,7 @@ impl Dispatcher {
     }
 }
 
-/// One message with its `Content-Length` header, as the codec of
-/// `tower-lsp-server` frames it.
+/// One message with its `Content-Length` header.
 fn encode_frame(message: &impl Serialize) -> serde_json::Result<Vec<u8>> {
     let body = serde_json::to_vec(message)?;
     let header = format!("Content-Length: {}\r\n\r\n", body.len());
@@ -277,100 +303,154 @@ fn encode_frame(message: &impl Serialize) -> serde_json::Result<Vec<u8>> {
     Ok(frame)
 }
 
-fn json_rpc_error(error: RpcError) -> JsonRpcError {
-    JsonRpcError {
-        code: ErrorCode::from(i64::from(error.code)),
-        message: error.message.into(),
-        data: None,
+/// Reads one `Content-Length`-framed payload. Returns `Ok(None)` on clean EOF.
+async fn read_frame(reader: &mut BufReader<AsyncInput>) -> io::Result<Option<Vec<u8>>> {
+    let mut content_length: Option<usize> = None;
+    let mut line = String::new();
+    let mut saw_header = false;
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line).await?;
+        if read == 0 {
+            return Ok(None);
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            if !saw_header {
+                continue;
+            }
+            break;
+        }
+        saw_header = true;
+        if let Some((name, value)) = trimmed.split_once(':')
+            && name.trim().eq_ignore_ascii_case("content-length")
+        {
+            content_length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let Some(length) = content_length else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing or invalid Content-Length header",
+        ));
+    };
+    let mut body = vec![0u8; length];
+    match reader.read_exact(&mut body).await {
+        Ok(_) => Ok(Some(body)),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
-/// The `tower::Service` the transport calls once per incoming message, in
-/// arrival order.
-struct LspService {
-    dispatcher: Arc<Dispatcher>,
-    queue: Sender<Work>,
-    /// Set once `exit` was queued: the transport stops reading there, and
-    /// the worker still runs everything before it in order.
-    exited: Arc<AtomicBool>,
-}
-
-impl tower::Service<Request> for LspService {
-    type Response = Option<Response>;
-    type Error = Infallible;
-    type Future = Ready<Result<Option<Response>, Infallible>>;
-
-    fn poll_ready(&mut self, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Infallible>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn call(&mut self, request: Request) -> Self::Future {
-        let (method, id, params) = request.into_parts();
+/// Dispatches one decoded JSON-RPC frame in arrival order. Returns `true`
+/// when `exit` has been queued and the reader should stop.
+fn dispatch_frame(
+    body: &[u8],
+    dispatcher: &Arc<Dispatcher>,
+    conn: &Arc<Connection>,
+    queue: &Sender<Work>,
+    exited: &AtomicBool,
+) -> bool {
+    let message: Value = match serde_json::from_slice(body) {
+        Ok(value) => value,
+        Err(error) => {
+            dispatcher.respond_error(None, RpcError::new(-32700, format!("parse error: {error}")));
+            return false;
+        }
+    };
+    let Some(mut object) = message.as_object().cloned() else {
+        dispatcher.respond_error(None, RpcError::new(-32600, "invalid JSON-RPC message"));
+        return false;
+    };
+    if let Some(method_value) = object.remove("method") {
+        let Some(method) = method_value.as_str().map(str::to_owned) else {
+            dispatcher.respond_error(None, RpcError::new(-32600, "method must be a string"));
+            return false;
+        };
+        let id = match object.remove("id") {
+            None | Some(Value::Null) => None,
+            Some(raw) => match serde_json::from_value::<Id>(raw) {
+                Ok(id) => Some(id),
+                Err(_) => {
+                    dispatcher.respond_error(None, RpcError::new(-32600, "invalid request id"));
+                    return false;
+                }
+            },
+        };
+        let params = object.remove("params");
         if method == "$/cancelRequest" {
-            self.dispatcher.cancel_request(params.as_ref());
-            return ready(Ok(None));
+            dispatcher.cancel_request(params.as_ref());
+            return false;
         }
-        if method == "exit" {
-            self.exited.store(true, Ordering::Release);
+        let is_exit = method == "exit";
+        if is_exit {
+            exited.store(true, Ordering::Release);
         }
-        let cancel = self.dispatcher.root.child();
+        let cancel = dispatcher.root.child();
         if let Some(id) = &id {
-            lock(&self.dispatcher.requests).insert(id.clone(), cancel.clone());
+            lock(&dispatcher.requests).insert(id.clone(), cancel.clone());
         }
         let work = Work {
             id: id.clone(),
-            method: method.into_owned(),
+            method,
             params: params.unwrap_or(Value::Null),
             cancel,
         };
         // Enqueued synchronously: the worker sees messages in arrival order
-        // and answers requests itself (`Dispatcher::respond`).
-        if self.queue.send(work).is_err() {
-            return ready(Ok(id.map(|id| {
-                lock(&self.dispatcher.requests).remove(&id);
-                Response::from_error(id, json_rpc_error(RpcError::cancelled()))
-            })));
+        // and answers requests itself (`Dispatcher::execute`).
+        if queue.send(work).is_err()
+            && let Some(id) = id
+        {
+            lock(&dispatcher.requests).remove(&id);
+            dispatcher.respond_error(Some(&id), RpcError::cancelled());
         }
-        ready(Ok(None))
+        return is_exit;
     }
+
+    // Response to a server-to-client request.
+    if let Some(raw_id) = object.remove("id")
+        && let Ok(id) = serde_json::from_value::<Id>(raw_id)
+    {
+        if let Some(error) = object.remove("error") {
+            let code = error.get("code").and_then(Value::as_i64).unwrap_or(-32603) as i32;
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("remote error")
+                .to_owned();
+            conn.route_response(id, Err(RpcError::new(code, message)));
+            return false;
+        }
+        let result = object.remove("result").unwrap_or(Value::Null);
+        conn.route_response(id, Ok(result));
+        return false;
+    }
+
+    dispatcher.respond_error(None, RpcError::new(-32600, "invalid JSON-RPC message"));
+    false
 }
 
-/// Client responses routed back to [`Connection::call`]. Server-to-client
-/// messages do not use its request stream: [`Connection`] writes them as
-/// frames, in order with the responses.
-struct ChannelLoopback {
+async fn read_loop(
+    reader: AsyncInput,
+    dispatcher: Arc<Dispatcher>,
     conn: Arc<Connection>,
-}
-
-struct ResponseRouter(Arc<Connection>);
-
-impl Sink<Response> for ResponseRouter {
-    type Error = Infallible;
-
-    fn poll_ready(self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Infallible>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn start_send(self: Pin<&mut Self>, response: Response) -> Result<(), Infallible> {
-        self.0.route_response(response);
-        Ok(())
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Infallible>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn poll_close(self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Infallible>> {
-        Poll::Ready(Ok(()))
-    }
-}
-
-impl Loopback for ChannelLoopback {
-    type RequestStream = futures::stream::Pending<Request>;
-    type ResponseSink = ResponseRouter;
-
-    fn split(self) -> (Self::RequestStream, Self::ResponseSink) {
-        (futures::stream::pending(), ResponseRouter(self.conn))
+    queue: Sender<Work>,
+    exited: Arc<AtomicBool>,
+) {
+    let mut reader = BufReader::new(reader);
+    loop {
+        match read_frame(&mut reader).await {
+            Ok(Some(body)) => {
+                if dispatch_frame(&body, &dispatcher, &conn, &queue, &exited) {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                log::warn!("read LSP frame: {error}");
+                break;
+            }
+        }
     }
 }
 
@@ -449,17 +529,20 @@ pub(crate) async fn serve(
         }
     };
     let exited = Arc::new(AtomicBool::new(false));
-    let service = LspService {
-        dispatcher: dispatcher.clone(),
-        queue: queue_sender,
-        exited: exited.clone(),
-    };
-    let loopback = ChannelLoopback { conn: conn.clone() };
-    let server = tower_lsp_server::Server::new(reader, FrameWriter::new(frames), loopback);
+    let reader_task = read_loop(
+        reader,
+        dispatcher.clone(),
+        conn.clone(),
+        queue_sender,
+        exited.clone(),
+    );
     let stopped = tokio::select! {
-        () = server.serve(service) => false,
+        () = reader_task => false,
         () = stop => true,
     };
+    // Drop our local sender handle so the output finishes once the worker
+    // drains and clears `dispatcher.frames` / `conn.frames`.
+    drop(frames);
     // Serving ended and the queue is closed. After `exit` the worker runs
     // what came before it, in order, and stops at the closed queue. The end
     // of input or a stop cancels everything still queued or running

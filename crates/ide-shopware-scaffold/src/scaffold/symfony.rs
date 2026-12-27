@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use swlsp_textutil::html_escape;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use swlsp_lsp::Context;
 use swlsp_php_project::Model;
@@ -13,27 +12,9 @@ use swlsp_uriutil::file_uri;
 use crate::scaffold::paths::{self, FileError, Stat};
 use crate::scaffold::{Provider, Result, errorf, snake_case};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Request {
-    pub kind: String,
-    #[serde(rename = "directoryUri")]
-    pub directory_uri: String,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Response {
-    #[serde(rename = "fileUri")]
-    pub file_uri: String,
-    pub content: String,
-    pub language: String,
-    #[serde(rename = "className", skip_serializing_if = "String::is_empty")]
-    pub class_name: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub namespace: String,
-}
+pub use swlsp_scaffold_protocol::{
+    SymfonyScaffoldRequest as Request, SymfonyScaffoldResponse as Response,
+};
 
 impl Provider {
     pub fn create(&self, ctx: &Context, args: Option<&Value>) -> Result<Response> {

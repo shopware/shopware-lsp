@@ -31,7 +31,7 @@ domain). The list covers every release target.
 
 | License | Crates |
 |---|---:|
-| MIT License | 341 |
+| MIT License | 347 |
 | Unicode License v3 | 20 |
 | Apache License 2.0 | 7 |
 | ISC License | 5 |
@@ -40,7 +40,6 @@ domain). The list covers every release target.
 | Boost Software License 1.0 | 1 |
 | Creative Commons Zero v1.0 Universal | 1 |
 | Community Data License Agreement Permissive 2.0 | 1 |
-| MIT No Attribution | 1 |
 | Mozilla Public License 2.0 | 1 |
 | bzip2 and libbzip2 License v1.0.6 | 1 |
 
@@ -1582,43 +1581,6 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- [sha2 0.10.9](https://github.com/RustCrypto/hashes)
-
-````text
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2016 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-````
-
-#### MIT License
-
-Used by:
-
 - [rayon-core 1.13.0](https://github.com/rayon-rs/rayon)
 - [rayon 1.12.0](https://github.com/rayon-rs/rayon)
 
@@ -2752,41 +2714,6 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- [digest 0.10.7](https://github.com/RustCrypto/traits)
-
-````text
-Copyright (c) 2017 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-````
-
-#### MIT License
-
-Used by:
-
 - [enumflags2_derive 0.7.12](https://github.com/meithecatte/enumflags2)
 
 ````text
@@ -3151,41 +3078,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-
-````
-
-#### MIT License
-
-Used by:
-
-- [block-buffer 0.10.4](https://github.com/RustCrypto/utils)
-
-````text
-Copyright (c) 2018-2019 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ````
 
@@ -3575,81 +3467,11 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- [cpufeatures 0.2.17](https://github.com/RustCrypto/utils)
-
-````text
-Copyright (c) 2020-2025 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-````
-
-#### MIT License
-
-Used by:
-
 - [const-oid 0.10.2](https://github.com/RustCrypto/formats)
 - [cpufeatures 0.3.1](https://github.com/RustCrypto/utils)
 
 ````text
 Copyright (c) 2020-2026 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-````
-
-#### MIT License
-
-Used by:
-
-- [crypto-common 0.1.7](https://github.com/RustCrypto/traits)
-
-````text
-Copyright (c) 2021 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3843,41 +3665,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-
-````
-
-#### MIT License
-
-Used by:
-
-- [tower-lsp-server 0.23.0](https://github.com/tower-lsp-community/tower-lsp-server)
-
-````text
-Copyright (c) 2025 Milo Moisson
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ````
 
@@ -4125,7 +3912,6 @@ SOFTWARE.
 
 Used by:
 
-- [rmp-serde 1.3.1](https://github.com/3Hren/msgpack-rust)
 - [rmp 0.8.15](https://github.com/3Hren/msgpack-rust)
 
 ````text
@@ -4227,37 +4013,6 @@ Used by:
 MIT License
 
 Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-````
-
-#### MIT License
-
-Used by:
-
-- [dashmap 6.2.1](https://github.com/xacrimon/dashmap)
-
-````text
-MIT License
-
-Copyright (c) 2019 Acrimon
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -4604,61 +4359,43 @@ SOFTWARE.
 
 Used by:
 
-- [fluent-uri 0.4.1](https://github.com/yescallop/fluent-uri-rs)
-
-````text
-MIT License
-
-Copyright (c) 2024 Scallop Ye
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-#### MIT License
-
-Used by:
-
 - [swlsp-admin 0.1.0](https://crates.io/crates/swlsp-admin)
+- [swlsp-admin-model 0.1.0](https://crates.io/crates/swlsp-admin-model)
 - [swlsp-admin-twigmigration 0.1.0](https://crates.io/crates/swlsp-admin-twigmigration)
 - [swlsp-app 0.1.0](https://crates.io/crates/swlsp-app)
 - [swlsp-appscript 0.1.0](https://crates.io/crates/swlsp-appscript)
 - [swlsp-asset 0.1.0](https://crates.io/crates/swlsp-asset)
 - [swlsp-cli 0.1.0](https://crates.io/crates/swlsp-cli)
+- [swlsp-cli-core 0.1.0](https://crates.io/crates/swlsp-cli-core)
 - [swlsp-console 0.1.0](https://crates.io/crates/swlsp-console)
 - [swlsp-doctrine 0.1.0](https://crates.io/crates/swlsp-doctrine)
+- [swlsp-entityschema-model 0.1.0](https://crates.io/crates/swlsp-entityschema-model)
 - [swlsp-environment 0.1.0](https://crates.io/crates/swlsp-environment)
 - [swlsp-event 0.1.0](https://crates.io/crates/swlsp-event)
 - [swlsp-extension 0.1.0](https://crates.io/crates/swlsp-extension)
 - [swlsp-feature 0.1.0](https://crates.io/crates/swlsp-feature)
 - [swlsp-format 0.1.0](https://crates.io/crates/swlsp-format)
+- [swlsp-http-fetch 0.1.0](https://crates.io/crates/swlsp-http-fetch)
 - [swlsp-httpclient 0.1.0](https://crates.io/crates/swlsp-httpclient)
 - [swlsp-ide 0.1.0](https://crates.io/crates/swlsp-ide)
 - [swlsp-ide-admin 0.1.0](https://crates.io/crates/swlsp-ide-admin)
+- [swlsp-ide-admin-authoring 0.1.0](https://crates.io/crates/swlsp-ide-admin-authoring)
+- [swlsp-ide-admin-diagnostics 0.1.0](https://crates.io/crates/swlsp-ide-admin-diagnostics)
 - [swlsp-ide-format 0.1.0](https://crates.io/crates/swlsp-ide-format)
 - [swlsp-ide-php 0.1.0](https://crates.io/crates/swlsp-ide-php)
+- [swlsp-ide-php-support 0.1.0](https://crates.io/crates/swlsp-ide-php-support)
 - [swlsp-ide-shopware 0.1.0](https://crates.io/crates/swlsp-ide-shopware)
 - [swlsp-ide-shopware-migration 0.1.0](https://crates.io/crates/swlsp-ide-shopware-migration)
 - [swlsp-ide-shopware-review 0.1.0](https://crates.io/crates/swlsp-ide-shopware-review)
 - [swlsp-ide-shopware-scaffold 0.1.0](https://crates.io/crates/swlsp-ide-shopware-scaffold)
 - [swlsp-ide-style 0.1.0](https://crates.io/crates/swlsp-ide-style)
 - [swlsp-ide-symfony 0.1.0](https://crates.io/crates/swlsp-ide-symfony)
+- [swlsp-ide-symfony-authoring 0.1.0](https://crates.io/crates/swlsp-ide-symfony-authoring)
+- [swlsp-ide-symfony-components 0.1.0](https://crates.io/crates/swlsp-ide-symfony-components)
+- [swlsp-ide-symfony-diagnostics 0.1.0](https://crates.io/crates/swlsp-ide-symfony-diagnostics)
 - [swlsp-ide-twig 0.1.0](https://crates.io/crates/swlsp-ide-twig)
+- [swlsp-ide-twig-completion 0.1.0](https://crates.io/crates/swlsp-ide-twig-completion)
+- [swlsp-ide-twig-diagnostics 0.1.0](https://crates.io/crates/swlsp-ide-twig-diagnostics)
 - [swlsp-indexer 0.1.0](https://crates.io/crates/swlsp-indexer)
 - [swlsp-integration 0.1.0](https://crates.io/crates/swlsp-integration)
 - [swlsp-language 0.1.0](https://crates.io/crates/swlsp-language)
@@ -4666,6 +4403,7 @@ Used by:
 - [swlsp-lsp-phpanalysis 0.1.0](https://crates.io/crates/swlsp-lsp-phpanalysis)
 - [swlsp-lsp-phpsemantic 0.1.0](https://crates.io/crates/swlsp-lsp-phpsemantic)
 - [swlsp-lsp-protocol 0.1.0](https://crates.io/crates/swlsp-lsp-protocol)
+- [swlsp-mcp 0.1.0](https://crates.io/crates/swlsp-mcp)
 - [swlsp-messenger 0.1.0](https://crates.io/crates/swlsp-messenger)
 - [swlsp-parser-js 0.1.0](https://crates.io/crates/swlsp-parser-js)
 - [swlsp-parser-json 0.1.0](https://crates.io/crates/swlsp-parser-json)
@@ -4698,6 +4436,7 @@ Used by:
 - [swlsp-projectconfig 0.1.0](https://crates.io/crates/swlsp-projectconfig)
 - [swlsp-projectdetect 0.1.0](https://crates.io/crates/swlsp-projectdetect)
 - [swlsp-rewrite 0.1.0](https://crates.io/crates/swlsp-rewrite)
+- [swlsp-scaffold-protocol 0.1.0](https://crates.io/crates/swlsp-scaffold-protocol)
 - [swlsp-serializer 0.1.0](https://crates.io/crates/swlsp-serializer)
 - [swlsp-shopware 0.1.0](https://crates.io/crates/swlsp-shopware)
 - [swlsp-shopware-adminmodule 0.1.0](https://crates.io/crates/swlsp-shopware-adminmodule)
@@ -4705,9 +4444,11 @@ Used by:
 - [swlsp-shopware-entityschema 0.1.0](https://crates.io/crates/swlsp-shopware-entityschema)
 - [swlsp-snippet 0.1.0](https://crates.io/crates/swlsp-snippet)
 - [swlsp-sql 0.1.0](https://crates.io/crates/swlsp-sql)
+- [swlsp-store 0.1.0](https://crates.io/crates/swlsp-store)
 - [swlsp-style 0.1.0](https://crates.io/crates/swlsp-style)
 - [swlsp-suggestion 0.1.0](https://crates.io/crates/swlsp-suggestion)
 - [swlsp-symfony 0.1.0](https://crates.io/crates/swlsp-symfony)
+- [swlsp-symfony-yaml-convert 0.1.0](https://crates.io/crates/swlsp-symfony-yaml-convert)
 - [swlsp-symfonyconfig 0.1.0](https://crates.io/crates/swlsp-symfonyconfig)
 - [swlsp-syntax 0.1.0](https://crates.io/crates/swlsp-syntax)
 - [swlsp-systemconfig 0.1.0](https://crates.io/crates/swlsp-systemconfig)
@@ -4715,6 +4456,7 @@ Used by:
 - [swlsp-theme 0.1.0](https://crates.io/crates/swlsp-theme)
 - [swlsp-translation 0.1.0](https://crates.io/crates/swlsp-translation)
 - [swlsp-twig 0.1.0](https://crates.io/crates/swlsp-twig)
+- [swlsp-twig-model 0.1.0](https://crates.io/crates/swlsp-twig-model)
 - [swlsp-twigcomponent 0.1.0](https://crates.io/crates/swlsp-twigcomponent)
 - [swlsp-uriutil 0.1.0](https://crates.io/crates/swlsp-uriutil)
 - [swlsp-validation 0.1.0](https://crates.io/crates/swlsp-validation)
@@ -5542,68 +5284,6 @@ THE SOFTWARE.
 
 Used by:
 
-- [ls-types 0.0.6](https://github.com/tower-lsp-community/ls-types)
-
-````text
-The MIT License (MIT)
-
-Copyright (c) 2025 Milo Moisson
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-
-````
-
-#### MIT License
-
-Used by:
-
-- [generic-array 0.14.7](https://github.com/fizyk20/generic-array.git)
-
-````text
-The MIT License (MIT)
-
-Copyright (c) 2015 Bartłomiej Kamiński
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-#### MIT License
-
-Used by:
-
 - [hashlink 0.10.0](https://github.com/kyren/hashlink)
 - [hashlink 0.12.2](https://github.com/djc/hashlink)
 
@@ -5634,33 +5314,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-````
-
-#### MIT No Attribution
-
-Used by:
-
-- [borrow-or-share 0.2.4](https://github.com/yescallop/borrow-or-share)
-
-````text
-MIT No Attribution
-
-Copyright 2024 Scallop Ye
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ````
 
 #### Mozilla Public License 2.0

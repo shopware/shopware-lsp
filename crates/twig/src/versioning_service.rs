@@ -47,7 +47,7 @@ impl VersioningService {
         &self,
         file: &TwigFile,
         block_name: &str,
-    ) -> swlsp_indexer::Result<UpstreamResolution> {
+    ) -> swlsp_store::Result<UpstreamResolution> {
         let Some(index) = &self.index else {
             return Ok(UpstreamResolution::default());
         };
@@ -63,7 +63,7 @@ impl VersioningService {
     pub fn resolve_blocks(
         &self,
         file: &TwigFile,
-    ) -> swlsp_indexer::Result<BTreeMap<String, UpstreamResolution>> {
+    ) -> swlsp_store::Result<BTreeMap<String, UpstreamResolution>> {
         let mut result = BTreeMap::new();
         let Some(index) = &self.index else {
             return Ok(result);
@@ -87,10 +87,10 @@ impl VersioningService {
         file_path: &str,
         source: &str,
         block_name: &str,
-    ) -> swlsp_indexer::Result<(TwigFile, TwigBlock, UpstreamResolution)> {
+    ) -> swlsp_store::Result<(TwigFile, TwigBlock, UpstreamResolution)> {
         let file = parse_twig(file_path, source);
         let Some(block) = file.blocks.get(block_name).cloned() else {
-            return Err(swlsp_indexer::Error::msg(format!(
+            return Err(swlsp_store::Error::msg(format!(
                 "twig block {block_name:?} is no longer available"
             )));
         };
@@ -104,10 +104,10 @@ impl VersioningService {
         file_path: &str,
         source: &str,
         block_name: &str,
-    ) -> swlsp_indexer::Result<(TextRange, String)> {
+    ) -> swlsp_store::Result<(TextRange, String)> {
         let (_, block, resolution) = self.resolve_document(file_path, source, block_name)?;
         let Some(upstream) = resolution.candidates.first() else {
-            return Err(swlsp_indexer::Error::msg(format!(
+            return Err(swlsp_store::Error::msg(format!(
                 "upstream Twig block {block_name:?} is unavailable"
             )));
         };
@@ -122,7 +122,7 @@ impl VersioningService {
         }
         let start = u32::from(block.range.start()) as usize;
         if start > source.len() {
-            return Err(swlsp_indexer::Error::msg(
+            return Err(swlsp_store::Error::msg(
                 "twig block range is outside the document",
             ));
         }
@@ -140,7 +140,7 @@ impl VersioningService {
         &self,
         block_name: &str,
         current_path: &str,
-    ) -> swlsp_indexer::Result<Vec<TwigBlockHash>> {
+    ) -> swlsp_store::Result<Vec<TwigBlockHash>> {
         let Some(index) = &self.index else {
             return Ok(Vec::new());
         };
@@ -159,7 +159,7 @@ impl VersioningService {
         &self,
         block_name: &str,
         path: &str,
-    ) -> swlsp_indexer::Result<Option<TwigBlockHash>> {
+    ) -> swlsp_store::Result<Option<TwigBlockHash>> {
         let Some(index) = &self.index else {
             return Ok(None);
         };
@@ -181,7 +181,7 @@ impl VersioningService {
         let index = self
             .index
             .as_ref()
-            .map_or(0, swlsp_indexer::Revisioned::revision);
+            .map_or(0, swlsp_store::Revisioned::revision);
         let path = clean(path);
         let search_root = package_search_root(&self.root, &path);
         let mut hasher = DefaultHasher::new();
@@ -259,7 +259,7 @@ impl VersioningService {
         String::new()
     }
 
-    fn extends_chain(&self, file: &TwigFile) -> swlsp_indexer::Result<(Vec<String>, bool)> {
+    fn extends_chain(&self, file: &TwigFile) -> swlsp_store::Result<(Vec<String>, bool)> {
         let Some(index) = &self.index else {
             return Ok((Vec::new(), false));
         };

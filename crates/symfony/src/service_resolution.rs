@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use swlsp_indexer::Result;
+use swlsp_store::Result;
 
 use crate::model::Service;
 use crate::service_index::ServiceIndex;

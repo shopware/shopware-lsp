@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use swlsp_indexer::Store;
+use swlsp_store::Store;
 
 use crate::*;
 
@@ -177,7 +177,7 @@ impl AdminComponentIndexer {
         {
             index.visit_all_file_paths_unordered(|path| {
                 *repos
-                    .entry(swlsp_indexer::path_fingerprint(path))
+                    .entry(swlsp_store::path_fingerprint(path))
                     .or_default() |= bit;
             })
         }
@@ -219,7 +219,7 @@ pub(crate) fn template_from_file(path: &str) -> Option<TemplateParseResult> {
 
 impl AdminComponentIndexer {
     fn repo_mask(&self, file_path: &str) -> u16 {
-        let key = swlsp_indexer::path_fingerprint(file_path);
+        let key = swlsp_store::path_fingerprint(file_path);
         crate::indexer_components::read_lock(&self.indexed_repos)
             .get(&key)
             .copied()
@@ -648,7 +648,7 @@ impl AdminComponentIndexer {
         ])?;
         let removed: Vec<u128> = paths
             .iter()
-            .map(|path| swlsp_indexer::path_fingerprint(path))
+            .map(|path| swlsp_store::path_fingerprint(path))
             .collect();
         self.publish_repo_mask(mutation, move |repos| {
             for key in &removed {
@@ -778,7 +778,7 @@ fn parse_vue_definition_with_base(
     Some(definition)
 }
 
-impl swlsp_indexer::Indexer for AdminComponentIndexer {
+impl swlsp_store::Indexer for AdminComponentIndexer {
     fn id(&self) -> &str {
         "admin.component.indexer"
     }
@@ -799,29 +799,29 @@ impl swlsp_indexer::Indexer for AdminComponentIndexer {
         self.clear_impl(None)
     }
 
-    fn as_preparing(&self) -> Option<&dyn swlsp_indexer::PreparingIndexer> {
+    fn as_preparing(&self) -> Option<&dyn swlsp_store::PreparingIndexer> {
         Some(self)
     }
 
-    fn as_supplemental_path(&self) -> Option<&dyn swlsp_indexer::SupplementalPathIndexer> {
+    fn as_supplemental_path(&self) -> Option<&dyn swlsp_store::SupplementalPathIndexer> {
         Some(self)
     }
 
-    fn as_supplemental_syntax(&self) -> Option<&dyn swlsp_indexer::SupplementalSyntaxIndexer> {
+    fn as_supplemental_syntax(&self) -> Option<&dyn swlsp_store::SupplementalSyntaxIndexer> {
         Some(self)
     }
 
-    fn as_transactional_remover(&self) -> Option<&dyn swlsp_indexer::TransactionalRemover> {
+    fn as_transactional_remover(&self) -> Option<&dyn swlsp_store::TransactionalRemover> {
         Some(self)
     }
 
-    fn as_transactional_clearer(&self) -> Option<&dyn swlsp_indexer::TransactionalClearer> {
+    fn as_transactional_clearer(&self) -> Option<&dyn swlsp_store::TransactionalClearer> {
         Some(self)
     }
 }
 
-impl swlsp_indexer::PreparingIndexer for AdminComponentIndexer {
-    fn prepare(&self, file: &ParsedFile) -> IndexResult<Option<swlsp_indexer::Prepared>> {
+impl swlsp_store::PreparingIndexer for AdminComponentIndexer {
+    fn prepare(&self, file: &ParsedFile) -> IndexResult<Option<swlsp_store::Prepared>> {
         let prepared = self.prepare_file(file);
         if prepared.is_empty() {
             return Ok(None);
@@ -832,7 +832,7 @@ impl swlsp_indexer::PreparingIndexer for AdminComponentIndexer {
     fn index_prepared(
         &self,
         file: &ParsedFile,
-        prepared: Option<&swlsp_indexer::Prepared>,
+        prepared: Option<&swlsp_store::Prepared>,
     ) -> IndexResult<()> {
         let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedAdminFile>())
         else {
@@ -847,7 +847,7 @@ impl swlsp_indexer::PreparingIndexer for AdminComponentIndexer {
 #[derive(Default)]
 pub(crate) struct PreparedAdminFile {
     invalidate_caches: bool,
-    symbols: Vec<swlsp_indexer::WorkspaceSymbol>,
+    symbols: Vec<swlsp_store::WorkspaceSymbol>,
     components: Option<Vec<(String, Vec<u8>)>>,
     definitions: Option<Vec<(String, Vec<u8>)>>,
     mixins: Option<BTreeMap<String, AdminMixin>>,
@@ -885,7 +885,7 @@ impl PreparedAdminFile {
     }
 
     /// Records workspace symbols published when this file is persisted.
-    pub(crate) fn add_workspace_symbols(&mut self, symbols: Vec<swlsp_indexer::WorkspaceSymbol>) {
+    pub(crate) fn add_workspace_symbols(&mut self, symbols: Vec<swlsp_store::WorkspaceSymbol>) {
         self.symbols.extend(symbols);
     }
 
@@ -1118,7 +1118,7 @@ impl PreparedAdminFile {
             file.add_workspace_symbols(self.symbols.iter().cloned());
         }
         if next_mask != prev_mask {
-            let key = swlsp_indexer::path_fingerprint(path);
+            let key = swlsp_store::path_fingerprint(path);
             indexer.publish_repo_mask(mutation, move |repos| {
                 if next_mask == 0 {
                     repos.remove(&key);
@@ -1131,7 +1131,7 @@ impl PreparedAdminFile {
     }
 }
 
-impl swlsp_indexer::SupplementalPathIndexer for AdminComponentIndexer {
+impl swlsp_store::SupplementalPathIndexer for AdminComponentIndexer {
     fn should_enter_directory(&self, directory: &str) -> bool {
         let Some(relative) = meteor_package_relative_path(directory) else {
             return false;
@@ -1150,19 +1150,19 @@ impl swlsp_indexer::SupplementalPathIndexer for AdminComponentIndexer {
     }
 }
 
-impl swlsp_indexer::SupplementalSyntaxIndexer for AdminComponentIndexer {
+impl swlsp_store::SupplementalSyntaxIndexer for AdminComponentIndexer {
     fn should_preparse_path(&self, _path: &str) -> bool {
         false
     }
 }
 
-impl swlsp_indexer::TransactionalRemover for AdminComponentIndexer {
+impl swlsp_store::TransactionalRemover for AdminComponentIndexer {
     fn removed_files_in(&self, paths: &[String], mutation: &Mutation) -> IndexResult<()> {
         self.removed_files_impl(paths, Some(mutation))
     }
 }
 
-impl swlsp_indexer::TransactionalClearer for AdminComponentIndexer {
+impl swlsp_store::TransactionalClearer for AdminComponentIndexer {
     fn clear_in(&self, mutation: &Mutation) -> IndexResult<()> {
         self.clear_impl(Some(mutation))
     }
@@ -1328,7 +1328,7 @@ pub(crate) fn normalize_definition_path(file_path: &str) -> String {
 
 /// Advanced by every committed change to the Administration repositories and
 /// by every change to the open-document overlays.
-impl swlsp_indexer::Revisioned for AdminComponentIndexer {
+impl swlsp_store::Revisioned for AdminComponentIndexer {
     fn revision(&self) -> u64 {
         [
             self.component_index.revision(),

@@ -2,9 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::diff::{SchemaDiff, resolve_schema_diff};
+use crate::diff::resolve_schema_diff;
 use crate::model::*;
-use crate::snapshot::Decision;
 use crate::validate_spec::valid_backfill_expression;
 
 /// The ordered statements migrating `previous` to `next`; the diff is

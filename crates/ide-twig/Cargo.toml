@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 swlsp-syntax.workspace = true
 swlsp-ide = { path = "../ide" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-language = { path = "../language" }
 swlsp-twig = { path = "../twig" }
@@ -21,30 +22,21 @@ swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-symfony = { path = "../symfony" }
 swlsp-symfonyconfig = { path = "../symfonyconfig" }
-swlsp-translation = { path = "../translation" }
 swlsp-twigcomponent = { path = "../twigcomponent" }
 swlsp-uriutil = { path = "../uriutil" }
 serde_json.workspace = true
 swlsp-extension = { path = "../extension" }
-swlsp-parser-js = { path = "../parser-js" }
-swlsp-php-languagelevel = { path = "../php-languagelevel" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-types = { path = "../php-types" }
 swlsp-rewrite = { path = "../rewrite" }
-swlsp-snippet = { path = "../snippet" }
 regex = "1"
 serde.workspace = true
 thiserror.workspace = true
-swlsp-indexer = { path = "../indexer" }
-swlsp-suggestion = { path = "../suggestion" }
+swlsp-store = { path = "../store" }
 swlsp-theme = { path = "../theme" }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-webpki-roots = "1"
-url = "2"
 
 [dev-dependencies]
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-php-project = { path = "../php-project" }
 tempfile = "3"
 swlsp-lsp-phpsemantic = { path = "../lsp-phpsemantic" }

@@ -7,6 +7,7 @@
 //! future-compatibility rules, read from the same attributes.
 
 use std::collections::HashSet;
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_lsp::{Context, Problem, TextDocument};
 use swlsp_parser_php::query as phpquery;

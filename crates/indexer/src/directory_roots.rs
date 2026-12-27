@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use swlsp_uriutil::filepath;
 
-use crate::paths;
+use swlsp_store::internal as paths;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DirectoryRoot {

@@ -156,7 +156,7 @@ fn diagnostics(c: &mut Criterion) {
     write(root, "src/Resources/views/storefront/page.html.twig", &twig);
     // SAFETY: set before the session starts any thread.
     unsafe { std::env::set_var("SHOPWARE_LSP_CACHE_DIR", cache.path()) };
-    let session = CliSession::new(
+    let session = swlsp_cli::new_session(
         &swlsp_cli::Cancel::new(),
         SessionOptions {
             root: root.to_string_lossy().into_owned(),

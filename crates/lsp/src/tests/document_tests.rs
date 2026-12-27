@@ -162,6 +162,7 @@ fn html_uses_twig_syntax_tree() {
 
 #[test]
 fn vue_uses_mixed_embedded_syntax_tree() {
+    std::hint::black_box(swlsp_parser_vue::parse as fn(&str) -> _);
     let manager = DocumentManager::new();
     const URI: &str = "file:///tmp/Card.vue";
     let source = "<template><sw-card>{{ title }}</sw-card></template>\n<script setup>const title = ref('Card');</script>";

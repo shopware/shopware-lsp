@@ -14,8 +14,9 @@ use swlsp_php_types::{Kind as TypeKind, Relations, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
+use crate::accessor_member_name_node;
 use crate::macros::direct_child;
-use crate::php_access::{PhpAccessResolver, accessor_member_name_node, first_twig_child};
+use crate::php_access::{PhpAccessResolver, first_twig_child};
 
 /// What is wrong with a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

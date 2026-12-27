@@ -3,13 +3,13 @@ use crate::refactor::twig_template_rename::{pick_best_template_name, rename_temp
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{
     Context, FileRenameProvider, FileRenameRequest, RenameProvider, RenameRequest, SyntaxContext,
     TextDocument,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{LineIndex, SyntaxNodeExt, TextSize};
 use swlsp_twig::TwigIndexer;
 use swlsp_uriutil::file_uri;

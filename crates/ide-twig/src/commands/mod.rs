@@ -7,7 +7,7 @@
 
 mod twig;
 
-pub use twig::TwigCommandProvider;
+pub use twig::{StorefrontSourceFetcher, TwigCommandProvider};
 // What the commands providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::commands::*;

@@ -1,12 +1,12 @@
 use crate::completion::SnippetCompletionProvider;
 use std::path::Path;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{CompletionProvider, CompletionRequest, Context, SyntaxContext, TextDocument};
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::TWIG_LITERAL_STRING;
 use swlsp_snippet::SnippetIndexer;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
 fn p(path: &Path) -> String {

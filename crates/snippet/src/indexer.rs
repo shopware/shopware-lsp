@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{
+use swlsp_language::LanguageId;
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
-use swlsp_language::LanguageId;
 use swlsp_uriutil::filepath::to_slash_cow;
 
 use crate::{Snippet, parse_snippet_tree};
@@ -270,7 +270,7 @@ impl TransactionalClearer for SnippetIndexer {
     }
 }
 
-impl swlsp_indexer::Revisioned for SnippetIndexer {
+impl swlsp_store::Revisioned for SnippetIndexer {
     fn revision(&self) -> u64 {
         SnippetIndexer::revision(self)
     }

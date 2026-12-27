@@ -19,6 +19,7 @@ pub use twig_template::TwigTemplateReferenceProvider;
 // What the reference providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::reference::*;
+pub(crate) use swlsp_ide_php_support::reference::*;
 
 /// Persisted byte ranges use the same source as the live reference lookup.
 fn template_location(

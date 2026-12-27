@@ -12,6 +12,7 @@ use swlsp_parser_php::{
     syntax::{PHP_EXPRESSION_STATEMENT, PHP_MEMBER_CALL, PHP_VARIABLE},
 };
 use swlsp_parser_twig::syntax::{TWIG_LITERAL_NAME, TWIG_MACRO, TWIG_OPERAND};
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php::NameResolver;
 use swlsp_php_resolver::MemberResolver;
 use swlsp_php_semantic::{Document, Snapshot};

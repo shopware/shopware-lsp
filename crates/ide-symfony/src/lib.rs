@@ -3,16 +3,11 @@
 
 mod actions;
 pub mod analytics;
-pub mod codeaction;
 pub mod codelens;
 pub mod commands;
-pub mod completion;
-mod completions;
 pub mod definition;
-pub mod diagnostics;
 pub mod hover;
 pub mod inlay;
-pub mod inspections;
 mod navigation;
 pub mod reference;
 pub mod symbol;
@@ -20,6 +15,7 @@ pub mod symbol;
 use std::sync::Arc;
 
 use swlsp_ide::{Domain, Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 use swlsp_language::LanguageId;
 use swlsp_lsp::comment_suppression_reader;
 
@@ -40,16 +36,12 @@ fn register(server: &Registrar<'_>, s: &Services) {
             swlsp_parser_xml::syntax::TK_COMMENT,
         ]),
     );
-    completions::register(server, s);
     navigation::register(server, s);
-    inspections::register(server, s);
     actions::register(server, s);
 
     let services = s.require::<swlsp_symfony::ServiceIndex>();
     let routes = s.require::<swlsp_symfony::RouteIndexer>();
     let console = s.require::<swlsp_console::Index>();
-    let twig = s.require::<swlsp_twig::TwigIndexer>();
-    let twig_components = s.require::<swlsp_twigcomponent::Index>();
     let translations = s.require::<swlsp_translation::Index>();
 
     server.inlay_hint(Arc::new(crate::inlay::ServiceArgumentProvider::new(
@@ -69,8 +61,6 @@ fn register(server: &Registrar<'_>, s: &Services) {
             Some(services),
             Some(routes),
             Some(console),
-            Some(twig),
-            Some(twig_components),
             Some(translations),
             s.php(),
         ),

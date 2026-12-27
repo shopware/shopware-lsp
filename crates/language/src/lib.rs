@@ -30,7 +30,18 @@ pub struct ParserSpec {
 
 swlsp_syntax::inventory::collect!(ParserSpec);
 
+/// Maps a host language's embedded-section syntax kind (for example Vue's
+/// `<template>`, `<script>`, and `<style>` blocks) to the embedded language.
+pub struct EmbeddedSectionSpec {
+    pub host: LanguageId,
+    pub node_kind: swlsp_syntax::Kind,
+    pub embedded: LanguageId,
+}
+
+swlsp_syntax::inventory::collect!(EmbeddedSectionSpec);
+
 static PARSERS: OnceLock<[Option<&'static ParserSpec>; 8]> = OnceLock::new();
+static EMBEDDED_SECTIONS: OnceLock<Vec<&'static EmbeddedSectionSpec>> = OnceLock::new();
 
 fn parsers() -> &'static [Option<&'static ParserSpec>; 8] {
     PARSERS.get_or_init(|| {
@@ -45,6 +56,14 @@ fn parsers() -> &'static [Option<&'static ParserSpec>; 8] {
             *slot = Some(spec);
         }
         table
+    })
+}
+
+fn embedded_sections() -> &'static [&'static EmbeddedSectionSpec] {
+    EMBEDDED_SECTIONS.get_or_init(|| {
+        swlsp_syntax::inventory::iter::<EmbeddedSectionSpec>
+            .into_iter()
+            .collect()
     })
 }
 
@@ -123,5 +142,14 @@ impl LanguageId {
     /// keep a single copy.
     pub fn parse_shared(self, source: Arc<str>) -> Option<Parse> {
         parsers()[self.index()].map(|spec| (spec.parse_shared)(source))
+    }
+
+    /// Returns the embedded language associated with `node_kind` when inside
+    /// a host document of language `self` (for example Vue SFC sections).
+    pub fn embedded_language(self, node_kind: swlsp_syntax::Kind) -> Option<LanguageId> {
+        embedded_sections()
+            .iter()
+            .find(|spec| spec.host == self && spec.node_kind == node_kind)
+            .map(|spec| spec.embedded)
     }
 }

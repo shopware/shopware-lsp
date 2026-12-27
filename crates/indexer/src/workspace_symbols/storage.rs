@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use rusqlite::Connection;
 
-use crate::error::{Result, ResultExt};
+use swlsp_store::{Result, ResultExt};
 
 use super::WorkspaceSymbol;
 

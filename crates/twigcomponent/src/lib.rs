@@ -7,6 +7,7 @@ mod config;
 mod index;
 mod model;
 mod php;
+mod providers;
 mod twig;
 
 pub use index::{ComponentCatalog, Index, PropInput};
@@ -21,6 +22,10 @@ pub use php::{
     live_event_argument_reference_at_php, live_event_argument_references_in_php,
     live_event_reference_at_php, live_event_references_in_php, live_listener_at_php,
     live_listeners_in_php,
+};
+pub use providers::{
+    CompiledComponent, ExpressionTypeResolver, ServiceProvider, TaggedService, TemplateBlockInfo,
+    TemplateFileInfo, TemplateProvider,
 };
 pub use twig::call::{PropArgument, PropCall, prop_calls};
 pub use twig::{

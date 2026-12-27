@@ -9,6 +9,7 @@ pub mod inspections;
 use std::sync::Arc;
 
 use swlsp_ide::{Domain, Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 
 pub const DOMAIN: Domain = Domain {
     id: "shopware-review",

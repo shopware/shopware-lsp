@@ -4,6 +4,7 @@ use super::scan;
 use swlsp_lsp::{Context, Problem};
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::PHP_NAMED_ARGUMENT;
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php_semantic::{Document, Snapshot};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::eq_ignore_case;

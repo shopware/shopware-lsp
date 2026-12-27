@@ -182,11 +182,15 @@ impl ProblemAnalyzer for ServicesXmlDeprecationAnalyzer {
         ctx.check()?;
         let root_name = if format.routes { "routes" } else { "container" };
         let convertible = if format.routes {
-            swlsp_symfony::parse_routes_xml(document.source())
-                .is_ok_and(|routes| swlsp_symfony::convert_routes_to_yaml(&routes).is_ok())
+            swlsp_symfony_yaml_convert::parse_routes_xml(document.source()).is_ok_and(|routes| {
+                swlsp_symfony_yaml_convert::convert_routes_to_yaml(&routes).is_ok()
+            })
         } else {
-            swlsp_symfony::parse_services_xml(document.source())
-                .is_ok_and(|container| swlsp_symfony::convert_container_to_yaml(&container).is_ok())
+            swlsp_symfony_yaml_convert::parse_services_xml(document.source()).is_ok_and(
+                |container| {
+                    swlsp_symfony_yaml_convert::convert_container_to_yaml(&container).is_ok()
+                },
+            )
         };
 
         let source_len = document.source().len() as u32;

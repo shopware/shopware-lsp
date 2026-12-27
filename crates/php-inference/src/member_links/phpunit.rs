@@ -1,5 +1,6 @@
 //! PHPUnit uses literal method names as references. Keep their ranges inside
 //! the quotes so that normal member navigation and rename work unchanged.
+use crate::DocumentTypeExt as _;
 use rustc_hash::{FxHashMap, FxHashSet};
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::{

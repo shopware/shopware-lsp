@@ -3,13 +3,13 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use swlsp_extension::ExtensionIndexer;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{
     BoxError, Context, DocumentError, DocumentResolver, DocumentSnapshot, TextDocument,
     WorkspaceEditHost,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_rewrite::WorkspacePlan;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_uriutil::file_uri;
 
 fn path_string(path: &std::path::Path) -> String {

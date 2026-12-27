@@ -1,6 +1,5 @@
 use super::*;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile, Store};
 use swlsp_lsp::{
     CancellationToken, Cancelled, Context, SemanticToken, SemanticTokensProvider,
     SemanticTokensRequest, TextDocument,
@@ -19,6 +18,7 @@ use swlsp_lsp_protocol::{
     SEMANTIC_TOKEN_TYPE as TYPE, SEMANTIC_TOKEN_VARIABLE as VARIABLE,
 };
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile, Store};
 use swlsp_twig::TwigIndexer;
 use swlsp_twigcomponent as twigcomponent;
 
@@ -470,7 +470,7 @@ fn twig_symbols_classify_twig_components_props_and_deprecations() {
     let twig = Arc::new(TwigIndexer::new(dir.path(), Some(&store)).unwrap());
     let components = Arc::new(twigcomponent::Index::new(dir.path(), Some(&store)).unwrap());
     twig.set_dependencies(Some(php.clone()), None);
-    components.set_dependencies(Some(php.clone()), None, Some(twig.clone()));
+    crate::set_component_test_deps(&components, Some(php.clone()), None, Some(twig.clone()));
 
     let alert_php = r#"<?php
 namespace App\Twig\Components;

@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
     CancellationToken, CompletionProvider, CompletionRequest, Context, DefinitionRequest,
@@ -20,6 +19,7 @@ use swlsp_lsp_protocol::{
 };
 use swlsp_php::PhpIndex;
 use swlsp_php_project::{Model, Package};
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{SyntaxNodeExt, TextSize};
 use swlsp_uriutil::file_uri;
 use tempfile::TempDir;

@@ -23,7 +23,7 @@ fn live_component_event_hover_shows_listener_and_aliased_payload() {
     let cache = root.path().join(".cache");
     let php = php_index(&cache.join("php"), &[]);
     let components = Arc::new(Index::new(cache.join("components"), None).unwrap());
-    components.set_dependencies(Some(php.clone()), None, None);
+    crate::set_component_test_deps(&components, Some(php.clone()), None, None);
     let class_path = p(&root.path().join("src/Twig/Components/Cart.php"));
     let class = r"<?php
 namespace App\Twig\Components;

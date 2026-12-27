@@ -1,8 +1,8 @@
-use swlsp_indexer::{Indexer, ParsedFile, PreparingIndexer};
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::PHP_STRING;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{HTML_TEXT, TWIG_LITERAL_STRING};
+use swlsp_store::{Indexer, ParsedFile, PreparingIndexer};
 use tempfile::TempDir;
 
 use super::*;

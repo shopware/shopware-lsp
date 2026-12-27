@@ -31,18 +31,12 @@ fn symfony_workspace_symbols_cover_plugin_navigation_domains() {
     let services = Arc::new(swlsp_symfony::ServiceIndex::new(&p(root), cache, None).unwrap());
     let routes = Arc::new(swlsp_symfony::RouteIndexer::new(cache, None).unwrap());
     let commands = Arc::new(swlsp_console::Index::new(cache, None).unwrap());
-    let twig = Arc::new(swlsp_twig::TwigIndexer::new(cache, None).unwrap());
-    let components = Arc::new(swlsp_twigcomponent::Index::new(cache, None).unwrap());
-    components.set_dependencies(None, Some(services.clone()), Some(twig.clone()));
     let translations = Arc::new(swlsp_translation::Index::new(cache, None).unwrap());
     let php = swlsp_php::PhpIndex::open(cache, None).unwrap();
 
     let service_path = root.join("config/services.xml");
     let route_path = root.join("config/routes.yaml");
     let command_path = root.join("src/Command/CreateUser.php");
-    let template_path = root.join("templates/layout/base.html.twig");
-    let extension_path = root.join("src/Twig/ShopExtension.php");
-    let component_path = root.join("src/Twig/Components/Alert.php");
     let controller_path = root.join("src/Controller/CatalogController.php");
     let translation_path = root.join("translations/messages.en.yaml");
     let files = [
@@ -71,35 +65,6 @@ final class CreateUser {}
 ",
         ),
         (
-            &template_path,
-            "{% block page_content %}{% endblock %}
-{% macro render_card(title) %}{{ title }}{% endmacro %}
-",
-        ),
-        (
-            &extension_path,
-            r"<?php
-namespace App\Twig;
-use Twig\Extension\AbstractExtension;
-use Twig\TwigFunction;
-final class ShopExtension extends AbstractExtension {
-    public function getFunctions(): array {
-        return [new TwigFunction('shop_currency', [$this, 'currency'])];
-    }
-    public function currency(string $iso): string {}
-}
-",
-        ),
-        (
-            &component_path,
-            r"<?php
-namespace App\Twig\Components;
-use Symfony\UX\TwigComponent\Attribute\AsTwigComponent;
-#[AsTwigComponent(name: 'Alert')]
-final class Alert {}
-",
-        ),
-        (
             &controller_path,
             r"<?php
 namespace App\Controller;
@@ -118,8 +83,6 @@ final class CatalogController {
         services.index(&parsed).unwrap();
         routes.index(&parsed).unwrap();
         commands.index(&parsed).unwrap();
-        twig.index(&parsed).unwrap();
-        components.index(&parsed).unwrap();
         translations.index(&parsed).unwrap();
         if path.extension().is_some_and(|extension| extension == "php") {
             php.index(&parsed).unwrap();
@@ -130,8 +93,6 @@ final class CatalogController {
         Some(services),
         Some(routes),
         Some(commands),
-        Some(twig),
-        Some(components),
         Some(translations),
         Some(php),
     );
@@ -190,46 +151,6 @@ final class CatalogController {
             "Symfony command",
             &command_path,
             SymbolKind::FUNCTION,
-            true,
-        ),
-        (
-            "layout/base.html.twig",
-            "layout/base.html.twig",
-            "Twig template",
-            &template_path,
-            SymbolKind::FILE,
-            false,
-        ),
-        (
-            "page_content",
-            "page_content",
-            "Twig block",
-            &template_path,
-            SymbolKind::FIELD,
-            true,
-        ),
-        (
-            "render_card",
-            "render_card",
-            "Twig macro",
-            &template_path,
-            SymbolKind::FUNCTION,
-            true,
-        ),
-        (
-            "shop_currency",
-            "shop_currency",
-            "Twig function",
-            &extension_path,
-            SymbolKind::FUNCTION,
-            false,
-        ),
-        (
-            "Alert",
-            "Alert",
-            "Twig component",
-            &component_path,
-            SymbolKind::CLASS,
             true,
         ),
         (

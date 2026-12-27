@@ -168,9 +168,9 @@ fn conversion_plan(
             }
         };
         let plan = if routes {
-            swlsp_symfony::plan_routes_xml_conversion
+            swlsp_symfony_yaml_convert::plan_routes_xml_conversion
         } else {
-            swlsp_symfony::plan_services_xml_conversion
+            swlsp_symfony_yaml_convert::plan_services_xml_conversion
         };
         plan(
             &ctx.token().indexer_token(),

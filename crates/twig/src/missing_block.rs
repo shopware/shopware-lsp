@@ -112,7 +112,7 @@ impl VersioningService {
     pub fn missing_block_overrides(
         &self,
         file: &TwigFile,
-    ) -> swlsp_indexer::Result<BTreeSet<String>> {
+    ) -> swlsp_store::Result<BTreeSet<String>> {
         let mut missing: BTreeSet<String> = file
             .blocks
             .values()
@@ -131,7 +131,7 @@ impl VersioningService {
 
     /// Every template `file` can inherit blocks from, or `None` when they are
     /// not all known.
-    fn parent_templates(&self, file: &TwigFile) -> swlsp_indexer::Result<Option<Vec<TwigFile>>> {
+    fn parent_templates(&self, file: &TwigFile) -> swlsp_store::Result<Option<Vec<TwigFile>>> {
         let Some(index) = self.index() else {
             return Ok(None);
         };
@@ -180,7 +180,7 @@ impl VersioningService {
         &self,
         file: &TwigFile,
         block_name: &str,
-    ) -> swlsp_indexer::Result<Vec<TwigBlockHash>> {
+    ) -> swlsp_store::Result<Vec<TwigBlockHash>> {
         let Some(index) = self.index() else {
             return Ok(Vec::new());
         };

@@ -154,9 +154,10 @@ fn declared(
 }
 
 fn component(name: &str) -> VueComponent {
-    let mut component = VueComponent::default();
-    component.name = name.to_owned();
-    component
+    VueComponent {
+        name: name.to_owned(),
+        ..Default::default()
+    }
 }
 
 #[test]

@@ -13,7 +13,7 @@ pub use systemconfig::*;
 pub use theme::*;
 // What the definition providers of all domains share.
 #[allow(unused_imports)]
-pub(crate) use swlsp_ide::definition::*;
+pub(crate) use swlsp_ide_php_support::definition::{common, php_common};
 
 #[cfg(test)]
 mod tests;

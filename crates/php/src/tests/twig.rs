@@ -1,3 +1,4 @@
+use crate::DocumentTypeExt as _;
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::PHP_ASSIGNMENT_EXPRESSION;
 
@@ -104,7 +105,7 @@ class ProductController
 
 #[test]
 fn render_contexts_keep_separate_calls_across_restarts_and_replacements() {
-    use swlsp_indexer::Indexer;
+    use swlsp_store::Indexer;
     let dir = tempfile::tempdir().unwrap();
     let path = "/project/src/Controller.php";
     let names = ["card.html.twig".to_owned()];

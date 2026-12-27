@@ -2,8 +2,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use swlsp_indexer::{Error, Result, ResultExt};
 use swlsp_parser_xml::query;
+use swlsp_store::{Error, Result, ResultExt};
 use swlsp_syntax::{LineIndex, Tree};
 
 use crate::{SYSTEM_CONFIG_SCHEMA, find_all_system_config_fields};

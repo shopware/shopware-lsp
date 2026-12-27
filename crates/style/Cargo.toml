@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 swlsp-syntax.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-scss = { path = "../parser-scss" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-theme = { path = "../theme" }

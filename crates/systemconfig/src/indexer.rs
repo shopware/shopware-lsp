@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
@@ -43,7 +43,7 @@ impl SystemConfigIndexer {
     }
 }
 
-impl swlsp_indexer::Revisioned for SystemConfigIndexer {
+impl swlsp_store::Revisioned for SystemConfigIndexer {
     fn revision(&self) -> u64 {
         self.entries.revision()
     }

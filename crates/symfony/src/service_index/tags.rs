@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::Result;
 use swlsp_php::PhpIndex;
+use swlsp_store::Result;
 
 use super::{PathWrites, Service, ServiceIndex, ServicePrototype};
 
@@ -151,7 +151,7 @@ impl ServiceIndex {
 
 #[cfg(test)]
 mod tests {
-    use swlsp_indexer::{Indexer, ParsedFile};
+    use swlsp_store::{Indexer, ParsedFile};
 
     use super::*;
 

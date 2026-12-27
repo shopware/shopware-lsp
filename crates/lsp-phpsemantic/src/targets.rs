@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_lsp::{Context, DefinitionRequest, LocationProvider};
 use swlsp_lsp_protocol::Location;

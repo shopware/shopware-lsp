@@ -26,7 +26,7 @@ impl ControllerDefinitionProvider {
         request: &DefinitionRequest,
     ) -> Option<ControllerReference> {
         if let (Some(root), Some(offset)) = (request.root.as_ref(), request_offset(request))
-            && let Some(see) = swlsp_twig::see_reference_at(root, offset)
+            && let Some(see) = swlsp_parser_twig::see::see_reference_at(root, offset)
             && let Some(reference) = swlsp_symfony::parse_twig_controller_reference(&see.target)
         {
             if php.find_class(&reference.target).is_some() {

@@ -476,3 +476,27 @@ swlsp_syntax::inventory::submit! {
         parse_shared,
     }
 }
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::EmbeddedSectionSpec {
+        host: swlsp_language::LanguageId::Vue,
+        node_kind: syntax::VUE_TEMPLATE_SECTION,
+        embedded: swlsp_language::LanguageId::Twig,
+    }
+}
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::EmbeddedSectionSpec {
+        host: swlsp_language::LanguageId::Vue,
+        node_kind: syntax::VUE_SCRIPT_SECTION,
+        embedded: swlsp_language::LanguageId::JavaScript,
+    }
+}
+
+swlsp_syntax::inventory::submit! {
+    swlsp_language::EmbeddedSectionSpec {
+        host: swlsp_language::LanguageId::Vue,
+        node_kind: syntax::VUE_STYLE_SECTION,
+        embedded: swlsp_language::LanguageId::Scss,
+    }
+}

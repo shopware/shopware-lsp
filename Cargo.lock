@@ -602,12 +602,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "borrow-or-share"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
-
-[[package]]
 name = "boxcar"
 version = "0.2.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -975,20 +969,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dashmap"
-version = "6.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
-dependencies = [
- "cfg-if",
- "crossbeam-utils",
- "hashbrown 0.14.5",
- "lock_api",
- "once_cell",
- "parking_lot_core",
-]
-
-[[package]]
 name = "debugid"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1204,17 +1184,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "17c704e9dbe1ddd863da1e6ff3567795087b1eb201ce80d8fa81162e1516500d"
 dependencies = [
  "bitflags 1.3.2",
-]
-
-[[package]]
-name = "fluent-uri"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc74ac4d8359ae70623506d512209619e5cf8f347124910440dbc221714b328e"
-dependencies = [
- "borrow-or-share",
- "ref-cast",
- "serde",
 ]
 
 [[package]]
@@ -1969,19 +1938,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ls-types"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "896e16b8e17d8732b9efe4d5b66cb0cc162b3023a2d8122f2aea6f7f185e0a67"
-dependencies = [
- "bitflags 2.13.2",
- "fluent-uri 0.4.1",
- "percent-encoding",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "lsp-server"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2001,7 +1957,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "53353550a17c04ac46c585feb189c2db82154fc84b79c7a66c96c2c644f66071"
 dependencies = [
  "bitflags 1.3.2",
- "fluent-uri 0.1.4",
+ "fluent-uri",
  "serde",
  "serde_json",
  "serde_repr",
@@ -3131,19 +3087,31 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 name = "swlsp-admin"
 version = "0.1.0"
 dependencies = [
- "log",
- "regex",
- "rowan",
  "serde",
  "serde_json",
+ "swlsp-admin-model",
  "swlsp-indexer",
  "swlsp-parser-js",
  "swlsp-parser-twig",
  "swlsp-parser-vue",
+ "swlsp-store",
+ "swlsp-syntax",
+ "swlsp-uriutil",
+ "tempfile",
+]
+
+[[package]]
+name = "swlsp-admin-model"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rowan",
+ "serde",
+ "swlsp-parser-js",
+ "swlsp-parser-twig",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
- "tempfile",
 ]
 
 [[package]]
@@ -3162,10 +3130,8 @@ name = "swlsp-app"
 version = "0.1.0"
 dependencies = [
  "log",
- "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "swlsp-admin",
  "swlsp-appscript",
  "swlsp-asset",
@@ -3175,18 +3141,27 @@ dependencies = [
  "swlsp-event",
  "swlsp-extension",
  "swlsp-feature",
+ "swlsp-http-fetch",
  "swlsp-httpclient",
  "swlsp-ide",
  "swlsp-ide-admin",
+ "swlsp-ide-admin-authoring",
+ "swlsp-ide-admin-diagnostics",
  "swlsp-ide-format",
  "swlsp-ide-php",
+ "swlsp-ide-php-support",
  "swlsp-ide-shopware",
  "swlsp-ide-shopware-migration",
  "swlsp-ide-shopware-review",
  "swlsp-ide-shopware-scaffold",
  "swlsp-ide-style",
  "swlsp-ide-symfony",
+ "swlsp-ide-symfony-authoring",
+ "swlsp-ide-symfony-components",
+ "swlsp-ide-symfony-diagnostics",
  "swlsp-ide-twig",
+ "swlsp-ide-twig-completion",
+ "swlsp-ide-twig-diagnostics",
  "swlsp-indexer",
  "swlsp-integration",
  "swlsp-language",
@@ -3212,6 +3187,7 @@ dependencies = [
  "swlsp-shopware-dal",
  "swlsp-shopware-entityschema",
  "swlsp-snippet",
+ "swlsp-store",
  "swlsp-style",
  "swlsp-symfony",
  "swlsp-symfonyconfig",
@@ -3232,9 +3208,9 @@ name = "swlsp-appscript"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-php-resolver",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-uriutil",
  "tempfile",
@@ -3254,6 +3230,7 @@ dependencies = [
  "swlsp-parser-yaml",
  "swlsp-pathmatch",
  "swlsp-php",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -3290,38 +3267,52 @@ dependencies = [
 name = "swlsp-cli"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
- "humantime",
  "libc",
- "log",
  "mimalloc",
- "pprof",
- "regex",
  "rmcp",
- "serde",
  "serde_json",
  "similar 3.2.1",
  "swlsp-app",
- "swlsp-ide-shopware-review",
- "swlsp-ide-shopware-scaffold",
+ "swlsp-cli-core",
  "swlsp-indexer",
- "swlsp-integration",
+ "swlsp-lsp",
+ "swlsp-lsp-protocol",
+ "swlsp-mcp",
+ "swlsp-parser-yaml",
+ "swlsp-projectconfig",
+ "swlsp-shopware-entityschema",
+ "swlsp-uriutil",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "swlsp-cli-core"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "humantime",
+ "log",
+ "pprof",
+ "regex",
+ "serde",
+ "serde_json",
+ "similar 3.2.1",
+ "swlsp-indexer",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-protocol",
- "swlsp-parser-yaml",
  "swlsp-projectconfig",
  "swlsp-projectdetect",
- "swlsp-shopware-entityschema",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
- "tempfile",
  "thiserror",
  "tokio",
  "tokio-util",
  "usage-rs",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3330,13 +3321,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-xml",
  "swlsp-pathmatch",
  "swlsp-php",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -3348,7 +3339,6 @@ name = "swlsp-doctrine"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-xml",
  "swlsp-parser-yaml",
@@ -3356,9 +3346,18 @@ dependencies = [
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-shopware-dal",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "tempfile",
+]
+
+[[package]]
+name = "swlsp-entityschema-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3368,6 +3367,7 @@ dependencies = [
  "serde",
  "swlsp-indexer",
  "swlsp-parser-php",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-uriutil",
  "tempfile",
@@ -3379,7 +3379,6 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-xml",
  "swlsp-parser-yaml",
@@ -3388,6 +3387,7 @@ dependencies = [
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "tempfile",
@@ -3398,12 +3398,12 @@ name = "swlsp-extension"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-parser-xml",
  "swlsp-parser-yaml",
  "swlsp-php",
  "swlsp-php-binder",
  "swlsp-php-semantic",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -3415,8 +3415,8 @@ name = "swlsp-feature"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-parser-yaml",
+ "swlsp-store",
  "swlsp-syntax",
  "tempfile",
  "thiserror",
@@ -3437,13 +3437,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "swlsp-http-fetch"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "thiserror",
+ "webpki-roots",
+]
+
+[[package]]
 name = "swlsp-httpclient"
 version = "0.1.0"
 dependencies = [
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-php",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "tempfile",
 ]
@@ -3459,18 +3469,9 @@ dependencies = [
  "swlsp-indexer",
  "swlsp-language",
  "swlsp-lsp",
- "swlsp-lsp-phpanalysis",
  "swlsp-lsp-protocol",
- "swlsp-parser-js",
  "swlsp-parser-json",
- "swlsp-parser-php",
- "swlsp-parser-twig",
  "swlsp-pathmatch",
- "swlsp-php",
- "swlsp-php-resolver",
- "swlsp-php-rewrite",
- "swlsp-php-semantic",
- "swlsp-php-types",
  "swlsp-rewrite",
  "swlsp-suggestion",
  "swlsp-syntax",
@@ -3484,13 +3485,9 @@ dependencies = [
 name = "swlsp-ide-admin"
 version = "0.1.0"
 dependencies = [
- "regex",
  "serde",
  "serde_json",
- "strsim",
  "swlsp-admin",
- "swlsp-admin-twigmigration",
- "swlsp-extension",
  "swlsp-ide",
  "swlsp-indexer",
  "swlsp-language",
@@ -3500,18 +3497,67 @@ dependencies = [
  "swlsp-parser-php",
  "swlsp-parser-twig",
  "swlsp-php",
- "swlsp-rewrite",
- "swlsp-shopware",
- "swlsp-snippet",
- "swlsp-suggestion",
  "swlsp-symfony",
  "swlsp-syntax",
  "swlsp-textutil",
- "swlsp-twig",
+ "swlsp-uriutil",
+ "tempfile",
+]
+
+[[package]]
+name = "swlsp-ide-admin-authoring"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "swlsp-admin",
+ "swlsp-extension",
+ "swlsp-ide",
+ "swlsp-indexer",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-protocol",
+ "swlsp-parser-js",
+ "swlsp-parser-twig",
+ "swlsp-rewrite",
+ "swlsp-suggestion",
+ "swlsp-syntax",
+ "swlsp-textutil",
  "swlsp-uriutil",
  "tempfile",
  "thiserror",
  "unicode-general-category",
+]
+
+[[package]]
+name = "swlsp-ide-admin-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "strsim",
+ "swlsp-admin",
+ "swlsp-admin-twigmigration",
+ "swlsp-ide",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-protocol",
+ "swlsp-parser-js",
+ "swlsp-parser-php",
+ "swlsp-parser-twig",
+ "swlsp-php-resolver",
+ "swlsp-rewrite",
+ "swlsp-shopware",
+ "swlsp-snippet",
+ "swlsp-store",
+ "swlsp-suggestion",
+ "swlsp-symfony",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-uriutil",
+ "tempfile",
 ]
 
 [[package]]
@@ -3531,7 +3577,7 @@ dependencies = [
  "serde",
  "serde_json",
  "swlsp-ide",
- "swlsp-indexer",
+ "swlsp-ide-php-support",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
@@ -3551,10 +3597,35 @@ dependencies = [
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-rewrite",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
  "tempfile",
+]
+
+[[package]]
+name = "swlsp-ide-php-support"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "swlsp-ide",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-phpanalysis",
+ "swlsp-lsp-protocol",
+ "swlsp-parser-php",
+ "swlsp-php",
+ "swlsp-php-resolver",
+ "swlsp-php-rewrite",
+ "swlsp-php-semantic",
+ "swlsp-php-types",
+ "swlsp-rewrite",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-uriutil",
 ]
 
 [[package]]
@@ -3568,7 +3639,7 @@ dependencies = [
  "swlsp-extension",
  "swlsp-feature",
  "swlsp-ide",
- "swlsp-indexer",
+ "swlsp-ide-php-support",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
@@ -3588,6 +3659,7 @@ dependencies = [
  "swlsp-shopware",
  "swlsp-shopware-dal",
  "swlsp-snippet",
+ "swlsp-store",
  "swlsp-suggestion",
  "swlsp-symfony",
  "swlsp-syntax",
@@ -3608,7 +3680,7 @@ dependencies = [
  "serde",
  "serde_json",
  "swlsp-ide",
- "swlsp-indexer",
+ "swlsp-ide-php-support",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
@@ -3623,6 +3695,7 @@ dependencies = [
  "swlsp-php-types",
  "swlsp-rewrite",
  "swlsp-shopware",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -3639,6 +3712,7 @@ dependencies = [
  "swlsp-admin",
  "swlsp-extension",
  "swlsp-ide",
+ "swlsp-ide-php-support",
  "swlsp-indexer",
  "swlsp-language",
  "swlsp-lsp",
@@ -3654,9 +3728,11 @@ dependencies = [
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-rewrite",
+ "swlsp-scaffold-protocol",
  "swlsp-shopware",
  "swlsp-sql",
  "swlsp-symfony",
+ "swlsp-symfony-yaml-convert",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-theme",
@@ -3670,11 +3746,11 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "swlsp-console",
  "swlsp-extension",
  "swlsp-ide",
- "swlsp-indexer",
+ "swlsp-ide-php-support",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
@@ -3690,10 +3766,12 @@ dependencies = [
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-rewrite",
+ "swlsp-scaffold-protocol",
  "swlsp-shopware",
  "swlsp-shopware-adminmodule",
  "swlsp-shopware-dal",
  "swlsp-shopware-entityschema",
+ "swlsp-store",
  "swlsp-suggestion",
  "swlsp-symfony",
  "swlsp-syntax",
@@ -3714,6 +3792,7 @@ dependencies = [
  "swlsp-lsp",
  "swlsp-lsp-protocol",
  "swlsp-parser-scss",
+ "swlsp-parser-vue",
  "swlsp-php",
  "swlsp-shopware",
  "swlsp-style",
@@ -3731,20 +3810,119 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "strsim",
- "swlsp-asset",
  "swlsp-console",
- "swlsp-doctrine",
- "swlsp-environment",
- "swlsp-event",
- "swlsp-httpclient",
  "swlsp-ide",
+ "swlsp-ide-php-support",
  "swlsp-indexer",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
  "swlsp-lsp-protocol",
+ "swlsp-parser-php",
+ "swlsp-parser-twig",
+ "swlsp-parser-xml",
+ "swlsp-parser-yaml",
+ "swlsp-php",
+ "swlsp-php-semantic",
+ "swlsp-php-types",
+ "swlsp-rewrite",
+ "swlsp-symfony",
+ "swlsp-symfonyconfig",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-translation",
+ "swlsp-twig",
+ "swlsp-uriutil",
+ "tempfile",
+ "thiserror",
+ "url",
+]
+
+[[package]]
+name = "swlsp-ide-symfony-authoring"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "swlsp-console",
+ "swlsp-ide",
+ "swlsp-ide-php-support",
+ "swlsp-indexer",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-protocol",
+ "swlsp-parser-php",
+ "swlsp-parser-twig",
+ "swlsp-parser-xml",
+ "swlsp-parser-yaml",
+ "swlsp-php",
+ "swlsp-php-languagelevel",
+ "swlsp-php-project",
+ "swlsp-php-resolver",
+ "swlsp-php-semantic",
+ "swlsp-php-types",
+ "swlsp-symfony",
+ "swlsp-symfonyconfig",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-translation",
+ "swlsp-uriutil",
+ "tempfile",
+]
+
+[[package]]
+name = "swlsp-ide-symfony-components"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "swlsp-asset",
+ "swlsp-doctrine",
+ "swlsp-environment",
+ "swlsp-event",
+ "swlsp-httpclient",
+ "swlsp-ide",
+ "swlsp-ide-php-support",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-phpanalysis",
+ "swlsp-lsp-protocol",
  "swlsp-messenger",
+ "swlsp-parser-php",
+ "swlsp-parser-xml",
+ "swlsp-parser-yaml",
+ "swlsp-php",
+ "swlsp-php-semantic",
+ "swlsp-php-types",
+ "swlsp-serializer",
+ "swlsp-shopware-dal",
+ "swlsp-store",
+ "swlsp-suggestion",
+ "swlsp-symfony",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-translation",
+ "swlsp-uriutil",
+ "swlsp-validation",
+ "tempfile",
+]
+
+[[package]]
+name = "swlsp-ide-symfony-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "strsim",
+ "swlsp-console",
+ "swlsp-ide",
+ "swlsp-ide-php-support",
+ "swlsp-indexer",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-phpanalysis",
+ "swlsp-lsp-protocol",
  "swlsp-parser-json",
  "swlsp-parser-php",
  "swlsp-parser-scss",
@@ -3753,27 +3931,19 @@ dependencies = [
  "swlsp-parser-xpath",
  "swlsp-parser-yaml",
  "swlsp-php",
- "swlsp-php-languagelevel",
  "swlsp-php-project",
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-rewrite",
- "swlsp-serializer",
- "swlsp-shopware-dal",
+ "swlsp-store",
  "swlsp-suggestion",
  "swlsp-symfony",
- "swlsp-symfonyconfig",
  "swlsp-syntax",
  "swlsp-textutil",
- "swlsp-translation",
  "swlsp-twig",
- "swlsp-twigcomponent",
  "swlsp-uriutil",
- "swlsp-validation",
  "tempfile",
- "thiserror",
- "url",
 ]
 
 [[package]]
@@ -3781,22 +3951,54 @@ name = "swlsp-ide-twig"
 version = "0.1.0"
 dependencies = [
  "regex",
- "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "swlsp-extension",
  "swlsp-ide",
- "swlsp-indexer",
+ "swlsp-ide-php-support",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
  "swlsp-lsp-phpsemantic",
  "swlsp-lsp-protocol",
- "swlsp-parser-js",
  "swlsp-parser-php",
  "swlsp-parser-twig",
  "swlsp-parser-yaml",
+ "swlsp-php",
+ "swlsp-php-project",
+ "swlsp-php-resolver",
+ "swlsp-php-semantic",
+ "swlsp-php-types",
+ "swlsp-rewrite",
+ "swlsp-store",
+ "swlsp-symfony",
+ "swlsp-symfonyconfig",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-theme",
+ "swlsp-twig",
+ "swlsp-twigcomponent",
+ "swlsp-uriutil",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "swlsp-ide-twig-completion"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "swlsp-extension",
+ "swlsp-ide",
+ "swlsp-ide-php-support",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-phpanalysis",
+ "swlsp-lsp-protocol",
+ "swlsp-parser-php",
+ "swlsp-parser-twig",
  "swlsp-php",
  "swlsp-php-languagelevel",
  "swlsp-php-project",
@@ -3804,10 +4006,8 @@ dependencies = [
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-rewrite",
- "swlsp-snippet",
- "swlsp-suggestion",
+ "swlsp-store",
  "swlsp-symfony",
- "swlsp-symfonyconfig",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-theme",
@@ -3816,9 +4016,37 @@ dependencies = [
  "swlsp-twigcomponent",
  "swlsp-uriutil",
  "tempfile",
- "thiserror",
- "url",
- "webpki-roots",
+]
+
+[[package]]
+name = "swlsp-ide-twig-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "swlsp-ide",
+ "swlsp-ide-php-support",
+ "swlsp-language",
+ "swlsp-lsp",
+ "swlsp-lsp-phpanalysis",
+ "swlsp-lsp-protocol",
+ "swlsp-parser-js",
+ "swlsp-parser-php",
+ "swlsp-parser-twig",
+ "swlsp-php",
+ "swlsp-php-semantic",
+ "swlsp-php-types",
+ "swlsp-rewrite",
+ "swlsp-snippet",
+ "swlsp-store",
+ "swlsp-suggestion",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-translation",
+ "swlsp-twig",
+ "swlsp-twigcomponent",
+ "swlsp-uriutil",
+ "tempfile",
 ]
 
 [[package]]
@@ -3829,24 +4057,16 @@ dependencies = [
  "filetime",
  "ignore",
  "log",
- "lz4_flex",
  "notify",
- "rmp-serde",
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "swlsp-language",
- "swlsp-parser-js",
- "swlsp-parser-json",
  "swlsp-parser-php",
- "swlsp-parser-scss",
- "swlsp-parser-twig",
- "swlsp-parser-vue",
- "swlsp-parser-xml",
- "swlsp-parser-yaml",
  "swlsp-pathmatch",
  "swlsp-phar",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-uriutil",
  "tempfile",
@@ -3874,12 +4094,11 @@ name = "swlsp-lsp"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
- "futures",
  "log",
  "lsp-server",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "swlsp-indexer",
  "swlsp-integration",
  "swlsp-language",
@@ -3902,15 +4121,12 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
- "tower",
- "tower-lsp-server",
 ]
 
 [[package]]
 name = "swlsp-lsp-phpanalysis"
 version = "0.1.0"
 dependencies = [
- "swlsp-indexer",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-parser-php",
@@ -3919,6 +4135,7 @@ dependencies = [
  "swlsp-php-inference",
  "swlsp-php-semantic",
  "swlsp-php-suppression",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-uriutil",
  "tempfile",
@@ -3930,7 +4147,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "swlsp-indexer",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
@@ -3945,6 +4161,7 @@ dependencies = [
  "swlsp-php-stubs",
  "swlsp-php-suppression",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-suggestion",
  "swlsp-syntax",
  "swlsp-textutil",
@@ -3962,11 +4179,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "swlsp-mcp"
+version = "0.1.0"
+dependencies = [
+ "rmcp",
+ "serde",
+ "serde_json",
+ "swlsp-cli-core",
+ "swlsp-entityschema-model",
+ "swlsp-integration",
+ "swlsp-lsp",
+ "swlsp-lsp-protocol",
+ "swlsp-parser-yaml",
+ "swlsp-projectconfig",
+ "swlsp-scaffold-protocol",
+ "swlsp-uriutil",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "swlsp-messenger"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-xml",
  "swlsp-parser-yaml",
@@ -3974,6 +4210,7 @@ dependencies = [
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "tempfile",
@@ -4088,7 +4325,6 @@ dependencies = [
  "lz4_flex",
  "rmp-serde",
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-php-binder",
  "swlsp-php-inference",
@@ -4099,6 +4335,7 @@ dependencies = [
  "swlsp-php-semantic",
  "swlsp-php-stubs",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -4326,7 +4563,7 @@ dependencies = [
  "saphyr-parser",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "swlsp-pathmatch",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -4359,13 +4596,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "swlsp-scaffold-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "swlsp-entityschema-model",
+ "swlsp-lsp-protocol",
+]
+
+[[package]]
 name = "swlsp-serializer"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-php",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "tempfile",
@@ -4394,13 +4641,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "swlsp-entityschema-model",
  "swlsp-language",
  "swlsp-parser-js",
  "swlsp-parser-json",
  "swlsp-parser-scss",
  "swlsp-parser-twig",
  "swlsp-parser-yaml",
- "swlsp-shopware-entityschema",
  "thiserror",
 ]
 
@@ -4411,13 +4658,13 @@ dependencies = [
  "regex",
  "rowan",
  "serde",
- "swlsp-indexer",
  "swlsp-parser-js",
  "swlsp-parser-php",
  "swlsp-parser-twig",
  "swlsp-php-literal",
  "swlsp-php-resolver",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -4432,7 +4679,8 @@ dependencies = [
  "rowan",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
+ "swlsp-entityschema-model",
  "swlsp-indexer",
  "swlsp-language",
  "swlsp-parser-php",
@@ -4444,6 +4692,7 @@ dependencies = [
  "swlsp-php-rewrite",
  "swlsp-php-semantic",
  "swlsp-rewrite",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -4456,11 +4705,11 @@ name = "swlsp-snippet"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-language",
  "swlsp-parser-js",
  "swlsp-parser-json",
  "swlsp-parser-twig",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-uriutil",
  "tempfile",
@@ -4471,14 +4720,43 @@ name = "swlsp-sql"
 version = "0.1.0"
 
 [[package]]
+name = "swlsp-store"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "lz4_flex",
+ "rmp",
+ "rmp-serde",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "swlsp-language",
+ "swlsp-parser-js",
+ "swlsp-parser-json",
+ "swlsp-parser-php",
+ "swlsp-parser-scss",
+ "swlsp-parser-twig",
+ "swlsp-parser-vue",
+ "swlsp-parser-xml",
+ "swlsp-parser-yaml",
+ "swlsp-syntax",
+ "swlsp-uriutil",
+ "tempfile",
+ "thiserror",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "swlsp-style"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-indexer",
  "swlsp-parser-scss",
  "swlsp-parser-twig",
  "swlsp-parser-vue",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-theme",
  "swlsp-uriutil",
@@ -4514,12 +4792,26 @@ dependencies = [
  "swlsp-php-project",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-store",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-uriutil",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "swlsp-symfony-yaml-convert"
+version = "0.1.0"
+dependencies = [
+ "swlsp-parser-xml",
+ "swlsp-parser-yaml",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
  "tempfile",
  "thiserror",
- "url",
 ]
 
 [[package]]
@@ -4528,10 +4820,10 @@ version = "0.1.0"
 dependencies = [
  "glob",
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-yaml",
  "swlsp-php",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -4553,8 +4845,8 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "swlsp-indexer",
  "swlsp-parser-xml",
+ "swlsp-store",
  "swlsp-syntax",
  "tempfile",
 ]
@@ -4571,9 +4863,8 @@ name = "swlsp-theme"
 version = "0.1.0"
 dependencies = [
  "serde",
- "swlsp-extension",
- "swlsp-indexer",
  "swlsp-parser-json",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-uriutil",
  "tempfile",
@@ -4586,13 +4877,13 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-twig",
  "swlsp-parser-xml",
  "swlsp-parser-yaml",
  "swlsp-php",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
@@ -4603,12 +4894,11 @@ dependencies = [
 name = "swlsp-twig"
 version = "0.1.0"
 dependencies = [
- "memchr",
  "regex",
  "rowan",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "swlsp-appscript",
  "swlsp-indexer",
  "swlsp-parser-php",
@@ -4618,10 +4908,31 @@ dependencies = [
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-store",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "swlsp-twig-model",
+ "swlsp-uriutil",
+ "tempfile",
+]
+
+[[package]]
+name = "swlsp-twig-model"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "regex",
+ "serde",
+ "swlsp-appscript",
+ "swlsp-parser-php",
+ "swlsp-parser-twig",
+ "swlsp-parser-yaml",
+ "swlsp-php-inference",
+ "swlsp-php-resolver",
+ "swlsp-php-semantic",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
- "tempfile",
 ]
 
 [[package]]
@@ -4630,7 +4941,6 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde",
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-parser-twig",
  "swlsp-parser-yaml",
@@ -4638,6 +4948,7 @@ dependencies = [
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-symfony",
  "swlsp-syntax",
  "swlsp-textutil",
@@ -4659,12 +4970,12 @@ dependencies = [
 name = "swlsp-validation"
 version = "0.1.0"
 dependencies = [
- "swlsp-indexer",
  "swlsp-parser-php",
  "swlsp-php",
  "swlsp-php-resolver",
  "swlsp-php-semantic",
  "swlsp-php-types",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "tempfile",
@@ -4916,26 +5227,6 @@ name = "tower-layer"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "121c2a6cda46980bb0fcd1647ffaf6cd3fc79a013de288782836f6df9c48780e"
-
-[[package]]
-name = "tower-lsp-server"
-version = "0.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f0e711655c89181a6bc6a2cc348131fcd9680085f5b06b6af13427a393a6e72"
-dependencies = [
- "bytes",
- "dashmap",
- "futures",
- "httparse",
- "ls-types",
- "memchr",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
-]
 
 [[package]]
 name = "tower-service"

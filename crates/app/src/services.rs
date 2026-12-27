@@ -65,10 +65,11 @@ impl WorkspaceServices {
     }
 
     pub fn entity_catalog(&self) -> swlsp_shopware_entityschema::IndexedCatalog {
+        let readiness: Arc<dyn swlsp_store::IndexReadiness> = self.symbols.clone();
         swlsp_shopware_entityschema::IndexedCatalog::new(
             self.php.clone(),
             Some(self.entity_schema_sources.clone()),
-            Some(self.symbols.clone()),
+            Some(readiness),
         )
     }
 
@@ -80,16 +81,19 @@ impl WorkspaceServices {
             self.root.clone(),
             self.paths.clone(),
             self.symbols.clone(),
-            self.php.clone(),
             php_rename,
-            self.php_language_levels.clone(),
             self.small_entities.clone(),
             self.php_declare_on_opening_tag,
             self.php_line_width,
         );
+        ide.insert_value(self.php.clone());
+        ide.insert(self.php_language_levels.clone());
         ide.insert(self.php_features.clone());
         ide.insert(self.services.clone());
         ide.insert(self.routes.clone());
+        ide.insert_value(swlsp_admin::AdminApiRoutes(Arc::new(
+            RouteIndexerAdminAdapter(self.routes.clone()),
+        )));
         ide.insert(self.route_usage.clone());
         ide.insert(self.console.clone());
         ide.insert(self.events.clone());
@@ -101,7 +105,13 @@ impl WorkspaceServices {
         ide.insert(self.assets.clone());
         ide.insert_option(self.styles.clone());
         ide.insert(self.twig.clone());
+        ide.insert_value(swlsp_ide_php_support::analytics::TwigTemplates(Arc::new(
+            TwigIndexerAnalyticsAdapter(self.twig.clone()),
+        )));
         ide.insert(self.twig_versioning.clone());
+        ide.insert_value(swlsp_ide_twig::commands::StorefrontSourceFetcher(Arc::new(
+            swlsp_http_fetch::fetch_storefront_file,
+        )));
         ide.insert(self.twig_components.clone());
         ide.insert(self.snippets.clone());
         ide.insert(self.translations.clone());
@@ -118,5 +128,64 @@ impl WorkspaceServices {
         ide.insert_value(self.shopware_version);
         ide.insert_value(self.supported_versions.clone());
         ide
+    }
+}
+
+struct RouteIndexerAdminAdapter(Arc<swlsp_symfony::RouteIndexer>);
+
+impl swlsp_admin::AdminApiRouteLookup for RouteIndexerAdminAdapter {
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+
+    fn routes(&self) -> swlsp_store::Result<Vec<swlsp_admin::AdminApiRoute>> {
+        let routes = self.0.get_routes_view()?;
+        Ok(routes
+            .iter()
+            .map(|route| swlsp_admin::AdminApiRoute {
+                path: route.path.clone(),
+                methods: route.methods.clone(),
+                file_path: route.file_path.clone(),
+                line: route.line,
+            })
+            .collect())
+    }
+}
+
+struct TwigIndexerAnalyticsAdapter(Arc<swlsp_twig::TwigIndexer>);
+
+impl swlsp_ide_php_support::analytics::TwigTemplateLookup for TwigIndexerAnalyticsAdapter {
+    fn rendered_templates_in(
+        &self,
+        path: &str,
+    ) -> Result<
+        Vec<swlsp_ide_php_support::analytics::RenderedTemplateRef>,
+        swlsp_ide::analytics::BoxError,
+    > {
+        let references = self.0.get_template_references_by_path(path)?;
+        Ok(references
+            .into_iter()
+            .filter(|reference| {
+                matches!(
+                    reference.kind,
+                    swlsp_twig::TemplateReferenceKind::Render
+                        | swlsp_twig::TemplateReferenceKind::Attribute
+                )
+            })
+            .map(
+                |reference| swlsp_ide_php_support::analytics::RenderedTemplateRef {
+                    template: reference.template,
+                    range: reference.range,
+                },
+            )
+            .collect())
+    }
+
+    fn template_file_paths(
+        &self,
+        rel_path: &str,
+    ) -> Result<Vec<String>, swlsp_ide::analytics::BoxError> {
+        let files = self.0.get_twig_files_by_rel_path(rel_path)?;
+        Ok(files.into_iter().map(|file| file.path).collect())
     }
 }

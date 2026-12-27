@@ -40,12 +40,13 @@ impl ProblemAnalyzer for Counting {
 
 #[test]
 fn groups_share_one_run_per_document_and_revision() {
+    std::hint::black_box(swlsp_parser_json::parse as fn(&str) -> _);
     let shared = SharedAnalysis::new(Counting::default());
     let a = CodeGroup::new(shared.clone(), &["a"]);
     let b = CodeGroup::new(shared.clone(), &["b"]);
     let ctx = Context::background();
     let runs = || shared.analyzer().runs.load(Ordering::SeqCst);
-    let first = document("file:///a.php", "<?php echo 1;");
+    let first = document("file:///a.json", "{\"a\": 1}");
 
     let problems = a.analyze(&ctx, &first).unwrap();
     assert_eq!(problems.len(), 1);
@@ -58,7 +59,7 @@ fn groups_share_one_run_per_document_and_revision() {
     assert_eq!(runs(), 1);
 
     // A new snapshot of the document runs again.
-    let second = document("file:///a.php", "<?php echo 2;");
+    let second = document("file:///a.json", "{\"a\": 2}");
     a.analyze(&ctx, &second).unwrap();
     assert_eq!(runs(), 2);
     // So does a changed input revision.
@@ -69,7 +70,7 @@ fn groups_share_one_run_per_document_and_revision() {
     // A cancelled run is not memoized.
     let token = CancellationToken::new();
     token.cancel();
-    let third = document("file:///a.php", "<?php echo 3;");
+    let third = document("file:///a.json", "{\"a\": 3}");
     a.analyze(&Context::with_token(token), &third).unwrap();
     a.analyze(&ctx, &third).unwrap();
     assert_eq!(runs(), 5);

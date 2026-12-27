@@ -153,7 +153,6 @@ pub mod testing {
     use swlsp_indexer::ParsedFile;
     use swlsp_lsp::{CodeLensProvider, CodeLensRequest, Context, TextDocument};
     use swlsp_lsp_protocol as protocol;
-    use swlsp_php::PhpIndex;
     use swlsp_uriutil::file_uri;
 
     use super::{OPEN_REFERENCES_COMMAND, related_target};
@@ -227,9 +226,5 @@ pub mod testing {
 
     pub fn target(path: &Path, line: i64) -> String {
         related_target(&p(path), line)
-    }
-
-    pub fn php_index(cache: &Path) -> PhpIndex {
-        PhpIndex::open(cache, None).unwrap()
     }
 }

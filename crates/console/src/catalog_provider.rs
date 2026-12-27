@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::{CancelToken, Result};
+use swlsp_store::{CancelToken, Result};
 use swlsp_textutil::lowercase;
 use swlsp_uriutil::filepath;
 

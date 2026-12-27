@@ -1,7 +1,7 @@
 //! Handler, dispatch, index and reference tests.
 
-use swlsp_indexer::{Indexer, ParsedFile, PreparingIndexer};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile, PreparingIndexer};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
 use crate::{Index, Message, Occurrence, ReferenceRole, handler_method_reference_at, reference_at};

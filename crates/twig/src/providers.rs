@@ -1,7 +1,7 @@
 //! Narrow cross-domain lookup traits injected by the composition root so
 //! `swlsp-twig` does not depend on `swlsp-symfony`.
 
-use swlsp_indexer::Result;
+use swlsp_store::Result;
 use swlsp_syntax::TextRange;
 
 /// One Twig global declared in the Symfony service container.

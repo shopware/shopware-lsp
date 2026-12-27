@@ -9,18 +9,16 @@ publish.workspace = true
 name = "swlsp_admin"
 
 [dependencies]
+swlsp-admin-model = { path = "../admin-model" }
 swlsp-syntax.workspace = true
-rowan.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-js = { path = "../parser-js" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-vue = { path = "../parser-vue" }
 swlsp-uriutil = { path = "../uriutil" }
-swlsp-textutil = { path = "../textutil" }
 serde.workspace = true
-regex = "1"
-log.workspace = true
 
 [dev-dependencies]
+swlsp-indexer = { path = "../indexer" }
 tempfile = "3"
 serde_json.workspace = true

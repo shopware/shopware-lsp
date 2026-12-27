@@ -1,5 +1,5 @@
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_php_project::Package;
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::*;
 

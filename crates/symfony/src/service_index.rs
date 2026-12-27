@@ -8,12 +8,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use swlsp_indexer::{
+use swlsp_php::PhpIndex;
+use swlsp_php_semantic::{Flags, Symbol, SymbolKind};
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
-use swlsp_php::PhpIndex;
-use swlsp_php_semantic::{Flags, Symbol, SymbolKind};
 
 use crate::container_catalog::ContainerCatalog;
 use crate::model::{
@@ -1075,7 +1075,7 @@ impl ServiceIndex {
     }
 }
 
-impl swlsp_indexer::Revisioned for ServiceIndex {
+impl swlsp_store::Revisioned for ServiceIndex {
     fn revision(&self) -> u64 {
         ServiceIndex::revision(self)
     }

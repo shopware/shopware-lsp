@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_parser_xml::syntax as xmlsyntax;
 use swlsp_parser_yaml::query as yamlquery;
 use swlsp_parser_yaml::syntax as yamlsyntax;
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::*;
 use crate::twig_controller::parse_twig_controller_reference;

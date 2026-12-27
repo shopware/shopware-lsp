@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use swlsp_indexer::{Indexer, ParsedFile};
+use swlsp_store::{Indexer, ParsedFile};
 
 use crate::*;
 

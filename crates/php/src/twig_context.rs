@@ -1,5 +1,6 @@
 //! PHP values exposed to Twig templates by controllers.
 
+use crate::DocumentTypeExt as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -647,7 +648,7 @@ impl PhpIndex {
     pub fn twig_render_contexts(
         &self,
         names: &[String],
-    ) -> swlsp_indexer::Result<Vec<(String, TwigTemplateContext)>> {
+    ) -> swlsp_store::Result<Vec<(String, TwigTemplateContext)>> {
         let mut result = Vec::new();
         let mut seen = HashSet::new();
         for name in names {
@@ -708,7 +709,7 @@ impl PhpIndex {
     pub fn twig_template_variables<S: AsRef<str>>(
         &self,
         template_names: &[S],
-    ) -> swlsp_indexer::Result<Vec<TwigTemplateVariable>> {
+    ) -> swlsp_store::Result<Vec<TwigTemplateVariable>> {
         let mut merged: HashMap<String, TwigTemplateVariable> = HashMap::new();
         for template in template_names {
             let template = normalize_twig_template_name(template.as_ref());
@@ -747,7 +748,7 @@ impl PhpIndex {
     fn twig_variables_for_template(
         &self,
         template: &str,
-    ) -> swlsp_indexer::Result<Vec<TwigTemplateVariable>> {
+    ) -> swlsp_store::Result<Vec<TwigTemplateVariable>> {
         let template = normalize_twig_template_name(template);
         if template.is_empty() {
             return Ok(Vec::new());
@@ -838,7 +839,7 @@ impl PhpIndex {
         &self,
         name: &str,
         template_names: &[S],
-    ) -> swlsp_indexer::Result<Vec<TwigTemplateVariable>> {
+    ) -> swlsp_store::Result<Vec<TwigTemplateVariable>> {
         if name.is_empty() {
             return Ok(Vec::new());
         }

@@ -113,7 +113,7 @@ cancels the run, selects mimalloc as the allocator on Linux builds, and hands
 the arguments to `swlsp_cli::Runner`.
 
 The cache directory is derived from the workspace root
-(`crates/app/src/cache.rs`), using SHA-256 of the normalized absolute root. This
+(`crates/store/src/cache.rs`), using SHA-256 of the normalized absolute root. This
 avoids collisions between distinct paths and bounds cache directory name length.
 Existing caches under separator-substituted names are left untouched; the first
 start with the new identity performs a cold index. Set
@@ -185,7 +185,12 @@ See [`parser-architecture.md`](parser-architecture.md).
 
 | Crate | What it does |
 | --- | --- |
-| `indexer` | `FileScanner`, coordinated `Mutation`s, `DataIndexer` repositories, cache versioning, workspace-symbol FTS, filesystem watchers, PHAR sources |
+| `store` | Namespaced SQLite `Store`, coordinated `Mutation`s, `DataIndexer` repositories, `ParsedFile`, `Indexer` capability traits, cache directories, versioning, and cache management |
+| `indexer` | `FileScanner`, filesystem watchers, PHAR sources, path exclusions, and workspace-symbol FTS (`WorkspaceSymbolCatalog`); re-exports `swlsp-store` |
+| `http-fetch` | Isolated HTTPS client (`reqwest`/`rustls`) for fetching upstream Storefront templates |
+| `scaffold-protocol` | Wire DTOs and command identifiers shared between scaffold/review providers and `cli-core` |
+| `cli-core` | Workspace-independent CLI runner (`args`, `serve`, `check`, `session`, feature commands), accepting a `ServerFactory` so `crates/cli` stays a thin binary wrapper |
+| `mcp` | Stdio MCP server (`rmcp`) exposing tools, prompts, skills, and resources over the shared `CliSession` |
 | `rewrite` | Validated immutable source edits, `ElementHandle`, `WorkspacePlan` |
 | `projectconfig` | Committed and editor configuration, domains, diagnostic policy, JSON schema, structural fingerprint |
 | `projectdetect` | Is this root a Shopware or Symfony project? |
@@ -219,17 +224,17 @@ They are registered as `swlsp_indexer::Indexer` implementations in
 
 | Crate | Domain |
 | --- | --- |
-| `symfony` | Service container, routes, route usage, DI aliases |
+| `symfony`, `symfony-yaml-convert` | Service container, routes, route usage, DI aliases, and lossless `services.xml`/`routes.xml` to YAML conversion |
 | `doctrine` | DBAL references and custom type registrations, using Shopware DAL schemas |
-| `twig` | Templates, blocks, extends/include graph, versioning |
+| `twig`, `twig-model` | Templates, blocks, extends/include graph, versioning, and stateless Twig/extension/macro syntax models |
 | `admin-twigmigration` | Administration Twig template migration |
 | `twigcomponent` | Twig component catalog |
-| `admin` | Shopware Administration components, TypeScript declarations, Vue contracts |
+| `admin`, `admin-model` | Shopware Administration component index and stateless JS/Twig/Vue/TypeScript CST models and parsers |
 | `snippet`, `translation` | Storefront/admin snippets and Symfony translations |
 | `theme`, `style`, `asset` | Theme config and icons, SCSS classes, public assets and Encore entries |
 | `feature`, `systemconfig`, `extension` | Feature flags, system config, extension metadata |
 | `console`, `event`, `messenger`, `serializer`, `environment`, `symfonyconfig`, `httpclient`, `validation` | Symfony subsystems |
-| `shopware`, `shopware-dal`, `shopware-entityschema`, `appscript` | Shopware version resolution, DAL, entity schemas, app scripts |
+| `shopware`, `shopware-dal`, `entityschema-model`, `shopware-entityschema`, `appscript` | Shopware version resolution, DAL, parser-free entity schema model, entity schema analysis/rewrites, app scripts |
 
 `swlsp_shopware_dal::request_criteria` describes the required and optional
 properties of each filter and aggregation type. A language provider resolves
@@ -321,9 +326,10 @@ Symfony's generated routes.
 | Crate | What it does |
 | --- | --- |
 | `lsp` | JSON-RPC server, method dispatch, document manager, capabilities, inspection/quick-fix infrastructure, protocol conversion |
-| `lsp-protocol` | Wire DTOs on top of `lsp-types`. No parser or domain state |
-| `ide` | The contract of the domain crates (`Registrar`, `Services`, `Domain`), the analyzer and inspection contracts, and per request kind the helpers the domains share |
-| `ide-php`, `ide-symfony`, `ide-twig`, `ide-style`, `ide-admin`, `ide-format`, `ide-shopware`, `ide-shopware-migration`, `ide-shopware-review`, `ide-shopware-scaffold` | One domain each: its providers for every request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, …), its analyzers (`diagnostics`) and inspections with quick fixes (`inspections`), and the `register` function that adds them to the server |
+| `lsp-protocol`, `scaffold-protocol` | Wire DTOs on top of `lsp-types` and scaffold/entity-schema command DTOs. No parser or domain state |
+| `ide`, `ide-php-support` | Language-neutral domain contract (`Registrar`, `Services`, `Domain`, analyzer/inspection contracts, shared request helpers) and PHP-specific IDE helpers shared only by PHP-aware domains |
+| `ide-php`, `ide-symfony`, `ide-symfony-authoring`, `ide-symfony-components`, `ide-symfony-diagnostics`, `ide-twig`, `ide-twig-completion`, `ide-twig-diagnostics`, `ide-style`, `ide-admin`, `ide-admin-authoring`, `ide-admin-diagnostics`, `ide-format`, `ide-shopware`, `ide-shopware-migration`, `ide-shopware-review`, `ide-shopware-scaffold` | One domain each: its providers for every request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, …), its analyzers (`diagnostics`) and inspections with quick fixes (`inspections`), and the `register` function that adds them to the server |
+| `cli-core`, `mcp`, `cli` | Workspace-independent CLI runner (`cli-core`), stdio MCP server (`mcp`), and thin `shopware-lsp` binary entry point (`cli`) |
 | `lsp-phpsemantic`, `lsp-phpanalysis` | Adapters from the PHP semantic graph to LSP features |
 
 See [`lsp-server.md`](lsp-server.md) and
@@ -333,8 +339,8 @@ See [`lsp-server.md`](lsp-server.md) and
 
 ### 1. Process start
 
-`main` → `Runner::run` (`crates/cli`) parses the command line with `usage-rs`
-(`crates/cli/src/args.rs`: global flags such as `--root`, `--json`,
+`main` (`crates/cli`) → `Runner::run` (`crates/cli-core`) parses the command line with `usage-rs`
+(`crates/cli-core/src/args.rs`: global flags such as `--root`, `--json`,
 `--allow-unsupported-project` and the profiling flags, accepted before or after
 the command) and dispatches a command. With no command it runs the server on
 stdin/stdout.
@@ -647,8 +653,8 @@ Opt-in real-world tests run against a Shopware checkout behind the
 
 ```bash
 SHOPWARE_LSP_REAL_WORLD_ROOT=/path/to/sw-trunk \
-  cargo test --release -p swlsp-app --features integration --lib -- \
-  --exact tests::real_world::indexing_main::shopware_trunk_indexing
+  cargo test --release -p swlsp-app --features integration --test real_world -- \
+  --exact indexing_main::shopware_trunk_indexing
 ```
 
 Real-world fixtures move independently of this repository. If an unrelated

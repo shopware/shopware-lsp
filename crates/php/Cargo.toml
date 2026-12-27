@@ -9,7 +9,7 @@ publish.workspace = true
 thiserror.workspace = true
 swlsp-syntax.workspace = true
 swlsp-parser-php = { path = "../parser-php" }
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-php-binder = { path = "../php-binder" }
 swlsp-php-inference = { path = "../php-inference" }
 swlsp-php-phpstormmeta = { path = "../php-phpstormmeta" }

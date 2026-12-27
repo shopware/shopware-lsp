@@ -9,11 +9,13 @@ publish.workspace = true
 swlsp-admin = { path = "../admin" }
 swlsp-extension = { path = "../extension" }
 swlsp-ide = { path = "../ide" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
 swlsp-indexer = { path = "../indexer" }
 swlsp-language = { path = "../language" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-scaffold-protocol = { path = "../scaffold-protocol" }
 swlsp-parser-js = { path = "../parser-js" }
 swlsp-parser-json = { path = "../parser-json" }
 swlsp-parser-php = { path = "../parser-php" }
@@ -27,6 +29,7 @@ swlsp-rewrite = { path = "../rewrite" }
 swlsp-shopware = { path = "../shopware" }
 swlsp-sql = { path = "../sql" }
 swlsp-symfony = { path = "../symfony" }
+swlsp-symfony-yaml-convert = { path = "../symfony-yaml-convert" }
 swlsp-syntax.workspace = true
 swlsp-textutil = { path = "../textutil" }
 swlsp-theme = { path = "../theme" }

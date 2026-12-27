@@ -526,16 +526,27 @@ impl Document {
         }
     }
 
-    /// The type of `node`: a stored fact, an intrinsic literal type, or
-    /// unknown.
-    pub fn type_of(&self, node: &SyntaxNode) -> TypeFact {
-        if let Some(mut fact) = self.type_fact(node_identity(node)) {
-            if fact.origin == TextRange::default() {
-                fact.origin = node.range_trimmed_trivia();
-            }
+    /// The stored type fact of `node`, filling in the trivia-trimmed origin
+    /// range when compact storage omitted it.
+    pub fn stored_type_of(&self, node: &SyntaxNode) -> Option<TypeFact> {
+        let mut fact = self.type_fact(node_identity(node))?;
+        if fact.origin == TextRange::default() {
+            fact.origin = node.range_trimmed_trivia();
+        }
+        Some(fact)
+    }
+
+    /// The type of `node`: a stored fact, an intrinsic literal type computed
+    /// by `literal`, or unknown.
+    pub fn type_of_with(
+        &self,
+        node: &SyntaxNode,
+        literal: impl FnOnce(&SyntaxNode) -> Option<Type>,
+    ) -> TypeFact {
+        if let Some(fact) = self.stored_type_of(node) {
             return fact;
         }
-        if let Some(value) = swlsp_php_literal::type_of(node) {
+        if let Some(value) = literal(node) {
             return TypeFact {
                 ty: value,
                 confidence: Confidence::Inferred,

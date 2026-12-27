@@ -9,7 +9,7 @@ use crate::{
 };
 
 pub(crate) fn text(path: &Path) -> String {
-    crate::paths::clean(path.to_str().unwrap())
+    swlsp_store::internal::clean(path.to_str().unwrap())
 }
 
 pub(crate) fn write(path: &Path, content: &str) -> PathBuf {

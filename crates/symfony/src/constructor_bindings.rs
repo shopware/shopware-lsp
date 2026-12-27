@@ -97,7 +97,7 @@ impl ServiceIndex {
     pub fn constructor_bindings(
         &self,
         class: &str,
-    ) -> swlsp_indexer::Result<Vec<ConstructorBindings>> {
+    ) -> swlsp_store::Result<Vec<ConstructorBindings>> {
         self.bindings.get_values(&class_key(class))
     }
 }
@@ -105,7 +105,7 @@ impl ServiceIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use swlsp_indexer::{Indexer, ParsedFile};
+    use swlsp_store::{Indexer, ParsedFile};
 
     #[test]
     fn constructor_bindings_follow_their_source_file() {

@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use swlsp_indexer::ParsedFile;
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{
     PHP_ARRAY, PHP_CLASS_CONST_DECLARATION, PHP_EXPRESSION_STATEMENT, PHP_OBJECT_CREATION,
@@ -16,6 +15,7 @@ use swlsp_parser_yaml::syntax::YAML_SCALAR;
 use swlsp_php::NameResolver;
 use swlsp_php_semantic::Snapshot;
 use swlsp_php_types::{Kind as TypeKind, Type};
+use swlsp_store::ParsedFile;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 

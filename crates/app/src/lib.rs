@@ -11,7 +11,6 @@
 //! providers is `precedence`. [`Workspace::registrations`] records what was
 //! applied.
 
-mod cache;
 mod cache_manage;
 mod domains;
 mod integration;
@@ -23,18 +22,17 @@ use std::io::{Read, Write};
 
 use swlsp_lsp::Server;
 
-pub use cache::{
-    CACHE_DIR_ENV, CacheDirError, PlatformCacheDirError, project_cache_folder,
-    project_cache_folder_in, user_cache_dir,
-};
-pub use cache_manage::{
-    CacheEntry, CacheState, ClearError, ClearReport, ClearScope, caches_dir, clear_caches,
-    list_caches,
-};
 pub use domains::DOMAINS;
 pub use integration::{CATALOG_COMMAND, Provider as IntegrationProvider};
+#[doc(hidden)]
+pub use precedence::PRECEDENCE;
 pub use services::WorkspaceServices;
 pub use swlsp_ide::{Registration, Services};
+pub use swlsp_store::{
+    CACHE_DIR_ENV, CacheDirError, CacheEntry, CacheState, ClearError, ClearReport, ClearScope,
+    PlatformCacheDirError, caches_dir, clear_caches, list_caches, project_cache_folder,
+    project_cache_folder_in, user_cache_dir,
+};
 pub use workspace::{
     CloseError, Workspace, WorkspaceError, domain_for_indexer, workspace_factory,
     workspace_factory_in,
@@ -69,17 +67,24 @@ pub fn ensure_parsers_linked() {
     std::hint::black_box(parsers);
 }
 
+/// Builds a configured [`Server`] backed by the production workspace factory.
+pub fn build_server(version: &str, options: Options) -> Server {
+    ensure_parsers_linked();
+    let server = Server::new(None, "", version);
+    server.configure_project_detection(true, options.allow_unsupported_project);
+    server.set_workspace_factory(workspace_factory());
+    server
+}
+
 impl Application {
     pub fn new(version: &str) -> Application {
         Self::with_options(version, Options::default())
     }
 
     pub fn with_options(version: &str, options: Options) -> Application {
-        ensure_parsers_linked();
-        let server = Server::new(None, "", version);
-        server.configure_project_detection(true, options.allow_unsupported_project);
-        server.set_workspace_factory(workspace_factory());
-        Application { server }
+        Application {
+            server: build_server(version, options),
+        }
     }
 
     pub fn server(&self) -> &Server {

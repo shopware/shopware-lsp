@@ -9,11 +9,11 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::{
+use swlsp_parser_php::query as phpquery;
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Store,
     TransactionalClearer, TransactionalRemover,
 };
-use swlsp_parser_php::query as phpquery;
 use swlsp_syntax::SyntaxNode;
 use swlsp_textutil::FoldAsciiMatcher;
 
@@ -55,7 +55,7 @@ pub struct SourceIndex {
 struct PreparedSource(Option<SourceDocument>);
 
 impl SourceIndex {
-    pub fn new(config_dir: impl AsRef<Path>, store: Option<&Store>) -> swlsp_indexer::Result<Self> {
+    pub fn new(config_dir: impl AsRef<Path>, store: Option<&Store>) -> swlsp_store::Result<Self> {
         let documents = DataIndexer::repository(
             config_dir.as_ref().join("shopware_entity_schema.db"),
             SOURCE_INDEX_ID,
@@ -83,7 +83,7 @@ impl SourceIndex {
         &self,
         mutation: Option<&Mutation>,
         update: impl FnOnce(&mut HashSet<String>) + Send + 'static,
-    ) -> swlsp_indexer::Result<()> {
+    ) -> swlsp_store::Result<()> {
         let paths = self.paths.clone();
         let publish = move || update(&mut paths.write().unwrap_or_else(PoisonError::into_inner));
         match mutation {
@@ -123,7 +123,7 @@ impl SourceIndex {
     }
 
     /// The captured source of `path`, when it holds a DAL candidate.
-    pub fn source(&self, path: &str) -> swlsp_indexer::Result<Option<String>> {
+    pub fn source(&self, path: &str) -> swlsp_store::Result<Option<String>> {
         if path.is_empty() {
             return Ok(None);
         }
@@ -176,12 +176,12 @@ impl Indexer for SourceIndex {
         SOURCE_INDEX_ID
     }
 
-    fn index(&self, file: &ParsedFile) -> swlsp_indexer::Result<()> {
+    fn index(&self, file: &ParsedFile) -> swlsp_store::Result<()> {
         let prepared = self.prepare(file)?;
         self.index_prepared(file, prepared.as_ref())
     }
 
-    fn removed_files(&self, paths: &[String]) -> swlsp_indexer::Result<()> {
+    fn removed_files(&self, paths: &[String]) -> swlsp_store::Result<()> {
         self.documents.batch_delete_by_file_paths(paths)?;
         let removed = paths.to_vec();
         self.publish_paths(None, move |set| {
@@ -191,11 +191,11 @@ impl Indexer for SourceIndex {
         })
     }
 
-    fn close(&self) -> swlsp_indexer::Result<()> {
+    fn close(&self) -> swlsp_store::Result<()> {
         self.documents.close()
     }
 
-    fn clear(&self) -> swlsp_indexer::Result<()> {
+    fn clear(&self) -> swlsp_store::Result<()> {
         self.documents.clear()?;
         self.publish_paths(None, HashSet::clear)
     }
@@ -214,7 +214,7 @@ impl Indexer for SourceIndex {
 }
 
 impl PreparingIndexer for SourceIndex {
-    fn prepare(&self, file: &ParsedFile) -> swlsp_indexer::Result<Option<Prepared>> {
+    fn prepare(&self, file: &ParsedFile) -> swlsp_store::Result<Option<Prepared>> {
         if file.extension() != ".php" {
             return Ok(None);
         }
@@ -229,7 +229,7 @@ impl PreparingIndexer for SourceIndex {
         &self,
         file: &ParsedFile,
         prepared: Option<&Prepared>,
-    ) -> swlsp_indexer::Result<()> {
+    ) -> swlsp_store::Result<()> {
         let Some(prepared) = prepared.and_then(|value| value.downcast_ref::<PreparedSource>())
         else {
             return Ok(());
@@ -255,7 +255,7 @@ impl PreparingIndexer for SourceIndex {
 }
 
 impl TransactionalRemover for SourceIndex {
-    fn removed_files_in(&self, paths: &[String], mutation: &Mutation) -> swlsp_indexer::Result<()> {
+    fn removed_files_in(&self, paths: &[String], mutation: &Mutation) -> swlsp_store::Result<()> {
         self.documents
             .batch_delete_by_file_paths_in(Some(mutation), paths)?;
         let removed = paths.to_vec();
@@ -268,14 +268,14 @@ impl TransactionalRemover for SourceIndex {
 }
 
 impl TransactionalClearer for SourceIndex {
-    fn clear_in(&self, mutation: &Mutation) -> swlsp_indexer::Result<()> {
+    fn clear_in(&self, mutation: &Mutation) -> swlsp_store::Result<()> {
         self.documents.clear_in(Some(mutation))?;
         self.publish_paths(Some(mutation), HashSet::clear)
     }
 }
 
 /// Advanced by every committed change to the indexed entity sources.
-impl swlsp_indexer::Revisioned for SourceIndex {
+impl swlsp_store::Revisioned for SourceIndex {
     fn revision(&self) -> u64 {
         self.documents.revision()
     }

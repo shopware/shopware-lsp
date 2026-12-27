@@ -8,7 +8,8 @@ use swlsp_parser_js::query as jsquery;
 use swlsp_syntax::SyntaxNode;
 
 use super::{AdminHoverProvider, HoverResult};
-use crate::hover::{js_string_content_range, markdown_hover, request_byte_range, request_uri};
+use crate::hover::{markdown_hover, request_byte_range, request_uri};
+use swlsp_parser_js::query::string_content_range as js_string_content_range;
 
 impl AdminHoverProvider {
     pub(crate) fn javascript_hover(

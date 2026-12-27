@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use swlsp_parser_php::query as phpquery;
 
 use crate::import::{
@@ -14,29 +14,6 @@ use crate::model::*;
 use crate::snapshot::SNAPSHOT_RELATIVE_DIRECTORY;
 use crate::util::*;
 use swlsp_uriutil::filepath;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct PluginContext {
-    #[serde(skip)]
-    pub root: String,
-    #[serde(rename = "rootUri")]
-    pub root_uri: String,
-    pub composer_name: String,
-    pub plugin_class: String,
-    #[serde(skip)]
-    pub source_root: String,
-    #[serde(rename = "sourceRootUri")]
-    pub source_root_uri: String,
-    pub base_namespace: String,
-    pub namespace: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub shopware_version: String,
-    #[serde(rename = "serviceUris", skip_serializing_if = "Vec::is_empty")]
-    pub service_uris: Vec<String>,
-    #[serde(skip)]
-    pub snapshot_directory: String,
-}
 
 #[derive(Default, Deserialize)]
 #[serde(default)]

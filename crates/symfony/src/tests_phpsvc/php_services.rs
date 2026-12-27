@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use swlsp_indexer::{Indexer, ParsedFile};
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{LineIndex, TextRange};
 
 use crate::model::Service;

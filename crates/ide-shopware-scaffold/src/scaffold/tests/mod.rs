@@ -30,9 +30,9 @@ pub(super) fn try_symlink_dir(original: impl AsRef<Path>, link: impl AsRef<Path>
 
 use serde::Serialize;
 use serde_json::Value;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::Context;
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 pub(super) fn ctx() -> Context {
     Context::background()

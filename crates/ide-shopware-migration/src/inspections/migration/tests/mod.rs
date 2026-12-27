@@ -11,10 +11,10 @@ mod rules;
 
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{FixPresentation, Inspection, TextDocument};
 use swlsp_php::PhpIndex;
 use swlsp_shopware::{ResolvedVersion, VersionSource};
+use swlsp_store::{Indexer, ParsedFile};
 use tempfile::TempDir;
 
 use crate::inspections::test_support::{check_diagnostics, check_fix};

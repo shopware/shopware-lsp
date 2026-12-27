@@ -15,21 +15,36 @@ use swlsp_lsp::{Context, DefinitionRequest, GotoDefinitionProvider};
 use swlsp_lsp_protocol::Location;
 use swlsp_parser_js::query as jsquery;
 use swlsp_parser_js::syntax::{JS_IDENTIFIER, JS_VARIABLE_DECLARATION};
-use swlsp_symfony::RouteIndexer;
 use swlsp_syntax::SyntaxNode;
 use swlsp_uriutil::filepath;
 
-use swlsp_admin::api_request;
+use swlsp_admin::{
+    AdminApiRoute, AdminApiRouteLookup, api_request, api_route_answers, is_api_action_path,
+};
 
-use crate::diagnostics::{action_routes, answering_routes};
 use swlsp_ide::definition::php_common::unclamped_line_location;
 
+fn answering_routes<'r>(routes: &[&'r AdminApiRoute], path: &str) -> Vec<&'r AdminApiRoute> {
+    routes
+        .iter()
+        .copied()
+        .filter(|route| api_route_answers(&route.path, path))
+        .collect()
+}
+
+fn action_routes(routes: &[AdminApiRoute]) -> Vec<&AdminApiRoute> {
+    routes
+        .iter()
+        .filter(|route| is_api_action_path(&route.path))
+        .collect()
+}
+
 pub struct AdminApiRouteDefinitionProvider {
-    routes: Arc<RouteIndexer>,
+    routes: Arc<dyn AdminApiRouteLookup>,
 }
 
 impl AdminApiRouteDefinitionProvider {
-    pub fn new(routes: Arc<RouteIndexer>) -> Self {
+    pub fn new(routes: Arc<dyn AdminApiRouteLookup>) -> Self {
         Self { routes }
     }
 }
@@ -52,7 +67,7 @@ impl GotoDefinitionProvider for AdminApiRouteDefinitionProvider {
         let Some(api) = api_request(&call) else {
             return Vec::new();
         };
-        let Ok(routes) = self.routes.get_routes_view() else {
+        let Ok(routes) = self.routes.routes() else {
             return Vec::new();
         };
         let actions = action_routes(&routes);
@@ -117,6 +132,29 @@ mod tests {
     use swlsp_syntax::{SyntaxNodeExt, TextSize};
 
     use super::AdminApiRouteDefinitionProvider;
+    use swlsp_admin::{AdminApiRoute, AdminApiRouteLookup};
+
+    struct TestRoutes(RouteIndexer);
+
+    impl AdminApiRouteLookup for TestRoutes {
+        fn revision(&self) -> u64 {
+            self.0.revision()
+        }
+
+        fn routes(&self) -> swlsp_indexer::Result<Vec<AdminApiRoute>> {
+            Ok(self
+                .0
+                .get_routes_view()?
+                .iter()
+                .map(|route| AdminApiRoute {
+                    path: route.path.clone(),
+                    methods: route.methods.clone(),
+                    file_path: route.file_path.clone(),
+                    line: route.line,
+                })
+                .collect())
+        }
+    }
 
     const CONTROLLER: &str = "<?php\nnamespace Swag\\Controller;\n\nuse Symfony\\Component\\Routing\\Attribute\\Route;\n\n#[Route(path: '/api/_action/swag', defaults: ['_routeScope' => ['api']])]\nclass SwagController\n{\n    #[Route(path: '/vehicle/{id}/status', name: 'api.action.swag.status.read', methods: ['GET'])]\n    public function read(): void {}\n\n    #[Route(path: '/vehicle/{id}/status', name: 'api.action.swag.status.write', methods: ['PATCH'])]\n    public function write(): void {}\n}\n";
 
@@ -164,7 +202,7 @@ mod tests {
                 CONTROLLER.as_bytes().to_vec(),
             ))
             .unwrap();
-        let provider = AdminApiRouteDefinitionProvider::new(Arc::new(index));
+        let provider = AdminApiRouteDefinitionProvider::new(Arc::new(TestRoutes(index)));
         let uri =
             "file:///project/src/Resources/app/administration/src/service/swag.api.service.js";
         // The action for the method that is called comes first.

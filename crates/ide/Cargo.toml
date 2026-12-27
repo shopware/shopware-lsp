@@ -14,17 +14,8 @@ swlsp-uriutil = { path = "../uriutil" }
 swlsp-indexer = { path = "../indexer" }
 swlsp-language = { path = "../language" }
 swlsp-lsp = { path = "../lsp" }
-swlsp-php = { path = "../php" }
-swlsp-parser-php = { path = "../parser-php" }
-swlsp-php-resolver = { path = "../php-resolver" }
-swlsp-php-rewrite = { path = "../php-rewrite" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-rewrite = { path = "../rewrite" }
-swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
-swlsp-php-semantic = { path = "../php-semantic" }
-swlsp-parser-js = { path = "../parser-js" }
-swlsp-parser-twig = { path = "../parser-twig" }
-swlsp-php-types = { path = "../php-types" }
 regex = "1"
 thiserror.workspace = true
 swlsp-pathmatch = { path = "../pathmatch" }

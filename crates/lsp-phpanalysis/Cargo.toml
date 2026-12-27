@@ -17,6 +17,6 @@ swlsp-php-suppression = { path = "../php-suppression" }
 swlsp-uriutil = { path = "../uriutil" }
 
 [dev-dependencies]
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-php-inference = { path = "../php-inference" }
 tempfile = "3"

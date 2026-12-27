@@ -12,7 +12,7 @@ use swlsp_textutil::{FoldAsciiMatcher, eq_ignore_case, lowercase};
 
 use crate::config::quoted_value_range as twig_string_value_range;
 use crate::model::*;
-use swlsp_twig::DocumentMemo;
+use swlsp_syntax::DocumentMemo;
 
 /// Whitespace is ASCII only, hence the explicit classes.
 static PROP_DOCUMENTATION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
@@ -688,7 +688,7 @@ pub fn component_for_prop_map(hash: &SyntaxNode) -> Option<String> {
 pub fn prop_usage_at(_root: &SyntaxNode, node: &SyntaxNode, offset: u32) -> Option<PropUsage> {
     if let Some(key) = twigquery::hash_key_at(node) {
         let component = component_for_prop_map(&twigquery::hash_at(&key)?)?;
-        let (name, range) = swlsp_twig::static_hash_key(&key)?;
+        let (name, range) = swlsp_parser_twig::query::static_hash_key(&key)?;
         return range_contains_cursor(range, offset).then_some(PropUsage {
             component,
             name,

@@ -33,6 +33,7 @@ pub use twig_template_variable_catalog::{
 // What the analytics providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::analytics::*;
+pub(crate) use swlsp_ide_php_support::analytics::*;
 
 #[cfg(test)]
 mod tests;

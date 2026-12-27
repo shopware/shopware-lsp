@@ -7,21 +7,20 @@
 
 use std::sync::Arc;
 
-use swlsp_admin::{ApiRequestIndex, is_api_action_path};
+use swlsp_admin::{AdminApiRouteLookup, ApiRequestIndex, is_api_action_path};
 use swlsp_lsp::{Context, ProviderResult, ReferenceRequest, ReferencesProvider};
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::PHP_ATTRIBUTE;
-use swlsp_symfony::RouteIndexer;
 use swlsp_uriutil::{file_uri, filepath};
 
 pub struct AdminApiRouteReferenceProvider {
-    routes: Arc<RouteIndexer>,
+    routes: Arc<dyn AdminApiRouteLookup>,
     requests: Arc<ApiRequestIndex>,
 }
 
 impl AdminApiRouteReferenceProvider {
-    pub fn new(routes: Arc<RouteIndexer>, requests: Arc<ApiRequestIndex>) -> Self {
+    pub fn new(routes: Arc<dyn AdminApiRouteLookup>, requests: Arc<ApiRequestIndex>) -> Self {
         Self { routes, requests }
     }
 }
@@ -59,7 +58,7 @@ impl ReferencesProvider for AdminApiRouteReferenceProvider {
         let Ok(path) = swlsp_uriutil::path(uri) else {
             return Ok(Vec::new());
         };
-        let routes = self.routes.get_routes_view()?;
+        let routes = self.routes.routes()?;
         let mut locations: Vec<protocol::Location> = Vec::new();
         for route in routes.iter().filter(|route| {
             is_api_action_path(&route.path)
@@ -101,6 +100,29 @@ mod tests {
     use swlsp_syntax::{SyntaxNodeExt, TextSize};
 
     use super::AdminApiRouteReferenceProvider;
+    use swlsp_admin::{AdminApiRoute, AdminApiRouteLookup};
+
+    struct TestRoutes(RouteIndexer);
+
+    impl AdminApiRouteLookup for TestRoutes {
+        fn revision(&self) -> u64 {
+            self.0.revision()
+        }
+
+        fn routes(&self) -> swlsp_indexer::Result<Vec<AdminApiRoute>> {
+            Ok(self
+                .0
+                .get_routes_view()?
+                .iter()
+                .map(|route| AdminApiRoute {
+                    path: route.path.clone(),
+                    methods: route.methods.clone(),
+                    file_path: route.file_path.clone(),
+                    line: route.line,
+                })
+                .collect())
+        }
+    }
 
     const CONTROLLER: &str = "<?php\nnamespace Swag\\Controller;\n\nuse Symfony\\Component\\Routing\\Attribute\\Route;\n\n#[Route(path: '/api/_action/swag', defaults: ['_routeScope' => ['api']])]\nclass SwagController\n{\n    #[Route(path: '/vehicle/{id}/status', name: 'api.action.swag.status.read', methods: ['GET'])]\n    public function read(): void {}\n\n    #[Route(\n        path: '/vehicle/{id}/status',\n        name: 'api.action.swag.status.write',\n        methods: ['PATCH'],\n    )]\n    public function write(): void {}\n\n    #[Route(path: '/unused', name: 'api.action.swag.unused', methods: ['GET'])]\n    public function unused(): void {}\n}\n";
 
@@ -169,7 +191,7 @@ mod tests {
         let requests = ApiRequestIndex::new(cache.path().join("requests"), None).unwrap();
         let service = ParsedFile::new(SERVICE_PATH, SERVICE.as_bytes().to_vec());
         requests.index(&service).unwrap();
-        let (routes, requests) = (Arc::new(routes), Arc::new(requests));
+        let (routes, requests) = (Arc::new(TestRoutes(routes)), Arc::new(requests));
         let provider = AdminApiRouteReferenceProvider::new(routes, requests.clone());
 
         // Each action lists the requests with its method.

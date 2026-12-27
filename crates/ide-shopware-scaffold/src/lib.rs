@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use swlsp_ide::inspections::analyzer_inspection as analyzer;
 use swlsp_ide::{Domain, Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 
 pub const DOMAIN: Domain = Domain {
     id: "shopware-scaffold",
@@ -19,10 +20,11 @@ pub const DOMAIN: Domain = Domain {
 };
 
 pub(crate) fn entity_catalog(s: &Services) -> swlsp_shopware_entityschema::IndexedCatalog {
+    let readiness: Arc<dyn swlsp_store::IndexReadiness> = s.symbols.clone();
     swlsp_shopware_entityschema::IndexedCatalog::new(
-        s.php.clone(),
+        s.php_index(),
         Some(s.require::<swlsp_shopware_entityschema::SourceIndex>()),
-        Some(s.symbols.clone()),
+        Some(readiness),
     )
 }
 
@@ -53,7 +55,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
 
     if let Some(services) = &services {
         let extension_points = Arc::new(extension_points::ExtensionPointProvider::new(
-            s.php.clone(),
+            s.php_index(),
             Some(services.clone()),
             server
                 .domain_enabled("symfony.routes")

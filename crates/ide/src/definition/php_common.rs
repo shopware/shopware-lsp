@@ -1,36 +1,7 @@
-//! Helpers shared by the PHP and service-configuration definition providers.
+//! Helpers shared by definition providers (unclamped line locations, keys,
+//! and test fixtures).
 
-use swlsp_language::LanguageId;
-use swlsp_lsp::SyntaxContext;
 use swlsp_lsp_protocol as protocol;
-use swlsp_php::{PhpContext, PhpIndex};
-
-/// The request's PHP semantic context, computed per request because
-/// `PhpContext` is not `Send` and cannot travel in [`swlsp_lsp::Context`]: the memoized document analysis, falling back
-/// to a fresh analysis of the open document. `None` outside PHP documents.
-pub fn php_context(php: Option<&PhpIndex>, request: &SyntaxContext) -> Option<PhpContext> {
-    if request.language != Some(LanguageId::Php) {
-        return None;
-    }
-    let php = php?;
-    let document = request.document.as_ref()?;
-    if let Ok(Some(state)) = swlsp_lsp_phpanalysis::for_document(php, document) {
-        return Some(php.analyzed_snapshot_context(
-            request.node.as_ref(),
-            state.document.clone(),
-            Some(state.snapshot.clone()),
-        ));
-    }
-    let root = request.root.as_ref()?;
-    let path = swlsp_uriutil::path(&document.uri).unwrap_or_default();
-    Some(php.document_context(
-        &path,
-        i64::from(document.version),
-        request.node.as_ref(),
-        root,
-        document.source(),
-    ))
-}
 
 /// A zero-width location at the start of a one-based line without clamping
 /// (route declarations and tagged XML services). Line 0 saturates at the
@@ -69,7 +40,6 @@ pub mod test_support {
         Context, DefinitionRequest, GotoDefinitionProvider, SyntaxContext, TextDocument,
     };
     use swlsp_lsp_protocol as protocol;
-    use swlsp_php::PhpIndex;
     use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
     pub fn p(path: &Path) -> String {
@@ -79,10 +49,6 @@ pub mod test_support {
     pub fn write(path: &Path, source: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, source).unwrap();
-    }
-
-    pub fn php_index(dir: &Path) -> PhpIndex {
-        PhpIndex::open(dir, None).unwrap()
     }
 
     pub fn index(indexer: &dyn Indexer, path: &str, source: &str) {

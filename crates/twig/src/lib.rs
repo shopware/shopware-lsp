@@ -4,9 +4,10 @@
 mod app_script;
 pub use app_script::{
     InvalidWriterInput, ScriptContext, ScriptServiceAccess, ScriptServiceCall, UnusedResponse,
-    WriterInput, WriterPayloads, WriterRow, WriterTarget, is_script_path, script_blocks,
-    script_config_key_at, script_route_parameter, script_service_accesses, script_writer_payloads,
+    WriterInput, WriterPayloads, WriterRow, WriterTarget, script_blocks, script_config_key_at,
+    script_route_parameter, script_service_accesses, script_writer_payloads,
 };
+pub use swlsp_twig_model::is_script_path;
 mod builtins;
 mod bundle;
 mod cms_block;
@@ -14,8 +15,7 @@ pub use cms_block::{CmsBlock, CmsBlockSlot, CmsSlotArgument};
 mod cms_config;
 pub use cms_config::*;
 mod context;
-mod document_memo;
-mod documentation;
+pub(crate) use swlsp_twig_model::documentation;
 mod dump_type;
 mod include_completion;
 pub use include_completion::{IncludeCompletion, IncludePosition, include_completion_at};
@@ -26,13 +26,13 @@ pub use include_call::{
 };
 mod includes;
 pub use includes::{IncludeSuggestions, computed_includes, include_matches, include_pattern_at};
-mod enum_reference;
-mod extension_parser;
+pub(crate) use swlsp_twig_model::enum_reference;
+pub(crate) use swlsp_twig_model::extension_parser;
 mod extension_usage;
 mod generate_types;
-mod global;
 pub use generate_types::{InferredInput, types_tag_insertion};
-mod guard;
+pub(crate) use swlsp_twig_model::global;
+pub(crate) use swlsp_twig_model::guard;
 mod indexer;
 mod inference;
 mod literal_completion;
@@ -48,14 +48,14 @@ pub use literal_value::{
 mod locals;
 mod loop_binding;
 mod macro_return;
-mod macros;
+pub(crate) use swlsp_twig_model::macros;
 mod missing_block;
 pub use missing_block::BlockLinks;
 mod narrowing;
 mod origin;
 pub use origin::{OriginKind, OriginTrace, VariableOrigin};
 mod parser;
-mod path;
+pub(crate) use swlsp_twig_model::path;
 mod php_access;
 mod php_call;
 mod php_members;
@@ -70,14 +70,13 @@ pub use script_repository::{
     ScriptAggregation, ScriptAggregationLookup, ScriptAggregationOccurrences, ScriptCriteriaUse,
     ScriptCriteriaUses,
 };
-mod security;
+pub(crate) use swlsp_twig_model::security;
 mod struct_extension;
 pub use struct_extension::{StructExtensionNames, StructExtensionRead, StructExtensionTarget};
-mod see;
 mod symfony_types;
 mod template_variable;
-mod test_expression;
-mod token_parser;
+pub(crate) use swlsp_twig_model::test_expression;
+pub(crate) use swlsp_twig_model::token_parser;
 mod translated;
 pub use translated::{DalProvider, EntityClasses, TranslatedField};
 mod types_tag;
@@ -85,7 +84,6 @@ mod undefined;
 mod versioning_service;
 
 pub use context::{ABSTRACT_TEMPLATE_MARKER, template_file_is_abstract, template_is_abstract};
-pub use document_memo::DocumentMemo;
 pub use documentation::*;
 pub use dump_type::{DUMP_TYPE_TAG, DumpedType, is_identifier as is_twig_identifier};
 pub use enum_reference::*;
@@ -111,7 +109,8 @@ pub use php_usage::*;
 pub use reference::*;
 pub use render_block::*;
 pub use security::{AccessRule, access_rules_in_yaml};
-pub use see::*;
+pub use swlsp_parser_twig::see::*;
+pub use swlsp_syntax::DocumentMemo;
 pub use template_variable::*;
 pub use test_expression::*;
 pub use token_parser::{TwigTag, TwigTagUsage, parse_twig_token_parsers, twig_tag_usages};
@@ -119,17 +118,7 @@ pub use types_tag::*;
 pub use undefined::UndefinedVariable;
 pub use versioning_service::*;
 
-use std::cmp::Ordering;
-
-/// Case-insensitive ordering with an ASCII fast path.
-pub fn compare_fold(left: &str, right: &str) -> Ordering {
-    if left.is_ascii() && right.is_ascii() {
-        let l = left.bytes().map(|b| b.to_ascii_lowercase());
-        let r = right.bytes().map(|b| b.to_ascii_lowercase());
-        return l.cmp(r);
-    }
-    swlsp_textutil::lowercase(left).cmp(&swlsp_textutil::lowercase(right))
-}
+pub use swlsp_twig_model::{accessor_member_name_node, compare_fold};
 
 #[cfg(test)]
 mod tests;

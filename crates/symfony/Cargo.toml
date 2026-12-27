@@ -11,7 +11,7 @@ name = "swlsp_symfony"
 
 [dependencies]
 swlsp-syntax.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-xml = { path = "../parser-xml" }
 swlsp-parser-yaml = { path = "../parser-yaml" }
@@ -24,7 +24,6 @@ swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-types = { path = "../php-types" }
 swlsp-pathmatch = { path = "../pathmatch" }
 swlsp-textutil = { path = "../textutil" }
-thiserror.workspace = true
 swlsp-uriutil = { path = "../uriutil" }
 memchr = "2"
 serde.workspace = true
@@ -33,5 +32,6 @@ log.workspace = true
 url = "2"
 
 [dev-dependencies]
+swlsp-indexer = { path = "../indexer" }
 tempfile = "3"
 serde_json.workspace = true

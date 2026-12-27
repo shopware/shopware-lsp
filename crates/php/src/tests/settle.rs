@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use swlsp_indexer::{BatchIndexer, CancelToken};
+use swlsp_store::{BatchIndexer, CancelToken};
 
 use super::{index, open};
 use crate::PhpIndex;
@@ -200,7 +200,7 @@ fn settles_lookups_in_indexes_the_run_was_still_building() {
 
 #[test]
 fn phpunit_references_survive_restart_and_follow_test_edits() {
-    use swlsp_indexer::Indexer;
+    use swlsp_store::Indexer;
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let paths:Vec<_>= [
@@ -255,7 +255,7 @@ class Service extends BaseService {
     index(&idx, "/project/BaseService.php", base_source);
     let _ = swlsp_php_inference::take_index_lookups();
     let parsed =
-        swlsp_indexer::ParsedFile::new("/project/Service.php", service_source.as_bytes().to_vec());
+        swlsp_store::ParsedFile::new("/project/Service.php", service_source.as_bytes().to_vec());
     let _ = idx.analyze_parsed_file(&parsed);
     assert!(
         !swlsp_php_inference::take_index_lookups(),

@@ -131,24 +131,25 @@ the lockfile.
 
 | Path | Responsibility |
 |---|---|
-| `crates/cli` | Shipped `shopware-lsp` binary: `serve`, `check`, `index`, feature commands, MCP; flags declared in `src/args.rs` |
+| `crates/cli`, `crates/cli-core`, `crates/mcp` | Shipped `shopware-lsp` binary (`crates/cli`) wiring `swlsp-app` to the workspace-independent CLI engine (`crates/cli-core`: `serve`, `check`, `index`, feature commands; flags declared in `crates/cli-core/src/args.rs`) and stdio MCP server (`crates/mcp`) |
 | `crates/app` | Workspace construction, ownership, indexer wiring, the list of domains (`src/domains.rs`) and the order between their providers (`src/precedence.rs`) |
-| `crates/ide` | The contract of the domain crates: `Registrar`, `Services`, `Domain`; the analyzer and inspection contracts (`diagnostics`, `inspections`); and one module per request kind with the helpers and test fixtures the domains share |
-| `crates/ide-<domain>` | One domain's IDE features (`php`, `symfony`, `twig`, `style`, `admin`, `format`, `shopware`, `shopware-migration`, `shopware-review`, `shopware-scaffold`): its `register` function and one module per request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, `diagnostics`, `inspections`, …) |
+| `crates/ide`, `crates/ide-php-support` | Language-neutral domain contract (`crates/ide`: `Registrar`, `Services`, `Domain`, analyzer/inspection contracts, shared request helpers) and PHP-specific IDE helpers (`crates/ide-php-support`) shared only by PHP-aware domains |
+| `crates/ide-<domain>` | One domain's IDE features (`php`, `symfony`, `symfony-authoring`, `symfony-components`, `symfony-diagnostics`, `twig`, `twig-completion`, `twig-diagnostics`, `style`, `admin`, `admin-authoring`, `admin-diagnostics`, `format`, `shopware`, `shopware-migration`, `shopware-review`, `shopware-scaffold`): its `register` function and one module per request kind (`completion`, `definition`, `hover`, `reference`, `codelens`, `codeaction`, `diagnostics`, `inspections`, …) |
 | `crates/lsp` | JSON-RPC/LSP server, document lifecycle, configuration, protocol conversion, inspection and quick-fix infrastructure |
-| `crates/lsp-protocol` | LSP types (`lsp-types`) plus Shopware protocol extensions |
+| `crates/lsp-protocol`, `crates/scaffold-protocol`, `crates/entityschema-model` | LSP types (`lsp-types`), Shopware protocol extensions, scaffold/entity-schema command wire DTOs, and the parser-free entity-schema model/canonical JSON |
 | `crates/lsp-phpsemantic`, `crates/lsp-phpanalysis` | The PHP language features and the per-document PHP analysis they share with every domain |
-| `crates/syntax` | Language-neutral lossless tree, byte ranges, kinds, line index, and the event parser |
+| `crates/syntax` | Language-neutral lossless tree, byte ranges, kinds, line index, `DocumentMemo`, and the event parser |
 | `crates/parser-<language>` | Native lexer, parser, syntax kinds, and `query` helpers for one language (PHP, Twig, JS, XML, XPath, YAML, JSON, SCSS, Vue) |
-| `crates/language` | Built-in language registry and extension-to-parser mapping |
-| `crates/indexer` | File scanning, watcher, coordinated mutations, SQLite store and repositories, cache versions, and workspace-symbol FTS |
+| `crates/language` | Built-in language registry, embedded-section registry, and extension-to-parser mapping |
+| `crates/store`, `crates/indexer` | `swlsp-store`: namespaced SQLite store, coordinated mutations, `DataIndexer` repositories, `Indexer` traits, cache resolution/versioning; `swlsp-indexer`: `FileScanner`, filesystem watcher, PHAR sources, and workspace-symbol FTS |
+| `crates/http-fetch` | Isolated HTTPS client (`reqwest`/`rustls`) for fetching upstream Storefront templates |
 | `crates/rewrite` | Validated immutable source edits and workspace edit plans |
 | `crates/format` | Document formatting with Biome's formatters (JSON, JavaScript/TypeScript, CSS/SCSS): text in, text out |
 | `crates/shopware-adminmodule` | Administration CRUD modules rendered from a description (`admin-modules.yaml`) and the fields of an entity: text in, files out |
 | `crates/php-format` | PHP formatter for PER Coding Style 2.0 over the token stream of the native tree |
 | `crates/php`, `crates/php-<stage>` | PHP project model, binder, semantic graph, types, resolver, inference, PHPDoc, stubs, and rewrites |
-| `crates/symfony`, `crates/doctrine`, `crates/twig`, etc. | Domain indexes and framework intelligence |
-| `crates/shopware`, `crates/shopware-*`, `crates/admin` | Shopware versioning and Shopware-specific domains such as DAL, entity schemas, and the Administration |
+| `crates/symfony`, `crates/symfony-yaml-convert`, `crates/doctrine`, `crates/twig`, `crates/twig-model`, etc. | Domain indexes, stateless models/converters, and framework intelligence |
+| `crates/shopware`, `crates/shopware-*`, `crates/admin`, `crates/admin-model` | Shopware versioning and Shopware-specific domains such as DAL, entity schemas, and the Administration |
 | `crates/projectconfig` | Root/extension configuration, validation, domains, diagnostics policy, and JSON schema |
 | `crates/uriutil`, `crates/pathmatch`, `crates/textutil`, etc. | Small shared utilities |
 | `crates/bench` | CodSpeed benchmarks |
@@ -225,7 +226,7 @@ source changes are compiled through `swlsp-rewrite`.
 
 ## Indexing and persistence
 
-Indexers implement `swlsp_indexer::Indexer` (`crates/indexer/src/indexer.rs`).
+Indexers implement `swlsp_store::Indexer` (`crates/store/src/indexer.rs`, re-exported by `swlsp-indexer`).
 Follow these rules:
 
 - Parsing and expensive extraction should happen before the SQLite write
@@ -241,7 +242,7 @@ Follow these rules:
   maps could otherwise leak nondeterministic ordering to LSP clients.
 - Protect mutable published state with the existing synchronization pattern
   and add concurrency tests after lifecycle or concurrency changes.
-- Bump `swlsp_indexer::INDEX_VERSION` (`crates/indexer/src/version.rs`)
+- Bump `swlsp_store::INDEX_VERSION` (`crates/store/src/version.rs`)
   whenever persisted structure or extraction semantics makes existing caches
   incompatible. Update its test in the same change.
 - Consider the cold-index, cached-start, disk-size, and request-latency cost of
@@ -308,7 +309,7 @@ code-action rediscovery pass.
    indexes an analyzer reads in `ProblemAnalyzer::input_revision`, beside its
    fields, only when the list is complete (no disk reads, no undeclared
    index); a refresh then reuses its results while they are unchanged. Cover each new input in
-   `crates/app/src/tests/inspection_inputs_test.rs`.
+   `crates/app/tests/workspace/tests/inspection_inputs_test.rs`.
 10. Explain every diagnostic code with a `RuleHelp` entry in the `help.rs`
     beside the domain's inspections (`Registrar::rule_help`): how to fix a
     finding, what the rule deliberately leaves alone, and how to mark a
@@ -394,8 +395,8 @@ CLI positions and MCP positions are one-based; LSP protocol positions are
 zero-based UTF-16. Keep conversion at the adapter boundary.
 
 The CLI uses GNU-style flags (`--root DIR`, `--json`, `-v`), declared with
-`usage-rs` in `crates/cli/src/args.rs`; help and parse errors are generated
-from those declarations. MCP lives in `crates/cli/src/mcp`.
+`usage-rs` in `crates/cli-core/src/args.rs`; help and parse errors are generated
+from those declarations. MCP lives in `crates/mcp`.
 
 - Feature CLI commands should call the production LSP session rather than
   feature packages directly.
@@ -439,14 +440,14 @@ boundary the unit test cannot cover:
 Tests should not require network access. External checkouts are read-only
 fixtures and must never be modified by tests.
 
-The real-world suite in `crates/app/src/tests/real_world` sits behind the
+The real-world suite in `crates/app/tests/real_world` sits behind the
 `integration` feature of `swlsp-app` and defaults to `~/Developer/sw-trunk`;
 override it with `SHOPWARE_LSP_REAL_WORLD_ROOT`:
 
 ```bash
 SHOPWARE_LSP_REAL_WORLD_ROOT=/path/to/sw-trunk \
-  cargo test --release -p swlsp-app --features integration --lib \
-  -- --exact tests::real_world::indexing_main::shopware_trunk_indexing --nocapture
+  cargo test --release -p swlsp-app --features integration --test real_world \
+  -- --exact indexing_main::shopware_trunk_indexing --nocapture
 ```
 
 Real-world fixtures move independently. If an unrelated assertion fails,
@@ -454,14 +455,14 @@ confirm it on the baseline revision before changing production code or
 weakening the assertion.
 
 For a cold/warm indexing resource profile, run `shopware_trunk_indexing_profile`
-(`crates/app/src/tests/real_world/index_profile.rs`) the same way. Its
+(`crates/app/tests/real_world/index_profile.rs`) the same way. Its
 `SHOPWARE_LSP_PROFILE_*` environment variables select the cache directory
 (`SHOPWARE_LSP_PROFILE_CACHE_DIR`), worker count, and optional semantic-storage,
 reverse-reference and atom measurements:
 
 ```bash
 SHOPWARE_LSP_PROFILE_CACHE_DIR=/tmp/swlsp-profile \
-  cargo test --release -p swlsp-app --features integration --lib \
+  cargo test --release -p swlsp-app --features integration --test real_world \
   shopware_trunk_indexing_profile -- --nocapture
 ```
 

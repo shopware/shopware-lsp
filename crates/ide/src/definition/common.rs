@@ -2,7 +2,6 @@
 
 use swlsp_lsp::DefinitionRequest;
 use swlsp_lsp_protocol as protocol;
-use swlsp_php_semantic::Symbol;
 use swlsp_syntax::{LineIndex, TextRange};
 use swlsp_uriutil::file_uri;
 
@@ -58,11 +57,6 @@ pub fn file_range_location_or_uri(path: &str, range: TextRange) -> protocol::Loc
         uri: file_uri(path),
         range: protocol::Range::default(),
     })
-}
-
-/// The location of the symbol's selection range.
-pub fn php_symbol_location(symbol: &Symbol) -> protocol::Location {
-    file_range_location_or_uri(&symbol.path, symbol.selection_range)
 }
 
 /// A zero-width location at the start

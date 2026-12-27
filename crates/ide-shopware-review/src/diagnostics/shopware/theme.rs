@@ -52,11 +52,26 @@ pub struct ThemeAnalyzer {
     icon_provider: Arc<dyn IconProvider>,
 }
 
+struct ExtensionPathsAdapter(Arc<ExtensionIndexer>);
+
+impl swlsp_theme::ExtensionPaths for ExtensionPathsAdapter {
+    fn revision(&self) -> u64 {
+        swlsp_indexer::Revisioned::revision(&self.0)
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.0
+            .get_all()
+            .map(|all| all.iter().map(|ext| ext.path.clone()).collect())
+            .unwrap_or_default()
+    }
+}
+
 impl ThemeAnalyzer {
     pub fn new(project_root: &str, extension_indexer: Arc<ExtensionIndexer>) -> Self {
         Self::with_icon_provider(Arc::new(swlsp_theme::IconProvider::new(
             project_root,
-            extension_indexer,
+            Arc::new(ExtensionPathsAdapter(extension_indexer)),
         )))
     }
 

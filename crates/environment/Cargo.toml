@@ -8,9 +8,10 @@ publish.workspace = true
 [dependencies]
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-syntax.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-php = { path = "../parser-php" }
 serde.workspace = true
 
 [dev-dependencies]
+swlsp-indexer = { path = "../indexer" }
 tempfile = "3"

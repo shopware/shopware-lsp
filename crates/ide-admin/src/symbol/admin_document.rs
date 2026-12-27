@@ -220,7 +220,7 @@ impl AdminDocumentSymbolProvider {
             if block_name.is_empty() {
                 continue;
             }
-            let deprecation = swlsp_twig::block_deprecation(&node, source);
+            let deprecation = twigquery::block_deprecation(&node, source);
             let mut detail = "Twig block".to_owned();
             if !deprecation.is_empty() {
                 detail.push_str(" · deprecated");

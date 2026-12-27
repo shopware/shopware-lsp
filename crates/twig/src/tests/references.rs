@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::TWIG_LITERAL_STRING;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{LineIndex, SyntaxNodeExt};
 
 use crate::*;

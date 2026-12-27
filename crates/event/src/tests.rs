@@ -1,10 +1,11 @@
 //! Listener, dispatch, index and reference tests.
 
 use std::sync::Arc;
+use swlsp_php::DocumentTypeExt as _;
 
-use swlsp_indexer::{Indexer, ParsedFile, PreparingIndexer};
 use swlsp_parser_php::query as phpquery;
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile, PreparingIndexer};
 use swlsp_textutil::eq_ignore_case;
 
 use crate::{Event, Index, Occurrence, PhpTypeExtension};

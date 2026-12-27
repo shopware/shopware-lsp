@@ -2,6 +2,7 @@
 //! Follow a typed parameter or a single local initialization within the same
 //! function, or a fluent chain supplied directly as the criteria argument.
 use std::collections::HashMap;
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_lsp::{Context, TextDocument};
 use swlsp_parser_php::{query as php, syntax::*};

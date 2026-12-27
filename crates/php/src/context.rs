@@ -1,14 +1,15 @@
 //! Request-scoped PHP analysis state.
 
+use crate::DocumentTypeExt as _;
 use std::sync::{Arc, Mutex};
 use swlsp_syntax::SyntaxNodeExt as _;
 
-use swlsp_indexer::ParsedFile;
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::PHP_USE_DECLARATION;
 use swlsp_php_resolver::NameContext;
 use swlsp_php_semantic::{Document, Snapshot, Symbol};
 use swlsp_php_types::Type;
+use swlsp_store::ParsedFile;
 use swlsp_syntax::SyntaxNode;
 
 use crate::{PhpIndex, lock};

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, Inspection, TextDocument};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_twig::{DalProvider, EntityClasses, TranslatedField};
 
 use super::{

@@ -2,7 +2,7 @@
 use super::support::*;
 use crate::*;
 
-use swlsp_indexer::Indexer;
+use swlsp_store::Indexer;
 
 fn sorted(mut values: Vec<String>) -> Vec<String> {
     values.sort();

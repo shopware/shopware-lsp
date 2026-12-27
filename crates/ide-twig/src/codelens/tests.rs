@@ -1,10 +1,24 @@
 use std::sync::Arc;
 
 use swlsp_ide::codelens::testing::*;
-use swlsp_indexer::Indexer;
+use swlsp_ide_php_support::definition::test_support::php_index;
+use swlsp_store::Indexer;
+use swlsp_symfony::{RouteIndexer, ServiceIndex};
 use swlsp_twig::TwigIndexer;
 
 use super::*;
+
+fn service_index(
+    root: &std::path::Path,
+    cache: &std::path::Path,
+    php: Option<&swlsp_php::PhpIndex>,
+) -> Arc<ServiceIndex> {
+    let services = Arc::new(ServiceIndex::new(&p(root), cache, None).unwrap());
+    if let Some(php) = php {
+        services.set_php_index(Some(php.clone()));
+    }
+    services
+}
 
 // -- twig --
 
@@ -136,7 +150,7 @@ final class Alert {}
     let php = php_index(&cache);
     let twig = Arc::new(TwigIndexer::new(&cache, None).unwrap());
     let components = Arc::new(swlsp_twigcomponent::Index::new(&cache, None).unwrap());
-    components.set_dependencies(Some(php.clone()), None, Some(twig.clone()));
+    crate::set_component_test_deps(&components, Some(php.clone()), None, Some(twig.clone()));
     for (path, source) in files {
         let file = parsed(path, source);
         twig.index(&file).unwrap();
@@ -173,4 +187,116 @@ fn twig_component_related_code_lens_skips_unrelated_twig() {
         "<h1>Page</h1>",
     );
     assert!(lenses.is_empty());
+}
+
+// -- related navigation --
+
+#[test]
+fn related_navigation_code_lenses_link_controller_route_and_template() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let controller_path = root.join("src/Controller/ProductController.php");
+    let template_path = root.join("templates/product/show.html.twig");
+    let controller_source = r"<?php
+namespace App\Controller;
+
+use Symfony\Component\Routing\Attribute\Route;
+
+final class ProductController
+{
+    #[Route('/products/{id}', name: 'product.show')]
+    public function show(): void
+    {
+        $this->render('product/show.html.twig');
+    }
+}
+";
+    let template_source = "{% block content %}Product{% endblock %}\n";
+    write(&controller_path, controller_source);
+    write(&template_path, template_source);
+    let cache = root.join(".cache");
+    let php = php_index(&cache);
+    let twig = Arc::new(TwigIndexer::new(&cache, None).unwrap());
+    let routes = Arc::new(RouteIndexer::new(&cache, None).unwrap());
+    let controller_file = parsed(&controller_path, controller_source);
+    php.index(&controller_file).unwrap();
+    twig.index(&controller_file).unwrap();
+    routes.index(&controller_file).unwrap();
+    twig.index(&parsed(&template_path, template_source))
+        .unwrap();
+
+    let provider =
+        RelatedNavigationCodeLensProvider::new(Some(twig), Some(php), Some(routes), None);
+    let controller = lenses_for(&provider, &controller_path, controller_source);
+    assert_eq!(
+        sorted(titles(&controller)),
+        vec!["Open related template", "Open route definition"]
+    );
+    assert_eq!(
+        targets(by_title(&controller, "Open related template")),
+        vec![target(&template_path, 1)]
+    );
+    assert_eq!(
+        targets(by_title(&controller, "Open route definition")),
+        vec![target(&controller_path, 8)]
+    );
+
+    let template = lenses_for(&provider, &template_path, template_source);
+    assert_eq!(
+        titles(&template),
+        vec!["Open rendering PHP location", "Open related route"]
+    );
+    assert_eq!(targets(&template[0]), vec![target(&controller_path, 11)]);
+    assert_eq!(targets(&template[1]), vec![target(&controller_path, 8)]);
+}
+
+#[test]
+fn related_navigation_code_lenses_resolve_service_controller_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let controller_path = root.join("src/ProductController.php");
+    let template_path = root.join("templates/product/show.html.twig");
+    let service_path = root.join("config/services.yaml");
+    let route_path = root.join("config/routes.yaml");
+    let controller_source = "<?php\nnamespace App\\Controller;\n\nfinal class ProductController\n{\n    public function show(): void\n    {\n        $this->render('product/show.html.twig');\n    }\n}\n";
+    let template_source = "Product\n";
+    let service_source =
+        "services:\n  app.product_controller:\n    class: App\\Controller\\ProductController\n";
+    let route_source =
+        "product.show:\n  path: /products/{id}\n  controller: app.product_controller:show\n";
+    for (path, source) in [
+        (&controller_path, controller_source),
+        (&template_path, template_source),
+        (&service_path, service_source),
+        (&route_path, route_source),
+    ] {
+        write(path, source);
+    }
+    let cache = root.join(".cache");
+    let php = php_index(&cache);
+    let twig = Arc::new(TwigIndexer::new(&cache, None).unwrap());
+    let routes = Arc::new(RouteIndexer::new(&cache, None).unwrap());
+    let services = service_index(root, &cache, None);
+    let controller_file = parsed(&controller_path, controller_source);
+    php.index(&controller_file).unwrap();
+    twig.index(&controller_file).unwrap();
+    twig.index(&parsed(&template_path, template_source))
+        .unwrap();
+    services
+        .index(&parsed(&service_path, service_source))
+        .unwrap();
+    routes.index(&parsed(&route_path, route_source)).unwrap();
+
+    let provider =
+        RelatedNavigationCodeLensProvider::new(Some(twig), Some(php), Some(routes), Some(services));
+    let controller = lenses_for(&provider, &controller_path, controller_source);
+    assert_eq!(
+        targets(by_title(&controller, "Open route definition")),
+        vec![target(&route_path, 1)]
+    );
+    let template = lenses_for(&provider, &template_path, template_source);
+    assert_eq!(
+        targets(by_title(&template, "Open related route")),
+        vec![target(&route_path, 1)]
+    );
 }

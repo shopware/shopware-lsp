@@ -7,6 +7,7 @@ pub mod formatter;
 pub mod lexer;
 mod parser;
 pub mod query;
+pub mod see;
 pub mod syntax;
 
 pub use parser::{parse, parse_green, parse_shared};

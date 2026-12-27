@@ -9,4 +9,4 @@ pub(crate) use shopware::{
 };
 // The shared analyzer contract, so the analyzers find it beside themselves.
 #[allow(unused_imports)]
-pub(crate) use swlsp_ide::diagnostics::*;
+pub(crate) use swlsp_ide_php_support::diagnostics::*;

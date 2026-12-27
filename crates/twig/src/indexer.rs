@@ -9,13 +9,13 @@ use std::sync::{Arc, RwLock};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use swlsp_indexer::{
+use swlsp_php::PhpIndex;
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     SupplementalPathIndexer, TransactionalClearer, TransactionalRemover,
     WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK_MEMBER,
     WorkspaceSymbol, WorkspaceSymbolKind, WorkspaceSymbolRange,
 };
-use swlsp_php::PhpIndex;
 use swlsp_syntax::{SyntaxNode, Tree};
 
 use crate::providers::{RouteProvider, ServiceProvider};
@@ -427,9 +427,10 @@ impl TwigIndexer {
         .sum::<u64>();
         let dependencies = read(&self.dependencies);
         own + self.callers.revision()
-            + dependencies.app_scripts.as_ref().map_or(0, |index| {
-                swlsp_indexer::Revisioned::revision(index.as_ref())
-            })
+            + dependencies
+                .app_scripts
+                .as_ref()
+                .map_or(0, |index| swlsp_store::Revisioned::revision(index.as_ref()))
             + dependencies
                 .dal
                 .as_ref()
@@ -2026,8 +2027,8 @@ impl Indexer for TwigIndexer {
 
     fn refresh_workspace_symbols(
         &self,
-        cancel: &swlsp_indexer::CancelToken,
-        catalog: &swlsp_indexer::WorkspaceSymbolCatalog,
+        cancel: &swlsp_store::CancelToken,
+        catalog: &dyn swlsp_store::WorkspaceSymbolSink,
         changed: Option<&[String]>,
     ) -> Result<()> {
         let Some(php) = self.php_index() else {
@@ -2104,11 +2105,11 @@ impl SupplementalPathIndexer for TwigIndexer {
         {
             return !is_excluded_twig_path(path);
         }
-        !swlsp_indexer::is_scanned_path(path) && is_template_asset_path(path)
+        !swlsp_store::is_scanned_path(path) && is_template_asset_path(path)
     }
 
     fn is_path_only(&self, path: &str) -> bool {
-        !swlsp_indexer::is_scanned_path(path) && is_template_asset_path(path)
+        !swlsp_store::is_scanned_path(path) && is_template_asset_path(path)
     }
 }
 
@@ -2124,7 +2125,7 @@ impl TransactionalClearer for TwigIndexer {
     }
 }
 
-impl swlsp_indexer::Revisioned for TwigIndexer {
+impl swlsp_store::Revisioned for TwigIndexer {
     fn revision(&self) -> u64 {
         TwigIndexer::revision(self)
     }

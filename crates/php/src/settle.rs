@@ -28,10 +28,10 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use swlsp_indexer::{CancelToken, Error, Result};
 use swlsp_php_semantic::{
     Document, Flags, NameKind, WorkspaceGraph, WorkspaceGraphDetacher, WorkspaceGraphLoader,
 };
+use swlsp_store::{CancelToken, Error, Result};
 use swlsp_textutil::lowercase;
 
 use crate::persistence::{PersistedWorkspaceGraph, persist_encoded_workspace_graph};

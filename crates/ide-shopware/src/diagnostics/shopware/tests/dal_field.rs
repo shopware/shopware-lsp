@@ -4,8 +4,8 @@ use swlsp_ide::inspections::test_support::{
     check_diagnostics, check_fix, fix_context, quick_fix_with_id,
 };
 use swlsp_ide::inspections::{SUGGESTION_FIX_ID, analyzer_inspection};
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, Inspection, TextDocument};
+use swlsp_store::{Indexer, ParsedFile};
 
 use crate::dal_criteria::CriteriaEntities;
 use crate::diagnostics::DalFieldAnalyzer;

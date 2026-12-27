@@ -9,10 +9,10 @@ use swlsp_indexer::{FileScanner, Indexer, Store, WorkspaceSymbolCatalog};
 use swlsp_lsp::{BoxError, Context, Server, WorkspaceFactory, WorkspaceRuntime};
 use swlsp_php::PhpIndex;
 
-use crate::cache;
-use crate::cache_manage::{self, CacheUse};
+use crate::cache_manage;
 use crate::services::WorkspaceServices;
 use swlsp_ide::{Registrar, Registration};
+use swlsp_store::{self as cache, CacheUse};
 
 /// The resources of one initialized workspace root.
 pub struct Workspace {
@@ -375,8 +375,8 @@ fn build(
     );
     twig_components.set_dependencies(
         Some(php.clone()),
-        Some(services.clone()),
-        Some(twig.clone()),
+        Some(Arc::new(TwigComponentServices(services.clone()))),
+        Some(Arc::new(TwigComponentTemplates(twig.clone()))),
     );
     let snippets = partial.push(
         swlsp_snippet::SnippetIndexer::new(cache_dir, store_ref)
@@ -743,5 +743,93 @@ impl swlsp_twig::DalProvider for TwigDal {
             }
         }
         Some(fields)
+    }
+}
+
+struct TwigComponentServices(Arc<swlsp_symfony::ServiceIndex>);
+
+impl swlsp_twigcomponent::ServiceProvider for TwigComponentServices {
+    fn revision(&self) -> u64 {
+        swlsp_store::Revisioned::revision(self.0.as_ref())
+    }
+
+    fn compiled_twig_components(&self) -> Vec<swlsp_twigcomponent::CompiledComponent> {
+        self.0
+            .get_compiled_twig_components()
+            .into_iter()
+            .map(|c| swlsp_twigcomponent::CompiledComponent {
+                name: c.name,
+                class: c.class,
+                template: c.template,
+                template_from_method: c.template_from_method,
+                path: c.path,
+                name_range: c.name_range,
+                class_range: c.class_range,
+                template_range: c.template_range,
+            })
+            .collect()
+    }
+
+    fn services_by_tag(
+        &self,
+        tag: &str,
+    ) -> swlsp_store::Result<Vec<swlsp_twigcomponent::TaggedService>> {
+        let mut out = Vec::new();
+        for id in self.0.get_services_by_tag(tag)? {
+            if let Some(service) = self.0.get_service_by_id(&id)? {
+                out.push(swlsp_twigcomponent::TaggedService {
+                    id: service.id,
+                    class: service.class,
+                    path: service.path,
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+struct TwigComponentTemplates(Arc<swlsp_twig::TwigIndexer>);
+
+impl swlsp_twigcomponent::TemplateProvider for TwigComponentTemplates {
+    fn revision(&self) -> u64 {
+        swlsp_store::Revisioned::revision(self.0.as_ref())
+    }
+
+    fn template_catalog_revision(&self) -> u64 {
+        self.0.template_catalog_revision()
+    }
+
+    fn shopware_component_bundles(&self) -> swlsp_store::Result<Vec<(String, String)>> {
+        self.0.shopware_component_bundles()
+    }
+
+    fn template_files_by_rel_path(
+        &self,
+        rel_path: &str,
+    ) -> swlsp_store::Result<Vec<swlsp_twigcomponent::TemplateFileInfo>> {
+        Ok(self
+            .0
+            .get_twig_files_by_rel_path(rel_path)?
+            .into_iter()
+            .map(|file| swlsp_twigcomponent::TemplateFileInfo {
+                path: file.path,
+                blocks: file
+                    .blocks
+                    .into_values()
+                    .map(|b| swlsp_twigcomponent::TemplateBlockInfo {
+                        name: b.name,
+                        line: b.line,
+                    })
+                    .collect(),
+            })
+            .collect())
+    }
+
+    fn template_names(&self, path: &str) -> Vec<String> {
+        self.0.template_names(path)
+    }
+
+    fn all_template_files(&self) -> swlsp_store::Result<Vec<String>> {
+        self.0.get_all_template_files()
     }
 }

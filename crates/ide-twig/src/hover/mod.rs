@@ -3,6 +3,7 @@
 //! Every provider builds Markdown from byte ranges and converts byte
 //! ranges to UTF-16 positions only when building the protocol range.
 
+pub(crate) use swlsp_parser_twig::query::string_content_range as twig_string_content_range;
 mod live_component_event;
 mod origin;
 mod twig;
@@ -26,6 +27,7 @@ pub use twig_versioning::TwigVersioningHoverProvider;
 // What the hover providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::hover::*;
+pub(crate) use swlsp_ide_php_support::hover::*;
 
 #[cfg(test)]
 mod tests;

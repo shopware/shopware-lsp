@@ -24,6 +24,7 @@ use dal_criteria::{Catalog, CriteriaEntities};
 use script_criteria::{AggregationNames, ScriptCriteria};
 use swlsp_ide::occurrences::OccurrenceProvider;
 use swlsp_ide::{Domain, Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 
 pub use extension_config::register_extension_config_document_observer;
 
@@ -46,13 +47,13 @@ fn register(server: &Registrar<'_>, s: &Services) {
     let catalog = Arc::new(Catalog::with_php(
         dal.clone(),
         Some(server.server.downgrade()),
-        Some(s.php.clone()),
+        Some(s.php_index()),
     ));
     let services = server
         .domain_enabled("symfony.services")
         .then(|| s.require::<swlsp_symfony::ServiceIndex>());
     let repositories = Arc::new(php_repository::RepositoryResolver::new(
-        s.php.clone(),
+        s.php_index(),
         services.clone(),
         server.server.downgrade(),
     ));

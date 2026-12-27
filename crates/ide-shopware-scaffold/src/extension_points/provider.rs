@@ -26,7 +26,7 @@ use super::lookup::{ExtensionPoints, Lookup, Unknown};
 /// The client command of the code action: `(target, uri)`.
 pub const SHOW_EXTENSION_POINTS_ACTION: &str = "shopware.showExtensionPoints";
 /// The server command: `{ "target": string }`.
-pub const GET_EXTENSION_POINTS_COMMAND: &str = "shopware/extension-points/get";
+pub use swlsp_scaffold_protocol::GET_EXTENSION_POINTS_COMMAND;
 
 /// How many targets the code action remembers per workspace revision.
 const REMEMBERED: usize = 256;

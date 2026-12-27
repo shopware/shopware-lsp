@@ -3,10 +3,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, HoverProvider, HoverRequest, SyntaxContext, TextDocument};
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{SyntaxNodeExt, TextSize};
 
 pub fn p(path: &Path) -> String {

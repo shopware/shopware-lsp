@@ -32,13 +32,9 @@ pub fn script_blocks(node: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-pub fn is_script_path(path: &str) -> bool {
-    swlsp_appscript::script_path(&crate::path::to_slash(path)).is_some()
-}
-
 impl crate::TwigIndexer {
     pub fn is_app_script(&self, path: &str) -> bool {
-        is_script_path(path) && self.has_app_scripts()
+        crate::is_script_path(path) && self.has_app_scripts()
     }
 }
 
@@ -386,7 +382,7 @@ pub fn script_config_key_at(node: &SyntaxNode) -> Option<SyntaxNode> {
 /// A response redirect passes a Symfony route name, even before the hook's
 /// service factory has been resolved. Local bindings take precedence.
 pub fn script_route_parameter(path: &str, call: &SyntaxNode) -> Option<&'static str> {
-    if !path.contains("scripts") || !is_script_path(path) {
+    if !path.contains("scripts") || !crate::is_script_path(path) {
         return None;
     }
     response_call(call, "redirect", &OnceCell::new()).then_some("route")

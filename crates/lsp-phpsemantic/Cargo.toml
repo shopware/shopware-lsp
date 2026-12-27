@@ -28,5 +28,5 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 tempfile = "3"

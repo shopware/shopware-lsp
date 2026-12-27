@@ -1,6 +1,4 @@
-//! Crate-level tests for stores, repositories and the scanner.
+//! Crate-level tests for the file scanner and watcher.
 
-mod dataindex;
 mod scanner;
-mod store;
 mod support;

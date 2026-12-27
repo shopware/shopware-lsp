@@ -1,8 +1,8 @@
 //! Handler and dispatch extraction.
 
 use std::sync::Arc;
+use swlsp_php::DocumentTypeExt as _;
 
-use swlsp_indexer::ParsedFile;
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{
     PHP_ARRAY, PHP_EXPRESSION_STATEMENT, PHP_NAME, PHP_OBJECT_CREATION, PHP_RETURN_STATEMENT,
@@ -14,6 +14,7 @@ use swlsp_parser_yaml::syntax::YAML_SCALAR;
 use swlsp_php::{NameResolver, PhpIndex};
 use swlsp_php_semantic::Document;
 use swlsp_php_types::{Kind as TypeKind, Type};
+use swlsp_store::ParsedFile;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 

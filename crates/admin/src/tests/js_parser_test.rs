@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use super::support::*;
 use crate::*;
-use swlsp_indexer::Indexer;
+use swlsp_store::Indexer;
 
 fn registrations(code: &str, file_path: &str) -> Vec<VueComponent> {
     parse_component_registrations(&parse_js(code), code, file_path)

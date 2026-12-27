@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_symfony::ServiceIndex;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 use swlsp_twig::TwigIndexer;
@@ -550,7 +550,11 @@ impl Fixture {
         let twig = Arc::new(TwigIndexer::new(&cache, None).unwrap());
         let services = services(&root, &cache, &php);
         let components = Index::new(&cache, None).unwrap();
-        components.set_dependencies(Some(php.clone()), services, Some(twig.clone()));
+        components.set_dependencies(
+            Some(php.clone()),
+            services.map(|s| Arc::new(TestServices(s)) as Arc<dyn crate::ServiceProvider>),
+            Some(Arc::new(TestTemplates(twig.clone()))),
+        );
         Fixture {
             _dir: dir,
             root,
@@ -1430,4 +1434,89 @@ fn component_catalog_tracks_template_index_without_a_component_record() {
     fixture.twig.removed_files(&[path]).unwrap();
     assert!(!index.catalog_view().unwrap().contains("Badge"));
     assert!(added.contains("Badge"));
+}
+
+struct TestServices(Arc<ServiceIndex>);
+
+impl crate::ServiceProvider for TestServices {
+    fn revision(&self) -> u64 {
+        swlsp_store::Revisioned::revision(self.0.as_ref())
+    }
+
+    fn compiled_twig_components(&self) -> Vec<crate::CompiledComponent> {
+        self.0
+            .get_compiled_twig_components()
+            .into_iter()
+            .map(|c| crate::CompiledComponent {
+                name: c.name,
+                class: c.class,
+                template: c.template,
+                template_from_method: c.template_from_method,
+                path: c.path,
+                name_range: c.name_range,
+                class_range: c.class_range,
+                template_range: c.template_range,
+            })
+            .collect()
+    }
+
+    fn services_by_tag(&self, tag: &str) -> swlsp_store::Result<Vec<crate::TaggedService>> {
+        let mut out = Vec::new();
+        for id in self.0.get_services_by_tag(tag)? {
+            if let Some(service) = self.0.get_service_by_id(&id)? {
+                out.push(crate::TaggedService {
+                    id: service.id,
+                    class: service.class,
+                    path: service.path,
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+struct TestTemplates(Arc<TwigIndexer>);
+
+impl crate::TemplateProvider for TestTemplates {
+    fn revision(&self) -> u64 {
+        swlsp_store::Revisioned::revision(self.0.as_ref())
+    }
+
+    fn template_catalog_revision(&self) -> u64 {
+        self.0.template_catalog_revision()
+    }
+
+    fn shopware_component_bundles(&self) -> swlsp_store::Result<Vec<(String, String)>> {
+        self.0.shopware_component_bundles()
+    }
+
+    fn template_files_by_rel_path(
+        &self,
+        rel_path: &str,
+    ) -> swlsp_store::Result<Vec<crate::TemplateFileInfo>> {
+        Ok(self
+            .0
+            .get_twig_files_by_rel_path(rel_path)?
+            .into_iter()
+            .map(|file| crate::TemplateFileInfo {
+                path: file.path,
+                blocks: file
+                    .blocks
+                    .into_values()
+                    .map(|b| crate::TemplateBlockInfo {
+                        name: b.name,
+                        line: b.line,
+                    })
+                    .collect(),
+            })
+            .collect())
+    }
+
+    fn template_names(&self, path: &str) -> Vec<String> {
+        self.0.template_names(path)
+    }
+
+    fn all_template_files(&self) -> swlsp_store::Result<Vec<String>> {
+        self.0.get_all_template_files()
+    }
 }

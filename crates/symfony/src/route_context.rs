@@ -6,6 +6,7 @@ use swlsp_parser_php::{query as phpquery, syntax as phpsyntax};
 use swlsp_parser_twig::ast::{AstNode, HtmlString, TwigBinaryExpression};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax as twigsyntax;
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php::PhpContext;
 use swlsp_php_types::Type;
 use swlsp_syntax::{Kind, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};

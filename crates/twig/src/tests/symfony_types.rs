@@ -3,10 +3,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{TWIG_EXPRESSION, TWIG_VAR};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::indexer::{index_php, php_index};
 use crate::macros::direct_child;
@@ -216,10 +216,7 @@ class RoutedController
         fn revision(&self) -> u64 {
             1
         }
-        fn routes_for_controller(
-            &self,
-            controller: &str,
-        ) -> swlsp_indexer::Result<Vec<RouteTarget>> {
+        fn routes_for_controller(&self, controller: &str) -> swlsp_store::Result<Vec<RouteTarget>> {
             let routes = match controller.trim_start_matches('\\') {
                 r"App\RoutedController::orders" => vec![RouteTarget {
                     name: "account_orders".to_owned(),

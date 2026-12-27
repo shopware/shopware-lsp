@@ -1,14 +1,13 @@
 //! Resolve the short keys of services.config.app against the owning app only.
 use std::sync::Arc;
 use swlsp_extension::{ExtensionIndexer, ShopwareExtension};
-use swlsp_ide::hover::{
-    escape_markdown, hover_protocol_range, markdown_hover, twig_string_content_range,
-};
+use swlsp_ide::hover::{escape_markdown, hover_protocol_range, markdown_hover};
 use swlsp_lsp::{
     BoxError, CompletionProvider, CompletionRequest, Context, DefinitionRequest,
     GotoDefinitionProvider, HoverProvider, HoverRequest, ProviderResult, SyntaxContext,
 };
 use swlsp_lsp_protocol as protocol;
+use swlsp_parser_twig::query::string_content_range as twig_string_content_range;
 use swlsp_systemconfig::{SystemConfigField, SystemConfigIndexer, find_all_system_config_fields};
 use swlsp_uriutil::filepath;
 

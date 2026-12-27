@@ -4,14 +4,14 @@ use std::path::Path;
 use std::sync::{LazyLock, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::{
-    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
-    TransactionalClearer, TransactionalRemover,
-};
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax as phpsyntax;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_php::PhpIndex;
+use swlsp_store::{
+    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
+    TransactionalClearer, TransactionalRemover,
+};
 use swlsp_syntax::{SyntaxNodeExt, TextRange};
 use swlsp_textutil::FoldAsciiMatcher;
 

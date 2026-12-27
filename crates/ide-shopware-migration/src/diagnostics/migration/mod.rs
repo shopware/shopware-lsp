@@ -16,6 +16,7 @@ mod scan;
 mod tests;
 
 use std::sync::Arc;
+use swlsp_php::DocumentTypeExt as _;
 
 use serde::{Deserialize, Serialize};
 use swlsp_language::LanguageId;

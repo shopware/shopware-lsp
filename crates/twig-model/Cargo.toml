@@ -1,0 +1,21 @@
+[package]
+name = "swlsp-twig-model"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+swlsp-appscript = { path = "../appscript" }
+swlsp-syntax.workspace = true
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-parser-php = { path = "../parser-php" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
+swlsp-php-inference = { path = "../php-inference" }
+swlsp-php-semantic = { path = "../php-semantic" }
+swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-textutil = { path = "../textutil" }
+swlsp-uriutil = { path = "../uriutil" }
+serde.workspace = true
+memchr = "2"
+regex = "1"

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_shopware_dal as dal;
+use swlsp_store::{Indexer, ParsedFile};
 use tempfile::TempDir;
 
 use crate::diagnostics::shopware::*;

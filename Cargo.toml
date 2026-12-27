@@ -21,9 +21,7 @@ swlsp-syntax = { path = "crates/syntax" }
 tokio = { version = "1.54", features = ["rt-multi-thread", "io-std", "io-util", "net", "sync", "time", "macros"] }
 tokio-util = { version = "0.7.20", features = ["rt", "io-util"] }
 rmcp = { version = "3.9", default-features = false, features = ["server"] }
-tower-lsp-server = "0.23"
-tower = { version = "0.5", default-features = false }
-futures = "0.3"
+sha2 = "0.11"
 thiserror = "2"
 
 [profile.release]

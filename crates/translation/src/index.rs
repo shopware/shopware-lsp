@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
     WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK_MEMBER, WorkspaceSymbol, WorkspaceSymbolKind,
@@ -283,7 +283,7 @@ fn message_workspace_symbols(messages: &[Message]) -> Vec<WorkspaceSymbol> {
     result
 }
 
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         Index::revision(self)
     }

@@ -202,7 +202,7 @@ impl TwigIndexer {
         Some(pattern.replace('*', &element))
     }
 
-    pub fn matching_templates(&self, pattern: &str) -> swlsp_indexer::Result<Vec<String>> {
+    pub fn matching_templates(&self, pattern: &str) -> swlsp_store::Result<Vec<String>> {
         let Some((prefix, _)) = pattern.split_once('*') else {
             return Ok(if self.get_twig_files_by_rel_path(pattern)?.is_empty() {
                 vec![]

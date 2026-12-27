@@ -1,0 +1,16 @@
+[package]
+name = "swlsp-admin-model"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+swlsp-syntax.workspace = true
+rowan.workspace = true
+swlsp-parser-js = { path = "../parser-js" }
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-uriutil = { path = "../uriutil" }
+swlsp-textutil = { path = "../textutil" }
+serde.workspace = true
+regex = "1"

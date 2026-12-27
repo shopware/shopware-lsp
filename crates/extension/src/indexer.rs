@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-use swlsp_indexer::{
-    DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
-    TransactionalClearer, TransactionalRemover,
-};
 use swlsp_php::PhpIndex;
 use swlsp_php_binder::Binder;
 use swlsp_php_semantic::Document;
+use swlsp_store::{
+    DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
+    TransactionalClearer, TransactionalRemover,
+};
 use swlsp_uriutil::filepath;
 
 use crate::CustomEntity;
@@ -266,7 +266,7 @@ impl TransactionalClearer for ExtensionIndexer {
 
 /// Advanced by every committed change to the indexed extensions and by the
 /// PHP index their classes resolve through.
-impl swlsp_indexer::Revisioned for ExtensionIndexer {
+impl swlsp_store::Revisioned for ExtensionIndexer {
     fn revision(&self) -> u64 {
         let php = self
             .php_index
@@ -274,7 +274,7 @@ impl swlsp_indexer::Revisioned for ExtensionIndexer {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         self.app_revision()
-            .wrapping_add(swlsp_indexer::Revisioned::revision(&php))
+            .wrapping_add(swlsp_store::Revisioned::revision(&php))
     }
 }
 

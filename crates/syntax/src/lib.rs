@@ -1,6 +1,7 @@
 //! Language-neutral lossless syntax infrastructure shared by every parser.
 
 mod debug;
+mod document_memo;
 pub mod dump;
 mod kind;
 mod line_index;
@@ -9,6 +10,7 @@ mod tokens;
 mod tree;
 
 pub use debug::debug_tree;
+pub use document_memo::DocumentMemo;
 pub use kind::{Kind, LanguageSpec};
 pub use line_index::{LineIndex, utf16_len};
 pub use parse::{

@@ -2,6 +2,7 @@
 //! `Connection`/`QueryBuilder` calls.
 
 use std::collections::{BTreeSet, HashSet};
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_parser_php::query as phpquery;
 use swlsp_php::PhpContext;
@@ -201,7 +202,7 @@ impl Index {
 
     /// The DAL definition backing a physical table, preferring the first by
     /// file and class position.
-    pub fn definition_for_table(&self, table: &str) -> swlsp_indexer::Result<Option<Definition>> {
+    pub fn definition_for_table(&self, table: &str) -> swlsp_store::Result<Option<Definition>> {
         let Some(dal) = self.dal() else {
             return Ok(None);
         };
@@ -219,7 +220,7 @@ impl Index {
         &self,
         table: &str,
         column: &str,
-    ) -> swlsp_indexer::Result<Option<(Definition, Field)>> {
+    ) -> swlsp_store::Result<Option<(Definition, Field)>> {
         let Some(definition) = self.definition_for_table(table)? else {
             return Ok(None);
         };

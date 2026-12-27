@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{TWIG_EXPRESSION, TWIG_VAR};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::inference::app_index;
 use crate::macros::direct_child;

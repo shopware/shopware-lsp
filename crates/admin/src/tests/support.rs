@@ -58,7 +58,7 @@ pub(crate) fn write_file(path: &std::path::Path, content: &str) {
 
 /// Indexes `content` as the file at `path`, asserting success.
 pub(crate) fn index_source(idx: &AdminComponentIndexer, path: &str, content: &str) {
-    use swlsp_indexer::Indexer;
+    use swlsp_store::Indexer;
     idx.index(&ParsedFile::new(path, content.as_bytes().to_vec()))
         .expect("index file");
 }

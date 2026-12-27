@@ -1,6 +1,8 @@
 use super::*;
 use crate::{FileScanner, Indexer};
 use std::sync::Arc;
+use swlsp_store::*;
+use swlsp_syntax::TextRange;
 
 fn store() -> (tempfile::TempDir, Store) {
     let directory = tempfile::tempdir().unwrap();

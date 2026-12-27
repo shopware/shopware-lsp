@@ -3,6 +3,7 @@
 //! proves the entity. A property name is a completion hint.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_language::LanguageId;
 use swlsp_lsp::{Context, WeakServer};

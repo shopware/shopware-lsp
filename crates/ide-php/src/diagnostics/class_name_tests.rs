@@ -1,6 +1,6 @@
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Inspection, Problem, TextDocument};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::super::semantic_inspection;
 use super::*;

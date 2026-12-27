@@ -16,6 +16,7 @@
 //!   for a download.
 
 use std::collections::BTreeSet;
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::*;

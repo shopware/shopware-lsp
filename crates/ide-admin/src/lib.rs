@@ -2,31 +2,23 @@
 //! Administration's runtime registries.
 
 pub mod callhierarchy;
-pub mod codeaction;
 pub mod codelens;
-pub mod commands;
-pub mod completion;
 pub mod definition;
-pub mod diagnostics;
 pub mod folding;
 pub mod highlight;
 pub mod hover;
-pub mod inlay;
-pub mod inspections;
 pub mod linkedediting;
 mod observer;
-pub mod refactor;
 pub mod reference;
 pub mod selection;
 pub mod semantic;
-pub mod signature;
 pub mod symbol;
 
 use std::sync::Arc;
 
 use swlsp_ide::{Domain, Registrar, Services};
 use swlsp_language::LanguageId;
-use swlsp_lsp::{WorkspaceEditHost, comment_suppression_reader};
+use swlsp_lsp::comment_suppression_reader;
 
 pub use observer::{is_administration_path, register_administration_document_observer};
 
@@ -43,36 +35,18 @@ fn register(server: &Registrar<'_>, s: &Services) {
             swlsp_parser_js::syntax::TK_BLOCK_COMMENT,
         ]),
     );
-    inspections::register(server, s);
     if !server.domain_enabled("administration") {
         return;
     }
     let admin = s.get::<swlsp_admin::AdminComponentIndexer>();
-    let extensions = s.require::<swlsp_extension::ExtensionIndexer>();
-    let routes = s.require::<swlsp_symfony::RouteIndexer>();
+    let routes = s.value::<swlsp_admin::AdminApiRoutes>().0.clone();
     let admin_api_requests = s.get::<swlsp_admin::ApiRequestIndex>();
     register_administration_document_observer(server, admin.clone(), Some(s.paths.clone()));
-    server.action(Arc::new(codeaction::AdminContextProvider::new()));
-    let host: Arc<dyn WorkspaceEditHost> = Arc::new(server.server.downgrade());
-    // Offers the override as a code action and runs it as a command.
-    let twig_override = Arc::new(codeaction::AdminTwigOverrideProvider::new(
-        admin.clone(),
-        Some(extensions),
-        Some(host),
-    ));
-    server.action(twig_override.clone());
-    server.command(twig_override);
 
     let Some(admin) = &admin else {
         return;
     };
     let index = || admin.clone();
-    server.command(Arc::new(commands::AdminComponentCatalogProvider::new(
-        index(),
-    )));
-    server.completion(Arc::new(crate::completion::AdminCompletionProvider::new(
-        index(),
-    )));
     server.definition(Arc::new(crate::definition::AdminDefinitionProvider::new(
         index(),
     )));
@@ -113,12 +87,5 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.selection_range(Arc::new(
         crate::selection::AdminSelectionRangeProvider::new(),
     ));
-    server.signature_help(Arc::new(crate::signature::AdminSignatureProvider::new(
-        index(),
-    )));
-    server.rename(Arc::new(crate::refactor::AdminRenameProvider::new(Some(
-        index(),
-    ))));
-    server.inlay_hint(Arc::new(crate::inlay::AdminParameterProvider::new(index())));
     server.semantic_tokens(Arc::new(crate::semantic::AdminMarkupProvider::new(index())));
 }

@@ -1,10 +1,10 @@
 //! Resolve script API names in the PHP file that declares them.
 use std::collections::BTreeMap;
 
-use swlsp_indexer::ParsedFile;
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::*;
 use swlsp_php_resolver::{NameContext, parse_use_declaration};
+use swlsp_store::ParsedFile;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 use super::{ExtractedScripts, Facade, Hook, PreparedScripts};

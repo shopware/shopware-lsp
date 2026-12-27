@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 swlsp-ide = { path = "../ide" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-language = { path = "../language" }
 swlsp-extension = { path = "../extension" }
@@ -34,7 +35,7 @@ serde_json.workspace = true
 swlsp-syntax.workspace = true
 thiserror.workspace = true
 swlsp-appscript = { path = "../appscript" }
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-scss = { path = "../parser-scss" }
 swlsp-shopware = { path = "../shopware" }
 swlsp-shopware-dal = { path = "../shopware-dal" }

@@ -1,10 +1,10 @@
 use super::*;
 use std::path::Path;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, ReferenceRequest, ReferencesProvider, SyntaxContext, TextDocument};
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 use swlsp_twig::TwigIndexer;
 use swlsp_uriutil::file_uri;
@@ -120,7 +120,7 @@ fn live_component_event_references_include_php_and_twig_emissions() {
     let cache = root.path().join(".cache");
     let php = php_index(&cache);
     let components = Arc::new(swlsp_twigcomponent::Index::new(&cache, None).unwrap());
-    components.set_dependencies(Some(php.clone()), None, None);
+    crate::set_component_test_deps(&components, Some(php.clone()), None, None);
     let class_path = root.path().join("src/Twig/Components/Cart.php");
     let php_emitter = root.path().join("src/Emitter.php");
     let twig_emitter = root.path().join("templates/Cart.html.twig");
@@ -170,7 +170,7 @@ fn twig_component_references_overlay_current_document() {
     let other = root.path().join("templates/other.html.twig");
     let twig = twig_index(&cache);
     let components = Arc::new(swlsp_twigcomponent::Index::new(&cache, None).unwrap());
-    components.set_dependencies(None, None, Some(twig.clone()));
+    crate::set_component_test_deps(&components, None, None, Some(twig.clone()));
     for (path, source) in [
         (&template, "<div></div>"),
         (&current, "{{ component('Alert') }}"),
@@ -200,7 +200,7 @@ fn twig_live_action_references_include_every_use_and_declaration() {
     let php = PhpIndex::open(&cache, None).unwrap();
     let twig = twig_index(&cache);
     let components = Arc::new(swlsp_twigcomponent::Index::new(&cache, None).unwrap());
-    components.set_dependencies(Some(php.clone()), None, Some(twig.clone()));
+    crate::set_component_test_deps(&components, Some(php.clone()), None, Some(twig.clone()));
     let class_path = root.path().join("src/Twig/Components/Cart.php");
     let template_path = root.path().join("templates/components/Cart.html.twig");
     let class = r"<?php

@@ -1,6 +1,6 @@
 //! What the generator needs to know about an entity.
 
-use swlsp_shopware_entityschema as schema;
+use swlsp_entityschema_model as schema;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Entity {

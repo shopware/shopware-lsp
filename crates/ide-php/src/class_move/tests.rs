@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp_protocol::{FileRename, RenameFilesParams};
+use swlsp_store::{Indexer, ParsedFile};
 use tempfile::{TempDir, tempdir};
 
 struct Project {

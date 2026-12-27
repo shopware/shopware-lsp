@@ -148,7 +148,7 @@ fn live_php_ranges(
                     .symbols
                     .iter()
                     .find(|symbol| symbol.id == *id)
-                    .map(swlsp_ide::reference::symbol_range),
+                    .map(swlsp_ide_php_support::reference::symbol_range),
                 OriginKind::Render(template) => {
                     let root = doc.root()?;
                     let contexts = contexts.get_or_init(|| {

@@ -7,7 +7,8 @@ publish.workspace = true
 
 [dependencies]
 swlsp-ide = { path = "../ide" }
-swlsp-indexer = { path = "../indexer" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
+swlsp-store = { path = "../store" }
 swlsp-language = { path = "../language" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }

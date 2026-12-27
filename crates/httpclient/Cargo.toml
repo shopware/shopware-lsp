@@ -12,5 +12,5 @@ swlsp-php = { path = "../php" }
 swlsp-php-types = { path = "../php-types" }
 
 [dev-dependencies]
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 tempfile = "3"

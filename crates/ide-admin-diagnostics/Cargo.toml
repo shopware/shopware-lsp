@@ -1,0 +1,34 @@
+[package]
+name = "swlsp-ide-admin-diagnostics"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+swlsp-syntax.workspace = true
+swlsp-ide = { path = "../ide" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-language = { path = "../language" }
+swlsp-admin = { path = "../admin" }
+swlsp-admin-twigmigration = { path = "../admin-twigmigration" }
+swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-store = { path = "../store" }
+swlsp-uriutil = { path = "../uriutil" }
+swlsp-parser-js = { path = "../parser-js" }
+swlsp-parser-php = { path = "../parser-php" }
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-textutil = { path = "../textutil" }
+swlsp-rewrite = { path = "../rewrite" }
+swlsp-shopware = { path = "../shopware" }
+swlsp-snippet = { path = "../snippet" }
+swlsp-suggestion = { path = "../suggestion" }
+serde.workspace = true
+serde_json.workspace = true
+regex = "1"
+strsim = "0.11"
+
+[dev-dependencies]
+swlsp-symfony = { path = "../symfony" }
+tempfile = "3"

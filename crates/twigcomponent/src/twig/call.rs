@@ -1,8 +1,9 @@
 //! Complete component calls whose set of supplied props is statically known.
 
 use super::*;
+use crate::providers::ExpressionTypeResolver;
+use swlsp_parser_twig::query::{closed_tag, hash_arguments, hash_insertion};
 use swlsp_php_types::Type;
-use swlsp_twig::{PhpAccessResolver, hash_arguments, hash_insertion};
 
 pub struct PropCall {
     pub name: String,
@@ -70,7 +71,7 @@ impl PropCall {
                     false,
                 )
             }
-            TWIG_COMPONENT_STARTING_BLOCK if swlsp_twig::closed_tag(&header) => {
+            TWIG_COMPONENT_STARTING_BLOCK if closed_tag(&header) => {
                 let (name, range) = block_component_name(&header);
                 let hash = header.child_node_of_kind(TWIG_LITERAL_HASH);
                 if hash.is_none() && header.child_token_of_kind(TK_WITH).is_some() {
@@ -218,7 +219,7 @@ impl PropArgument {
 
     pub fn ty(
         &self,
-        resolver: &PhpAccessResolver<'_>,
+        resolver: &dyn ExpressionTypeResolver,
         path: &str,
         root: &SyntaxNode,
         anchor: &SyntaxNode,

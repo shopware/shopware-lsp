@@ -872,6 +872,7 @@ fn a_full_scan_reports_its_progress() {
 
 #[test]
 fn prepares_before_workspace_mutation() {
+    std::hint::black_box(swlsp_parser_php::parse as fn(&str) -> _);
     let root = tempfile::tempdir().unwrap();
     let path = text(&write(&root.path().join("prepared.php"), "<?php"));
     let store = Store::open(root.path().join("indexes.db")).unwrap();
