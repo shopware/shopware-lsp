@@ -103,3 +103,40 @@ return ['services' => [
         );
     }
 }
+
+#[test]
+fn yaml_iterated_tags_are_read_from_options() {
+    let source = r"services:
+  App\List:
+    arguments:
+      - '@logger'
+      - !tagged_iterator { tag: app.step, index_by: key }
+      - !tagged_locator { tag: app.other }
+  App\Named:
+    arguments:
+      $steps: !tagged_iterator
+        tag: app.step
+      $plain: { tag: app.other }
+  App\Last: ~
+";
+    let services = parse_services("yaml", "/project/config/services.yaml", source);
+    let iterates: Vec<_> = services
+        .iter()
+        .map(|service| {
+            let tags: Vec<_> = service
+                .iterates
+                .iter()
+                .map(|iterated| (iterated.argument.as_str(), iterated.tag.as_str()))
+                .collect();
+            (service.id.as_str(), tags)
+        })
+        .collect();
+    assert_eq!(
+        iterates,
+        [
+            (r"App\List", vec![("1", "app.step")]),
+            (r"App\Named", vec![("$steps", "app.step")]),
+            (r"App\Last", vec![]),
+        ]
+    );
+}

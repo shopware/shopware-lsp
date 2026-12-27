@@ -169,7 +169,8 @@ impl Scanner<'_> {
             _ => {}
         }
 
-        let end = scan_plain(source, position, self.flow_depth);
+        let end = scan_collection_decorators(source, position)
+            .unwrap_or_else(|| scan_plain(source, position, self.flow_depth));
         self.line_content_start = false;
         if end == position {
             // Keep the whole character so token ranges stay on character boundaries.
@@ -316,6 +317,38 @@ fn indentation(source: &[u8], start: usize, end: usize) -> (usize, usize) {
     (width, position)
 }
 
+/// The end of the tags and anchors at `position` when a flow collection
+/// follows them on the same line (`!tagged_iterator { tag: x }`). Without
+/// this split a plain scalar would swallow the start of the collection.
+fn scan_collection_decorators(source: &[u8], position: usize) -> Option<usize> {
+    let mut start = position;
+    loop {
+        if !matches!(source.get(start), Some(b'!' | b'&')) {
+            return None;
+        }
+        let end = start
+            + source[start..].iter().position(|byte| {
+                matches!(
+                    byte,
+                    b' ' | b'\t' | b'\r' | b'\n' | b',' | b'[' | b']' | b'{' | b'}'
+                )
+            })?;
+        if end - start < 2 {
+            return None;
+        }
+        start = end
+            + source[end..]
+                .iter()
+                .position(|byte| !matches!(byte, b' ' | b'\t'))?;
+        if start == end {
+            return None;
+        }
+        if matches!(source[start], b'[' | b'{') {
+            return Some(end);
+        }
+    }
+}
+
 fn scan_plain(source: &[u8], position: usize, flow_depth: usize) -> usize {
     if flow_depth == 0 {
         return scan_block_plain(source, position);
@@ -419,6 +452,22 @@ mod tests {
             texts_of("\"a\":b\n[c]:d\n", TK_PLAIN_SCALAR),
             [":b", "c", ":d"]
         );
+    }
+
+    #[test]
+    fn decorators_end_before_a_flow_collection() {
+        assert_eq!(
+            texts_of("a: !tag { b: c }\n", TK_PLAIN_SCALAR),
+            ["a", "!tag", "b", "c "]
+        );
+        assert_eq!(
+            texts_of("[&x  !tag [b], !tag c]", TK_PLAIN_SCALAR),
+            ["&x  !tag", "b", "!tag c"]
+        );
+        // Without a separate decorator the text stays one plain scalar.
+        for text in ["!tag a {b}", "!tag{b}", "! {b}", "a !tag {b}"] {
+            assert_eq!(texts_of(text, TK_PLAIN_SCALAR), [text]);
+        }
     }
 
     #[test]

@@ -28,7 +28,7 @@ pub fn nodes(root: &SyntaxNode, kinds: &[Kind]) -> Vec<SyntaxNode> {
 pub fn root_value(root: &SyntaxNode) -> Option<SyntaxNode> {
     for child in root.children() {
         if child.kind() == YAML_DOCUMENT
-            && let Some(value) = child.children().find(is_value)
+            && let Some(value) = decorated_value(&mut child.children())
         {
             return Some(value);
         }
@@ -114,6 +114,22 @@ pub fn item_value(item: &SyntaxNode) -> Option<SyntaxNode> {
         return None;
     }
     decorated_value(&mut item.children())
+}
+
+/// The tag of the collection that a pair or a sequence item holds
+/// (`!tag { a: b }`), with its `!`. A tagged scalar keeps the tag in its text.
+pub fn collection_tag(parent: &SyntaxNode) -> Option<String> {
+    let value = match parent.kind() {
+        YAML_PAIR => pair_value(parent),
+        _ => item_value(parent),
+    }?;
+    let decorator = value
+        .prev_sibling()
+        .filter(|node| is_collection_decorator(node) && pair_key(parent).as_ref() != Some(node))?;
+    scalar_value(&decorator)
+        .split_ascii_whitespace()
+        .find(|word| word.starts_with('!'))
+        .map(str::to_owned)
 }
 
 fn decorated_value(children: &mut dyn Iterator<Item = SyntaxNode>) -> Option<SyntaxNode> {
@@ -217,13 +233,13 @@ pub fn scalar_token(node: &SyntaxNode) -> Option<SyntaxToken> {
 }
 
 fn is_collection_decorator(node: &SyntaxNode) -> bool {
-    if node.kind() != YAML_SCALAR {
-        return false;
-    }
-    let value = scalar_value(node);
-    value.len() >= 2
-        && (value.starts_with('&') || value.starts_with('!'))
-        && !value.contains([' ', '\t'])
+    node.kind() == YAML_SCALAR && is_decorator(&scalar_value(node))
+}
+
+/// Whether `text` holds nothing but tags and anchors (`!tag`, `&name !tag`).
+pub(crate) fn is_decorator(text: &str) -> bool {
+    let mut words = text.split_ascii_whitespace().peekable();
+    words.peek().is_some() && words.all(|word| word.len() >= 2 && word.starts_with(['&', '!']))
 }
 
 #[cfg(test)]
