@@ -9,7 +9,8 @@ use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{
-    ROOT, SHOPWARE_TWIG_SW_EXTENDS, TWIG_EXTENDS, TWIG_FUNCTION_CALL, TWIG_LITERAL_STRING, TWIG_USE,
+    ROOT, SHOPWARE_TWIG_SW_EXTENDS, TWIG_BLOCK, TWIG_EMBED, TWIG_EXTENDS, TWIG_FUNCTION_CALL,
+    TWIG_LITERAL_STRING, TWIG_USE,
 };
 use swlsp_syntax::SyntaxNode;
 
@@ -88,6 +89,22 @@ pub(crate) fn block_links(root: &SyntaxNode) -> BlockLinks {
 /// block, an embed or a capture that renders it in place.
 pub(crate) fn is_top_level(block: &SyntaxNode) -> bool {
     block.parent().is_some_and(|parent| parent.kind() == ROOT)
+}
+
+/// Whether a block is written inside an `embed`.
+pub(crate) fn is_embedded(block: &SyntaxNode) -> bool {
+    block.ancestors().any(|node| node.kind() == TWIG_EMBED)
+}
+
+/// Whether a block calls `parent()` for itself. A call inside a nested block
+/// renders the parent of that block instead.
+pub(crate) fn calls_parent(block: &SyntaxNode) -> bool {
+    twigquery::iterate_nodes(block, &[TWIG_FUNCTION_CALL])
+        .into_iter()
+        .any(|call| {
+            twigquery::function_name(&call).as_deref() == Some("parent")
+                && twigquery::closest_node_of_kind(&call, &[TWIG_BLOCK]).as_ref() == Some(block)
+        })
 }
 
 impl TwigFile {

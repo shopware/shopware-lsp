@@ -300,3 +300,127 @@ fn related_navigation_code_lenses_resolve_service_controller_routes() {
         vec![target(&route_path, 1)]
     );
 }
+
+const VIEW: &str = "Resources/views/storefront/page.html.twig";
+const EXTENDS: &str = "{% sw_extends '@Storefront/storefront/page.html.twig' %}\n";
+
+/// Indexes `page.html.twig` of every package and returns its lenses in the
+/// first one.
+fn page_lenses(
+    root: &std::path::Path,
+    packages: &[(&str, String)],
+) -> Vec<swlsp_lsp_protocol::CodeLens> {
+    let twig = Arc::new(TwigIndexer::new(root.join(".cache"), None).unwrap());
+    for (package, source) in packages {
+        let path = root.join(package).join(VIEW);
+        write(&path, source);
+        twig.index(&parsed(&path, source)).unwrap();
+    }
+    let (package, source) = &packages[0];
+    lenses_for(
+        &TwigCodeLensProvider::new(Some(twig)),
+        &root.join(package).join(VIEW),
+        source,
+    )
+}
+
+fn block_titles(lenses: &[swlsp_lsp_protocol::CodeLens]) -> Vec<String> {
+    let mut lenses = lenses.to_vec();
+    lenses.retain(|lens| lens.range.end.character > 0);
+    titles(&lenses)
+}
+
+const PAGE: &str = "{% block buy %}core{% endblock %}\n{% block other %}{% endblock %}\n";
+
+fn overriding(body: &str) -> String {
+    format!("{EXTENDS}{{% block buy %}}{body}{{% endblock %}}\n")
+}
+
+#[test]
+fn block_lens_names_the_other_extensions_overriding_it() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let lenses = page_lenses(
+        root,
+        &[
+            ("custom/plugins/Mine/src", overriding("{{ parent() }}mine")),
+            ("src/Storefront", PAGE.to_owned()),
+            ("custom/plugins/Alpha/src", overriding("{{ parent() }}a")),
+            ("custom/plugins/Beta/src", overriding("beta")),
+        ],
+    );
+    assert_eq!(
+        block_titles(&lenses),
+        [
+            "Also overridden by Beta (without parent()) and Alpha",
+            "Open parent block",
+        ]
+    );
+    let lens = by_title(
+        &lenses,
+        "Also overridden by Beta (without parent()) and Alpha",
+    );
+    assert_eq!(lens.range.start.line, 1);
+    assert_eq!(
+        targets(lens),
+        [
+            target(&root.join("custom/plugins/Alpha/src").join(VIEW), 2),
+            target(&root.join("custom/plugins/Beta/src").join(VIEW), 2),
+        ]
+    );
+}
+
+#[test]
+fn block_lens_names_every_override_of_the_original() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = || overriding("{{ parent() }}");
+    let lenses = page_lenses(
+        root.path(),
+        &[
+            ("src/Storefront", PAGE.to_owned()),
+            ("custom/plugins/Alpha/src", parent()),
+            ("custom/plugins/Beta/src", parent()),
+            ("custom/plugins/Gamma/src", parent()),
+            ("custom/plugins/Omega/src", overriding("omega")),
+        ],
+    );
+    assert_eq!(
+        block_titles(&lenses),
+        ["Overridden by Omega (without parent()), Alpha, Beta and 1 more"]
+    );
+}
+
+#[test]
+fn block_lens_tells_when_the_own_override_has_no_parent_call() {
+    let root = tempfile::tempdir().unwrap();
+    let lenses = page_lenses(
+        root.path(),
+        &[
+            ("custom/plugins/Mine/src", overriding("mine")),
+            ("custom/plugins/Alpha/src", overriding("{{ parent() }}")),
+        ],
+    );
+    assert_eq!(
+        block_titles(&lenses),
+        ["Also overridden by Alpha, no parent() here"]
+    );
+}
+
+#[test]
+fn block_lens_needs_an_override_of_the_same_block() {
+    let root = tempfile::tempdir().unwrap();
+    let embed = format!(
+        "{EXTENDS}{{% block other %}}{{% embed 'card.html.twig' %}}{{% block buy %}}{{% endblock %}}{{% endembed %}}{{% endblock %}}"
+    );
+    let lenses = page_lenses(
+        root.path(),
+        &[
+            ("custom/plugins/Mine/src", overriding("mine")),
+            // The original is no collision.
+            ("src/Storefront", PAGE.to_owned()),
+            // A block of an embedded template only shares the name.
+            ("custom/plugins/Alpha/src", embed),
+        ],
+    );
+    assert_eq!(block_titles(&lenses), ["Open parent block"]);
+}

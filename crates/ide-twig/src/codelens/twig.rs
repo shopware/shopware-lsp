@@ -15,6 +15,8 @@ use swlsp_ide::codelens::{
     related_target, same_path, sort_related_code_lenses, unique_related_targets,
 };
 
+use super::block_collision::BlockCollisions;
+
 pub struct TwigCodeLensProvider {
     twig: Option<Arc<TwigIndexer>>,
 }
@@ -64,10 +66,13 @@ impl CodeLensProvider for TwigCodeLensProvider {
                 override_targets,
             ));
         }
+        let collisions = BlockCollisions::new(twig, &current, &template_names, &overrides)?;
+        result.extend(collisions.code_lenses(&current, lines));
         result.extend(block_relationship_code_lenses(
             twig,
             &current,
             &descendants,
+            &collisions,
             lines,
         )?);
         sort_related_code_lenses(&mut result);
@@ -205,6 +210,7 @@ fn block_relationship_code_lenses(
     twig: &TwigIndexer,
     current: &TwigFile,
     descendants: &[TwigFile],
+    collisions: &BlockCollisions<'_>,
     lines: &LineIndex,
 ) -> ProviderResult<Vec<protocol::CodeLens>> {
     let parent_blocks = if current.extends_file.is_empty() {
@@ -230,7 +236,8 @@ fn block_relationship_code_lenses(
     }
     let mut implementations_by_name: HashMap<String, Vec<String>> = HashMap::new();
     for file in descendants {
-        if same_path(&file.path, &current.path) {
+        // The collision lenses name the overrides of other extensions.
+        if same_path(&file.path, &current.path) || collisions.contains(&file.path) {
             continue;
         }
         for block in file.blocks.values() {
