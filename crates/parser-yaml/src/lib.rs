@@ -121,9 +121,25 @@ fn parse_mapping(p: &mut Parser<'_>, indent: usize) {
     p.complete(marker, YAML_MAPPING);
 }
 
-fn at_collection_decorator(p: &Parser<'_>) -> bool {
+fn at_decorator(p: &Parser<'_>) -> bool {
     p.peek_token()
-        .is_some_and(|token| token.kind == TK_PLAIN_SCALAR && is_collection_decorator(token.text))
+        .is_some_and(|token| token.kind == TK_PLAIN_SCALAR && query::is_decorator(token.text))
+}
+
+/// At the tags and anchors of a flow collection on the same line
+/// (`!tag { a: b }`).
+fn at_flow_collection_decorator(p: &Parser<'_>) -> bool {
+    at_decorator(p)
+        && matches!(
+            p.peek_next_non_trivia_kind(),
+            Some(TK_OPEN_BRACE | TK_OPEN_BRACKET)
+        )
+}
+
+/// At tags and anchors that may belong to a block collection on the
+/// following lines.
+fn at_block_collection_decorator(p: &Parser<'_>) -> bool {
+    at_decorator(p) && !at_flow_collection_decorator(p)
 }
 
 fn parse_pair_line(p: &mut Parser<'_>, indent: usize, consume_leading_indent: bool) {
@@ -141,7 +157,7 @@ fn parse_pair_line(p: &mut Parser<'_>, indent: usize, consume_leading_indent: bo
     let mut has_inline_value = false;
     let mut has_collection_decorator = false;
     if !at_document_boundary(p) && !p.at(TK_LINE_BREAK) {
-        has_collection_decorator = at_collection_decorator(p);
+        has_collection_decorator = at_block_collection_decorator(p);
         has_inline_value = parse_value(p);
         if !has_inline_value {
             p.add_error(ErrorBuilder::new("YAML value"));
@@ -213,7 +229,7 @@ fn parse_sequence_item(p: &mut Parser<'_>, indent: usize) {
     }
 
     let block_scalar = p.at(TK_BLOCK_SCALAR);
-    let has_collection_decorator = at_collection_decorator(p);
+    let has_collection_decorator = at_block_collection_decorator(p);
     if !parse_value(p) {
         p.add_error(ErrorBuilder::new("YAML sequence value"));
         p.recover(VALUE_RECOVERY);
@@ -264,6 +280,9 @@ fn parse_value_line(p: &mut Parser<'_>) -> bool {
 }
 
 fn parse_value(p: &mut Parser<'_>) -> bool {
+    if at_flow_collection_decorator(p) {
+        parse_scalar(p);
+    }
     match p.peek() {
         Some(TK_OPEN_BRACE) => parse_flow_mapping(p),
         Some(TK_OPEN_BRACKET) => parse_flow_sequence(p),
@@ -515,12 +534,6 @@ fn has_hex_digits(text: &[u8], start: usize, count: usize) -> bool {
     start + count < text.len() && text[start..start + count].iter().all(u8::is_ascii_hexdigit)
 }
 
-fn is_collection_decorator(text: &str) -> bool {
-    let text = text.trim();
-    let bytes = text.as_bytes();
-    bytes.len() >= 2 && (bytes[0] == b'&' || bytes[0] == b'!') && !text.contains([' ', '\t'])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,6 +592,91 @@ parameters:
         ] {
             let parse = assert_lossless(source);
             assert!(parse.errors.is_empty(), "{source}: {:?}", parse.errors);
+        }
+    }
+
+    #[test]
+    fn a_tagged_flow_collection_keeps_the_rest_of_the_file() {
+        use query::Value;
+
+        let source = "\
+services:
+  a:
+    arguments:
+      - !tagged_iterator { tag: x }
+      - '@b'
+  b:
+    arguments: [!tagged_iterator { tag: x, index_by: k }, !iterator ['@c'], '@d']
+  c:
+    arguments:
+      $x: !tagged_iterator { tag: x } # comment
+      $y: &anchor !iterator
+        - '@e'
+      $z: { nested: !service { class: F } }
+  d: !service
+    class: D
+";
+        let parse = assert_lossless(source);
+        assert!(parse.errors.is_empty(), "{}", parse.debug_dump());
+        let string = |text: &str| Value::String(text.to_owned());
+        let map = |entries: Vec<(&str, Value)>| {
+            Value::Mapping(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (string(key), value))
+                    .collect(),
+            )
+        };
+        let list = Value::Sequence;
+        let tagged = || map(vec![("tag", string("x"))]);
+        assert_eq!(
+            query::decode_value(&parse.root()).unwrap(),
+            map(vec![(
+                "services",
+                map(vec![
+                    (
+                        "a",
+                        map(vec![("arguments", list(vec![tagged(), string("@b")]))])
+                    ),
+                    (
+                        "b",
+                        map(vec![(
+                            "arguments",
+                            list(vec![
+                                map(vec![("tag", string("x")), ("index_by", string("k"))]),
+                                list(vec![string("@c")]),
+                                string("@d"),
+                            ])
+                        )])
+                    ),
+                    (
+                        "c",
+                        map(vec![(
+                            "arguments",
+                            map(vec![
+                                ("$x", tagged()),
+                                ("$y", list(vec![string("@e")])),
+                                (
+                                    "$z",
+                                    map(vec![("nested", map(vec![("class", string("F"))]))])
+                                ),
+                            ])
+                        )])
+                    ),
+                    ("d", map(vec![("class", string("D"))])),
+                ])
+            )])
+        );
+        // The document itself can be tagged as well.
+        let parse = assert_lossless("!tag { a: b }\n");
+        assert!(parse.errors.is_empty(), "{}", parse.debug_dump());
+        assert_eq!(
+            query::decode_value(&parse.root()).unwrap(),
+            map(vec![("a", string("b"))])
+        );
+        // A collection that is still being written keeps the tree usable.
+        for source in ["a: !t {", "a: !t { b: ", "- !t [", "[!t {", "!t ["] {
+            assert_lossless(source);
         }
     }
 
