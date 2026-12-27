@@ -58,10 +58,10 @@ jobs:
           # Backed by RunsOn S3 Magic Cache (no 10 GB GitHub quota cap), so
           # save a fresh target tree per main commit and let PRs restore their
           # base commit's compiled workspace crates directly.
-          primary-key: mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-${{ github.event.pull_request.base.sha || github.sha }}
+          primary-key: mbx-codspeed-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: |
-            mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-
-            mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-
+            mbx-codspeed-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-
+            mbx-codspeed-v3-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install mold linker
         run: |
