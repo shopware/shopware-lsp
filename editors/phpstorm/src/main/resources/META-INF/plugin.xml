@@ -1,0 +1,32 @@
+<idea-plugin>
+    <id>de.shyim.shopware6</id>
+    <name>Shopware 6 Toolbox</name>
+    <vendor>Shyim</vendor>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.ultimate</depends>
+    <depends>com.intellij.modules.lsp</depends>
+    <depends>com.intellij.modules.jcef</depends>
+    <depends>com.jetbrains.php</depends>
+    <depends>com.jetbrains.twig</depends>
+    <depends>JavaScript</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <platform.lsp.integrationProvider implementation="de.shyim.shopware6.lsp.ShopwareLspIntegration"/>
+        <projectConfigurable id="de.shyim.shopware6.lsp" parentId="tools" displayName="Shopware LSP"
+                            instance="de.shyim.shopware6.lsp.ShopwareLspConfigurable"/>
+        <defaultLiveTemplates file="/liveTemplates/Shopware 6 Config_xml.xml"/>
+        <defaultLiveTemplates file="/liveTemplates/Shopware 6 PHP.xml"/>
+        <defaultLiveTemplates file="/liveTemplates/Shopware 6 General.xml"/>
+        <fileTemplateGroup implementation="de.shyim.shopware6.templates.ShopwareTemplates"/>
+        <directoryProjectGenerator implementation="de.shyim.shopware6.installer.ShopwareProjectGenerator"/>
+        <projectTemplatesFactory implementation="de.shyim.shopware6.installer.ShopwareTemplatesFactory"/>
+        <notificationGroup id="Shopware LSP" displayType="BALLOON"/>
+        <notificationGroup id="Shopware" displayType="BALLOON" key="notification.group.name"/>
+    </extensions>
+    <actions>
+        <group id="ShopwareToolboxGroupPlugin" class="de.shyim.shopware6.lsp.ShopwareScaffoldActionGroup" popup="true">
+            <add-to-group group-id="NewGroup" anchor="last"/>
+        </group>
+    </actions>
+</idea-plugin>

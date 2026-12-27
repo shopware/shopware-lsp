@@ -315,3 +315,13 @@ VSIX packages, so server packaging and artifact paths stay shared.
 The release workflows do not publish the Zed extension to its registry. For
 local installation, select `editors/zed` as a development extension in Zed.
 Registry publication is a separate step from the server/VSIX release pipeline.
+
+## PhpStorm plugin
+
+The PhpStorm plugin lives in `editors/phpstorm` and has its own version in
+`gradle.properties`. It bundles the server release pinned in
+`gradle/shopware-lsp.properties`, so publish the server first, then update the
+pin and its checksums. `.github/workflows/phpstorm.yml` builds and tests the
+plugin. A server tag does not publish it: run
+`.github/workflows/phpstorm-release.yml` by hand. See
+[publishing the plugin](editors/phpstorm/README.md#publishing-releases).

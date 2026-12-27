@@ -1,8 +1,9 @@
 # PhpStorm LSP integration guide
 
-This document is the integration contract for replacing the Shopware-specific
-analysis in `shopware6-phpstorm-plugin` with Shopware LSP. The PhpStorm plugin
-should become a thin process and UI adapter. Indexing, parsing, framework
+This document is the integration contract between Shopware LSP and the PhpStorm
+plugin in [`editors/phpstorm`](../editors/phpstorm/README.md), which replaced its
+own Shopware-specific analysis with the server. The plugin is a thin process and
+UI adapter. Indexing, parsing, framework
 analysis, diagnostics, navigation, rewriting, and generators remain in the Rust
 server shared by VS Code, the CLI, and MCP.
 
@@ -64,13 +65,11 @@ with:
 Treat that state as inactive rather than a crashed server. Do not repeatedly
 restart it when unrelated PHP files are opened.
 
-Use a user-configured executable path when present. Otherwise download the
-pinned Shopware LSP release asset matching the current OS and architecture,
-verify it against the release `checksums.txt`, store it in an IDE-managed
-versioned cache, and launch only after verification. JetBrains Marketplace
-cannot publish different plugin distributions per OS, so downloading the
-platform binary is preferable to bundling every platform build in one plugin
-([JetBrains plugin content documentation](https://plugins.jetbrains.com/docs/intellij/plugin-content.html)).
+Use a user-configured executable path when present. Otherwise launch the bundled
+server after verifying its checksum. The plugin build downloads the pinned
+release, verifies it, and packages one plugin variant per OS and architecture;
+nothing is downloaded at runtime
+([native distributions](../editors/phpstorm/doc/lsp-integration.md#native-distributions)).
 If no release asset exists for a platform, show a clear unsupported-target
 message and allow selecting a custom executable.
 
