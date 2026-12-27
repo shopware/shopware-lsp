@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_CODSPEED_VERSION: '6.0.0'
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: '-C linker-features=-lld -C link-arg=-fuse-ld=mold'
     permissions:
       contents: read # required for actions/checkout
       id-token: write # required for OIDC authentication with CodSpeed
@@ -61,6 +62,11 @@ jobs:
           restore-keys: |
             mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-
             mbx-codspeed-v2-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mold
 
       # Reuse the tool independently of Cargo.lock changes.
       - name: Restore cargo-codspeed

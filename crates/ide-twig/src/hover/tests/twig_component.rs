@@ -27,7 +27,7 @@ fn twig_live_component_hover_shows_computed_and_writable_props() {
     let php = php_index(&cache.join("php"), &[]);
     let twig = Arc::new(TwigIndexer::new(cache.join("twig"), None).unwrap());
     let components = Arc::new(Index::new(cache.join("components"), None).unwrap());
-    components.set_dependencies(Some(php.clone()), None, Some(twig.clone()));
+    crate::set_component_test_deps(&components, Some(php.clone()), None, Some(twig.clone()));
     let class_path = p(&root.path().join("src/Twig/Components/Search.php"));
     let class = r"<?php
 namespace App\Twig\Components;
@@ -110,7 +110,7 @@ fn twig_component_hover_shows_compiled_dynamic_template_method() {
         Arc::new(ServiceIndex::new(&p(root.path()), cache.join("symfony"), None).unwrap());
     services.reload_compiled_container().unwrap();
     let components = Arc::new(Index::new(cache.join("components"), None).unwrap());
-    components.set_dependencies(None, Some(services), None);
+    crate::set_component_test_deps(&components, None, Some(services), None);
     let result = component_hover_at(
         &TwigComponentHoverProvider::new(p(root.path()), Some(components)),
         &root.path().join("templates/page.html.twig"),

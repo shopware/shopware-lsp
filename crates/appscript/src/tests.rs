@@ -238,7 +238,7 @@ fn child_hook_factory_overrides_parent_and_default_facades() {
 
 #[test]
 fn explicit_registrations_follow_the_exact_script_across_edits_and_restart() {
-    use swlsp_indexer::Revisioned;
+    use swlsp_store::Revisioned;
     let cache = tempfile::tempdir().unwrap();
     let open = || Index::new(cache.path(), None).unwrap();
     let index = open();

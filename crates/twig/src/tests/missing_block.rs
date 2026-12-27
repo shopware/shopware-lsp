@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
+use swlsp_store::{Indexer, ParsedFile};
 
 use crate::*;
 

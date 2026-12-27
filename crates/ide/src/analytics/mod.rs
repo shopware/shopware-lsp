@@ -10,7 +10,6 @@ use std::collections::HashMap;
 
 pub use swlsp_lsp::BoxError;
 use swlsp_lsp::Context;
-use swlsp_php_semantic::{Symbol, SymbolKind};
 use swlsp_syntax::TextRange;
 
 pub type Result<T, E = BoxError> = std::result::Result<T, E>;
@@ -131,31 +130,6 @@ impl SourceLineResolver {
         let offset = offset.min(*len);
         newlines.partition_point(|&position| position < offset) as i64 + 1
     }
-}
-
-/// The innermost method whose body (or declaration) contains `range`.
-pub fn enclosing_template_method(symbols: &[Symbol], range: TextRange) -> Option<Symbol> {
-    let start = range_start(range);
-    let mut best_width = u32::MAX;
-    let mut best: Option<&Symbol> = None;
-    for symbol in symbols {
-        if symbol.kind != SymbolKind::Method {
-            continue;
-        }
-        let container = if range_contains(symbol.body_range, start) {
-            symbol.body_range
-        } else if range_contains(symbol.range, start) {
-            symbol.range
-        } else {
-            continue;
-        };
-        if range_len(container) >= best_width {
-            continue;
-        }
-        best = Some(symbol);
-        best_width = range_len(container);
-    }
-    best.cloned()
 }
 
 #[cfg(test)]

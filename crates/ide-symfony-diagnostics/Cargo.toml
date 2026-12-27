@@ -1,0 +1,43 @@
+[package]
+name = "swlsp-ide-symfony-diagnostics"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+swlsp-syntax.workspace = true
+swlsp-ide = { path = "../ide" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-language = { path = "../language" }
+swlsp-symfony = { path = "../symfony" }
+swlsp-console = { path = "../console" }
+swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-parser-json = { path = "../parser-json" }
+swlsp-parser-php = { path = "../parser-php" }
+swlsp-parser-scss = { path = "../parser-scss" }
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-parser-xml = { path = "../parser-xml" }
+swlsp-parser-xpath = { path = "../parser-xpath" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
+swlsp-php = { path = "../php" }
+swlsp-php-project = { path = "../php-project" }
+swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-php-semantic = { path = "../php-semantic" }
+swlsp-php-types = { path = "../php-types" }
+swlsp-rewrite = { path = "../rewrite" }
+swlsp-store = { path = "../store" }
+swlsp-suggestion = { path = "../suggestion" }
+swlsp-textutil = { path = "../textutil" }
+swlsp-uriutil = { path = "../uriutil" }
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+strsim = "0.11"
+
+[dev-dependencies]
+swlsp-indexer = { path = "../indexer" }
+swlsp-twig = { path = "../twig" }
+tempfile = "3"

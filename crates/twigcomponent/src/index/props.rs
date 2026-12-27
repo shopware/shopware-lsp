@@ -172,8 +172,7 @@ impl Index {
                     PropInput {
                         name: prop.name.clone(),
                         file: prop.file.clone(),
-                        ty: swlsp_twig::parse_twig_annotation_type(&prop.ty)
-                            .filter(|ty| !ty.is_unknown()),
+                        ty: parse_twig_annotation_type(&prop.ty).filter(|ty| !ty.is_unknown()),
                         required: prop.default_value.is_empty(),
                         template: true,
                     },
@@ -388,4 +387,18 @@ fn collect_inputs(
             );
         }
     }
+}
+
+fn parse_twig_annotation_type(source: &str) -> Option<Type> {
+    let mut source = source.trim();
+    let mut list_depth = 0;
+    while let Some(stripped) = source.strip_suffix("[]") {
+        list_depth += 1;
+        source = stripped.trim();
+    }
+    let mut value = swlsp_php_types::parse(source).ok()?;
+    for _ in 0..list_depth {
+        value = Type::list(value);
+    }
+    Some(swlsp_php_resolver::NameContext::new("").resolve_type(&value))
 }

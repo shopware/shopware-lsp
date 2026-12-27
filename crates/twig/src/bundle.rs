@@ -5,10 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, RwLock, Weak};
 
 use serde::{Serialize, de::DeserializeOwned};
-use swlsp_indexer::{
-    CancelToken, DataIndexer, Result, WorkspaceSymbolCatalog, WorkspaceSymbolDocument,
-};
 use swlsp_php_semantic::{Flags, Snapshot, SymbolKind};
+use swlsp_store::{CancelToken, DataIndexer, Result, WorkspaceSymbolDocument, WorkspaceSymbolSink};
 
 use crate::path::{
     bundle_name_for_root, dir, legacy_bundle_template_name, storefront_dist_relative,
@@ -451,7 +449,7 @@ impl BundleNamespaces {
     pub fn refresh_symbols(
         &self,
         cancel: &CancelToken,
-        catalog: &WorkspaceSymbolCatalog,
+        catalog: &dyn WorkspaceSymbolSink,
         files: &DataIndexer<crate::TwigFile>,
         previous: Option<&Self>,
         changed: Option<&[String]>,
@@ -490,7 +488,7 @@ impl BundleNamespaces {
     fn refresh_symbols_incremental(
         &self,
         cancel: &CancelToken,
-        catalog: &WorkspaceSymbolCatalog,
+        catalog: &dyn WorkspaceSymbolSink,
         files: &DataIndexer<crate::TwigFile>,
         previous: &Self,
         changed: &[String],

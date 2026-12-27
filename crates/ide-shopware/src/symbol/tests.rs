@@ -1,8 +1,8 @@
 use super::*;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, WorkspaceSymbolProvider};
 use swlsp_lsp_protocol::SymbolKind;
+use swlsp_store::{Indexer, ParsedFile};
 
 #[test]
 fn dal_workspace_symbols_expose_technical_entity_and_field_names() {

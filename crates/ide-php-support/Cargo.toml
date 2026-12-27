@@ -1,0 +1,26 @@
+[package]
+name = "swlsp-ide-php-support"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+swlsp-ide = { path = "../ide" }
+swlsp-language = { path = "../language" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-parser-php = { path = "../parser-php" }
+swlsp-php = { path = "../php" }
+swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-php-rewrite = { path = "../php-rewrite" }
+swlsp-php-semantic = { path = "../php-semantic" }
+swlsp-php-types = { path = "../php-types" }
+swlsp-rewrite = { path = "../rewrite" }
+swlsp-syntax.workspace = true
+swlsp-textutil = { path = "../textutil" }
+swlsp-uriutil = { path = "../uriutil" }

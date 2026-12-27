@@ -8,9 +8,8 @@ publish.workspace = true
 [dependencies]
 thiserror.workspace = true
 swlsp-syntax.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-json = { path = "../parser-json" }
-swlsp-extension = { path = "../extension" }
 swlsp-uriutil = { path = "../uriutil" }
 serde.workspace = true
 

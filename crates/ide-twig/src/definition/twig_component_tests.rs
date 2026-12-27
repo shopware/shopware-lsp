@@ -21,7 +21,12 @@ fn fixture(cache: &Path, with_php: bool) -> Fixture {
     let php = php_index(&cache.join("php"));
     let twig = twig_index(cache);
     let components = Arc::new(Index::new(cache, None).unwrap());
-    components.set_dependencies(with_php.then(|| php.clone()), None, Some(twig.clone()));
+    crate::set_component_test_deps(
+        &components,
+        with_php.then(|| php.clone()),
+        None,
+        Some(twig.clone()),
+    );
     Fixture {
         php,
         twig,

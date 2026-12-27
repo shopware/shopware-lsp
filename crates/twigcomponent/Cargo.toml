@@ -10,7 +10,7 @@ name = "swlsp_twigcomponent"
 
 [dependencies]
 swlsp-syntax.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-yaml = { path = "../parser-yaml" }
@@ -19,10 +19,10 @@ swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-types = { path = "../php-types" }
 swlsp-textutil = { path = "../textutil" }
-swlsp-symfony = { path = "../symfony" }
-swlsp-twig = { path = "../twig" }
 serde.workspace = true
 regex = "1"
 
 [dev-dependencies]
+swlsp-symfony = { path = "../symfony" }
+swlsp-twig = { path = "../twig" }
 tempfile = "3"

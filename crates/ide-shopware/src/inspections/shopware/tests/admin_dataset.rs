@@ -1,10 +1,10 @@
 use std::{collections::HashMap, sync::Arc};
 
 use swlsp_extension::ExtensionIndexer;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, DocumentSnapshot, Inspection};
 use swlsp_lsp_protocol::DiagnosticSeverity;
 use swlsp_shopware_dal as dal;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_uriutil::file_uri;
 
 use crate::diagnostics::AdminDataset;

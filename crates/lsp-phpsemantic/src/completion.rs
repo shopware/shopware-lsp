@@ -1,6 +1,7 @@
 //! PHP completion.
 
 use std::collections::HashSet;
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_lsp::CompletionRequest;
 use swlsp_lsp_protocol::{CompletionItem, CompletionItemKind, InsertTextFormat, TextEdit};

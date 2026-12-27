@@ -1,16 +1,14 @@
 //! Statically inspectable Twig template calls. A dynamic key or a computed
 //! variables map can supply or overwrite any input, so leave the call alone.
 
-use std::collections::HashSet;
-
 use swlsp_parser_twig::query as twigquery;
+pub use swlsp_parser_twig::query::{HashArgument, closed_tag, hash_arguments, hash_insertion};
 use swlsp_parser_twig::syntax::*;
 use swlsp_php_types::Type;
-use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
 use crate::context::call_argument;
 use crate::macros::direct_child;
-use crate::template_variable::static_hash_key;
 use crate::{PhpAccessResolver, TypesTagDeclaration};
 
 pub struct IncludeCall {
@@ -19,14 +17,6 @@ pub struct IncludeCall {
     pub arguments: Vec<HashArgument>,
     header: SyntaxNode,
     hash: Option<SyntaxNode>,
-}
-
-/// A named value shared by include and component argument maps.
-pub struct HashArgument {
-    pub name: String,
-    pub range: TextRange,
-    pub value: Option<SyntaxNode>,
-    pub(crate) key: SyntaxNode,
 }
 
 pub fn include_calls(root: &SyntaxNode) -> impl Iterator<Item = IncludeCall> + '_ {
@@ -41,15 +31,6 @@ pub fn include_calls(root: &SyntaxNode) -> impl Iterator<Item = IncludeCall> + '
     )
     .filter_map(IncludeCall::parse)
     .filter(|call| call.isolated || call.hash.is_some())
-}
-
-pub fn closed_tag(node: &SyntaxNode) -> bool {
-    node.last_token().is_some_and(|token| {
-        matches!(
-            token.kind(),
-            TK_PERCENT_CURLY | TK_MINUS_PERCENT_CURLY | TK_TILDE_PERCENT_CURLY
-        )
-    })
 }
 
 impl IncludeCall {
@@ -129,51 +110,6 @@ impl IncludeCall {
         let only = self.header.child_token_of_kind(TK_ONLY)?;
         Some((only.text_range().start(), format!("with {{{pair}}} ")))
     }
-}
-
-/// Static, unambiguous named arguments, including Twig's shorthand keys.
-/// Spreads, dynamic keys and incomplete or duplicate pairs invalidate the map.
-pub fn hash_arguments(hash: &SyntaxNode) -> Option<Vec<HashArgument>> {
-    let mut arguments = Vec::new();
-    hash.child_token_of_kind(TK_CLOSE_CURLY)?;
-    let items = direct_child(hash, TWIG_LITERAL_HASH_ITEMS)?;
-    let mut names = HashSet::new();
-    for pair in twigquery::list_items(&items) {
-        let key = direct_child(&pair, TWIG_LITERAL_HASH_KEY)?;
-        let (name, range) = static_hash_key(&key)?;
-        let value = direct_child(&pair, TWIG_EXPRESSION);
-        if !names.insert(name.clone())
-            || (value.is_none()
-                && (pair.child_token_of_kind(TK_COLON).is_some()
-                    || key.child_token_of_kind(TK_WORD).is_none()))
-        {
-            return None;
-        }
-        arguments.push(HashArgument {
-            name,
-            range,
-            key,
-            value,
-        });
-    }
-    Some(arguments)
-}
-
-pub fn hash_insertion(hash: &SyntaxNode, source: &str, name: &str) -> Option<(TextSize, String)> {
-    let pair = format!("{name}: {name}");
-    let items = direct_child(hash, TWIG_LITERAL_HASH_ITEMS)?;
-    let start = hash.child_token_of_kind(TK_OPEN_CURLY)?.text_range().end();
-    if let Some(first) = twigquery::list_items(&items).next() {
-        let at = first.range_trimmed_trivia().start();
-        let padding = source.get(usize::from(start)..usize::from(at))?;
-        let separator = if padding.contains('\n') && padding.trim().is_empty() {
-            padding
-        } else {
-            " "
-        };
-        return Some((at, format!("{pair},{separator}")));
-    }
-    Some((start, pair))
 }
 
 impl TypesTagDeclaration {

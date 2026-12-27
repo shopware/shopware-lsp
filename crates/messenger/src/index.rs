@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use swlsp_indexer::{
+use swlsp_php::PhpIndex;
+use swlsp_php_types::{Kind as TypeKind, Type};
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
-use swlsp_php::PhpIndex;
-use swlsp_php_types::{Kind as TypeKind, Type};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
 use crate::model::{Message, Occurrence, OccurrenceKind};

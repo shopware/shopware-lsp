@@ -5,6 +5,7 @@ mod migration;
 
 pub use migration::*;
 use swlsp_ide::{Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 // The shared inspection contract, so the inspections find it beside themselves.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::inspections::*;

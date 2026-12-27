@@ -23,18 +23,19 @@ pub use service_locator::{
 // What the analytics providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::analytics::*;
+pub(crate) use swlsp_ide_php_support::analytics::*;
 
 /// Statically rendered templates per controller method, loaded per PHP file.
 pub struct RouteTemplateResolver<'a> {
     php: Option<&'a swlsp_php::PhpIndex>,
-    twig: Option<&'a swlsp_twig::TwigIndexer>,
+    twig: Option<&'a dyn TwigTemplateLookup>,
     by_path: std::collections::HashMap<String, std::collections::HashMap<String, Vec<String>>>,
 }
 
 impl<'a> RouteTemplateResolver<'a> {
     pub fn new(
         php: Option<&'a swlsp_php::PhpIndex>,
-        twig: Option<&'a swlsp_twig::TwigIndexer>,
+        twig: Option<&'a dyn TwigTemplateLookup>,
     ) -> Self {
         Self {
             php,
@@ -63,21 +64,14 @@ impl<'a> RouteTemplateResolver<'a> {
 
 pub fn load_route_templates(
     php: &swlsp_php::PhpIndex,
-    twig: &swlsp_twig::TwigIndexer,
+    twig: &dyn TwigTemplateLookup,
     path: &str,
 ) -> Result<std::collections::HashMap<String, Vec<String>>> {
-    let references = twig.get_template_references_by_path(path)?;
+    let references = twig.rendered_templates_in(path)?;
     let symbols = php.semantic_snapshot().symbols_in(path);
     let mut values: std::collections::HashMap<String, std::collections::BTreeSet<String>> =
         std::collections::HashMap::new();
     for reference in references {
-        if !matches!(
-            reference.kind,
-            swlsp_twig::TemplateReferenceKind::Render
-                | swlsp_twig::TemplateReferenceKind::Attribute
-        ) {
-            continue;
-        }
         let Some(method) = enclosing_template_method(&symbols, reference.range) else {
             continue;
         };

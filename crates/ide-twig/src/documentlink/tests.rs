@@ -2,9 +2,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, DocumentLinkProvider, DocumentLinkRequest, TextDocument};
 use swlsp_lsp_protocol as protocol;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_symfonyconfig::Index as ConfigIndex;
 use swlsp_twig::TwigIndexer;
 use swlsp_uriutil::file_uri;

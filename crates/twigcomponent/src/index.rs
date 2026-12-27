@@ -7,17 +7,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
-use swlsp_indexer::{
+use swlsp_php::PhpIndex;
+use swlsp_php_semantic::{Flags, Symbol, Visibility};
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Revisioned,
     Store, TransactionalClearer, TransactionalRemover, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
     WorkspaceSymbol, WorkspaceSymbolKind, WorkspaceSymbolRange,
 };
-use swlsp_php::PhpIndex;
-use swlsp_php_semantic::{Flags, Symbol, Visibility};
-use swlsp_symfony::ServiceIndex;
 use swlsp_syntax::{SyntaxNode, TextRange};
 use swlsp_textutil::{eq_ignore_case, lowercase};
-use swlsp_twig::{TwigIndexer, template_names};
+
+use crate::providers::{ServiceProvider, TemplateProvider};
 
 use crate::config::{
     configuration_in_php, configuration_in_yaml, shopware_namespace, unique_namespaces,
@@ -47,8 +47,8 @@ const DEFAULT_NAMESPACE: &str = "App\\Twig\\Components";
 #[derive(Default)]
 struct Dependencies {
     php: Option<PhpIndex>,
-    services: Option<Arc<ServiceIndex>>,
-    twig: Option<Arc<TwigIndexer>>,
+    services: Option<Arc<dyn ServiceProvider>>,
+    twig: Option<Arc<dyn TemplateProvider>>,
 }
 
 #[derive(Default)]
@@ -162,8 +162,8 @@ impl Index {
     pub fn set_dependencies(
         &self,
         php: Option<PhpIndex>,
-        services: Option<Arc<ServiceIndex>>,
-        twig: Option<Arc<TwigIndexer>>,
+        services: Option<Arc<dyn ServiceProvider>>,
+        twig: Option<Arc<dyn TemplateProvider>>,
     ) {
         *write(&self.dependencies) = Dependencies {
             php,
@@ -177,11 +177,11 @@ impl Index {
         read(&self.dependencies).php.clone()
     }
 
-    fn services(&self) -> Option<Arc<ServiceIndex>> {
+    fn services(&self) -> Option<Arc<dyn ServiceProvider>> {
         read(&self.dependencies).services.clone()
     }
 
-    fn twig(&self) -> Option<Arc<TwigIndexer>> {
+    fn twig(&self) -> Option<Arc<dyn TemplateProvider>> {
         read(&self.dependencies).twig.clone()
     }
 
@@ -386,7 +386,7 @@ impl Index {
             return Ok(Vec::new());
         };
         let mut result: Vec<String> = twig
-            .get_twig_files_by_rel_path(&component.template)?
+            .template_files_by_rel_path(&component.template)?
             .into_iter()
             .map(|file| file.path)
             .filter(|path| !path.is_empty())
@@ -407,11 +407,11 @@ impl Index {
             if component.template.is_empty() {
                 continue;
             }
-            for file in twig.get_twig_files_by_rel_path(&component.template)? {
-                for block in file.blocks.values() {
+            for file in twig.template_files_by_rel_path(&component.template)? {
+                for block in file.blocks {
                     if seen.insert(format!("{}\0{}", block.name, file.path)) {
                         result.push(Block {
-                            name: block.name.clone(),
+                            name: block.name,
                             file: file.path.clone(),
                             line: block.line,
                         });
@@ -708,7 +708,10 @@ impl Index {
         let twig = self.twig();
         let names: HashSet<String> = twig
             .as_deref()
-            .map_or_else(|| template_names(path), |twig| twig.template_names(path))
+            .map_or_else(
+                || fallback_template_names(path),
+                |twig| twig.template_names(path),
+            )
             .into_iter()
             .collect();
         if !self.may_implement_component(&names)? {
@@ -758,7 +761,7 @@ impl Index {
             return Vec::new();
         };
         services
-            .get_compiled_twig_components()
+            .compiled_twig_components()
             .into_iter()
             .filter(|component| !component.name.is_empty())
             .map(|component| Declaration {
@@ -784,10 +787,7 @@ impl Index {
         let mut result = Vec::new();
         let mut seen = HashSet::new();
         for tag in [MODERN_SERVICE_TAG, LEGACY_SERVICE_TAG] {
-            for id in services.get_services_by_tag(tag)? {
-                let Some(service) = services.get_service_by_id(&id)? else {
-                    continue;
-                };
+            for service in services.services_by_tag(tag)? {
                 let mut class = normalize_class(&service.class);
                 if class.is_empty() {
                     class = normalize_class(&service.id);
@@ -814,11 +814,11 @@ impl Index {
             return Ok(Vec::new());
         };
         let mut result = Vec::new();
-        for template in twig.get_all_template_files()? {
+        for template in twig.all_template_files()? {
             let Some(name) = anonymous_component_name(&template, directories) else {
                 continue;
             };
-            for file in twig.get_twig_files_by_rel_path(&template)? {
+            for file in twig.template_files_by_rel_path(&template)? {
                 result.push(Component {
                     name: name.clone(),
                     template: template.clone(),
@@ -1221,8 +1221,34 @@ impl Revisioned for Index {
         let dependencies = read(&self.dependencies);
         self.records.revision()
             + dependencies.php.revision()
-            + dependencies.services.revision()
-            + dependencies.twig.revision()
+            + dependencies
+                .services
+                .as_deref()
+                .map_or(0, ServiceProvider::revision)
+            + dependencies
+                .twig
+                .as_deref()
+                .map_or(0, TemplateProvider::revision)
             + lock(&self.catalog).open_revision
     }
+}
+
+fn fallback_template_names(path: &str) -> Vec<String> {
+    let normalized = path.replace('\\', "/");
+    let mut names = Vec::new();
+    for marker in ["/Resources/views/", "/templates/"] {
+        if let Some(index) = normalized.rfind(marker) {
+            let rel = normalized[index + marker.len()..].trim_start_matches('/');
+            if !rel.is_empty() && !names.iter().any(|existing| existing == rel) {
+                names.push(rel.to_owned());
+            }
+        }
+    }
+    if names.is_empty() {
+        let rel = normalized.trim_start_matches('/');
+        if !rel.is_empty() {
+            names.push(rel.to_owned());
+        }
+    }
+    names
 }

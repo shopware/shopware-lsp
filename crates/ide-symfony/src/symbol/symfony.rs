@@ -16,8 +16,6 @@ use swlsp_symfony::{
 use swlsp_syntax::{LineIndex, TextRange};
 use swlsp_textutil::lowercase;
 use swlsp_translation::Index as TranslationIndex;
-use swlsp_twig::TwigIndexer;
-use swlsp_twigcomponent::Index as ComponentIndex;
 use swlsp_uriutil::filepath;
 
 const MAX_COLLECTED_SYMBOLS: usize = 500;
@@ -28,8 +26,6 @@ pub struct SymfonyWorkspaceSymbolProvider {
     services: Option<Arc<ServiceIndex>>,
     routes: Option<Arc<RouteIndexer>>,
     commands: Option<Arc<ConsoleIndex>>,
-    twig: Option<Arc<TwigIndexer>>,
-    components: Option<Arc<ComponentIndex>>,
     translations: Option<Arc<TranslationIndex>>,
     php: Option<PhpIndex>,
 }
@@ -51,8 +47,6 @@ impl SymfonyWorkspaceSymbolProvider {
         services: Option<Arc<ServiceIndex>>,
         routes: Option<Arc<RouteIndexer>>,
         commands: Option<Arc<ConsoleIndex>>,
-        twig: Option<Arc<TwigIndexer>>,
-        components: Option<Arc<ComponentIndex>>,
         translations: Option<Arc<TranslationIndex>>,
         php: Option<PhpIndex>,
     ) -> Self {
@@ -60,8 +54,6 @@ impl SymfonyWorkspaceSymbolProvider {
             services,
             routes,
             commands,
-            twig,
-            components,
             translations,
             php,
         }
@@ -101,8 +93,6 @@ impl WorkspaceSymbolProvider for SymfonyWorkspaceSymbolProvider {
         self.collect_routes(ctx, &mut collector)?;
         self.collect_controllers(ctx, &mut collector)?;
         self.collect_commands(ctx, &mut collector)?;
-        self.collect_twig(ctx, &mut collector)?;
-        self.collect_components(ctx, &mut collector)?;
         self.collect_translations(ctx, &mut collector)?;
 
         let mut candidates = collector.candidates;
@@ -319,97 +309,6 @@ impl SymfonyWorkspaceSymbolProvider {
                 path: command.file,
                 range: command.range,
                 kind: Some(SymbolKind::FUNCTION),
-                ..Candidate::default()
-            });
-        }
-        Ok(())
-    }
-
-    fn collect_twig(&self, ctx: &Context, collector: &mut Collector) -> ProviderResult<()> {
-        let Some(twig) = &self.twig else {
-            return Ok(());
-        };
-        let query = collector.query.clone();
-        for name in twig.get_all_template_files()? {
-            if symbol_match_score(&query, &[&name, "Twig template"]).is_none() {
-                continue;
-            }
-            for file in twig.get_twig_files_by_rel_path(&name)? {
-                collector.add(Candidate {
-                    name: name.clone(),
-                    container: "Twig template".to_owned(),
-                    path: file.path,
-                    kind: Some(SymbolKind::FILE),
-                    ..Candidate::default()
-                });
-            }
-        }
-        for block in twig.get_all_template_blocks()? {
-            collector.add(Candidate {
-                name: block.name,
-                container: "Twig block".to_owned(),
-                path: block.file_path,
-                range: block.range,
-                line: block.line,
-                kind: Some(SymbolKind::FIELD),
-                ..Candidate::default()
-            });
-        }
-        for macro_ in twig.get_all_macros()? {
-            collector.add(Candidate {
-                container: format!("Twig macro · {}", macro_.signature()),
-                name: macro_.name,
-                path: macro_.file_path,
-                range: macro_.name_range,
-                kind: Some(SymbolKind::FUNCTION),
-                ..Candidate::default()
-            });
-        }
-        for function in twig.get_all_twig_functions()? {
-            collector.add(Candidate {
-                name: function.name,
-                container: "Twig function".to_owned(),
-                path: function.file_path,
-                line: function.line,
-                kind: Some(SymbolKind::FUNCTION),
-                ..Candidate::default()
-            });
-        }
-        for filter in twig.get_all_twig_filters()? {
-            collector.add(Candidate {
-                name: filter.name,
-                container: "Twig filter".to_owned(),
-                path: filter.file_path,
-                line: filter.line,
-                kind: Some(SymbolKind::FUNCTION),
-                ..Candidate::default()
-            });
-        }
-        ctx.check()?;
-        Ok(())
-    }
-
-    fn collect_components(&self, ctx: &Context, collector: &mut Collector) -> ProviderResult<()> {
-        let Some(components) = &self.components else {
-            return Ok(());
-        };
-        for component in components.components()? {
-            ctx.check()?;
-            let mut container = if component.live {
-                "Live component".to_owned()
-            } else {
-                "Twig component".to_owned()
-            };
-            if !component.class.is_empty() {
-                container.push_str(" · ");
-                container.push_str(&component.class);
-            }
-            collector.add(Candidate {
-                name: component.name,
-                container,
-                path: component.file,
-                range: component.name_range,
-                kind: Some(SymbolKind::CLASS),
                 ..Candidate::default()
             });
         }

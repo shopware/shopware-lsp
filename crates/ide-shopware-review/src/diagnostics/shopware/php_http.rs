@@ -3,6 +3,7 @@
 
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::*;
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php_semantic::{AttributeValueKind, Parameter, Symbol, SymbolKind};
 use swlsp_php_types::Kind as TypeKind;
 use swlsp_php_types::Type;

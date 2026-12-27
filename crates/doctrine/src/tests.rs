@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
 use crate::candidate::doctrine_candidates;

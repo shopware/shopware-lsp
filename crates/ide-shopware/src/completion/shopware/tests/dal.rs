@@ -1,9 +1,9 @@
 mod filters;
 use crate::completion::DalCompletionProvider;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{CompletionProvider, CompletionRequest, SyntaxContext, TextDocument};
 use swlsp_lsp_protocol as protocol;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextSize};
 
 fn ctx() -> swlsp_lsp::Context {

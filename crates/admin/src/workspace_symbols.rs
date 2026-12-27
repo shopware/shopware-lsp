@@ -1,6 +1,6 @@
 //! Workspace-symbol publication.
 
-use swlsp_indexer::{
+use swlsp_store::{
     WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK_MEMBER,
     WorkspaceSymbol, WorkspaceSymbolKind, WorkspaceSymbolPosition, WorkspaceSymbolRange,
 };

@@ -646,7 +646,7 @@ fn foreach_same_key_and_value_name_uses_value_type() {
 
 #[test]
 fn undefined_variables_report_loop_targets_in_else_and_after_loop() {
-    use swlsp_indexer::Indexer as _;
+    use swlsp_store::Indexer as _;
     let cache = tempfile::tempdir().unwrap();
     let php = app_index(cache.path());
     let twig = TwigIndexer::new(cache.path(), None).unwrap();
@@ -668,7 +668,7 @@ class Ctrl {
         return $this->render('card.html.twig', ['product' => null]);
     }
 }";
-    php.index(&swlsp_indexer::ParsedFile::from_source(
+    php.index(&swlsp_store::ParsedFile::from_source(
         "/project/src/Ctrl.php",
         php_render,
     ))

@@ -9,11 +9,13 @@ publish.workspace = true
 swlsp-console = { path = "../console" }
 swlsp-extension = { path = "../extension" }
 swlsp-ide = { path = "../ide" }
-swlsp-indexer = { path = "../indexer" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
+swlsp-store = { path = "../store" }
 swlsp-language = { path = "../language" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-scaffold-protocol = { path = "../scaffold-protocol" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-xml = { path = "../parser-xml" }
@@ -36,7 +38,7 @@ swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

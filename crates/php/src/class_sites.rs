@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use swlsp_indexer::{ParsedFile, Result};
 use swlsp_parser_php::syntax::TK_BLOCK_COMMENT;
 use swlsp_php_resolver::NameContext;
 use swlsp_php_semantic::{
     Attribute, AttributeValueKind, Document, NameKind, ScopeKind, SymbolKind,
 };
+use swlsp_store::{ParsedFile, Result};
 use swlsp_syntax::{
     SyntaxNode, TextRange, TextSize,
     rowan::{NodeOrToken, WalkEvent},

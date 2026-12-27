@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use std::sync::Mutex;
-use swlsp_indexer::WorkspaceSymbolCatalog;
 use swlsp_php::PhpIndex;
+use swlsp_store::IndexReadiness;
 
 use swlsp_php_semantic::{Flags, Snapshot, Symbol, SymbolKind};
 
@@ -22,7 +22,7 @@ use swlsp_uriutil::filepath;
 pub struct IndexedCatalog {
     php: PhpIndex,
     sources: Option<Arc<SourceIndex>>,
-    readiness: Option<Arc<WorkspaceSymbolCatalog>>,
+    readiness: Option<Arc<dyn IndexReadiness>>,
     /// DAL subtypes of the last semantic generation. Subtype checks dominate
     /// a scan, and generations are immutable, so they are computed once per
     /// generation (identified by the published `Arc`s; held weakly so an old
@@ -58,7 +58,7 @@ impl IndexedCatalog {
     pub fn new(
         php: PhpIndex,
         sources: Option<Arc<SourceIndex>>,
-        readiness: Option<Arc<WorkspaceSymbolCatalog>>,
+        readiness: Option<Arc<dyn IndexReadiness>>,
     ) -> Self {
         IndexedCatalog {
             php,
@@ -112,7 +112,7 @@ impl IndexedCatalog {
     /// (with its type extensions), the entity sources and readiness, which
     /// can flip back (doubling keeps the pairs distinct).
     pub fn revision(&self) -> u64 {
-        use swlsp_indexer::Revisioned;
+        use swlsp_store::Revisioned;
         let ready = match &self.readiness {
             Some(readiness) => readiness.ready().unwrap_or(false),
             None => true,

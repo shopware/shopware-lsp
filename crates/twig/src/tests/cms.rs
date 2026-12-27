@@ -3,12 +3,12 @@ use crate::macros::direct_child;
 use crate::{ContainerGlobal, PhpAccessResolver, ServiceProvider, ServiceTarget, TwigIndexer};
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_parser_twig::{
     query,
     syntax::{TWIG_EXPRESSION, TWIG_VAR},
 };
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 #[derive(Default)]
 struct MockServicesState {
@@ -54,7 +54,7 @@ impl ServiceProvider for MockServices {
         Vec::new()
     }
 
-    fn service_by_id(&self, id: &str) -> swlsp_indexer::Result<Option<ServiceTarget>> {
+    fn service_by_id(&self, id: &str) -> swlsp_store::Result<Option<ServiceTarget>> {
         Ok(self
             .state
             .read()
@@ -64,7 +64,7 @@ impl ServiceProvider for MockServices {
             .map(|(target, _)| target.clone()))
     }
 
-    fn services_by_tag(&self, tag: &str) -> swlsp_indexer::Result<Vec<String>> {
+    fn services_by_tag(&self, tag: &str) -> swlsp_store::Result<Vec<String>> {
         Ok(self
             .state
             .read()

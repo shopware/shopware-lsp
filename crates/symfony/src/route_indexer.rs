@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::Snapshot;
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
@@ -993,7 +993,7 @@ fn is_route_placeholder_path_byte(value: u8) -> bool {
 #[path = "tests_routes/route_indexer.rs"]
 pub(crate) mod tests;
 
-impl swlsp_indexer::Revisioned for RouteIndexer {
+impl swlsp_store::Revisioned for RouteIndexer {
     fn revision(&self) -> u64 {
         RouteIndexer::revision(self)
     }

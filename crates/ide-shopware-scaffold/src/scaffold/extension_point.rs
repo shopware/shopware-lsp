@@ -2,7 +2,7 @@
 //! a listener of an event, and a decorator of a service.
 
 use serde_json::{Map, Value};
-use swlsp_ide::php_signature::{
+use swlsp_ide_php_support::php_signature::{
     constant_default, literal_default, render_type, resolve_native_type,
 };
 use swlsp_language::LanguageId;

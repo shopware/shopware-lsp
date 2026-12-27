@@ -6,7 +6,7 @@
 //! definitions are imported losslessly: anything the typed model cannot prove
 //! stays a locked raw expression.
 
-pub mod canonical_json;
+pub use swlsp_entityschema_model::canonical_json;
 mod context;
 mod definition_behavior;
 mod definition_metadata;
@@ -46,7 +46,7 @@ pub use specialized_fields::{
     SpecializedFieldTemplate, specialized_field_supported, specialized_field_templates,
 };
 pub use sql::*;
-pub use validate_spec::{ValidationIssue, valid_spec, validate_migration, validate_spec};
+pub use validate_spec::{valid_spec, validate_migration, validate_spec};
 pub use version::*;
 
 #[cfg(test)]

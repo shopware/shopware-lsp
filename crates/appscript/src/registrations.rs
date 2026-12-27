@@ -2,8 +2,8 @@
 //! its directory. Resolve only static paths relative to the declaring PHP file.
 use std::collections::{BTreeMap, BTreeSet};
 
-use swlsp_indexer::Result;
 use swlsp_parser_php::{query, syntax::*};
+use swlsp_store::Result;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_uriutil::filepath;
 

@@ -4,11 +4,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use swlsp_indexer::{
+use swlsp_php_project::Version;
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
-use swlsp_php_project::Version;
 use swlsp_uriutil::filepath;
 
 type Level = Option<(i64, i64)>;

@@ -140,8 +140,8 @@ fn plain_main() -> String {
 fn collisions_need_a_core_leaf_in_the_same_catalog() {
     use crate::diagnostics::Project;
     use std::sync::Arc;
-    use swlsp_indexer::{Indexer, ParsedFile};
     use swlsp_snippet::SnippetIndexer;
+    use swlsp_store::{Indexer, ParsedFile};
 
     let directory = tempfile::tempdir().unwrap();
     let index = Arc::new(SnippetIndexer::new(directory.path(), None).unwrap());

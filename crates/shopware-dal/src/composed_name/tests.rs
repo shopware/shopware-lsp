@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use swlsp_indexer::{Indexer, ParsedFile};
+use swlsp_store::{Indexer, ParsedFile};
 
 use crate::{Index, association_target, entity_definition};
 

@@ -11,8 +11,8 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use lru::LruCache;
-use swlsp_indexer::DataIndexer;
 use swlsp_php_semantic::{LoadError, WorkspaceGraph, WorkspaceGraphDecoder, WorkspaceGraphLoader};
+use swlsp_store::DataIndexer;
 
 use crate::persistence::{PersistedWorkspaceGraph, decode_persisted_workspace_graph_borrowed};
 
@@ -176,10 +176,10 @@ impl WorkspaceGraphLoader for WorkspaceGraphRepositoryLoader {
         self.repository
             .visit_encoded_values_by_paths(paths, |path, encoded| {
                 let persisted = decode_persisted_workspace_graph_borrowed(encoded)
-                    .map_err(swlsp_indexer::Error::other)?;
+                    .map_err(swlsp_store::Error::other)?;
                 persisted
                     .with_decompressed(|bytes| visit(path, bytes))
-                    .map_err(swlsp_indexer::Error::other)?;
+                    .map_err(swlsp_store::Error::other)?;
                 Ok(())
             })
             .map_err(|err| LoadError::new(format!("stream PHP workspace graphs: {err}")))?;

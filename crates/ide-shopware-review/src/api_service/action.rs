@@ -10,7 +10,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use swlsp_admin::{ApiRequest, ApiRequestIndex, api_request, api_route_is_requested};
 use swlsp_extension::ExtensionIndexer;
@@ -72,10 +71,10 @@ fn strip_nulls(value: &mut Value) {
     }
 }
 
-/// The client command of the code actions: `(uri, className, method)`.
-pub const GENERATE_API_SERVICE_ACTION: &str = "shopware.generateAdminApiService";
-/// The server command that builds the edit.
-pub const GENERATE_API_SERVICE_COMMAND: &str = "shopware/admin/api-service/generate";
+pub use swlsp_scaffold_protocol::{
+    ApiServiceRequest, ApiServiceResponse, GENERATE_API_SERVICE_ACTION,
+    GENERATE_API_SERVICE_COMMAND,
+};
 
 /// Where an extension keeps its API services, most specific first.
 const SERVICE_DIRECTORIES: &[&[&str]] = &[
@@ -86,31 +85,6 @@ const SERVICE_DIRECTORIES: &[&[&str]] = &[
     &["services"],
 ];
 const ADMINISTRATION_BUNDLE: &str = "Shopware\\Administration\\Administration";
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ApiServiceRequest {
-    /// The controller file.
-    pub uri: String,
-    /// The controller class; the first API controller of the file when
-    /// empty.
-    #[serde(rename = "className")]
-    pub class_name: String,
-    /// The PHP method of the one action to add to an existing service;
-    /// every missing action when empty.
-    pub method: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ApiServiceResponse {
-    pub edit: Option<protocol::WorkspaceEdit>,
-    #[serde(rename = "primaryFileUri")]
-    pub primary_file_uri: String,
-    /// Whether the service file is new.
-    pub created: bool,
-    /// The service methods the edit adds.
-    pub methods: Vec<String>,
-}
 
 /// Where the service of a controller is, or would be.
 struct ServiceTarget {

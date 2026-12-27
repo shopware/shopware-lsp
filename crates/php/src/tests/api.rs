@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use swlsp_indexer::{PreparingIndexer, WorkspaceSymbolContributor, WorkspaceSymbolKind};
 use swlsp_php_semantic::{Document, Symbol, SymbolKind};
+use swlsp_store::{PreparingIndexer, WorkspaceSymbolContributor, WorkspaceSymbolKind};
 
 use super::{file, open};
 use crate::{NameResolver, PhpIndex, name_resolver_for, reference_at, symbol_at};
@@ -72,7 +72,7 @@ final class SystemConfigService
     assert_eq!(service.kind, WorkspaceSymbolKind::CLASS);
     assert_eq!(
         service.priority,
-        swlsp_indexer::WORKSPACE_SYMBOL_PRIORITY_PHP_TYPE
+        swlsp_store::WORKSPACE_SYMBOL_PRIORITY_PHP_TYPE
     );
     assert!(
         service
@@ -84,7 +84,7 @@ final class SystemConfigService
     assert_eq!(method.kind, WorkspaceSymbolKind::METHOD);
     assert_eq!(
         method.priority,
-        swlsp_indexer::WORKSPACE_SYMBOL_PRIORITY_PHP_MEMBER
+        swlsp_store::WORKSPACE_SYMBOL_PRIORITY_PHP_MEMBER
     );
     assert_eq!(method.container_name, "App\\Config\\SystemConfigService");
     assert_eq!(method.range.start.line, 8);
@@ -410,7 +410,7 @@ if (false) {
         "2:nette\\utils\\ihtmlstring",
         "1:nette\\utils\\ihtmlstring",
     ];
-    use swlsp_indexer::BatchIndexer;
+    use swlsp_store::BatchIndexer;
     let config = tempfile::tempdir().unwrap();
     let idx = open(config.path());
     idx.begin_indexing_batch(&[]);

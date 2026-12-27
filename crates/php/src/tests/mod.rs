@@ -8,7 +8,7 @@ mod twig;
 
 use std::path::Path;
 
-use swlsp_indexer::ParsedFile;
+use swlsp_store::ParsedFile;
 
 use crate::PhpIndex;
 
@@ -21,5 +21,5 @@ pub(crate) fn file(path: &str, source: &str) -> ParsedFile {
 }
 
 pub(crate) fn index(index: &PhpIndex, path: &str, source: &str) {
-    swlsp_indexer::Indexer::index(index, &file(path, source)).expect("index file");
+    swlsp_store::Indexer::index(index, &file(path, source)).expect("index file");
 }

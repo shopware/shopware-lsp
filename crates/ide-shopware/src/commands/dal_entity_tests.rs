@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{CommandProvider, Context};
 use swlsp_shopware_dal::Index;
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::*;
 use crate::dal_criteria::Catalog;

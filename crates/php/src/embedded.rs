@@ -1,6 +1,7 @@
 //! Static PHP string arguments that embed JSON, CSS selectors or XPath
 //!.
 
+use crate::DocumentTypeExt as _;
 use std::sync::{Arc, LazyLock};
 
 use swlsp_parser_php::query;

@@ -1,6 +1,7 @@
 //! Definition, hover, references, rename and signature help.
 
 use std::collections::{BTreeMap, HashSet};
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_lsp::{
     BoxError, DefinitionRequest, HoverRequest, ReferenceRequest, RenameRequest,

@@ -585,5 +585,131 @@ fn parse_block_deprecation(comment: &str) -> String {
     message.to_owned()
 }
 
+/// A named value shared by include and component argument maps.
+pub struct HashArgument {
+    pub name: String,
+    pub range: swlsp_syntax::TextRange,
+    pub value: Option<SyntaxNode>,
+    pub key: SyntaxNode,
+}
+
+/// Reports whether a Twig tag node ends with a closing delimiter (`%}`, `-%}`, `~%}`).
+pub fn closed_tag(node: &SyntaxNode) -> bool {
+    node.last_token().is_some_and(|token| {
+        matches!(
+            token.kind(),
+            TK_PERCENT_CURLY | TK_MINUS_PERCENT_CURLY | TK_TILDE_PERCENT_CURLY
+        )
+    })
+}
+
+/// Name and source range of a literal hash key node.
+pub fn hash_key_name(node: &SyntaxNode) -> (String, swlsp_syntax::TextRange) {
+    if let Some(literal) = node
+        .descendants()
+        .skip(1)
+        .find(|candidate| candidate.kind() == TWIG_LITERAL_STRING)
+        && let Some(inner) = TwigLiteralString::cast(literal).and_then(|literal| literal.inner())
+    {
+        let range = inner.syntax().text_range();
+        return (inner.syntax().text_string(), range);
+    }
+    (
+        node.text_string().trim().to_owned(),
+        node.range_trimmed_trivia(),
+    )
+}
+
+/// Static name and range of a hash key (`foo` or `'foo'`), rejecting dynamic keys.
+pub fn static_hash_key(key: &SyntaxNode) -> Option<(String, swlsp_syntax::TextRange)> {
+    if key.child_token_of_kind(TK_WORD).is_none()
+        && !key
+            .child_node_of_kind(TWIG_LITERAL_STRING)
+            .as_ref()
+            .is_some_and(string_is_static)
+    {
+        return None;
+    }
+    Some(hash_key_name(key))
+}
+
+/// Static, unambiguous named arguments, including Twig's shorthand keys.
+/// Spreads, dynamic keys and incomplete or duplicate pairs invalidate the map.
+pub fn hash_arguments(hash: &SyntaxNode) -> Option<Vec<HashArgument>> {
+    let mut arguments = Vec::new();
+    hash.child_token_of_kind(TK_CLOSE_CURLY)?;
+    let items = hash.child_node_of_kind(TWIG_LITERAL_HASH_ITEMS)?;
+    let mut names = std::collections::HashSet::new();
+    for pair in list_items(&items) {
+        let key = pair.child_node_of_kind(TWIG_LITERAL_HASH_KEY)?;
+        let (name, range) = static_hash_key(&key)?;
+        let value = pair.child_node_of_kind(TWIG_EXPRESSION);
+        if !names.insert(name.clone())
+            || (value.is_none()
+                && (pair.child_token_of_kind(TK_COLON).is_some()
+                    || key.child_token_of_kind(TK_WORD).is_none()))
+        {
+            return None;
+        }
+        arguments.push(HashArgument {
+            name,
+            range,
+            key,
+            value,
+        });
+    }
+    Some(arguments)
+}
+
+/// Computes an insertion edit for adding `name: name` to a Twig hash literal.
+pub fn hash_insertion(
+    hash: &SyntaxNode,
+    source: &str,
+    name: &str,
+) -> Option<(swlsp_syntax::TextSize, String)> {
+    let pair = format!("{name}: {name}");
+    let items = hash.child_node_of_kind(TWIG_LITERAL_HASH_ITEMS)?;
+    let start = hash.child_token_of_kind(TK_OPEN_CURLY)?.text_range().end();
+    if let Some(first) = list_items(&items).next() {
+        let at = first.range_trimmed_trivia().start();
+        let padding = source.get(usize::from(start)..usize::from(at))?;
+        let separator = if padding.contains('\n') && padding.trim().is_empty() {
+            padding
+        } else {
+            " "
+        };
+        return Some((at, format!("{pair},{separator}")));
+    }
+    Some((start, pair))
+}
+
+/// The content range of a string whose trivia-trimmed `range` spells `text`:
+/// one leading quote and a matching trailing quote are excluded.
+fn unquoted_range(range: swlsp_syntax::TextRange, text: &str) -> swlsp_syntax::TextRange {
+    let trimmed = text.trim_end_matches([' ', '\t', '\r', '\n', '\x0c', '\x0b']);
+    let mut start = range.start();
+    let mut end = range.end() - swlsp_syntax::TextSize::of(&text[trimmed.len()..]);
+    let bytes = trimmed.as_bytes();
+    if let Some(&quote @ (b'\'' | b'"' | b'`')) = bytes.first() {
+        start += swlsp_syntax::TextSize::from(1);
+        if bytes.len() >= 2 && bytes[bytes.len() - 1] == quote {
+            end -= swlsp_syntax::TextSize::from(1);
+        }
+    }
+    swlsp_syntax::TextRange::new(start, end)
+}
+
+/// The byte range of a Twig string literal's unquoted contents.
+pub fn string_content_range(literal: &SyntaxNode) -> Option<swlsp_syntax::TextRange> {
+    let string = TwigLiteralString::cast(literal.clone())?;
+    if let Some(inner) = string.inner() {
+        return Some(inner.syntax().text_range());
+    }
+    let range = literal.range_trimmed_trivia();
+    let text = literal.text().to_string();
+    let skip = usize::from(range.start() - literal.text_range().start());
+    Some(unquoted_range(range, &text[skip..]))
+}
+
 #[cfg(test)]
 mod tests;

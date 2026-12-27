@@ -6,6 +6,7 @@ use swlsp_parser_php::syntax::{
     TK_BLOCK_COMMENT, TK_CLOSE_BRACE, TK_COMMA, TK_ELLIPSIS, TK_LINE_BREAK, TK_LINE_COMMENT,
     TK_OPEN_BRACE, TK_SCOPE_RESOLUTION, TK_WHITESPACE,
 };
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php_literal::backing_literal;
 
 pub const ADD_ARMS: &str = "php.add-missing-match-arms";

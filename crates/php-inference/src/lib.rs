@@ -66,3 +66,15 @@ pub use member_links::{link_members, link_members_owned};
 
 #[doc(hidden)]
 pub use swlsp_php_semantic::Document;
+
+/// Resolves the type of a PHP syntax node from stored semantic facts or
+/// intrinsic literal syntax.
+pub trait DocumentTypeExt {
+    fn type_of(&self, node: &swlsp_syntax::SyntaxNode) -> swlsp_php_semantic::TypeFact;
+}
+
+impl DocumentTypeExt for swlsp_php_semantic::Document {
+    fn type_of(&self, node: &swlsp_syntax::SyntaxNode) -> swlsp_php_semantic::TypeFact {
+        self.type_of_with(node, swlsp_php_literal::type_of)
+    }
+}

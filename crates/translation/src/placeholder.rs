@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use swlsp_indexer::Result;
+use swlsp_store::Result;
 
 use crate::Index;
 

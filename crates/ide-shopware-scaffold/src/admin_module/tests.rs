@@ -4,12 +4,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{BoxError, Context, DocumentResolver, DocumentSnapshot, Inspection, TextDocument};
 use swlsp_php::PhpIndex;
 use swlsp_rewrite::WorkspacePlan;
 use swlsp_shopware_adminmodule::CONFIG_RELATIVE_PATH;
 use swlsp_shopware_entityschema as entityschema;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_uriutil::{file_uri, filepath};
 
 use super::{Generator, new_admin_module};

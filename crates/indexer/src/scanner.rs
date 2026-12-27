@@ -16,51 +16,23 @@ use std::time::{Instant, UNIX_EPOCH};
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::dataindex::in_clause_sql;
 use crate::directory_roots::{
     DirectoryRoot, DirectoryRoots, map_link_round_directories, map_single_root_directories,
 };
-use crate::error::{CancelToken, Error, Result, ResultExt};
-use crate::filetypes::is_scanned_path;
-use crate::indexer::Indexer;
 use crate::path_exclusions::PathExclusions;
-use crate::paths::{self, SEPARATOR, path_within, relative_path_within};
 use crate::phar_sources::is_phar_archive_path;
-use crate::store::{apply_pragmas, lock, read_lock, write_lock};
 use crate::vendor_packages::VendorPackages;
 use crate::watcher::{MAX_LINKED_WATCHES, RECURSIVE, WatchState};
 use crate::workspace_symbols::WorkspaceSymbolCatalog;
-use crate::{Mutation, Store};
-
-const DEFAULT_SKIP_DIRS: &[&str] = &[
-    "node_modules",
-    "var",
-    "vendor-bin",
-    "bin",
-    "cache",
-    "dist",
-    ".tmp",
-    ".git",
-    ".github",
-    ".gitlab",
-    ".claude",
-    ".codex",
-    ".continue",
-    ".cursor",
-    ".delta",
-    ".windsurf",
-    ".run",
-    ".idea",
-    ".vscode",
-    ".fleet",
-    ".zed",
-    "tests",
-    "public",
-    ".ddev",
-    ".devbox",
-    ".devenv",
-    ".direnv",
-];
+use swlsp_store::internal as paths;
+use swlsp_store::internal::{
+    SEPARATOR, apply_pragmas, in_clause_sql, lock, path_within, read_lock, relative_path_within,
+    write_lock,
+};
+use swlsp_store::{
+    CancelToken, Error, Indexer, Mutation, ResourcePathLookup, Result, ResultExt, Store,
+    is_scanned_path, should_skip_relative_path,
+};
 
 /// The default configurable source-file indexing limit.
 pub const DEFAULT_MAX_FILE_SIZE_BYTES: i64 = 8 << 20;
@@ -305,7 +277,9 @@ impl FileScanner {
 
     /// Installs the immutable workspace-relative exclusion policy.
     pub fn set_excluded_paths<S: AsRef<str>>(&mut self, patterns: &[S]) -> Result<()> {
-        let exclusions = PathExclusions::new(patterns).context("configure excluded paths")?;
+        let exclusions = PathExclusions::new(patterns)
+            .map_err(Error::other)
+            .context("configure excluded paths")?;
         self.configure().exclusions = exclusions;
         Ok(())
     }
@@ -423,27 +397,10 @@ impl Drop for FileScanner {
     }
 }
 
-/// Reports whether a path relative to a scan root is in a generated, cache,
-/// tooling, or otherwise excluded directory. Exposed for commands that need
-/// to discover the same source-file set as the scanner.
-pub fn should_skip_relative_path(relative_path: &str) -> bool {
-    if relative_path.is_empty() || relative_path == "." {
-        return false;
+impl ResourcePathLookup for FileScanner {
+    fn resource_paths(&self, directory: &str, limit: usize) -> Result<Vec<String>> {
+        FileScanner::resource_paths(self, directory, limit)
     }
-    let mut inside_vendor = false;
-    for part in relative_path.split(std::path::is_separator) {
-        if part == "vendor" {
-            inside_vendor = true;
-        }
-        // Composer package names and source trees can legitimately contain
-        // directories such as symfony/cache. Root/application cache-like
-        // directories remain excluded, while dependency source stays visible.
-        let skip_inside_vendor = matches!(part, "cache" | "bin" | "dist" | "public" | "var");
-        if DEFAULT_SKIP_DIRS.contains(&part) && (!inside_vendor || !skip_inside_vendor) {
-            return true;
-        }
-    }
-    false
 }
 
 /// Preparation workers of an indexing run: three quarters of the cores, so
@@ -939,7 +896,7 @@ impl Inner {
         if let Some(catalog) = &self.symbols {
             for indexer in &self.indexers {
                 indexer
-                    .refresh_workspace_symbols(cancel, catalog, changed)
+                    .refresh_workspace_symbols(cancel, catalog.as_ref(), changed)
                     .context(indexer.id())?;
             }
         }

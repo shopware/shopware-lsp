@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use swlsp_appscript::Index as AppScriptIndex;
 use swlsp_extension::ExtensionIndexer;
-use swlsp_indexer::{Indexer, ParsedFile};
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_uriutil::file_uri;
 
 use crate::diagnostics::shopware::*;

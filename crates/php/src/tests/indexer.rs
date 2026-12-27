@@ -1,8 +1,9 @@
+use crate::DocumentTypeExt as _;
 use std::sync::Arc;
 
-use swlsp_indexer::{BatchIndexer, Indexer, SupplementalPathIndexer};
 use swlsp_parser_php::query;
 use swlsp_php_semantic::{Flags, NameKind, SymbolKind, WorkspaceGraphLoader};
+use swlsp_store::{BatchIndexer, Indexer, SupplementalPathIndexer};
 
 use super::{file, index, open};
 use crate::compare_fold;

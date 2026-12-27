@@ -93,13 +93,13 @@ fn envelope_borrows_payload() {
         format: PERSISTED_WORKSPACE_GRAPH_FORMAT,
         payload: Payload(vec![1, 2, 3, 4]),
     };
-    let encoded = swlsp_indexer::encode_value(&original).unwrap();
+    let encoded = swlsp_store::encode_value(&original).unwrap();
     let decoded = decode_persisted_workspace_graph_borrowed(&encoded).unwrap();
     assert_eq!(decoded.format, original.format);
     assert_eq!(decoded.payload, original.payload.0.as_slice());
     let payload_start = decoded.payload.as_ptr() as usize - encoded.as_ptr() as usize;
     assert!(payload_start < encoded.len());
-    let round_trip: PersistedWorkspaceGraph = swlsp_indexer::decode_value(&encoded).unwrap();
+    let round_trip: PersistedWorkspaceGraph = swlsp_store::decode_value(&encoded).unwrap();
     assert_eq!(round_trip, original);
 }
 
@@ -165,7 +165,7 @@ fn envelope_rejects_malformed_values() {
         );
     }
 
-    let valid = swlsp_indexer::encode_value(&PersistedWorkspaceGraph {
+    let valid = swlsp_store::encode_value(&PersistedWorkspaceGraph {
         format: PERSISTED_WORKSPACE_GRAPH_FORMAT,
         payload: Payload(vec![1]),
     })

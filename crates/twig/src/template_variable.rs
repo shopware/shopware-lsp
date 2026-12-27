@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use swlsp_parser_twig::ast::{AstNode, TwigFunctionCall, TwigLiteralString};
+use swlsp_parser_twig::ast::{AstNode, TwigFunctionCall};
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_syntax::rowan::NodeOrToken;
@@ -513,32 +513,8 @@ pub(crate) fn direct_hash_keys(hash: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-pub fn static_hash_key(key: &SyntaxNode) -> Option<(String, TextRange)> {
-    if key.child_token_of_kind(TK_WORD).is_none()
-        && !direct_child(key, TWIG_LITERAL_STRING)
-            .as_ref()
-            .is_some_and(twigquery::string_is_static)
-    {
-        return None;
-    }
-    Some(hash_key_name(key))
-}
-
-pub(crate) fn hash_key_name(node: &SyntaxNode) -> (String, TextRange) {
-    if let Some(literal) = node
-        .descendants()
-        .skip(1)
-        .find(|candidate| candidate.kind() == TWIG_LITERAL_STRING)
-        && let Some(inner) = TwigLiteralString::cast(literal).and_then(|literal| literal.inner())
-    {
-        let range = inner.syntax().text_range();
-        return (inner.syntax().text_string(), range);
-    }
-    (
-        node.text_string().trim().to_owned(),
-        node.range_trimmed_trivia(),
-    )
-}
+pub(crate) use swlsp_parser_twig::query::hash_key_name;
+pub use swlsp_parser_twig::query::static_hash_key;
 
 pub(crate) fn first_literal_name(node: &SyntaxNode) -> Option<SyntaxNode> {
     twigquery::iterate_nodes(node, &[TWIG_LITERAL_NAME]).next()

@@ -2,9 +2,7 @@
 
 use std::cmp::Ordering;
 
-use swlsp_lsp::SyntaxContext;
 use swlsp_lsp_protocol as protocol;
-use swlsp_php::{PhpContext, PhpIndex};
 use swlsp_syntax::{LineIndex, TextRange};
 use swlsp_textutil::lowercase;
 
@@ -108,34 +106,6 @@ pub fn leading_yaml_indent(line: &str) -> usize {
 pub fn is_yaml_file(uri: &str) -> bool {
     let extension = lowercase(swlsp_uriutil::filepath::ext(uri));
     extension == ".yaml" || extension == ".yml"
-}
-
-/// The request's PHP analysis: the memoized document analysis, or a fresh unnamed
-/// analysis when the document has no file path. `None` outside PHP
-/// documents or without a tree.
-pub fn php_context(index: &PhpIndex, syntax: &SyntaxContext) -> Option<PhpContext> {
-    if syntax.language != Some(swlsp_language::LanguageId::Php) {
-        return None;
-    }
-    let document = syntax.document.as_deref()?;
-    match swlsp_lsp_phpanalysis::for_document(index, document) {
-        Ok(Some(state)) => Some(index.analyzed_snapshot_context(
-            syntax.node.as_ref(),
-            state.document.clone(),
-            Some(state.snapshot.clone()),
-        )),
-        Ok(None) => None,
-        Err(_) => {
-            let root = syntax.root.as_ref()?;
-            Some(index.document_context(
-                "",
-                i64::from(document.version),
-                syntax.node.as_ref(),
-                root,
-                document.source(),
-            ))
-        }
-    }
 }
 
 /// The lowercase extension of `path`, with its dot (`.twig`).

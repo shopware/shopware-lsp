@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use swlsp_uriutil::filepath::clean_cow;
 
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     SupplementalPathIndexer, SupplementalSyntaxIndexer, TransactionalClearer, TransactionalRemover,
 };

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
     WorkspaceSymbol, WorkspaceSymbolKind, WorkspaceSymbolRange,
@@ -291,7 +291,7 @@ fn command_workspace_symbols(file: &ParsedFile, commands: &[Command]) -> Vec<Wor
         .collect()
 }
 
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         Index::revision(self)
     }

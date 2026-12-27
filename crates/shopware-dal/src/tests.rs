@@ -1,7 +1,7 @@
-use swlsp_indexer::{Indexer, ParsedFile, PreparingIndexer};
 use swlsp_parser_js::{query as jsquery, syntax as js};
 use swlsp_parser_php::{query as phpquery, syntax as php};
 use swlsp_parser_twig::{query as twigquery, syntax as twig};
+use swlsp_store::{Indexer, ParsedFile, PreparingIndexer};
 use swlsp_syntax::SyntaxNode;
 
 use super::*;

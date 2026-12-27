@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::{Buffer, Cancel, CliError, Options, Runner};
+use crate::{Buffer, Cancel, CliError, Options};
 
 static INIT: Once = Once::new();
 
@@ -61,7 +61,7 @@ pub fn run_unlocked(options: Options, cancel: &Cancel, values: &[&str]) -> Run {
     init();
     let out = Buffer::new();
     let err = Buffer::new();
-    let mut runner = Runner::new(options);
+    let mut runner = crate::new_runner(options);
     let result = runner.run(
         cancel,
         &args(values),
@@ -192,7 +192,7 @@ impl McpClient {
         arguments.push("mcp".to_owned());
         let thread = std::thread::spawn(move || {
             let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-            let mut runner = Runner::new(Options {
+            let mut runner = crate::new_runner(Options {
                 version: "test".into(),
                 ..Options::default()
             });

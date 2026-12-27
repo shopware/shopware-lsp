@@ -6,11 +6,11 @@ use serde_json::json;
 
 use swlsp_extension::ExtensionIndexer;
 use swlsp_ide::codeaction::testing::{GenerationTestHost, request_at};
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{ActionProvider, Context};
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
 use swlsp_shopware_adminmodule::parse;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_uriutil::filepath;
 use tempfile::TempDir;
 

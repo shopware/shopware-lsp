@@ -6,9 +6,9 @@ use crate::{
     php_usage_target_for_symbol, twig_attribute_name,
 };
 use std::collections::BTreeSet;
-use swlsp_indexer::Result;
 use swlsp_parser_twig::{query, syntax::TWIG_ACCESSOR};
 use swlsp_php_semantic::SymbolKind;
+use swlsp_store::Result;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _};
 use swlsp_uriutil::filepath;
 

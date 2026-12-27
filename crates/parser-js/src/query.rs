@@ -574,6 +574,32 @@ fn compact_node_expression(node: &SyntaxNode) -> String {
     result
 }
 
+/// The content range of a string whose trivia-trimmed `range` spells `text`:
+/// one leading quote and a matching trailing quote are excluded.
+fn unquoted_range(range: swlsp_syntax::TextRange, text: &str) -> swlsp_syntax::TextRange {
+    let trimmed = text.trim_end_matches([' ', '\t', '\r', '\n', '\x0c', '\x0b']);
+    let mut start = range.start();
+    let mut end = range.end() - swlsp_syntax::TextSize::of(&text[trimmed.len()..]);
+    let bytes = trimmed.as_bytes();
+    if let Some(&quote @ (b'\'' | b'"' | b'`')) = bytes.first() {
+        start += swlsp_syntax::TextSize::from(1);
+        if bytes.len() >= 2 && bytes[bytes.len() - 1] == quote {
+            end -= swlsp_syntax::TextSize::from(1);
+        }
+    }
+    swlsp_syntax::TextRange::new(start, end)
+}
+
+/// The byte range of the unquoted contents of the JavaScript string at `node`,
+/// matching [`string_value`].
+pub fn string_content_range(node: &SyntaxNode) -> Option<swlsp_syntax::TextRange> {
+    let token = string_at(node)?
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| matches!(token.kind(), TK_STRING | TK_TEMPLATE))?;
+    Some(unquoted_range(token.text_range(), token.text()))
+}
+
 #[cfg(test)]
 mod tests {
     use swlsp_syntax::{SyntaxNodeExt, TextSize};

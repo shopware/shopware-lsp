@@ -4,6 +4,7 @@ use swlsp_lsp::{Context, ProviderResult, TextDocument};
 use swlsp_lsp_phpanalysis::State;
 use swlsp_lsp_protocol::{InlayHint, InlayHintKind, InlayHintLabel};
 use swlsp_parser_php::{query, syntax::*};
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php_resolver::{Argument, MemberResolver, resolve_signature};
 use swlsp_php_semantic::{Document, Parameter, Reference, Symbol, SymbolKind};
 use swlsp_php_types::{CallableParameter, Kind, ShapeField, Type, contains_template, substitute};

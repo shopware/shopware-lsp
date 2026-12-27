@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use swlsp_indexer::ParsedFile;
+use swlsp_store::ParsedFile;
 use swlsp_textutil::FoldAsciiFlagMatcher;
 
 pub(crate) type Flags = u16;

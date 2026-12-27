@@ -3,15 +3,9 @@
 //! Every provider builds Markdown from byte ranges and converts byte
 //! ranges to UTF-16 positions only when building the protocol range.
 
-use swlsp_language::LanguageId;
-use swlsp_lsp::{HoverRequest, SyntaxContext};
+use swlsp_lsp::HoverRequest;
 use swlsp_lsp_protocol as protocol;
-use swlsp_parser_js::query as jsquery;
-use swlsp_parser_js::syntax::{TK_STRING as JS_TK_STRING, TK_TEMPLATE as JS_TK_TEMPLATE};
-use swlsp_parser_twig::ast::{AstNode, TwigLiteralString};
-use swlsp_php::{PhpContext, PhpIndex};
-use swlsp_syntax::rowan::NodeOrToken;
-use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
+use swlsp_syntax::{LineIndex, TextRange, TextSize};
 use swlsp_uriutil::filepath;
 
 pub fn hover_protocol_range(range: TextRange, line_index: &LineIndex) -> protocol::Range {
@@ -71,23 +65,6 @@ pub fn request_offset(request: &HoverRequest) -> Option<u32> {
     Some(line_index.offset_utf16(position.line, position.character))
 }
 
-/// The request's PHP semantic context for PHP documents.
-pub fn php_context(php: Option<&PhpIndex>, syntax: &SyntaxContext) -> Option<PhpContext> {
-    if syntax.language != Some(LanguageId::Php) {
-        return None;
-    }
-    let php = php?;
-    let document = syntax.document.as_ref()?;
-    let state = swlsp_lsp_phpanalysis::for_document(php, document)
-        .ok()
-        .flatten()?;
-    Some(php.analyzed_snapshot_context(
-        syntax.node.as_ref(),
-        state.document.clone(),
-        Some(state.snapshot.clone()),
-    ))
-}
-
 /// The protocol range of a CST byte range, converted to UTF-16 against the
 /// request's line index. `None` without a range or a line index.
 pub fn request_byte_range(
@@ -111,26 +88,4 @@ pub fn unquoted_range(range: TextRange, text: &str) -> TextRange {
         }
     }
     TextRange::new(start, end)
-}
-
-/// The byte range of a Twig string literal's unquoted contents.
-pub fn twig_string_content_range(literal: &SyntaxNode) -> Option<TextRange> {
-    let string = TwigLiteralString::cast(literal.clone())?;
-    if let Some(inner) = string.inner() {
-        return Some(inner.syntax().text_range());
-    }
-    let range = literal.range_trimmed_trivia();
-    let text = literal.text().to_string();
-    let skip = usize::from(range.start() - literal.text_range().start());
-    Some(unquoted_range(range, &text[skip..]))
-}
-
-/// The byte range of the unquoted contents of the JavaScript string at
-/// `node`, matching `jsquery::string_value`.
-pub fn js_string_content_range(node: &SyntaxNode) -> Option<TextRange> {
-    let token = jsquery::string_at(node)?
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|token| matches!(token.kind(), JS_TK_STRING | JS_TK_TEMPLATE))?;
-    Some(unquoted_range(token.text_range(), token.text()))
 }

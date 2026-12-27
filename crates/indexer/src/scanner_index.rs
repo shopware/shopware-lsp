@@ -13,17 +13,13 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{RecvTimeoutError, SendTimeoutError};
 
-use crate::dataindex::clear_message_pack_buffers;
-use crate::error::{CancelToken, Error, Result, ResultExt};
-use crate::indexer::{Indexer, Prepared};
 use crate::scanner::{
-    FILE_STATS_LIMIT, FileMeta, FileState, Inner, PATH_ONLY_HASH, SkippedFileStats,
-    StoredFileState, content_hash, log_skipped_file, log_skipped_file_count,
+    FILE_STATS_LIMIT, FileMeta, FileState, IndexProgress, Inner, PATH_ONLY_HASH, ProgressCallback,
+    SkippedFileStats, StoredFileState, content_hash, log_skipped_file, log_skipped_file_count,
 };
-use crate::scanner::{IndexProgress, ProgressCallback};
-use crate::store::lock;
 use crate::workspace_symbols::{WorkspaceSymbolRow, WorkspaceSymbolRows};
-use crate::{Mutation, ParsedFile};
+use swlsp_store::internal::{clear_message_pack_buffers, lock};
+use swlsp_store::{CancelToken, Error, Indexer, Mutation, ParsedFile, Prepared, Result, ResultExt};
 
 /// Bound preparation by source weight as well as file count: tiny files share
 /// an efficient transaction, while one generated container file does not keep

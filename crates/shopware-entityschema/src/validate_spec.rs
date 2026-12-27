@@ -3,21 +3,17 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use regex::Regex;
-use serde::{Deserialize, Serialize};
-
 use crate::definition_behavior::validate_definition_behavior;
 use crate::definition_metadata::validate_definition_metadata;
-use crate::diff::SchemaDiff;
 use crate::field_modification::validate_field_modifications;
 use crate::model::*;
 use crate::render::{complete_spec, has_version_field};
-use crate::snapshot::Decision;
 use crate::specialized_fields::{
     CONSTRUCTOR_FIXED, CONSTRUCTOR_STORAGE_PROPERTY, specialized_field_supported,
 };
 use crate::util::*;
 use crate::version::{bulk_entity_extension_supported, enum_field_supported};
+use regex::Regex;
 
 fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("valid pattern")
@@ -39,16 +35,6 @@ pub(crate) static NAMESPACE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         r"^\\?[A-Za-z_\x{80}-\x{ff}][A-Za-z0-9_\x{80}-\x{ff}]*(?:\\[A-Za-z_\x{80}-\x{ff}][A-Za-z0-9_\x{80}-\x{ff}]*)*$",
     )
 });
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ValidationIssue {
-    pub code: String,
-    pub message: String,
-    #[serde(rename = "fieldId", skip_serializing_if = "String::is_empty")]
-    pub field_id: String,
-    pub severity: String,
-}
 
 struct ExistingColumnReference {
     name: String,

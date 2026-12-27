@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use swlsp_phar::Archive;
 
-use crate::error::{CancelToken, Error, Result, ResultExt};
-use crate::paths::{self, path_within};
 use crate::scanner::{FileMeta, Inner};
+use swlsp_store::internal as paths;
+use swlsp_store::internal::path_within;
+use swlsp_store::{CancelToken, Error, Result, ResultExt};
 
 /// Bump when the extracted file set changes for the same archive.
 const PHAR_CACHE_FORMAT_VERSION: i32 = 2;
@@ -102,7 +103,7 @@ impl Inner {
             return Ok(files);
         }
 
-        let mut archive = Archive::open(archive_path)?;
+        let mut archive = Archive::open(archive_path).map_err(Error::other)?;
         let mut entries = Vec::new();
         let mut collisions: HashMap<String, String> = HashMap::new();
         let mut source_size: i64 = 0;
@@ -182,7 +183,7 @@ impl Inner {
                 .create_new(true)
                 .open(destination)
                 .with_context(|| format!("create source for {:?}", entry.name))?;
-            archive.extract(entry, &mut file)?;
+            archive.extract(entry, &mut file).map_err(Error::other)?;
             file.flush()?;
             if let Some(modified) = archive_modified {
                 file.set_modified(modified)

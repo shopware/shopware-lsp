@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use swlsp_indexer::Result;
+use swlsp_store::Result;
 
 use super::{Facade, HookServices, Index};
 

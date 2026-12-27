@@ -3,9 +3,9 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use swlsp_indexer::{ParsedFile, Result};
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_parser_yaml::query as yamlquery;
+use swlsp_store::{ParsedFile, Result};
 use swlsp_syntax::{LineIndex, SyntaxNode, Tree};
 use swlsp_textutil::lowercase;
 

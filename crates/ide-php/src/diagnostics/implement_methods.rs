@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use swlsp_ide::php_signature::{literal_default, render_type, resolve_native_type};
+use swlsp_ide_php_support::php_signature::{literal_default, render_type, resolve_native_type};
 use swlsp_lsp::{
     BoxError, Cancelled, Context, FixContext, FixId, FixPresentation, FixResolution, QuickFix,
     RewriteQuickFix,

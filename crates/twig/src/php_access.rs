@@ -1373,15 +1373,7 @@ pub(crate) fn twig_var_annotation_type_first(first: &str, second: &str) -> bool 
         && !crate::php_usage::is_non_class_twig_type(second)
 }
 
-pub fn accessor_member_name_node(accessor: &SyntaxNode) -> Option<SyntaxNode> {
-    if accessor.kind() != TWIG_ACCESSOR {
-        return None;
-    }
-    let operands = direct_twig_children(accessor, TWIG_OPERAND);
-    direct_twig_children(operands.get(1)?, TWIG_LITERAL_NAME)
-        .into_iter()
-        .next()
-}
+use swlsp_twig_model::accessor_member_name_node;
 
 pub(crate) fn direct_twig_children(node: &SyntaxNode, kind: Kind) -> Vec<SyntaxNode> {
     node.children()

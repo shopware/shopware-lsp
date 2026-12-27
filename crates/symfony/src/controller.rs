@@ -4,12 +4,12 @@
 
 use std::collections::HashSet;
 
-use swlsp_indexer::Result;
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_parser_yaml::query as yamlquery;
 use swlsp_parser_yaml::syntax as yamlsyntax;
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::{Flags, Symbol, SymbolKind, Visibility};
+use swlsp_store::Result;
 use swlsp_syntax::SyntaxNode;
 
 use crate::model::Service;
@@ -170,7 +170,7 @@ pub fn resolve_controller_reference(
             &mut HashSet::new(),
         )
         .map_err(|error| {
-            swlsp_indexer::Error::msg(format!("resolve controller service {target:?}: {error}"))
+            swlsp_store::Error::msg(format!("resolve controller service {target:?}: {error}"))
         })?
     {
         result.target_exists = true;

@@ -39,7 +39,8 @@ impl TwigDefinitionProvider {
     ) -> Self {
         let project_root = project_root.into();
         Self {
-            icons: extensions.map(|extensions| IconProvider::new(project_root.clone(), extensions)),
+            icons: extensions
+                .map(|extensions| crate::icon_provider(project_root.clone(), extensions)),
             project_root,
             twig,
             php,

@@ -29,8 +29,9 @@ pub use symfony::{Request, Response};
 #[cfg(test)]
 mod tests;
 
-pub const CREATE_SYMFONY_SCAFFOLD_COMMAND: &str = "shopware/symfony/scaffold/create";
-pub const CREATE_SHOPWARE_SCAFFOLD_COMMAND: &str = "shopware/scaffold/create";
+pub use swlsp_scaffold_protocol::{
+    CREATE_SHOPWARE_SCAFFOLD_COMMAND, CREATE_SYMFONY_SCAFFOLD_COMMAND,
+};
 
 pub(crate) type Result<T, E = BoxError> = std::result::Result<T, E>;
 

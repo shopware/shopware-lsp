@@ -18,7 +18,11 @@ fn indexed_catalog_rejects_incomplete_workspace_generation() {
     let readiness = Arc::new(WorkspaceSymbolCatalog::new(&store).unwrap());
     let php_cache = tempfile::tempdir().unwrap();
     let php_index = PhpIndex::open(php_cache.path(), None).unwrap();
-    let catalog = IndexedCatalog::new(php_index.clone(), None, Some(readiness.clone()));
+    let catalog = IndexedCatalog::new(
+        php_index.clone(),
+        None,
+        Some(readiness.clone() as Arc<dyn swlsp_store::IndexReadiness>),
+    );
 
     let plugin = tempfile::tempdir().unwrap();
     let error = catalog.scan(&path_string(plugin.path()), None).unwrap_err();

@@ -1,10 +1,10 @@
 //! Catalogue resource parsing.
 
-use swlsp_indexer::ParsedFile;
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{PHP_ARRAY, PHP_RETURN_STATEMENT};
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_parser_yaml::query as yamlquery;
+use swlsp_store::ParsedFile;
 use swlsp_syntax::SyntaxNode;
 use swlsp_textutil::{eq_ignore_case, lowercase};
 

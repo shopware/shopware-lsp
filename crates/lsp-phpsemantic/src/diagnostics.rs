@@ -6,6 +6,7 @@ mod redundant_override;
 pub use matching::{ADD_ARMS, REMOVE_ARM};
 
 use std::collections::HashSet;
+use swlsp_php::DocumentTypeExt as _;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;

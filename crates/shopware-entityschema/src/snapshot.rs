@@ -24,34 +24,6 @@ pub const SNAPSHOT_MERGE: &str = "merge";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct PluginIdentity {
-    pub composer_name: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MigrationReference {
-    pub path: String,
-    pub timestamp: i64,
-    #[serde(rename = "sha256")]
-    pub sha256: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Decision {
-    pub kind: String,
-    pub entity: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub from: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub to: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub reason: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
 pub struct Snapshot {
     pub format_version: i64,
     pub id: String,

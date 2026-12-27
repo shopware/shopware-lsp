@@ -75,11 +75,14 @@ impl Index {
         let deps = read(&self.dependencies);
         self.records.revision()
             + deps.php.revision()
-            + deps.services.revision()
+            + deps
+                .services
+                .as_deref()
+                .map_or(0, ServiceProvider::revision)
             + deps
                 .twig
                 .as_deref()
-                .map_or(0, TwigIndexer::template_catalog_revision)
+                .map_or(0, TemplateProvider::template_catalog_revision)
     }
 
     pub(super) fn may_implement_component(&self, names: &HashSet<String>) -> Result<bool> {

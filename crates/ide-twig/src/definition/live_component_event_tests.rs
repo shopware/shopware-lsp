@@ -28,7 +28,7 @@ fn live_component_event_definition_navigates_listener_and_argument() {
     let cache = root.path().join(".cache");
     let php = php_index(&cache);
     let components = Arc::new(Index::new(&cache, None).unwrap());
-    components.set_dependencies(Some(php.clone()), None, None);
+    crate::set_component_test_deps(&components, Some(php.clone()), None, None);
 
     let class_path = format!("{root_path}/src/Twig/Components/Cart.php");
     let class = "<?php

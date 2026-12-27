@@ -3,11 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use swlsp_lsp::Context;
-use swlsp_lsp_protocol as protocol;
 use swlsp_php_semantic::SymbolKind;
 use swlsp_rewrite::{CreateFilePlan, DeleteFilePlan, DocumentPlan, Edit, WorkspacePlan};
 use swlsp_shopware_entityschema::{self as es, EntitySpec, FieldSpec, RelationTarget};
@@ -17,201 +16,15 @@ use swlsp_uriutil::file_uri;
 use crate::scaffold::paths;
 use crate::scaffold::{Provider, Result, errorf, pascal_name, snake_case};
 
-pub const ENTITY_SCHEMA_BOOTSTRAP_COMMAND: &str = "shopware/entity-schema/bootstrap";
-pub const ENTITY_SCHEMA_SEARCH_COMMAND: &str = "shopware/entity-schema/search";
-pub const ENTITY_SCHEMA_LOAD_COMMAND: &str = "shopware/entity-schema/load";
-pub const ENTITY_SCHEMA_PREVIEW_COMMAND: &str = "shopware/entity-schema/preview";
-pub const ENTITY_SCHEMA_APPLY_COMMAND: &str = "shopware/entity-schema/apply";
-pub const ENTITY_SCHEMA_RECONCILE_COMMAND: &str = "shopware/entity-schema/reconcile";
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-fn is_zero(value: &i64) -> bool {
-    *value == 0
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EntitySchemaDocument {
-    pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<i32>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EntitySchemaBootstrapRequest {
-    #[serde(rename = "directoryUri")]
-    pub directory_uri: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaGraph {
-    pub snapshot_count: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub leaves: Vec<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub missing: BTreeMap<String, Vec<String>>,
-    pub needs_reconciliation: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaFieldType {
-    pub kind: String,
-    pub label: String,
-    pub stored: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub definition_kinds: Vec<String>,
-    #[serde(skip_serializing_if = "is_false")]
-    pub requires_default_fields_override: bool,
-    #[serde(rename = "id", skip_serializing_if = "String::is_empty")]
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub template: Option<FieldSpec>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaBootstrapResponse {
-    pub plugin: es::PluginContext,
-    pub spec: EntitySpec,
-    pub definition_kinds: Vec<String>,
-    pub field_types: Vec<EntitySchemaFieldType>,
-    pub graph: EntitySchemaGraph,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub existing: Vec<EntitySchemaRelationTarget>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub editable: Vec<EntitySchemaEditableTarget>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaEditableTarget {
-    pub entity_name: String,
-    pub definition_class: String,
-    pub definition_kind: String,
-    #[serde(rename = "fileUri")]
-    pub file_uri: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaRelationTarget {
-    pub entity_name: String,
-    pub definition_class: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub definition_kind: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub entity_class: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub collection_class: String,
-    #[serde(rename = "fileUri", skip_serializing_if = "String::is_empty")]
-    pub file_uri: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub fields: Vec<es::RelationTargetField>,
-    #[serde(skip_serializing_if = "is_false")]
-    pub version_aware: bool,
-    #[serde(skip_serializing_if = "is_false")]
-    pub inheritance_aware: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EntitySchemaSearchRequest {
-    pub query: String,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub limit: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaLoadRequest {
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub definition_class: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub definition_kind: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub entity_name: String,
-    #[serde(rename = "fileUri", skip_serializing_if = "String::is_empty")]
-    pub file_uri: String,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub documents: BTreeMap<String, EntitySchemaDocument>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaPreviewRequest {
-    pub spec: EntitySpec,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub decisions: Vec<es::Decision>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub drift_decision: String,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub documents: BTreeMap<String, EntitySchemaDocument>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EntitySchemaFilePreview {
-    pub uri: String,
-    pub action: String,
-    pub language: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub before: String,
-    pub after: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaPreviewResponse {
-    pub revision: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<EntitySchemaFilePreview>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub issues: Vec<es::ValidationIssue>,
-    pub diff: es::SchemaDiff,
-    pub destructive: bool,
-    pub drift: bool,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub drift_message: String,
-    #[serde(rename = "snapshotId", skip_serializing_if = "String::is_empty")]
-    pub snapshot_id: String,
-    #[serde(rename = "primaryFileUri", skip_serializing_if = "String::is_empty")]
-    pub primary_file_uri: String,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub migration_timestamp: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaApplyRequest {
-    #[serde(flatten)]
-    pub preview: EntitySchemaPreviewRequest,
-    pub revision: String,
-    pub allow_destructive: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct EntitySchemaApplyResponse {
-    pub edit: Option<protocol::WorkspaceEdit>,
-    #[serde(rename = "primaryFileUri")]
-    pub primary_file_uri: String,
-    #[serde(rename = "snapshotId")]
-    pub snapshot_id: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EntitySchemaReconcileRequest {
-    #[serde(rename = "directoryUri")]
-    pub directory_uri: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub selected_leaf: String,
-}
+pub use swlsp_scaffold_protocol::{
+    ENTITY_SCHEMA_APPLY_COMMAND, ENTITY_SCHEMA_BOOTSTRAP_COMMAND, ENTITY_SCHEMA_LOAD_COMMAND,
+    ENTITY_SCHEMA_PREVIEW_COMMAND, ENTITY_SCHEMA_RECONCILE_COMMAND, ENTITY_SCHEMA_SEARCH_COMMAND,
+    EntitySchemaApplyRequest, EntitySchemaApplyResponse, EntitySchemaBootstrapRequest,
+    EntitySchemaBootstrapResponse, EntitySchemaDocument, EntitySchemaEditableTarget,
+    EntitySchemaFieldType, EntitySchemaFilePreview, EntitySchemaGraph, EntitySchemaLoadRequest,
+    EntitySchemaPreviewRequest, EntitySchemaPreviewResponse, EntitySchemaReconcileRequest,
+    EntitySchemaRelationTarget, EntitySchemaSearchRequest,
+};
 
 struct Prepared {
     response: EntitySchemaPreviewResponse,

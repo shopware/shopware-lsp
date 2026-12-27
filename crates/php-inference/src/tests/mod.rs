@@ -1,3 +1,4 @@
+use crate::DocumentTypeExt as _;
 use std::sync::Arc;
 
 use swlsp_parser_php::query;

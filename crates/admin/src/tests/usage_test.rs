@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use super::support::*;
 use crate::*;
-use swlsp_indexer::Indexer;
+use swlsp_store::Indexer;
 
 fn assert_usage_occurrence_count(
     idx: &AdminComponentIndexer,

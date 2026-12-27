@@ -8,8 +8,8 @@ use swlsp_ide::inspections::test_support::{
     check_diagnostics, check_fix, fix_context, quick_fix_with_id,
 };
 use swlsp_ide::inspections::{REWRITE_NODE_FIX_ID, SUGGESTION_FIX_ID};
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, Inspection, TextDocument};
+use swlsp_store::{Indexer, ParsedFile};
 
 use crate::dal_criteria::Catalog;
 use crate::diagnostics::AppScriptWriter;

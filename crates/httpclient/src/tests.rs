@@ -1,4 +1,4 @@
-use swlsp_indexer::{Indexer, ParsedFile};
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_syntax::{SyntaxNodeExt, TextSize};
 
 use super::*;

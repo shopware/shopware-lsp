@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 swlsp-ide = { path = "../ide" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-language = { path = "../language" }
 swlsp-lsp-phpsemantic = { path = "../lsp-phpsemantic" }
@@ -33,5 +34,5 @@ swlsp-parser-scss = { path = "../parser-scss" }
 swlsp-parser-xpath = { path = "../parser-xpath" }
 
 [dev-dependencies]
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 tempfile = "3"

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_shopware_dal::Index as DalIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 use crate::diagnostics::DalEntityAnalyzer;
 

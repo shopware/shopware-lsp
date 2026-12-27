@@ -18,11 +18,11 @@ use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecursiveMode, Watcher};
 
 use crate::directory_roots::DirectoryRoots;
-use crate::error::{CancelToken, Error, Result, ResultExt};
-use crate::paths;
 use crate::phar_sources::is_phar_archive_path;
 use crate::scanner::Inner;
-use crate::store::lock;
+use swlsp_store::internal as paths;
+use swlsp_store::internal::lock;
+use swlsp_store::{CancelToken, Error, Result, ResultExt};
 
 const WATCHER_DEBOUNCE: Duration = Duration::from_millis(200);
 pub(crate) const MAX_LINKED_WATCHES: usize = 128;

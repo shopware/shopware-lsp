@@ -7,9 +7,10 @@ publish.workspace = true
 
 [dependencies]
 thiserror.workspace = true
+swlsp-entityschema-model = { path = "../entityschema-model" }
 swlsp-syntax.workspace = true
 rowan.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-language = { path = "../language" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-xml = { path = "../parser-xml" }
@@ -25,7 +26,8 @@ swlsp-uriutil = { path = "../uriutil" }
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 
 [dev-dependencies]
+swlsp-indexer = { path = "../indexer" }
 tempfile = "3"

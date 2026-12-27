@@ -1,7 +1,7 @@
 //! Named constructor arguments and default bindings in YAML service files.
 
-use swlsp_indexer::Result;
 use swlsp_parser_yaml::query as yamlquery;
+use swlsp_store::Result;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
 use crate::service_index::ServiceIndex;

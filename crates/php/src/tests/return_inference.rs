@@ -1,7 +1,8 @@
+use crate::DocumentTypeExt as _;
 use std::path::Path;
 
-use swlsp_indexer::{BatchIndexer, CancelToken};
 use swlsp_parser_php::query;
+use swlsp_store::{BatchIndexer, CancelToken};
 
 use super::{index, open};
 use crate::PhpIndex;

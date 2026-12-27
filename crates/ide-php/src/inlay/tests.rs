@@ -1,10 +1,10 @@
 use super::*;
 use std::path::Path;
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{Context, InlayHintProvider, InlayHintRequest, TextDocument};
 use swlsp_lsp_protocol::{self as protocol, InlayHintKind};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 fn request(document: TextDocument) -> InlayHintRequest {
     let mut params = protocol::InlayHintParams::default();

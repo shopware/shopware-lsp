@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use super::support::*;
 use crate::*;
-use swlsp_indexer::Indexer;
+use swlsp_store::Indexer;
 
 fn start_tags(source: &str) -> Vec<SyntaxNode> {
     twigquery::nodes(&parse_twig(source), &[twigsyntax::HTML_STARTING_TAG])

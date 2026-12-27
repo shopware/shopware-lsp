@@ -178,7 +178,7 @@ impl TwigIndexer {
         &self,
         names: &[String],
         live: bool,
-    ) -> swlsp_indexer::Result<Vec<TemplateReference>> {
+    ) -> swlsp_store::Result<Vec<TemplateReference>> {
         self.callers_for(names, live, true)
     }
 
@@ -187,7 +187,7 @@ impl TwigIndexer {
         names: &[String],
         live: bool,
         patterns: bool,
-    ) -> swlsp_indexer::Result<Vec<TemplateReference>> {
+    ) -> swlsp_store::Result<Vec<TemplateReference>> {
         let mut references = self.get_template_references(names)?;
         let matches = |r: &&TemplateReference| {
             names.iter().any(|name| include_matches(&r.template, name))

@@ -5,12 +5,12 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::ParsedFile;
 use swlsp_php_binder::Binder;
 use swlsp_php_inference::{Analyzer, link_members_owned};
 use swlsp_php_resolver::MemberResolver;
 use swlsp_php_semantic::{Document, Flags, Reference, Snapshot, Symbol, SymbolKind};
 use swlsp_php_types::Type;
+use swlsp_store::ParsedFile;
 use swlsp_syntax::{SyntaxNode, TextRange, Tree};
 use swlsp_textutil::lowercase;
 

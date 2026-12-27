@@ -1,0 +1,22 @@
+[package]
+name = "swlsp-mcp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+swlsp-cli-core = { path = "../cli-core" }
+swlsp-entityschema-model = { path = "../entityschema-model" }
+swlsp-integration = { path = "../integration" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
+swlsp-projectconfig = { path = "../projectconfig" }
+swlsp-scaffold-protocol = { path = "../scaffold-protocol" }
+swlsp-uriutil = { path = "../uriutil" }

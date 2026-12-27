@@ -352,7 +352,7 @@ fn unused_response(document: &TextDocument, unused: swlsp_twig::UnusedResponse) 
 }
 
 fn literal_name(document: &TextDocument, literal: &SyntaxNode) -> Option<(String, TextRange)> {
-    let range = swlsp_ide::hover::twig_string_content_range(literal)?;
+    let range = swlsp_parser_twig::query::string_content_range(literal)?;
     let path = FieldPath::in_source(document.source(), range)?;
     if path.value.is_empty()
         || !path.is_closed_literal(document.source())

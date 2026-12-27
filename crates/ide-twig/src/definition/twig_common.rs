@@ -71,10 +71,10 @@ pub(crate) mod test_support {
     use std::path::Path;
     use std::sync::Arc;
 
-    use swlsp_indexer::{Indexer, ParsedFile};
     use swlsp_lsp::{DefinitionRequest, SyntaxContext, TextDocument};
     use swlsp_lsp_protocol as protocol;
     use swlsp_php::PhpIndex;
+    use swlsp_store::{Indexer, ParsedFile};
     use swlsp_syntax::{SyntaxNodeExt, TextSize};
     use swlsp_twig::TwigIndexer;
 

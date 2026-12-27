@@ -1,4 +1,4 @@
-//! Streams of the async protocol servers (`tower-lsp-server`, `rmcp`).
+//! Streams of the async protocol servers (LSP JSON-RPC and `rmcp`).
 //!
 //! A server reads an async reader and writes whole frames to an output
 //! queue. Callers hand either blocking streams (stdio, test buffers), which

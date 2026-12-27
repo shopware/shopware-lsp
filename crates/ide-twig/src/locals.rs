@@ -8,7 +8,7 @@ pub(crate) struct TwigLocals;
 pub(crate) const LOCALS: OccurrenceProvider<TwigLocals> = OccurrenceProvider(TwigLocals);
 
 pub(crate) fn valid_rename_target(name: &str) -> bool {
-    crate::completion::is_twig_identifier(name)
+    swlsp_twig::is_twig_identifier(name)
         && !matches!(
             name.to_ascii_lowercase().as_str(),
             "true" | "false" | "null" | "none" | "loop" | "in" | "is" | "not" | "and" | "or"

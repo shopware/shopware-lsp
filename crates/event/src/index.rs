@@ -4,13 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use swlsp_indexer::{
-    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
-    TransactionalClearer, TransactionalRemover,
-};
 use swlsp_parser_php::query as phpquery;
 use swlsp_php::{NameResolver, PhpIndex};
 use swlsp_php_types::{Kind as TypeKind, Type};
+use swlsp_store::{
+    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
+    TransactionalClearer, TransactionalRemover,
+};
 use swlsp_syntax::{TextRange, TextSize};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
@@ -561,7 +561,7 @@ fn named_event_type(value: &Type) -> String {
         .unwrap_or_default()
 }
 
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         Index::revision(self)
     }

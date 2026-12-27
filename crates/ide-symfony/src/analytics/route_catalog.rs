@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
+use swlsp_ide_php_support::analytics::TwigTemplateLookup;
 use swlsp_lsp::{CommandFunc, CommandProvider, Context};
 use swlsp_php::PhpIndex;
 use swlsp_symfony::{
     Route, RouteIndexer, RoutePathSearchMatcher, ServiceIndex, parse_controller_reference,
     resolve_controller_reference,
 };
-use swlsp_twig::TwigIndexer;
 use swlsp_uriutil::filepath;
 
 use crate::analytics::request::{Field, RequestError, decode, present};
@@ -29,7 +29,7 @@ pub struct RouteCatalogProvider {
     routes: Option<Arc<RouteIndexer>>,
     services: Option<Arc<ServiceIndex>>,
     php: Option<PhpIndex>,
-    twig: Option<Arc<TwigIndexer>>,
+    twig: Option<Arc<dyn TwigTemplateLookup>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,7 +90,7 @@ impl RouteCatalogProvider {
         routes: Option<Arc<RouteIndexer>>,
         services: Option<Arc<ServiceIndex>>,
         php: Option<PhpIndex>,
-        twig: Option<Arc<TwigIndexer>>,
+        twig: Option<Arc<dyn TwigTemplateLookup>>,
     ) -> Self {
         Self {
             root: filepath::clean(root),

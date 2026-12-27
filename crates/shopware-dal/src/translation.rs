@@ -95,7 +95,7 @@ fn base_fields(translation: &Definition, parent: &Definition) -> Vec<Field> {
 #[test]
 fn translation_keys_follow_the_parent_definition() {
     use crate::{Index, association_target, entity_definition};
-    use swlsp_indexer::{Indexer, ParsedFile};
+    use swlsp_store::{Indexer, ParsedFile};
 
     let cache = tempfile::tempdir().unwrap();
     let index = Index::new(cache.path(), None).unwrap();

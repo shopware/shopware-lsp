@@ -2,103 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
-
 use crate::model::*;
-use crate::snapshot::Decision;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ColumnChange {
-    pub entity: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub before: Option<Column>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub after: Option<Column>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RenameCandidate {
-    pub from: String,
-    pub score: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RenameQuestion {
-    pub entity: String,
-    pub added: String,
-    #[serde(
-        deserialize_with = "crate::canonical_json::nullable",
-        serialize_with = "crate::canonical_json::null_if_empty"
-    )]
-    pub candidates: Vec<RenameCandidate>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EntityRenameQuestion {
-    pub added: String,
-    #[serde(
-        deserialize_with = "crate::canonical_json::nullable",
-        serialize_with = "crate::canonical_json::null_if_empty"
-    )]
-    pub candidates: Vec<RenameCandidate>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SchemaDiff {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub created_entities: Vec<Entity>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub removed_entities: Vec<Entity>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub added_columns: Vec<ColumnChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub removed_columns: Vec<ColumnChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub changed_columns: Vec<ColumnChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub rename_questions: Vec<RenameQuestion>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub added_indexes: Vec<IndexChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub removed_indexes: Vec<IndexChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub added_foreign_keys: Vec<ForeignKeyChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub removed_foreign_keys: Vec<ForeignKeyChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub changed_primary_keys: Vec<PrimaryKeyChange>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub entity_rename_questions: Vec<EntityRenameQuestion>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct IndexChange {
-    pub entity: String,
-    pub index: Index,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ForeignKeyChange {
-    pub entity: String,
-    pub foreign_key: ForeignKey,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PrimaryKeyChange {
-    pub entity: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub before: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub after: Vec<String>,
-}
 
 fn union_keys<V>(left: &BTreeMap<String, V>, right: &BTreeMap<String, V>) -> Vec<String> {
     left.keys()
@@ -337,31 +241,6 @@ fn append_foreign_key_diff(
                 foreign_key: new_key.clone(),
             });
         }
-    }
-}
-
-impl SchemaDiff {
-    pub fn destructive(&self) -> bool {
-        !self.removed_entities.is_empty()
-            || !self.removed_columns.is_empty()
-            || !self.removed_indexes.is_empty()
-            || !self.removed_foreign_keys.is_empty()
-            || !self.changed_columns.is_empty()
-            || !self.changed_primary_keys.is_empty()
-    }
-
-    pub fn database_changed(&self) -> bool {
-        !self.created_entities.is_empty()
-            || !self.removed_entities.is_empty()
-            || !self.entity_rename_questions.is_empty()
-            || !self.added_columns.is_empty()
-            || !self.removed_columns.is_empty()
-            || !self.changed_columns.is_empty()
-            || !self.added_indexes.is_empty()
-            || !self.removed_indexes.is_empty()
-            || !self.added_foreign_keys.is_empty()
-            || !self.removed_foreign_keys.is_empty()
-            || !self.changed_primary_keys.is_empty()
     }
 }
 

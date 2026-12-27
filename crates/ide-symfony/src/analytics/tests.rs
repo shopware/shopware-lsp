@@ -57,6 +57,50 @@ pub(crate) fn open_twig(cache: &Path) -> Arc<TwigIndexer> {
     Arc::new(TwigIndexer::new(cache, None).unwrap())
 }
 
+struct TestTwigTemplates(Arc<TwigIndexer>);
+
+impl swlsp_ide_php_support::analytics::TwigTemplateLookup for TestTwigTemplates {
+    fn rendered_templates_in(
+        &self,
+        path: &str,
+    ) -> Result<
+        Vec<swlsp_ide_php_support::analytics::RenderedTemplateRef>,
+        swlsp_ide::analytics::BoxError,
+    > {
+        let references = self.0.get_template_references_by_path(path)?;
+        Ok(references
+            .into_iter()
+            .filter(|reference| {
+                matches!(
+                    reference.kind,
+                    swlsp_twig::TemplateReferenceKind::Render
+                        | swlsp_twig::TemplateReferenceKind::Attribute
+                )
+            })
+            .map(
+                |reference| swlsp_ide_php_support::analytics::RenderedTemplateRef {
+                    template: reference.template,
+                    range: reference.range,
+                },
+            )
+            .collect())
+    }
+
+    fn template_file_paths(
+        &self,
+        rel_path: &str,
+    ) -> Result<Vec<String>, swlsp_ide::analytics::BoxError> {
+        let files = self.0.get_twig_files_by_rel_path(rel_path)?;
+        Ok(files.into_iter().map(|file| file.path).collect())
+    }
+}
+
+fn twig_templates(
+    twig: &Arc<TwigIndexer>,
+) -> Arc<dyn swlsp_ide_php_support::analytics::TwigTemplateLookup> {
+    Arc::new(TestTwigTemplates(twig.clone()))
+}
+
 pub(crate) fn open_routes(cache: &Path) -> Arc<RouteIndexer> {
     Arc::new(RouteIndexer::new(cache, None).unwrap())
 }
@@ -203,7 +247,7 @@ final class ProductController
         Some(routes.clone()),
         Some(services.clone()),
         Some(php.clone()),
-        Some(twig.clone()),
+        Some(twig_templates(&twig)),
     );
     let entries = provider
         .catalog(&ctx(), &RouteCatalogRequest::default())
@@ -460,8 +504,11 @@ final class Alert {}
     write_profiler_fixture(&profiler_directory, "a1b2c3", &raw_content, true);
     write_profiler_fixture(&profiler_directory, "abcdef", &[0x1f, 0x8b, 0x08], false);
 
-    let provider =
-        ProfilerCatalogProvider::new(&path_string(root), Some(php.clone()), Some(twig.clone()));
+    let provider = ProfilerCatalogProvider::new(
+        &path_string(root),
+        Some(php.clone()),
+        Some(twig_templates(&twig)),
+    );
     let entries = provider
         .catalog(&ctx(), &ProfilerRequestCatalogRequest::default())
         .unwrap();

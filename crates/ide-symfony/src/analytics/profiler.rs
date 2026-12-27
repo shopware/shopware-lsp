@@ -8,9 +8,9 @@ use std::sync::{Arc, LazyLock};
 use regex::bytes::Regex;
 use serde::Serialize;
 use serde_json::Value;
+use swlsp_ide_php_support::analytics::TwigTemplateLookup;
 use swlsp_lsp::{CommandFunc, CommandProvider, Context};
 use swlsp_php::PhpIndex;
-use swlsp_twig::TwigIndexer;
 use swlsp_uriutil::filepath;
 use url::{Position, Url};
 
@@ -45,7 +45,7 @@ static FRONT_CONTROLLER_PATTERN: LazyLock<Regex> =
 pub struct ProfilerCatalogProvider {
     root: String,
     php: Option<PhpIndex>,
-    twig: Option<Arc<TwigIndexer>>,
+    twig: Option<Arc<dyn TwigTemplateLookup>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -141,7 +141,11 @@ pub struct ProfilerRuntimeTwigComponent {
 }
 
 impl ProfilerCatalogProvider {
-    pub fn new(root: &str, php: Option<PhpIndex>, twig: Option<Arc<TwigIndexer>>) -> Self {
+    pub fn new(
+        root: &str,
+        php: Option<PhpIndex>,
+        twig: Option<Arc<dyn TwigTemplateLookup>>,
+    ) -> Self {
         Self {
             root: filepath::clean(root),
             php,
@@ -266,16 +270,13 @@ impl ProfilerCatalogProvider {
             if component.template.is_empty() {
                 continue;
             }
-            let Ok(files) = twig.get_twig_files_by_rel_path(&component.template) else {
+            let Ok(files) = twig.template_file_paths(&component.template) else {
                 continue;
             };
-            let Some(first) = files
-                .iter()
-                .min_by(|left, right| left.path.cmp(&right.path))
-            else {
+            let Some(first) = files.iter().min() else {
                 continue;
             };
-            component.file_uri = swlsp_uriutil::file_uri(&first.path);
+            component.file_uri = swlsp_uriutil::file_uri(first);
             component.source_line = 1;
         }
     }

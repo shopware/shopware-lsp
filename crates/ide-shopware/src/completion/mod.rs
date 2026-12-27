@@ -13,4 +13,4 @@ mod shopware;
 pub use shopware::*;
 // What the completion providers of all domains share.
 #[allow(unused_imports)]
-pub(crate) use swlsp_ide::completion::*;
+pub(crate) use swlsp_ide_php_support::completion::common;

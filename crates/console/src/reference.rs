@@ -1,7 +1,8 @@
-use swlsp_indexer::Result;
 use swlsp_parser_php::query;
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php::PhpContext;
 use swlsp_php_types::Type;
+use swlsp_store::Result;
 use swlsp_syntax::SyntaxNode;
 
 use crate::index::Index;

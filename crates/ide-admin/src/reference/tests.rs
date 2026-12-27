@@ -62,13 +62,13 @@ impl Fixture {
     }
 }
 
-/// `VueComponent` has private fields; build it through `Default`.
 pub(crate) fn component(name: &str, file: &Path, definition: &Path) -> VueComponent {
-    let mut component = VueComponent::default();
-    component.name = name.to_owned();
-    component.file_path = p(file);
-    component.definition_path = p(definition);
-    component
+    VueComponent {
+        name: name.to_owned(),
+        file_path: p(file),
+        definition_path: p(definition),
+        ..Default::default()
+    }
 }
 
 pub(crate) fn prop(name: &str, type_: &str, file: &Path, line: u32) -> VueComponentProp {

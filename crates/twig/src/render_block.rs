@@ -168,7 +168,7 @@ impl TwigIndexer {
     pub fn get_template_blocks<S: AsRef<str>>(
         &self,
         templates: &[S],
-    ) -> swlsp_indexer::Result<Vec<TemplateBlock>> {
+    ) -> swlsp_store::Result<Vec<TemplateBlock>> {
         let mut visited = HashSet::new();
         let mut seen = HashSet::new();
         let mut result = Vec::new();
@@ -213,7 +213,7 @@ impl TwigIndexer {
 
     /// Every indexed block declaration once, with its source path and exact
     /// name range.
-    pub fn get_all_template_blocks(&self) -> swlsp_indexer::Result<Vec<TemplateBlock>> {
+    pub fn get_all_template_blocks(&self) -> swlsp_store::Result<Vec<TemplateBlock>> {
         let mut seen = HashSet::new();
         let mut result = Vec::new();
         for file in self.get_all_twig_files()? {

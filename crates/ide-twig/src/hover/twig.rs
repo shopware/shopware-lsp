@@ -60,7 +60,7 @@ impl TwigHoverProvider {
         let project_root = project_root.into();
         Self {
             icon_provider: extensions
-                .map(|extensions| IconProvider::new(project_root.clone(), extensions)),
+                .map(|extensions| crate::icon_provider(project_root.clone(), extensions)),
             project_root,
             server: None,
             php,

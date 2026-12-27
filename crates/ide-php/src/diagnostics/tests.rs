@@ -1,7 +1,7 @@
 use super::*;
 use swlsp_ide::diagnostics::test_support::check_problems;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 const URI: &str = "file:///project/Child.php";
 

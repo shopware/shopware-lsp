@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-syntax.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-language = { path = "../language" }
 swlsp-parser-json = { path = "../parser-json" }
 swlsp-parser-js = { path = "../parser-js" }

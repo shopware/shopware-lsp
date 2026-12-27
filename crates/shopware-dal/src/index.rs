@@ -7,15 +7,15 @@ use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::{
+use swlsp_parser_php::query as phpquery;
+use swlsp_parser_php::syntax as php;
+use swlsp_php_resolver::{ImportKind, parse_use_declaration};
+use swlsp_store::{
     DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK,
     WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK_MEMBER, WorkspaceSymbol, WorkspaceSymbolKind,
     WorkspaceSymbolRange,
 };
-use swlsp_parser_php::query as phpquery;
-use swlsp_parser_php::syntax as php;
-use swlsp_php_resolver::{ImportKind, parse_use_declaration};
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 use swlsp_textutil::case::snake_to_camel;
 use swlsp_textutil::{eq_ignore_case, lowercase};
@@ -1455,7 +1455,7 @@ fn definition_workspace_symbols(
     result
 }
 
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         Index::revision(self)
     }

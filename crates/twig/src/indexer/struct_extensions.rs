@@ -1,5 +1,6 @@
 //! The catalog of struct extension writers, and their extraction from PHP.
 use swlsp_parser_php::{query, syntax::*};
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php_semantic::Document;
 use swlsp_php_types::{Kind, ShapeField, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, TextRange};

@@ -1,6 +1,7 @@
 //! Event references at a cursor.
 
 use std::collections::HashSet;
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{PHP_ARRAY, PHP_RETURN_STATEMENT};
@@ -321,7 +322,7 @@ pub fn resolve_listener(
     index: Option<&Index>,
     path: &str,
     reference: &Reference,
-) -> swlsp_indexer::Result<Option<Occurrence>> {
+) -> swlsp_store::Result<Option<Occurrence>> {
     if !reference.class.is_empty() {
         return Ok(Some(Occurrence {
             kind: OccurrenceKind::Listener,

@@ -11,7 +11,7 @@ path = "src/lib.rs"
 [features]
 # `--profile-cpu` writes a pprof CPU profile (read it with any pprof viewer).
 # Without the feature the flag only creates an empty file, as before.
-cpu-profile = ["dep:pprof"]
+cpu-profile = ["swlsp-cli-core/cpu-profile"]
 
 [[bin]]
 name = "shopware-lsp"
@@ -19,41 +19,13 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
-swlsp-ide-shopware-review = { path = "../ide-shopware-review" }
-swlsp-ide-shopware-scaffold = { path = "../ide-shopware-scaffold" }
-tokio.workspace = true
-tokio-util.workspace = true
-rmcp.workspace = true
-thiserror.workspace = true
-swlsp-syntax.workspace = true
+swlsp-cli-core = { path = "../cli-core" }
+swlsp-mcp = { path = "../mcp" }
 swlsp-app = { path = "../app" }
 swlsp-lsp = { path = "../lsp" }
-swlsp-lsp-protocol = { path = "../lsp-protocol" }
-swlsp-indexer = { path = "../indexer" }
-swlsp-integration = { path = "../integration" }
-swlsp-language = { path = "../language" }
-swlsp-parser-yaml = { path = "../parser-yaml" }
-swlsp-projectconfig = { path = "../projectconfig" }
-swlsp-projectdetect = { path = "../projectdetect" }
-swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
-swlsp-uriutil = { path = "../uriutil" }
-swlsp-textutil = { path = "../textutil" }
-serde.workspace = true
-serde_json.workspace = true
-crossbeam-channel = "0.5"
-regex = "1"
-log.workspace = true
-# Command-line parsing (src/args.rs). Only plain help and diagnostics: the CLI
-# declares no flatten_help/HelpAll actions and ships no completions yet.
-usage-rs = { version = "7.3.0", default-features = false, features = ["help", "diagnostics"] }
-# Unified diffs for workspace-edit previews (src/edit.rs).
-similar = "3.2"
-# `serve --listen-timeout` durations and the human-readable timings.
-humantime = "2.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-pprof = { version = "0.15", default-features = false, features = ["prost-codec"], optional = true }
 
 # The indexer allocates on its workers and frees on the writer and finisher
 # threads. musl's allocator serializes on one lock and glibc's contends on
@@ -66,4 +38,14 @@ default-features = false
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
+rmcp.workspace = true
+serde_json.workspace = true
+similar = "3.2"
+swlsp-indexer = { path = "../indexer" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
+swlsp-projectconfig = { path = "../projectconfig" }
+swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
+swlsp-uriutil = { path = "../uriutil" }
 tempfile = "3"
+tokio.workspace = true

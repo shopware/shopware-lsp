@@ -2,11 +2,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use swlsp_language::LanguageId;
 use swlsp_lsp::Context;
-use swlsp_lsp_protocol as protocol;
 use swlsp_rewrite::{Builder, CreateFilePlan, DocumentPlan, WorkspacePlan};
 use swlsp_shopware_entityschema::canonical_json;
 use swlsp_uriutil::file_uri;
@@ -15,29 +14,7 @@ use crate::scaffold::paths::{self, FileError, Stat};
 use crate::scaffold::symfony::{ensure_scaffold_target_available, namespace_for_directory};
 use crate::scaffold::{Provider, Result, Sorted, errorf, pascal_name};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ShopwareRequest {
-    pub kind: String,
-    #[serde(rename = "directoryUri")]
-    pub directory_uri: String,
-    pub name: String,
-    #[serde(skip_serializing_if = "Map::is_empty")]
-    pub options: Map<String, Value>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ShopwareResponse {
-    pub edit: Option<protocol::WorkspaceEdit>,
-    #[serde(rename = "primaryFileUri")]
-    pub primary_file_uri: String,
-    #[serde(
-        rename = "shopwareVersion",
-        default,
-        skip_serializing_if = "String::is_empty"
-    )]
-    pub shopware_version: String,
-}
+pub use swlsp_scaffold_protocol::{ShopwareRequest, ShopwareResponse};
 
 struct GeneratedFile {
     path: String,

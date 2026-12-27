@@ -5,8 +5,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::json;
-use swlsp_extension::{ExtensionIndexer, ShopwareExtension, ShopwareExtensionType};
 use swlsp_uriutil::filepath;
+
+/// Narrow read view over indexed extension paths so `swlsp-theme` does not
+/// depend on `swlsp-extension` or `swlsp-php`.
+pub trait ExtensionPaths: Send + Sync {
+    fn revision(&self) -> u64;
+    fn paths(&self) -> Vec<String>;
+}
 
 const ICON_DIRECTORY: [&str; 6] = ["Resources", "app", "storefront", "dist", "assets", "icon"];
 
@@ -25,15 +31,15 @@ struct IconRevision {
 /// Shopware Storefront itself.
 pub struct IconProvider {
     project_root: String,
-    extension_indexer: Arc<ExtensionIndexer>,
+    extension_paths: Arc<dyn ExtensionPaths>,
     tracked: Mutex<IconRevision>,
 }
 
 impl IconProvider {
-    pub fn new(project_root: impl Into<String>, extension_indexer: Arc<ExtensionIndexer>) -> Self {
+    pub fn new(project_root: impl Into<String>, extension_paths: Arc<dyn ExtensionPaths>) -> Self {
         Self {
             project_root: project_root.into(),
-            extension_indexer,
+            extension_paths,
             tracked: Mutex::default(),
         }
     }
@@ -42,7 +48,7 @@ impl IconProvider {
     /// extensions, and the icon files themselves, which are re-listed at most
     /// every [`RECHECK_INTERVAL`] because the scanner does not see them.
     pub fn revision(&self) -> u64 {
-        let extensions = swlsp_indexer::Revisioned::revision(&self.extension_indexer);
+        let extensions = self.extension_paths.revision();
         let mut tracked = self.tracked.lock().unwrap_or_else(PoisonError::into_inner);
         if tracked
             .checked_at
@@ -78,12 +84,8 @@ impl IconProvider {
         hasher.finish()
     }
 
-    fn extensions(&self) -> Vec<ShopwareExtension> {
-        let mut extensions: Vec<ShopwareExtension> = self
-            .extension_indexer
-            .get_all()
-            .map(|all| all.to_vec())
-            .unwrap_or_default();
+    fn extensions(&self) -> Vec<String> {
+        let mut extensions = self.extension_paths.paths();
         let defaults = [
             filepath::join(&[self.project_root.as_str(), "src", "Storefront"]),
             filepath::join(&[
@@ -103,28 +105,23 @@ impl IconProvider {
         ];
         // Only the first existing default Storefront is added.
         if let Some(path) = defaults.into_iter().find(|path| Path::new(path).exists()) {
-            extensions.push(ShopwareExtension {
-                name: "Storefront".to_owned(),
-                kind: ShopwareExtensionType::Bundle,
-                path,
-                permissions: Vec::new(),
-            });
+            extensions.push(path);
         }
         extensions
     }
 
     /// The extension root: bundle extensions point at their class file,
     /// `Resources/` is next to it.
-    fn extension_root(extension: &ShopwareExtension) -> String {
-        if filepath::ext(&extension.path).eq_ignore_ascii_case(".php") {
-            filepath::dir(&extension.path)
+    fn extension_root(path: &str) -> String {
+        if filepath::ext(path).eq_ignore_ascii_case(".php") {
+            filepath::dir(path)
         } else {
-            extension.path.clone()
+            path.to_owned()
         }
     }
 
-    fn icon_directory(extension: &ShopwareExtension, rest: &[&str]) -> String {
-        let base = Self::extension_root(extension);
+    fn icon_directory(path: &str, rest: &[&str]) -> String {
+        let base = Self::extension_root(path);
         let mut parts = vec![base.as_str()];
         parts.extend(ICON_DIRECTORY);
         parts.extend(rest);
@@ -134,8 +131,8 @@ impl IconProvider {
     /// The icon pack directories of an extension: those its `theme.json`
     /// names under `iconSets` (relative to `Resources/`), and the packs in
     /// the built default directory.
-    fn pack_directories(extension: &ShopwareExtension) -> Vec<(String, String)> {
-        let root = Self::extension_root(extension);
+    fn pack_directories(path: &str) -> Vec<(String, String)> {
+        let root = Self::extension_root(path);
         let resources = filepath::join(&[root.as_str(), "Resources"]);
         let mut result = Vec::new();
         if let Ok(source) = std::fs::read(filepath::join(&[resources.as_str(), "theme.json"])) {
@@ -162,7 +159,7 @@ impl IconProvider {
                 }
             }
         }
-        if let Ok(entries) = std::fs::read_dir(Self::icon_directory(extension, &[])) {
+        if let Ok(entries) = std::fs::read_dir(Self::icon_directory(path, &[])) {
             for entry in entries.flatten() {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     let name = entry.file_name().to_string_lossy().into_owned();
@@ -234,6 +231,17 @@ impl IconProvider {
 mod tests {
     use super::*;
 
+    struct StaticExtensions(Vec<String>);
+
+    impl ExtensionPaths for StaticExtensions {
+        fn revision(&self) -> u64 {
+            1
+        }
+        fn paths(&self) -> Vec<String> {
+            self.0.clone()
+        }
+    }
+
     #[test]
     fn lists_icon_packs_from_default_storefront_and_extensions() {
         let project = tempfile::tempdir().unwrap();
@@ -259,17 +267,10 @@ mod tests {
         )
         .unwrap();
 
-        let cache = tempfile::tempdir().unwrap();
-        let indexer = Arc::new(ExtensionIndexer::new(cache.path(), None).unwrap());
-        indexer
-            .index(&swlsp_indexer::ParsedFile::new(
-                format!("{plugin}/Demo.php"),
-                b"<?php\nnamespace Demo;\nclass Demo extends \\Shopware\\Core\\Framework\\Plugin {}\n".to_vec(),
-            ))
-            .unwrap();
+        let extensions = Arc::new(StaticExtensions(vec![format!("{plugin}/Demo.php")]));
         // Bundle paths point at the class file; its `Resources/` sibling
         // holds the plugin icons.
-        let provider = IconProvider::new(root.clone(), indexer.clone());
+        let provider = IconProvider::new(root.clone(), extensions);
         assert_eq!(provider.icon_packs(), ["brand", "custom", "default"]);
         assert_eq!(provider.icons("default"), ["arrow"]);
         assert_eq!(provider.icons("custom"), ["star"]);
@@ -289,8 +290,6 @@ mod tests {
             filepath::join(&[&plugin_icons, "default/arrow.svg"])
         );
         assert_eq!(provider.icon("default", "missing"), "");
-        use swlsp_indexer::Indexer;
-        indexer.close().unwrap();
     }
 
     #[test]
@@ -301,9 +300,7 @@ mod tests {
             format!("{root}/src/Storefront/Resources/app/storefront/dist/assets/icon/default");
         std::fs::create_dir_all(&icons).unwrap();
         std::fs::write(format!("{icons}/arrow.svg"), "<svg/>").unwrap();
-        let cache = tempfile::tempdir().unwrap();
-        let indexer = Arc::new(ExtensionIndexer::new(cache.path(), None).unwrap());
-        let provider = IconProvider::new(root, indexer);
+        let provider = IconProvider::new(root, Arc::new(StaticExtensions(Vec::new())));
 
         let first = provider.revision();
         std::thread::sleep(RECHECK_INTERVAL + Duration::from_millis(50));

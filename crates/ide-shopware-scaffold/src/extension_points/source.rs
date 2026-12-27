@@ -1,6 +1,7 @@
 //! What the source of a class publishes: extensions and events.
 
 use std::collections::{BTreeMap, BTreeSet};
+use swlsp_php::DocumentTypeExt as _;
 
 use swlsp_lsp_phpanalysis::State;
 use swlsp_parser_php::query as phpquery;

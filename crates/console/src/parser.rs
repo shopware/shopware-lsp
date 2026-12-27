@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use swlsp_indexer::ParsedFile;
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::{
     PHP_ARRAY, PHP_CLASS_CONST_DECLARATION, PHP_MEMBER_ACCESS, PHP_MEMBER_CALL, PHP_NAME,
     PHP_SCOPED_ACCESS, PHP_STRING, TK_COMMA, TK_EQUALS,
 };
 use swlsp_parser_xml::query as xml;
+use swlsp_store::ParsedFile;
 use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 use swlsp_textutil::eq_ignore_case;

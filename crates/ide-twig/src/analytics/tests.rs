@@ -1,9 +1,9 @@
 use super::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::Context;
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 use swlsp_symfony::{RouteIndexer, ServiceIndex};
 use swlsp_twig::TwigIndexer;
 use swlsp_twigcomponent::Index as ComponentIndex;
@@ -33,7 +33,8 @@ impl UsageIndexes {
         let routes = open_routes(cache);
         let services = open_services(root, cache, php);
         let components = open_components(cache);
-        components.set_dependencies(
+        crate::set_component_test_deps(
+            &components,
             Some(php.clone()),
             Some(services.clone()),
             Some(twig.clone()),
@@ -159,7 +160,7 @@ fn twig_component_catalog_aggregates_metadata_syntax_and_locations() {
     let php = open_php(cache);
     let twig = open_twig(cache);
     let components = open_components(cache);
-    components.set_dependencies(Some(php.clone()), None, Some(twig.clone()));
+    crate::set_component_test_deps(&components, Some(php.clone()), None, Some(twig.clone()));
 
     let class_path = write_fixture(
         root,
@@ -259,7 +260,12 @@ final class Search
     close(twig.as_ref());
     let restored_twig = open_twig(cache);
     let restored_components = open_components(cache);
-    restored_components.set_dependencies(Some(php.clone()), None, Some(restored_twig.clone()));
+    crate::set_component_test_deps(
+        &restored_components,
+        Some(php.clone()),
+        None,
+        Some(restored_twig.clone()),
+    );
     let restored = TwigComponentCatalogProvider::new(Some(restored_components.clone()))
         .catalog(&ctx(), &request)
         .unwrap();

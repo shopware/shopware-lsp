@@ -2,7 +2,7 @@ use super::*;
 use crate::definition::php_common::test_support::*;
 use std::path::Path;
 use std::sync::Arc;
-use swlsp_indexer::Indexer;
+use swlsp_store::Indexer;
 use swlsp_uriutil::file_uri;
 
 fn cache(dir: &Path) -> std::path::PathBuf {

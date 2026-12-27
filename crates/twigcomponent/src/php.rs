@@ -13,7 +13,7 @@ use crate::twig::{
     range_contains_cursor, unique_live_event_argument_references, unique_live_event_references,
     unique_props,
 };
-use swlsp_twig::DocumentMemo;
+use swlsp_syntax::DocumentMemo;
 
 pub(crate) const AS_TWIG_COMPONENT: &str = "Symfony\\UX\\TwigComponent\\Attribute\\AsTwigComponent";
 pub(crate) const AS_LIVE_COMPONENT: &str = "Symfony\\UX\\LiveComponent\\Attribute\\AsLiveComponent";

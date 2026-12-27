@@ -13,14 +13,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::{
-    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, ResultExt,
-    Store, TransactionalClearer, TransactionalRemover,
-};
 use swlsp_parser_js::query as jsquery;
 use swlsp_parser_js::syntax::{
     JS_ARGUMENT, JS_ARROW_FUNCTION, JS_FUNCTION, JS_IDENTIFIER, JS_MEMBER_EXPRESSION, JS_METHOD,
     JS_STRING, JS_VARIABLE_DECLARATION, TK_KEYWORD,
+};
+use swlsp_store::{
+    DataIndexer, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, ResultExt,
+    Store, TransactionalClearer, TransactionalRemover,
 };
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
@@ -28,6 +28,27 @@ const VERBS: &[&str] = &["get", "post", "patch", "put", "delete"];
 /// A part of a path that is only known at runtime.
 pub const API_PATH_WILDCARD: &str = "\u{0}";
 const WILDCARD: &str = API_PATH_WILDCARD;
+
+/// One indexed API route as the Administration IDE layer sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdminApiRoute {
+    pub path: String,
+    pub methods: Vec<String>,
+    pub file_path: String,
+    pub line: u32,
+}
+
+/// Read-only view of indexed routes for Administration API route navigation
+/// and diagnostics, decoupling the Administration IDE crates from
+/// `swlsp-symfony`.
+pub trait AdminApiRouteLookup: Send + Sync {
+    fn revision(&self) -> u64;
+    fn routes(&self) -> Result<Vec<AdminApiRoute>>;
+}
+
+/// Type-erased [`AdminApiRouteLookup`] handle registered on workspace services.
+#[derive(Clone)]
+pub struct AdminApiRoutes(pub Arc<dyn AdminApiRouteLookup>);
 
 /// A request `httpClient` sends to a declared Admin API action route.
 pub struct ApiRequest {

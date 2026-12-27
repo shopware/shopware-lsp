@@ -5,18 +5,17 @@
 //!
 //! # Transport
 //!
-//! Framing and message types come from `tower-lsp-server`, driven by a small
-//! Tokio runtime at the I/O edge while analysis stays synchronous. The
-//! transport calls a raw `tower::Service` once per incoming message in
-//! arrival order; the service handles `$/cancelRequest` itself and enqueues
-//! everything else onto one worker thread that executes requests and
-//! document notifications strictly in arrival order (so a `didChange` can
-//! never race a completion). Cancellation is a token checked cooperatively by
-//! providers, not a dropped future, and diagnostics/indexing run on
-//! lifecycle-managed background threads. The typed `LanguageServer` trait is
-//! not used: it would deserialize into its own types and drop fields those
-//! types do not model. Blocking streams (stdio, sockets, in-process pipes)
-//! reach the runtime through [`async_io`].
+//! `Content-Length` JSON-RPC 2.0 framing runs on a small Tokio runtime at the
+//! I/O edge while analysis stays synchronous. Incoming frames are handled in
+//! arrival order: `$/cancelRequest` cancels queued or running requests before
+//! entering the queue, client responses route directly back to pending
+//! server-to-client calls, and everything else is enqueued onto one worker
+//! thread that executes requests and document notifications strictly in arrival
+//! order (so a `didChange` can never race a completion). Cancellation is a
+//! token checked cooperatively by providers, not a dropped future, and
+//! diagnostics/indexing run on lifecycle-managed background threads. Blocking
+//! streams (stdio, sockets, in-process pipes) reach the runtime through
+//! [`async_io`].
 //!
 //! # Positions
 //!

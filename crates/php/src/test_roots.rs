@@ -34,12 +34,12 @@ impl PackageTests {
             return false;
         };
         if package.iter().any(|part| part == "vendor")
-            || swlsp_indexer::should_skip_relative_path(&package.to_string_lossy())
+            || swlsp_store::should_skip_relative_path(&package.to_string_lossy())
             || relative.strip_prefix(tests).is_ok_and(|rest| {
                 rest.iter().any(|part| {
                     let part = part.to_string_lossy();
                     part == "vendor"
-                        || (part != "tests" && swlsp_indexer::should_skip_relative_path(&part))
+                        || (part != "tests" && swlsp_store::should_skip_relative_path(&part))
                 })
             })
         {

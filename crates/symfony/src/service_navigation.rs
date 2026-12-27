@@ -1,7 +1,7 @@
 //! Navigation over service definitions and prototypes.
 
-use swlsp_indexer::Result;
 use swlsp_php_semantic::Symbol;
+use swlsp_store::Result;
 use swlsp_syntax::{LineIndex, Tree};
 
 use crate::model::{Service, ServicePrototype};

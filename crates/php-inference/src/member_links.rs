@@ -2,6 +2,7 @@
 
 pub(crate) mod phpunit;
 
+use crate::DocumentTypeExt as _;
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::*;
 use swlsp_php_resolver::{MemberResolver, NameContext};

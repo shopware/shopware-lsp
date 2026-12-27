@@ -10,6 +10,11 @@ publish.workspace = true
 # checkout at SHOPWARE_LSP_REAL_WORLD_ROOT or ~/Developer/sw-trunk.
 integration = []
 
+[[test]]
+name = "real_world"
+path = "tests/real_world/main.rs"
+required-features = ["integration"]
+
 [dependencies]
 thiserror.workspace = true
 swlsp-admin = { path = "../admin" }
@@ -21,8 +26,12 @@ swlsp-environment = { path = "../environment" }
 swlsp-event = { path = "../event" }
 swlsp-extension = { path = "../extension" }
 swlsp-feature = { path = "../feature" }
+swlsp-http-fetch = { path = "../http-fetch" }
 swlsp-ide = { path = "../ide" }
+swlsp-ide-php-support = { path = "../ide-php-support" }
 swlsp-ide-admin = { path = "../ide-admin" }
+swlsp-ide-admin-authoring = { path = "../ide-admin-authoring" }
+swlsp-ide-admin-diagnostics = { path = "../ide-admin-diagnostics" }
 swlsp-ide-format = { path = "../ide-format" }
 swlsp-ide-php = { path = "../ide-php" }
 swlsp-ide-shopware = { path = "../ide-shopware" }
@@ -31,7 +40,12 @@ swlsp-ide-shopware-review = { path = "../ide-shopware-review" }
 swlsp-ide-shopware-scaffold = { path = "../ide-shopware-scaffold" }
 swlsp-ide-style = { path = "../ide-style" }
 swlsp-ide-symfony = { path = "../ide-symfony" }
+swlsp-ide-symfony-authoring = { path = "../ide-symfony-authoring" }
+swlsp-ide-symfony-components = { path = "../ide-symfony-components" }
+swlsp-ide-symfony-diagnostics = { path = "../ide-symfony-diagnostics" }
 swlsp-ide-twig = { path = "../ide-twig" }
+swlsp-ide-twig-completion = { path = "../ide-twig-completion" }
+swlsp-ide-twig-diagnostics = { path = "../ide-twig-diagnostics" }
 swlsp-indexer = { path = "../indexer" }
 swlsp-integration = { path = "../integration" }
 swlsp-lsp = { path = "../lsp" }
@@ -52,6 +66,7 @@ swlsp-shopware = { path = "../shopware" }
 swlsp-shopware-dal = { path = "../shopware-dal" }
 swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
 swlsp-snippet = { path = "../snippet" }
+swlsp-store = { path = "../store" }
 swlsp-style = { path = "../style" }
 swlsp-symfony = { path = "../symfony" }
 swlsp-symfonyconfig = { path = "../symfonyconfig" }
@@ -65,12 +80,7 @@ swlsp-twigcomponent = { path = "../twigcomponent" }
 swlsp-uriutil = { path = "../uriutil" }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
 log.workspace = true
-
-# Marks new workspace cache directories no-copy-on-write (`cache.rs`).
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 
 [dev-dependencies]
 swlsp-language = { path = "../language" }

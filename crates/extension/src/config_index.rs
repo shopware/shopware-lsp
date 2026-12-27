@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
@@ -253,7 +253,7 @@ impl TransactionalClearer for ConfigIndex {
 
 /// Advanced by every committed change to the indexed configuration files and
 /// by every change to their open-document overlays.
-impl swlsp_indexer::Revisioned for ConfigIndex {
+impl swlsp_store::Revisioned for ConfigIndex {
     fn revision(&self) -> u64 {
         self.repository.revision()
             + self

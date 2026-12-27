@@ -1,5 +1,5 @@
-use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_php::PhpIndex;
+use swlsp_store::{Indexer, ParsedFile};
 
 use super::*;
 use crate::controller::parse_controller_reference;

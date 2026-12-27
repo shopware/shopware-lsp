@@ -242,7 +242,7 @@ impl Catalog {
 
 #[test]
 fn concurrent_readers_share_one_snapshot_per_revision() {
-    use swlsp_indexer::{Indexer, ParsedFile};
+    use swlsp_store::{Indexer, ParsedFile};
 
     let cache = tempfile::tempdir().unwrap();
     let index = Arc::new(Index::new(cache.path(), None).unwrap());

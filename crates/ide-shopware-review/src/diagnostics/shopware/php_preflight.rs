@@ -4,6 +4,7 @@
 
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::*;
+use swlsp_php::DocumentTypeExt as _;
 use swlsp_php_semantic::{Document, SymbolKind};
 use swlsp_php_types::{Kind, Type};
 use swlsp_shopware::{SALES_CHANNEL_REPOSITORY_CLASS, entity_name_from_identifier};

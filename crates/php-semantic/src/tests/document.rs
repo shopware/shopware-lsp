@@ -163,7 +163,10 @@ fn document_type_facts_and_scopes() {
             ..TypeFact::default()
         },
     );
-    assert_eq!(document.type_of(variable).ty, Type::string());
+    assert_eq!(
+        document.stored_type_of(variable).unwrap().ty,
+        Type::string()
+    );
     assert_eq!(document.scope_at(10).map(|scope| scope.id), Some(1));
     assert_eq!(document.scope_at(17).map(|scope| scope.id), Some(0));
     assert!(document.scope_at(30).is_none());
@@ -187,7 +190,7 @@ fn document_compacts_type_facts_without_reasons() {
     );
     assert!(document.type_facts.is_empty());
     assert_eq!(document.type_fact_count(), 1);
-    let fact = document.type_of(&node);
+    let fact = document.stored_type_of(&node).unwrap();
     assert_eq!(fact.ty, Type::string());
     assert_eq!(fact.confidence, Confidence::Inferred);
     assert_eq!(fact.source, TypeSource::Assignment);
@@ -197,7 +200,7 @@ fn document_compacts_type_facts_without_reasons() {
     document.delete_type_fact(identity);
     assert_eq!(document.type_fact_count(), 0);
     assert_eq!(cloned.type_fact_count(), 1);
-    assert_eq!(cloned.type_of(&node).ty, Type::string());
+    assert_eq!(cloned.stored_type_of(&node).unwrap().ty, Type::string());
 
     cloned.set_type_fact(
         identity,
@@ -210,7 +213,7 @@ fn document_compacts_type_facts_without_reasons() {
         },
     );
     assert!(cloned.type_facts.is_empty());
-    assert_eq!(cloned.type_of(&node).reason, "assignment");
+    assert_eq!(cloned.stored_type_of(&node).unwrap().reason, "assignment");
 
     cloned.set_type_fact(
         identity,
@@ -330,7 +333,7 @@ fn compact_type_fact_reasons_round_trip() {
 fn literal_types_come_from_syntax() {
     let root = swlsp_parser_php::root("<?php 42;");
     let number = &swlsp_parser_php::query::nodes(&root, &[PHP_NUMBER])[0];
-    let fact = Document::default().type_of(number);
+    let fact = Document::default().type_of_with(number, swlsp_php_literal::type_of);
     assert_eq!(fact.ty.to_string(), "42");
     assert_eq!(fact.source, TypeSource::Literal);
 }

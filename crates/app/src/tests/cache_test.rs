@@ -20,8 +20,15 @@ mod manage {
     use swlsp_lsp::Context;
 
     use crate::cache_manage::commands;
-    use crate::tests::workspace_test::open_workspace;
-    use crate::{CacheState, ClearScope, clear_caches, list_caches, project_cache_folder_in};
+    use crate::{
+        CacheState, ClearScope, Workspace, clear_caches, list_caches, project_cache_folder_in,
+    };
+
+    fn open_workspace(root: &Path, cache: &Path) -> Workspace {
+        let root = root.to_string_lossy();
+        let server = swlsp_lsp::Server::new(None, &root, "test");
+        Workspace::new_in(&Context::background(), &root, &server, cache).expect("create workspace")
+    }
 
     /// Opens and closes a workspace, leaving its cache behind.
     fn used_cache(project: &Path, base: &Path) -> std::path::PathBuf {

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     SupplementalPathIndexer, SupplementalSyntaxIndexer, TransactionalClearer, TransactionalRemover,
     path_fingerprint,
@@ -1194,7 +1194,7 @@ fn assetic_bundle_base_path(package_name: &str) -> String {
 
 /// Advanced by every committed change to the indexed resources, usages and
 /// packages, and by changes of the compiled Assetic resources.
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         self.records.revision()
             + self.usages.revision()

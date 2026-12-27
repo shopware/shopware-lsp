@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 swlsp-parser-yaml = { path = "../parser-yaml" }
-swlsp-shopware-entityschema = { path = "../shopware-entityschema" }
+swlsp-entityschema-model = { path = "../entityschema-model" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

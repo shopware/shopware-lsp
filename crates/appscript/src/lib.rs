@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use swlsp_indexer::{
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
@@ -237,7 +237,7 @@ fn join(results: [Result<()>; 3]) -> Result<()> {
 }
 
 /// Advanced by every committed change to hooks, facades or script registrations.
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         self.hooks.revision() + self.facades.revision() + self.registrations.revision()
     }

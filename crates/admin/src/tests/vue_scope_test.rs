@@ -2,7 +2,7 @@
 use super::support::*;
 use crate::*;
 
-use swlsp_indexer::Indexer;
+use swlsp_store::Indexer;
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()

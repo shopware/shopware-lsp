@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use swlsp_indexer::CancelToken;
+use swlsp_store::CancelToken;
 
 use super::*;
 

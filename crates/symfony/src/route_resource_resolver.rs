@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use swlsp_indexer::{CancelToken, FileScanner, Result};
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::{Flags, SymbolKind};
+use swlsp_store::CancelToken;
 
 use crate::route_resource::{
     MAX_ROUTE_RESOURCE_FILES, RouteResourceReference, route_resource_files,
@@ -21,15 +21,7 @@ const BUNDLE_RESOURCE_ROOTS: &[&str] =
     &["Resources/config", "config", "Controller", "src/Controller"];
 
 /// Indexed workspace paths below a directory (implemented by the scanner).
-pub trait IndexedResourcePaths: Send + Sync {
-    fn resource_paths(&self, directory: &str, limit: usize) -> Result<Vec<String>>;
-}
-
-impl IndexedResourcePaths for FileScanner {
-    fn resource_paths(&self, directory: &str, limit: usize) -> Result<Vec<String>> {
-        FileScanner::resource_paths(self, directory, limit)
-    }
-}
+pub use swlsp_store::ResourcePathLookup as IndexedResourcePaths;
 
 /// A conventional bundle file offered for `@Bundle/...` completion.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

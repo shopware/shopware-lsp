@@ -4,11 +4,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use swlsp_indexer::{
+use swlsp_php::PhpIndex;
+use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
-use swlsp_php::PhpIndex;
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
 use crate::candidate::{TYPE_CANDIDATE, doctrine_candidates};
@@ -309,8 +309,8 @@ impl TransactionalClearer for Index {
 
 /// Advanced by every committed change to the type registrations and by the
 /// DAL index entity tables resolve through.
-impl swlsp_indexer::Revisioned for Index {
+impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
-        self.type_registrations.revision() + swlsp_indexer::Revisioned::revision(&self.dal())
+        self.type_registrations.revision() + swlsp_store::Revisioned::revision(&self.dal())
     }
 }

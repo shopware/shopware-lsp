@@ -1,0 +1,30 @@
+[package]
+name = "swlsp-ide-admin-authoring"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+swlsp-syntax.workspace = true
+swlsp-ide = { path = "../ide" }
+swlsp-lsp = { path = "../lsp" }
+swlsp-language = { path = "../language" }
+swlsp-admin = { path = "../admin" }
+swlsp-uriutil = { path = "../uriutil" }
+swlsp-parser-js = { path = "../parser-js" }
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-textutil = { path = "../textutil" }
+serde_json.workspace = true
+swlsp-extension = { path = "../extension" }
+swlsp-parser-twig = { path = "../parser-twig" }
+swlsp-rewrite = { path = "../rewrite" }
+regex = "1"
+serde.workspace = true
+thiserror.workspace = true
+swlsp-suggestion = { path = "../suggestion" }
+unicode-general-category = "1.1.0"
+
+[dev-dependencies]
+swlsp-indexer = { path = "../indexer" }
+tempfile = "3"

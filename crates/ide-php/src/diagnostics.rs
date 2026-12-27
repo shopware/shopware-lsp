@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use swlsp_ide::inspections::{BoundInspection, DeclaredAnalyzer};
 use swlsp_ide::{Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{DocumentObserver, TextDocument};
 use swlsp_lsp_phpsemantic::Provider as PhpFeatures;
@@ -105,7 +106,7 @@ fn register_language_levels_observer(server: &Registrar<'_>, levels: &Arc<Langua
 }
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
-    register_language_levels_observer(server, &s.php_language_levels);
+    register_language_levels_observer(server, &s.php_language_levels());
     server.rule_help("php", crate::inspections::help::PHP);
     server.inspection(semantic_inspection(s.require::<PhpFeatures>()));
     server.inspection(crate::inspections::new_php_imports(s.php()));

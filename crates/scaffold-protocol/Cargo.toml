@@ -1,0 +1,12 @@
+[package]
+name = "swlsp-scaffold-protocol"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+swlsp-lsp-protocol = { path = "../lsp-protocol" }
+swlsp-entityschema-model = { path = "../entityschema-model" }

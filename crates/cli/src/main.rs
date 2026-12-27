@@ -16,7 +16,7 @@ fn main() {
     let cancel = swlsp_cli::Cancel::new();
     install_interrupt_handler(cancel.clone());
     enable_terminal_sequences();
-    let mut runner = swlsp_cli::Runner::new(swlsp_cli::Options {
+    let mut runner = swlsp_cli::new_runner(swlsp_cli::Options {
         version: version.to_owned(),
         license: LICENSE.to_owned(),
         third_party_notices: THIRD_PARTY_NOTICES.to_owned(),

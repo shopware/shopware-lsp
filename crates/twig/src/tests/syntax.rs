@@ -1,6 +1,6 @@
-use swlsp_indexer::ParsedFile;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::TWIG_LITERAL_STRING;
+use swlsp_store::ParsedFile;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 use crate::*;

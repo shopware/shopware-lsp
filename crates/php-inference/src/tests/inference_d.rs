@@ -1,3 +1,4 @@
+use crate::DocumentTypeExt as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

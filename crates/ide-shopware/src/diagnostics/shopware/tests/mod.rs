@@ -9,7 +9,7 @@ mod dal_field;
 mod snippet_files;
 
 fn index_product_fields(dal: &swlsp_shopware_dal::Index) {
-    use swlsp_indexer::{Indexer, ParsedFile};
+    use swlsp_store::{Indexer, ParsedFile};
     dal.index(&ParsedFile::from_source("/project/Definitions.php", r"<?php
 class ProductDefinition extends EntityDefinition {
     const ENTITY_NAME = 'product';

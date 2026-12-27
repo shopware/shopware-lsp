@@ -3,18 +3,29 @@
 use std::sync::Arc;
 
 use swlsp_ide::{Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     let twig = s.require::<swlsp_twig::TwigIndexer>();
     let twig_components = s.require::<swlsp_twigcomponent::Index>();
+    let routes = s.require::<swlsp_symfony::RouteIndexer>();
+    let services = s.require::<swlsp_symfony::ServiceIndex>();
     definitions(server, s, &twig, &twig_components);
     references(server, s, &twig, &twig_components);
     hovers(server, s, &twig, &twig_components);
     server.code_lens(Arc::new(crate::codelens::TwigCodeLensProvider::new(Some(
-        twig,
+        twig.clone(),
     ))));
     server.code_lens(Arc::new(
         crate::codelens::TwigComponentRelatedCodeLensProvider::new(Some(twig_components), s.php()),
+    ));
+    server.code_lens(Arc::new(
+        crate::codelens::RelatedNavigationCodeLensProvider::new(
+            Some(twig),
+            s.php(),
+            Some(routes),
+            Some(services),
+        ),
     ));
 }
 

@@ -38,7 +38,7 @@ impl VendorPackages {
     /// Reads the root manifest once so later lookups only stat candidate
     /// package directories.
     pub fn new(project_root: &str) -> Self {
-        let root = PathBuf::from(crate::paths::clean(project_root));
+        let root = PathBuf::from(swlsp_store::internal::clean(project_root));
         let mut packages = Self {
             root: Some(root.clone()),
             ..Self::default()
@@ -107,7 +107,7 @@ impl VendorPackages {
         if candidate.is_empty() {
             return false;
         }
-        if let Some(duplicate) = crate::store::read_lock(&self.cached).get(&candidate) {
+        if let Some(duplicate) = swlsp_store::internal::read_lock(&self.cached).get(&candidate) {
             return *duplicate;
         }
         let duplicate = self.replaced.contains(&candidate)
@@ -115,7 +115,7 @@ impl VendorPackages {
                 .join("vendor")
                 .join(candidate.replace('/', std::path::MAIN_SEPARATOR_STR))
                 .exists();
-        crate::store::write_lock(&self.cached).insert(candidate, duplicate);
+        swlsp_store::internal::write_lock(&self.cached).insert(candidate, duplicate);
         duplicate
     }
 }

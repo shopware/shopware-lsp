@@ -1,0 +1,48 @@
+//! Symfony completion.
+
+use std::sync::Arc;
+
+use crate::completion::*;
+use swlsp_ide::{Registrar, Services};
+use swlsp_ide_php_support::ServicesPhpExt as _;
+use swlsp_symfony::IndexedResourcePaths;
+
+pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
+    let php = || s.php();
+    let services = s.require::<swlsp_symfony::ServiceIndex>();
+    let routes = s.require::<swlsp_symfony::RouteIndexer>();
+    server.completion(Arc::new(ResponseConstantCompletionProvider::new(php())));
+    server.completion(Arc::new(ConsoleHelperCompletionProvider::new(php())));
+    server.completion(Arc::new(ConsoleCompletionProvider::new(
+        s.require::<swlsp_console::Index>(),
+        php(),
+    )));
+    server.completion(Arc::new(SymfonyConfigCompletionProvider::new(
+        s.require::<swlsp_symfonyconfig::Index>(),
+    )));
+    server.completion(Arc::new(YamlServiceAuthoringCompletionProvider::new(
+        s.php_index().project(),
+    )));
+    server.completion(Arc::new(YamlRouteAuthoringCompletionProvider::new(Some(
+        routes.clone(),
+    ))));
+    server.completion(Arc::new(ServiceCompletionProvider::new(
+        Some(services.clone()),
+        php(),
+    )));
+    server.completion(Arc::new(TranslationCompletionProvider::new(
+        Some(s.require::<swlsp_translation::Index>()),
+        php(),
+    )));
+    server.completion(Arc::new(ControllerCompletionProvider::new(
+        php(),
+        Some(services),
+        Some(routes.clone()),
+    )));
+    server.completion(Arc::new(RouteCompletionProvider::new(routes, php())));
+    let paths: Arc<dyn IndexedResourcePaths> = s.paths.clone();
+    server.completion(Arc::new(BundleResourceCompletionProvider::new(
+        php(),
+        Some(paths),
+    )));
+}

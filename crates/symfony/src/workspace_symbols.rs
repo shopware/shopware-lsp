@@ -1,6 +1,6 @@
 //! Workspace symbols for services, parameters, and routes.
 
-use swlsp_indexer::{
+use swlsp_store::{
     ParsedFile, WORKSPACE_SYMBOL_PRIORITY_FRAMEWORK, WorkspaceSymbol, WorkspaceSymbolKind,
     WorkspaceSymbolRange,
 };

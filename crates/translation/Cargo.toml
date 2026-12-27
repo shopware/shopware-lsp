@@ -9,7 +9,7 @@ publish.workspace = true
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-syntax.workspace = true
-swlsp-indexer = { path = "../indexer" }
+swlsp-store = { path = "../store" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-xml = { path = "../parser-xml" }

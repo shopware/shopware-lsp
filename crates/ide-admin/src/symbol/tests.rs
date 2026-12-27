@@ -330,11 +330,13 @@ fn admin_document_symbols_nest_live_slots_under_twig_blocks() {
         "src/Administration/Resources/app/administration/src/app/component/sw-card/template.html.twig",
     );
     let definition = p(&path.parent().unwrap().join("index.js"));
-    let mut component = VueComponent::default();
-    component.name = "sw-card".to_owned();
-    component.file_path = definition.clone();
-    component.definition_path = definition;
-    component.template_path = p(&path);
+    let component = VueComponent {
+        name: "sw-card".to_owned(),
+        file_path: definition.clone(),
+        definition_path: definition,
+        template_path: p(&path),
+        ..Default::default()
+    };
     admin.save_component(&component).unwrap();
     let source = r#"{# @deprecated Use sw_card_body instead. #}
 {% block sw_card_content %}

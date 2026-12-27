@@ -39,6 +39,7 @@ fn style_class_definition_navigates_from_twig_to_nested_scss() {
 
 #[test]
 fn style_class_definition_uses_live_vue_template_and_style() {
+    std::hint::black_box(swlsp_parser_vue::parse as fn(&str) -> _);
     let root = tempfile::tempdir().unwrap();
     let index = Arc::new(swlsp_style::Index::new(cache(root.path()), None).unwrap());
     let path = p(&root.path().join("component.vue"));

@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use swlsp_indexer::{CancelToken, Indexer, ParsedFile, PreparingIndexer};
 use swlsp_php::PhpIndex;
+use swlsp_store::{CancelToken, Indexer, ParsedFile, PreparingIndexer};
 use swlsp_syntax::{SyntaxNodeExt, TextSize};
 
 use super::*;
