@@ -1613,6 +1613,12 @@ but an editor may still move the file without updating references.
 - Twig related-item code lenses for reverse includes/imports, extending
   templates, same-name overrides, ancestor blocks, and transitive block
   implementations, with open-document inheritance/block overlays
+- Code lenses above a block that name the other extensions overriding it, such
+  as "Also overridden by MollieShopware and SwagPayPal (without parent())", and
+  open their overrides. An override without `parent()` can drop what other
+  extensions add to the block. Every extension in the workspace counts, active
+  or not. The lenses claim no order: it depends on the template priorities, the
+  installed extensions and the theme. Administration blocks are not covered
 - Twig filter and function completion with snippet support
 - Deprecated Twig function/filter metadata from callable options and callback
   deprecation triggers, plus typed PHP member deprecations from PHPDoc or

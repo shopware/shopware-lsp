@@ -11,7 +11,7 @@ use swlsp_parser_twig::query::find_previous_block_comments;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 
 use crate::documentation::documentation_before;
-use crate::missing_block::{BlockLinks, block_links, is_top_level};
+use crate::missing_block::{BlockLinks, block_links, calls_parent, is_embedded, is_top_level};
 use crate::path::{VERSION_COMMENT_PREFIX, bundle_name_by_path, convert_to_relative_path};
 use crate::reference::{TemplateReferenceKind, twig_template_references};
 
@@ -73,6 +73,10 @@ pub struct TwigBlock {
     pub deprecation: String,
     /// Written directly in the template, not inside another construct.
     pub top_level: bool,
+    /// Part of an `embed`, whose blocks belong to the embedded template.
+    pub embedded: bool,
+    /// Renders what the parent template has in this block.
+    pub calls_parent: bool,
 }
 
 pub(crate) fn calculate_block_hash(content: &str) -> String {
@@ -152,6 +156,8 @@ fn find_blocks(root: &SyntaxNode, source: &str, line_index: &LineIndex, file: &m
                 version_comment,
                 deprecation,
                 top_level: is_top_level(&node),
+                embedded: is_embedded(&node),
+                calls_parent: calls_parent(&node),
             },
         );
     }

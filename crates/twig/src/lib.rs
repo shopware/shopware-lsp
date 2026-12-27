@@ -102,6 +102,7 @@ pub use path::{
     VERSION_COMMENT_PREFIX, convert_to_relative_path, format_version_comment,
     is_excluded_twig_path, is_storefront_dist_directory, is_storefront_template,
     is_template_asset_path, is_upstream_template, same_path, script_include_name, template_names,
+    without_bundle,
 };
 pub use php_access::*;
 pub use php_call::*;

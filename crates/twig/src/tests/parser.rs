@@ -251,3 +251,30 @@ fn compare_fold_matches_lowercase_ordering() {
         std::cmp::Ordering::Greater
     );
 }
+
+#[test]
+fn blocks_know_whether_they_call_parent_for_themselves() {
+    let file = parse_twig(
+        "/plugin/Resources/views/page.html.twig",
+        "{% block plain %}{{ parent() }}{% endblock %}\n\
+         {% block short parent() ~ 'x' %}\n\
+         {% block outer %}{# parent() #}{% block inner %}{{ parent()|raw }}{% endblock %}{% endblock %}\n\
+         {% block host %}{% embed 'card.html.twig' %}{% block card %}{{ parent() }}{% endblock %}{% endembed %}{% endblock %}\n",
+    );
+    let facts: Vec<_> = file
+        .blocks
+        .values()
+        .map(|block| (block.name.as_str(), block.calls_parent, block.embedded))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("card", true, true),
+            ("host", false, false),
+            ("inner", true, false),
+            ("outer", false, false),
+            ("plain", true, false),
+            ("short", true, false),
+        ]
+    );
+}

@@ -1,5 +1,6 @@
 //! Code lenses of the twig domain.
 
+mod block_collision;
 mod related_navigation;
 mod twig;
 mod twig_component_related;
