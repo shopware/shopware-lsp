@@ -160,6 +160,9 @@ fn audit(server: &Server, uris: &[String]) -> HashMap<(String, String), Inspecti
         .collect()
 }
 
+/// How long no input revision may move before an index run counts as done.
+const QUIET_PERIOD: Duration = Duration::from_millis(500);
+
 /// Audits until a declared input revision differs from `previous`.
 fn wait_for_index_change(
     server: &Server,
@@ -176,9 +179,10 @@ fn wait_for_index_change(
                     .is_some_and(|before| before.input_revision != now.input_revision)
         });
         if advanced {
-            // The rest of the scanner run may still publish: return once two
-            // consecutive audits agree on every revision.
+            // The scanner run publishes in stages, and a slow machine can
+            // pause between them: return once no revision moved for a while.
             let mut settled = current;
+            let mut quiet_since = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(50));
                 let next = audit(server, uris);
@@ -189,7 +193,10 @@ fn wait_for_index_change(
                             .is_some_and(|other| other.input_revision == audit.input_revision)
                     });
                 settled = next;
-                if same || Instant::now() >= deadline {
+                if !same {
+                    quiet_since = Instant::now();
+                }
+                if quiet_since.elapsed() >= QUIET_PERIOD || Instant::now() >= deadline {
                     return Some(settled);
                 }
             }
