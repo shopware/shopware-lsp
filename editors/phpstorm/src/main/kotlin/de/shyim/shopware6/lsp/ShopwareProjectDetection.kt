@@ -13,7 +13,7 @@ object ShopwareProjectDetection {
     private val shopware = setOf("shopware/core", "shopware/platform", "shopware/production", "shopware/development")
 
     fun supports(root: Path): Boolean {
-        if (Files.isRegularFile(root.resolve(".config/shopware/lsp.yaml"))) return true
+        if (Files.isRegularFile(root.resolve(".config/shopware-lsp.yaml"))) return true
         return try {
             val composer = json(root.resolve("composer.json"))
             if (composer != null) {

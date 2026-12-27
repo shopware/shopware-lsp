@@ -10,7 +10,7 @@ The IDE-only project wizard, live templates, and file templates remain available
 
 Opening a supported file starts one stdio process for its supported project root.
 Root detection checks Composer metadata, Shopware app manifests, Symfony
-FrameworkBundle registration, or `.config/shopware/lsp.yaml`. Unrelated projects
+FrameworkBundle registration, or `.config/shopware-lsp.yaml`. Unrelated projects
 remain inactive. No extra indexing file watcher runs in the adapter.
 Project-marker detection runs in the background and caches both supported and
 unsupported roots. File-support checks only consult memory. IDE VFS events for
@@ -21,7 +21,7 @@ Use **Settings → Tools → Shopware LSP** to select a custom executable, disab
 LSP for a project, or configure editor-local JSON options. The executable override
 is an application setting; project options are stored in the workspace settings.
 The configuration catalog and effective configuration are read from the server.
-Committed configuration stays in `.config/shopware/lsp.yaml`.
+Committed configuration stays in `.config/shopware-lsp.yaml`.
 
 The Language Services widget provides process status and stop/restart controls.
 Protocol logs use the standard `#com.intellij.platform.lsp` debug logging category.
@@ -74,7 +74,7 @@ are rejected. Opening or saving generated files remains under IDE control.
 ## Native distributions
 
 `gradle/shopware-lsp.properties` pins the LSP release and archive SHA-256 checksums
-from that release's `SHA256SUMS`. Release 0.3.59 publishes platform VSIX archives;
+from that release's `SHA256SUMS`. Releases publish platform VSIX archives;
 the build extracts only the executable, license, and shared designer script.
 There are no runtime binary downloads.
 
@@ -110,7 +110,7 @@ Use JDK 25. The IDE SDK and PHP/Twig dependencies are pinned in `gradle.properti
 ```sh
 ./gradlew check buildNativePlugins
 python3 scripts/check-native-distributions.py build/native-distributions
-python3 scripts/check-lsp-integration.py build/shopware-lsp/mac-arm64/shopware-lsp
+python3 scripts/check-lsp-integration.py --pinned build/shopware-lsp/mac-arm64/shopware-lsp
 ```
 
 Select your platform's executable for the last command, or run
@@ -130,6 +130,5 @@ When updating LSP, update the version and every archive checksum together and
 refresh `src/main/resources/lsp/entity-designer.html` from the same release's
 `editors/vscode/src/entityDesigner.ts`. The compiled designer script and license
 are extracted from the verified release archive. Compare the project markers with
-`crates/projectdetect`: release 0.4.0 reads `.config/shopware-lsp.yaml`
-instead of `.config/shopware/lsp.yaml`. Re-run the protocol tests and
+that release's `crates/projectdetect`. Re-run the protocol tests and
 inspect the designer before publishing.

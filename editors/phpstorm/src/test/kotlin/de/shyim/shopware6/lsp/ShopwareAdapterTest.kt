@@ -32,8 +32,8 @@ class ShopwareAdapterTest {
         val root = temporary.newFolder().toPath()
         Files.writeString(root.resolve("composer.json"), "{")
         assertFalse(ShopwareProjectDetection.supports(root))
-        Files.createDirectories(root.resolve(".config/shopware"))
-        Files.writeString(root.resolve(".config/shopware/lsp.yaml"), "{}")
+        Files.createDirectories(root.resolve(".config"))
+        Files.writeString(root.resolve(".config/shopware-lsp.yaml"), "{}")
         assertTrue(ShopwareProjectDetection.supports(root))
     }
 

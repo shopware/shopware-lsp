@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import queue
+import re
 import subprocess
 import tempfile
 import threading
@@ -183,6 +184,23 @@ def check(executable):
         print('PASS protocol mismatch rejected', flush=True)
 
 
+def check_configuration_marker(executable):
+    """The pinned server must accept the configuration path the plugin detects."""
+    source = pathlib.Path(__file__).resolve().parents[1]/'src/main/kotlin/de/shyim/shopware6/lsp/ShopwareProjectDetection.kt'
+    marker = re.search(r'"(\.config/[^"]+)"', source.read_text()).group(1)
+    with tempfile.TemporaryDirectory(prefix='shopware-lsp-check-') as temporary:
+        root = pathlib.Path(temporary).resolve()
+        (root/marker).parent.mkdir(parents=True)
+        (root/marker).write_text('version: 1\n')
+        client = Client(executable, root)
+        try:
+            state = client.initialize(root)['capabilities']['experimental']['shopwareLSP']
+            assert state['active'], f'Server ignores {marker}: {state}'
+        finally:
+            client.close()
+    print(f'PASS project detection by {marker}', flush=True)
+
+
 def check_project(executable, root):
     """Opt-in read-only smoke test matching the LSP guide's sw-trunk fixture."""
     source = root/'src/Core/Framework/Demodata/DemodataContext.php'
@@ -209,8 +227,11 @@ def check_project(executable, root):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('executable', type=pathlib.Path)
+    parser.add_argument('--pinned', action='store_true', help='The executable is the pinned release: also check that it detects projects like the plugin')
     parser.add_argument('--project-root', type=pathlib.Path, help='Also run the read-only Shopware source checkout smoke test')
     args = parser.parse_args()
     check(args.executable.resolve())
+    if args.pinned:
+        check_configuration_marker(args.executable.resolve())
     if args.project_root:
         check_project(args.executable.resolve(), args.project_root.resolve())

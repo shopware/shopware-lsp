@@ -8,9 +8,8 @@ shared Rust server under `crates/`.
   inspection, or completion or navigation provider. The contract is
   `docs/phpstorm-integration.md` in the repository root.
 - Keep `ShopwareProjectDetection` and the marker list in `ShopwareProjectRoots`
-  in step with the pinned server, not with this checkout. Release 0.3.60 reads
-  `.config/shopware/lsp.yaml`; `crates/projectdetect` now reads
-  `.config/shopware-lsp.yaml`, so change the path together with the next pin.
+  in step with the pinned server, not with this checkout. When
+  `crates/projectdetect` changes, update them together with the pin.
 - `gradle/shopware-lsp.properties` pins the released server that the plugin
   bundles. A server change reaches the plugin only after a server release and
   a new pin. Follow `doc/lsp-integration.md` when updating it.

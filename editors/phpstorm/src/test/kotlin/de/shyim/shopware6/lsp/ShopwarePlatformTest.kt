@@ -179,11 +179,11 @@ class ShopwarePlatformTest : BasePlatformTestCase() {
             com.intellij.openapi.vfs.VfsUtil.saveText(marker, "{}")
         }
         awaitSupport(false)
-        val configuration = myFixture.addFileToProject(".config/shopware/lsp.yaml", "{}").virtualFile
+        val configuration = myFixture.addFileToProject(".config/shopware-lsp.yaml", "{}").virtualFile
         waitForRoot(file, root)
         com.intellij.openapi.application.WriteAction.run<RuntimeException> { configuration.parent.rename(this, "disabled") }
         awaitSupport(false)
-        com.intellij.openapi.application.WriteAction.run<RuntimeException> { configuration.parent.rename(this, "shopware") }
+        com.intellij.openapi.application.WriteAction.run<RuntimeException> { configuration.parent.rename(this, ".config") }
         waitForRoot(file, root)
         com.intellij.openapi.application.WriteAction.run<RuntimeException> { configuration.delete(this) }
         awaitSupport(false)

@@ -61,7 +61,7 @@ internal class ShopwareProjectDetectionCache(
 ) {
     private class Entry { @Volatile var supported: Boolean? = null }
     private val entries = ConcurrentHashMap<Path, Entry>()
-    private val markers = listOf("composer.json", "composer.lock", "manifest.xml", "config/bundles.php", ".config/shopware/lsp.yaml")
+    private val markers = listOf("composer.json", "composer.lock", "manifest.xml", "config/bundles.php", ".config/shopware-lsp.yaml")
 
     /** Null means detection is pending. Cache negative results as well as supported roots. */
     fun supports(root: Path): Boolean? {

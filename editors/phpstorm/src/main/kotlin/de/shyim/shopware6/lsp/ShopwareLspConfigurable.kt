@@ -38,11 +38,11 @@ class ShopwareLspConfigurable(private val project: Project) : Configurable {
             } }
         }
         val supported = ShopwareLspIntegration.roots(project).any { ShopwareProjectDetection.supports(it.toNioPath()) }
-        panel = FormBuilder.createFormBuilder().addComponent(JBLabel(if (supported) "Supported Shopware/Symfony project" else "Inactive: no supported project marker found. Add .config/shopware/lsp.yaml to opt in." )).addComponent(enabled)
+        panel = FormBuilder.createFormBuilder().addComponent(JBLabel(if (supported) "Supported Shopware/Symfony project" else "Inactive: no supported project marker found. Add .config/shopware-lsp.yaml to opt in." )).addComponent(enabled)
             .addLabeledComponent("Custom executable (blank uses bundled LSP):", executable)
             .addLabeledComponent("Editor configuration (JSON):", JBScrollPane(configuration))
             .addComponent(inspect).addComponent(reload)
-            .addComponent(JBLabel("Committed project configuration: .config/shopware/lsp.yaml"))
+            .addComponent(JBLabel("Committed project configuration: .config/shopware-lsp.yaml"))
             .addComponentFillVertically(JPanel(), 0).panel
         reset()
         return panel!!

@@ -25,7 +25,7 @@ class ShopwareProjectDetectionCacheTest {
     }
 
     @Test fun `only marker or ancestor changes invalidate detection`() {
-        val changedPaths = listOf("composer.json", "composer.lock", "manifest.xml", "config/bundles.php", ".config/shopware/lsp.yaml", "config", ".config/shopware", ".config", "")
+        val changedPaths = listOf("composer.json", "composer.lock", "manifest.xml", "config/bundles.php", ".config/shopware-lsp.yaml", "config", ".config", "")
         for (changed in changedPaths) {
             var reads = 0
             val cache = ShopwareProjectDetectionCache({ reads++; true }, { it() }, {})
