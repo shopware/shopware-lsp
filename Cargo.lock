@@ -4158,6 +4158,7 @@ dependencies = [
  "swlsp-php-literal",
  "swlsp-php-project",
  "swlsp-php-resolver",
+ "swlsp-php-rewrite",
  "swlsp-php-semantic",
  "swlsp-php-stubs",
  "swlsp-php-suppression",

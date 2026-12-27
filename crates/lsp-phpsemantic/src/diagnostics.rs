@@ -3,6 +3,7 @@
 mod class_typo;
 mod matching;
 mod redundant_override;
+use class_typo::Suggestion;
 pub use matching::{ADD_ARMS, REMOVE_ARM};
 
 use std::collections::HashSet;
@@ -22,8 +23,8 @@ use swlsp_parser_php::syntax::{
     PHP_BREAK_STATEMENT, PHP_CLASS_DECLARATION, PHP_CLOSURE, PHP_CONTINUE_STATEMENT,
     PHP_EXTENDS_CLAUSE, PHP_FUNCTION_CALL, PHP_IF_STATEMENT, PHP_MEMBER_ACCESS, PHP_MEMBER_CALL,
     PHP_NAME, PHP_PARENTHESIZED, PHP_RETURN_STATEMENT, PHP_SCOPED_ACCESS, PHP_SCOPED_CALL,
-    PHP_STRING, PHP_TERNARY_EXPRESSION, PHP_THROW_STATEMENT, PHP_UNARY_EXPRESSION, TK_KEYWORD,
-    TK_OPERATOR,
+    PHP_STRING, PHP_TERNARY_EXPRESSION, PHP_THROW_STATEMENT, PHP_TRAIT_USE_DECLARATION,
+    PHP_UNARY_EXPRESSION, TK_KEYWORD, TK_OPERATOR,
 };
 use swlsp_php_languagelevel as languagelevel;
 use swlsp_php_resolver::MemberResolver;
@@ -37,6 +38,7 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
 use crate::Provider;
+use crate::completion_imports::PackageProximity;
 use crate::helpers::{
     compact_name, direct_nodes, is_implicit_variable, is_php, name_context_at, visibility_name,
 };
@@ -50,6 +52,22 @@ pub const IMPLEMENT_METHODS_FIX_ID: &str = "php.implement-missing-methods";
 /// Quick fix ID bound to `php.undefined` problems about a class with one
 /// close match.
 pub const CORRECT_CLASS_FIX_ID: &str = "php.correct-class-name";
+
+/// Quick fix ID bound to `php.undefined` problems about a class that exists
+/// under this name in other namespaces, once per class.
+pub const IMPORT_CLASS_FIX_ID: &str = "php.import-class";
+
+/// The payload of [`IMPORT_CLASS_FIX_ID`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ClassImport {
+    /// The fully qualified class to import, without a leading backslash.
+    pub class: String,
+    /// Whether no other class has the name.
+    pub only: bool,
+}
+
+/// Common names such as `Configuration` exist in dozens of packages.
+const MAX_IMPORT_FIXES: usize = 10;
 
 /// The payload of [`CORRECT_CLASS_FIX_ID`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -489,27 +507,81 @@ impl DiagnosticRun<'_> {
             DiagnosticSeverity::WARNING,
             message,
         );
-        if reference.kind == NameKind::Class
-            && !reference.origin.is_literal()
-            && let Some(typo) = self
-                .classes
-                .get_or_insert_with(|| class_typo::Classes::new(self.snapshot))
-                .closest_to(self.semantic, reference)
-        {
-            let label = typo.label().to_owned();
-            problem
-                .message
-                .push_str(&format!(". Did you mean '{label}'?"));
-            problem.payload = Some(json!({ "suggestions": [&typo.class] }));
-            problem.fixes.push(swlsp_lsp::bind_fix(
-                CORRECT_CLASS_FIX_ID,
-                ClassCorrection {
-                    class: typo.class,
-                    label,
-                },
-            ));
+        if reference.kind == NameKind::Class && !reference.origin.is_literal() {
+            self.suggest_classes(&mut problem, reference);
         }
         self.diagnostics.push(problem);
+    }
+
+    fn suggest_classes(&mut self, problem: &mut Problem, reference: &Reference) {
+        let trait_use = self
+            .root
+            .node_at(reference.range.start())
+            .is_some_and(|node| {
+                node.ancestors()
+                    .any(|node| node.kind() == PHP_TRAIT_USE_DECLARATION)
+            });
+        let suggestion = self
+            .classes
+            .get_or_insert_with(|| class_typo::Classes::new(self.snapshot))
+            .suggest(self.semantic, reference, trait_use);
+        match suggestion {
+            None => {}
+            Some(Suggestion::Typo(typo)) => {
+                let label = typo.label().to_owned();
+                problem
+                    .message
+                    .push_str(&format!(". Did you mean '{label}'?"));
+                problem.payload = Some(json!({ "suggestions": [&typo.class] }));
+                problem.fixes.push(swlsp_lsp::bind_fix(
+                    CORRECT_CLASS_FIX_ID,
+                    ClassCorrection {
+                        class: typo.class,
+                        label,
+                    },
+                ));
+            }
+            Some(Suggestion::Import(mut classes)) => {
+                self.sort_imports(&mut classes, reference);
+                classes.truncate(MAX_IMPORT_FIXES);
+                let only = classes.len() == 1;
+                if only {
+                    let class = &classes[0];
+                    let lead = if class.contains('\\') { "" } else { "\\" };
+                    problem
+                        .message
+                        .push_str(&format!(". Did you mean '{lead}{class}'?"));
+                }
+                problem.payload = Some(json!({ "suggestions": &classes }));
+                problem.fixes.extend(classes.into_iter().map(|class| {
+                    swlsp_lsp::bind_fix(IMPORT_CLASS_FIX_ID, ClassImport { class, only })
+                }));
+            }
+        }
+    }
+
+    /// Classes of the package of this file come first, deprecated ones last.
+    fn sort_imports(&self, classes: &mut [String], reference: &Reference) {
+        let project = self
+            .provider
+            .index
+            .as_ref()
+            .and_then(|index| index.project());
+        let packages = PackageProximity::new(
+            project.as_deref(),
+            self.semantic
+                .scopes
+                .get(reference.scope as usize)
+                .map_or("", |scope| &scope.namespace),
+        );
+        classes.sort_by_cached_key(|class| {
+            let deprecated = self
+                .snapshot
+                .class_views(class)
+                .first()
+                .is_some_and(|view| view.flags().has(Flags::DEPRECATED));
+            (deprecated, !packages.contains(class), class.clone())
+        });
     }
 
     fn undefined_reference_message(&mut self, reference: &Reference) -> Option<String> {

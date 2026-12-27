@@ -12,12 +12,12 @@ use swlsp_php::PhpContext;
 use swlsp_php_resolver::MemberResolver;
 use swlsp_php_semantic::SymbolKind;
 use swlsp_php_types::{Kind as TypeKind, Type};
-use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, SyntaxToken, TextSize};
+use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxToken};
 use swlsp_textutil::lowercase;
 
 use crate::completion_imports::GlobalCompletionContext;
 use crate::diagnostics::enclosing_class;
-use crate::helpers::range_from_text;
+use crate::helpers::{previous_token, range_from_text};
 
 const BUILTIN_TYPES: &[&str] = &[
     "array", "bool", "callable", "false", "float", "int", "iterable", "mixed", "null", "object",
@@ -81,18 +81,6 @@ impl ParameterTypePosition {
                 ..CompletionItem::default()
             })
             .collect()
-    }
-}
-
-/// The last token before `offset` that is not trivia. Looked up by offset,
-/// because `prev_token` stops at the empty parameter of an unfinished list.
-fn previous_token(root: &SyntaxNode, mut offset: u32) -> Option<SyntaxToken> {
-    loop {
-        let token = root.token_at(TextSize::from(offset.checked_sub(1)?))?;
-        if !token.kind().is_trivia() {
-            return Some(token);
-        }
-        offset = token.text_range().start().into();
     }
 }
 

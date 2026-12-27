@@ -1465,6 +1465,112 @@ class Consumer { public function run(): void { \\Vendor\\Pack } }
     index.close().unwrap();
 }
 
+/// `source` after accepting the completion of `class` at the `|`.
+fn accept_completion(index: &PhpIndex, root: &Path, source: &str, class: &str) -> String {
+    let items = completions_at_marker(index, root, source);
+    let item = items
+        .iter()
+        .find(|item| item.detail.ends_with(class))
+        .unwrap_or_else(|| panic!("{class} is not offered in {source}"));
+    let mut result = source.replacen('|', "", 1);
+    let document = document(&root.join("Usage.php"), &result, 1);
+    let mut edits = additional_edits(item);
+    edits.push(text_edit(item));
+    edits
+        .sort_by_key(|edit| std::cmp::Reverse((edit.range.start.line, edit.range.start.character)));
+    for edit in edits {
+        let offset = |position: swlsp_lsp_protocol::Position| {
+            document
+                .line_index()
+                .offset_utf16(position.line, position.character) as usize
+        };
+        result.replace_range(
+            offset(edit.range.start)..offset(edit.range.end),
+            &edit.new_text,
+        );
+    }
+    result
+}
+
+#[test]
+fn accepted_class_completions_leave_valid_code() {
+    let root = tempdir();
+    let (_cache, index) = open_index();
+    let declarations = r"<?php
+namespace { class GlobalThing {} }
+namespace Vendor\Package { class Alpha {} }
+namespace Other { class Beta {} }
+";
+    index_file(&index, &root.path().join("Declarations.php"), declarations);
+    let alpha = r"Vendor\Package\Alpha";
+    for (class, before, after) in [
+        // `declare` stays the first statement.
+        (
+            alpha,
+            "<?php\ndeclare(strict_types=1);\n\nnew Al|;",
+            "<?php\ndeclare(strict_types=1);\n\nuse Vendor\\Package\\Alpha;\n\nnew Alpha;",
+        ),
+        // Punctuation in a comment does not end the namespace declaration.
+        (
+            alpha,
+            "<?php\n/* a; {b} */\nnamespace App;\n\nnew Al|;",
+            "<?php\n/* a; {b} */\nnamespace App;\n\nuse Vendor\\Package\\Alpha;\n\nnew Alpha;",
+        ),
+        // The import goes to the namespace of the cursor.
+        (
+            alpha,
+            "<?php\nnamespace A { use X\\Y; }\nnamespace B { new Al|; }\nnamespace C { use X\\Z; }",
+            "<?php\nnamespace A { use X\\Y; }\nnamespace B {\n\nuse Vendor\\Package\\Alpha; new Alpha; }\nnamespace C { use X\\Z; }",
+        ),
+        (
+            alpha,
+            "<?php\nnamespace A;\nuse X\\Y;\nnew Al|;\nnamespace B;\nuse X\\Z;",
+            "<?php\nnamespace A;\nuse X\\Y;\nuse Vendor\\Package\\Alpha;\nnew Alpha;\nnamespace B;\nuse X\\Z;",
+        ),
+        // A bare global class would be looked up in the namespace.
+        (
+            "GlobalThing",
+            "<?php\nnamespace App;\nnew Glo|;",
+            "<?php\nnamespace App;\nnew \\GlobalThing;",
+        ),
+        ("GlobalThing", "<?php\nnew Glo|;", "<?php\nnew GlobalThing;"),
+        // A `use` declaration names the class itself.
+        (
+            alpha,
+            "<?php\nnamespace App;\n\nuse Al|\n\nclass A {}",
+            "<?php\nnamespace App;\n\nuse Vendor\\Package\\Alpha\n\nclass A {}",
+        ),
+        (
+            alpha,
+            "<?php\nnamespace App;\nuse Vendor\\Al|;",
+            "<?php\nnamespace App;\nuse Vendor\\Package\\Alpha;",
+        ),
+        (
+            alpha,
+            "<?php\nuse X\\Y as Z, Al|;",
+            "<?php\nuse X\\Y as Z, Vendor\\Package\\Alpha;",
+        ),
+        (
+            alpha,
+            "<?php\nuse Vendor\\{X, Al|};",
+            "<?php\nuse Vendor\\{X, Package\\Alpha};",
+        ),
+        // Code after an unfinished `use` is not an import.
+        (
+            alpha,
+            "<?php\nnamespace App;\nclass A { function f() { $c = function () use ($a) {}; new Al|; } }",
+            "<?php\nnamespace App;\n\nuse Vendor\\Package\\Alpha;\nclass A { function f() { $c = function () use ($a) {}; new Alpha; } }",
+        ),
+    ] {
+        let accepted = accept_completion(&index, root.path(), before, class);
+        assert_eq!(accepted, after, "{before}");
+    }
+    let items = completions_at_marker(&index, root.path(), "<?php\nuse Vendor\\{|};");
+    assert!(items.iter().any(|item| item.detail.ends_with(alpha)));
+    assert!(!items.iter().any(|item| item.detail.ends_with("Beta")));
+    index.close().unwrap();
+}
+
 #[test]
 fn php_class_completion_ranks_deterministically() {
     let root = tempdir();

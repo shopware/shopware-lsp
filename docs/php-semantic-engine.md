@@ -112,7 +112,8 @@ The engine currently reports:
 
 - parser recovery errors;
 - undefined classes, variables, methods, properties, and class constants, with
-  a correction for a misspelled class name that has one close match;
+  a correction for a misspelled class name that has one close match, and an
+  import for a class that exists under that name in another namespace;
 - deprecated symbol use;
 - inaccessible private/protected/asymmetric-write members;
 - argument, named-argument, variadic, template-bound, and constructor
