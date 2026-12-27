@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod extension_points;
 mod help;
 mod inspections;
+pub mod run_order;
 pub mod scaffold;
 
 use std::sync::Arc;
@@ -64,6 +65,21 @@ fn register(server: &Registrar<'_>, s: &Services) {
         ));
         server.action(extension_points.clone());
         server.command(extension_points);
+        let run_order = Arc::new(run_order::RunOrderProvider::new(
+            s.php_index(),
+            services.clone(),
+            server
+                .domain_enabled("symfony.routes")
+                .then(|| s.require::<swlsp_symfony::RouteIndexer>()),
+            server
+                .domain_enabled("symfony.events")
+                .then(|| s.require::<swlsp_event::Index>()),
+            extensions.clone(),
+            Arc::new(server.server.downgrade()),
+        ));
+        server.code_lens(Arc::new(run_order.code_lenses()));
+        server.action(run_order.clone());
+        server.command(run_order);
     }
 
     let admin_modules = Arc::new(admin_module::AdminModuleActionProvider::new(

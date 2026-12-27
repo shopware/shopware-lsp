@@ -638,10 +638,12 @@ pub fn argument_name(node: &SyntaxNode) -> String {
 /// argument's label).
 pub fn argument_expression(node: &SyntaxNode, index: usize) -> Option<SyntaxNode> {
     let argument = argument(node, index)?;
-    let named = argument.kind() == PHP_NAMED_ARGUMENT;
-    argument
-        .children()
-        .find(|child| !(named && child.kind() == PHP_NAME))
+    let mut children = argument.children().peekable();
+    if argument.kind() == PHP_NAMED_ARGUMENT {
+        // Only the first name is the label, the value can be a constant.
+        children.next_if(|child| child.kind() == PHP_NAME);
+    }
+    children.next()
 }
 
 /// Complete expression text of the `index`-th argument.

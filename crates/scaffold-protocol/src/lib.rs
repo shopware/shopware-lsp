@@ -16,6 +16,10 @@ pub const GENERATE_API_SERVICE_COMMAND: &str = "shopware/admin/api-service/gener
 /// The server command that discovers extension points for a target.
 pub const GET_EXTENSION_POINTS_COMMAND: &str = "shopware/extension-points/get";
 
+/// The server command that tells what runs for a target, and in which order:
+/// `{ "target": string }`.
+pub const GET_RUN_ORDER_COMMAND: &str = "shopware/run-order/get";
+
 /// The server command that creates Symfony scaffolds.
 pub const CREATE_SYMFONY_SCAFFOLD_COMMAND: &str = "shopware/symfony/scaffold/create";
 /// The server command that creates Shopware extension scaffolds.

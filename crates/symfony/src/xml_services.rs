@@ -3,6 +3,7 @@
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 
+use crate::iterated_tags::{add_priority, xml_arguments};
 use crate::model::{Parameter, Service, ServiceArgumentReference, ServicePrototype, TagMap};
 use crate::service_argument_reference::xml_service_constructor_references;
 use crate::util::{
@@ -52,7 +53,7 @@ pub(crate) fn parse_xml_service_config_tree(
     for child in xmlquery::child_elements(&container, &[]) {
         match xmlquery::element_name(&child).as_deref().unwrap_or("") {
             "service" => {
-                let service = process_xml_service(&child, line_index, path, false, false);
+                let service = process_xml_service(&child, line_index, path, Defaults::default());
                 if !service.id.is_empty() {
                     if collect_references {
                         xml_service_constructor_references(&child, &mut references);
@@ -68,16 +69,16 @@ pub(crate) fn parse_xml_service_config_tree(
             }
             "services" => {
                 let defaults = xmlquery::child_element(&child, &["defaults"]);
-                let (default_autowire, default_autowire_set) =
-                    xml_service_autowire(defaults.as_ref());
+                let (autowire, autowire_set) = xml_service_autowire(defaults.as_ref());
+                let defaults = Defaults {
+                    autowire,
+                    autowire_set,
+                    autoconfigure: defaults
+                        .as_ref()
+                        .is_some_and(|node| autoconfigure(node, false)),
+                };
                 for node in xmlquery::child_elements(&child, &["service"]) {
-                    let service = process_xml_service(
-                        &node,
-                        line_index,
-                        path,
-                        default_autowire,
-                        default_autowire_set,
-                    );
+                    let service = process_xml_service(&node, line_index, path, defaults);
                     if !service.id.is_empty() {
                         if collect_references {
                             xml_service_constructor_references(&node, &mut references);
@@ -92,13 +93,7 @@ pub(crate) fn parse_xml_service_config_tree(
                     }
                 }
                 for node in xmlquery::child_elements(&child, &["prototype"]) {
-                    let prototype = process_xml_prototype(
-                        &node,
-                        line_index,
-                        path,
-                        default_autowire,
-                        default_autowire_set,
-                    );
+                    let prototype = process_xml_prototype(&node, line_index, path, defaults);
                     if !prototype.namespace.is_empty() && !prototype.resource.is_empty() {
                         prototypes.push(prototype);
                     }
@@ -128,23 +123,39 @@ fn attr_range(node: &SyntaxNode, name: &str) -> TextRange {
     xml_attribute_content_range(xmlquery::attribute(node, name).as_ref())
 }
 
-fn tag_names(node: &SyntaxNode) -> TagMap {
+/// The tags of a service and the priorities of those that have one.
+fn tags_of(node: &SyntaxNode) -> (TagMap, TagMap) {
     let mut tags = TagMap::new();
+    let mut priorities = TagMap::new();
     for tag in xmlquery::child_elements(node, &["tag"]) {
         let name = xml_attr(&tag, "name");
         if !name.is_empty() {
+            add_priority(&mut priorities, &name, xml_attr(&tag, "priority"));
             tags.insert(name, String::new());
         }
     }
-    tags
+    (tags, priorities)
+}
+
+/// The defaults of a `<services>` element.
+#[derive(Clone, Copy, Default)]
+struct Defaults {
+    autowire: bool,
+    autowire_set: bool,
+    autoconfigure: bool,
+}
+
+fn autoconfigure(node: &SyntaxNode, default: bool) -> bool {
+    xmlquery::attribute(node, "autoconfigure").map_or(default, |value| {
+        configured_service_bool(&xmlquery::attribute_value(&value).unwrap_or_default()).0
+    })
 }
 
 fn process_xml_service(
     node: &SyntaxNode,
     line_index: &LineIndex,
     path: &str,
-    default_autowire: bool,
-    default_autowire_set: bool,
+    defaults: Defaults,
 ) -> Service {
     let attributes = xmlquery::attribute_values(node);
     let get = |name: &str| attributes.get(name).cloned().unwrap_or_default();
@@ -165,12 +176,14 @@ fn process_xml_service(
         class,
         alias_target: get("alias"),
         decorates: get("decorates"),
+        decoration_priority: get("decoration-priority"),
         parent: get("parent"),
-        autowire: default_autowire,
-        autowire_set: default_autowire_set,
+        autowire: defaults.autowire,
+        autowire_set: defaults.autowire_set,
+        autoconfigure: autoconfigure(node, defaults.autoconfigure),
         deprecated: deprecated_config_value(&deprecated_value),
         deprecation: deprecation_message(&deprecated_value),
-        tags: TagMap::new(),
+        iterates: xml_arguments(node),
         path: path.to_owned(),
         line: node_line(line_index, node),
         range: node.range_trimmed_trivia(),
@@ -184,7 +197,7 @@ fn process_xml_service(
         service.autowire = configured_service_bool(value).0;
         service.autowire_set = true;
     }
-    service.tags = tag_names(node);
+    (service.tags, service.tag_priorities) = tags_of(node);
     service
 }
 
@@ -229,8 +242,7 @@ fn process_xml_prototype(
     node: &SyntaxNode,
     line_index: &LineIndex,
     path: &str,
-    default_autowire: bool,
-    default_autowire_set: bool,
+    defaults: Defaults,
 ) -> ServicePrototype {
     let namespace = xml_attr(node, "namespace")
         .trim()
@@ -241,8 +253,9 @@ fn process_xml_prototype(
     let mut prototype = ServicePrototype {
         namespace,
         resource,
-        autowire: default_autowire,
-        autowire_set: default_autowire_set,
+        autowire: defaults.autowire,
+        autowire_set: defaults.autowire_set,
+        autoconfigure: autoconfigure(node, defaults.autoconfigure),
         path: path.to_owned(),
         line: node_line(line_index, node),
         range: node.range_trimmed_trivia(),
@@ -260,7 +273,7 @@ fn process_xml_prototype(
     if !exclude.is_empty() {
         prototype.excludes = vec![service_config_path(path, exclude)];
     }
-    prototype.tags = tag_names(node);
+    (prototype.tags, prototype.tag_priorities) = tags_of(node);
     prototype
 }
 

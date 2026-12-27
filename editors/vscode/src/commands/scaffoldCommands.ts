@@ -505,7 +505,7 @@ function extensionWayItems(ways: ExtensionWay[]): ExtensionWayItem[] {
   return items;
 }
 
-async function openLocation(location: {uri: string; line: number}): Promise<void> {
+export async function openLocation(location: {uri: string; line: number}): Promise<void> {
   const document = await vscode.workspace.openTextDocument(
     vscode.Uri.parse(location.uri),
   );

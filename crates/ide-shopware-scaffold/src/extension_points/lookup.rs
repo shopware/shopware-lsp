@@ -106,13 +106,13 @@ pub struct ScaffoldOffer {
 /// The target does not exist.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
-pub(super) struct Unknown {
+pub(crate) struct Unknown {
     pub message: String,
     pub similar: Vec<String>,
 }
 
 #[derive(Clone)]
-pub(super) struct Lookup {
+pub(crate) struct Lookup {
     pub php: PhpIndex,
     pub services: Option<Arc<ServiceIndex>>,
     pub routes: Option<Arc<RouteIndexer>>,
@@ -127,10 +127,31 @@ struct Chain {
     decorators: Vec<(String, String)>,
 }
 
+impl Target {
+    /// `Class` or `Class::method()`, without the namespace.
+    pub(crate) fn label(&self) -> String {
+        let class = self.class_name.rsplit('\\').next().unwrap_or_default();
+        if self.method.is_empty() {
+            class.to_owned()
+        } else {
+            format!("{class}::{}()", self.method)
+        }
+    }
+}
+
 impl Lookup {
+    /// Changes with everything the answers depend on.
+    pub(crate) fn revision(&self) -> (u64, u64, u64) {
+        (
+            self.php.revision(),
+            self.services.as_ref().map_or(0, |index| index.revision()),
+            self.routes.as_ref().map_or(0, |index| index.revision()),
+        )
+    }
+
     /// The ways to change `target`: a class, a service ID, a route name or
     /// the path of a route. A class can name a method: `Class::method`.
-    pub(super) fn find(&self, ctx: &Context, target: &str) -> Result<ExtensionPoints, BoxError> {
+    pub(crate) fn find(&self, ctx: &Context, target: &str) -> Result<ExtensionPoints, BoxError> {
         let target = target.trim().trim_start_matches('\\');
         if target.is_empty() {
             return Err("a route name, service ID or class is required".into());
@@ -576,7 +597,7 @@ impl Lookup {
     }
 }
 
-fn split_method(target: &str) -> (String, String) {
+pub(crate) fn split_method(target: &str) -> (String, String) {
     match target.split_once("::") {
         Some((class, method)) => (class.to_owned(), method.trim_end_matches("()").to_owned()),
         None => (target.to_owned(), String::new()),

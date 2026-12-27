@@ -16,13 +16,19 @@ pub struct Service {
     pub class: String,
     pub alias_target: String,
     pub decorates: String,
+    /// A number or `Class::CONSTANT`; empty when none is configured.
+    pub decoration_priority: String,
     pub parent: String,
     pub autowire: bool,
     pub autowire_set: bool,
+    pub autoconfigure: bool,
     pub deprecated: bool,
     pub deprecation: String,
     pub tags: TagMap,
+    /// The tags with a priority: a number or `Class::CONSTANT`.
+    pub tag_priorities: TagMap,
     pub instanceof_tags: TagMap,
+    pub iterates: Vec<IteratedTag>,
     pub path: String,
     pub line: u32,
     pub range: TextRange,
@@ -31,6 +37,16 @@ pub struct Service {
     pub decorates_range: TextRange,
     pub parent_range: TextRange,
     pub deprecated_range: TextRange,
+}
+
+/// A constructor argument that receives every service with a tag, in the
+/// order of their priorities.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IteratedTag {
+    pub tag: String,
+    /// The position of the argument, or its name with the `$`.
+    pub argument: String,
 }
 
 /// A Symfony container parameter.
@@ -54,7 +70,10 @@ pub struct ServicePrototype {
     pub excludes: Vec<String>,
     pub autowire: bool,
     pub autowire_set: bool,
+    pub autoconfigure: bool,
     pub tags: TagMap,
+    /// The tags with a priority: a number or `Class::CONSTANT`.
+    pub tag_priorities: TagMap,
     pub instanceof_tags: TagMap,
     pub path: String,
     pub line: u32,
