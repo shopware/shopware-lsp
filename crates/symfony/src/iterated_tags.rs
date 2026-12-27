@@ -5,7 +5,6 @@ use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::PHP_ARRAY;
 use swlsp_parser_xml::query as xmlquery;
 use swlsp_parser_yaml::query as yamlquery;
-use swlsp_parser_yaml::syntax::YAML_SCALAR;
 use swlsp_php::NameResolver;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::eq_ignore_case;
@@ -136,32 +135,39 @@ pub(crate) fn xml_arguments(service: &SyntaxNode) -> Vec<IteratedTag> {
 }
 
 pub(crate) fn yaml_arguments(arguments: &SyntaxNode) -> Vec<IteratedTag> {
-    let tag = |argument: String, value: Option<SyntaxNode>| {
-        let value = value.filter(|value| value.kind() == YAML_SCALAR)?;
-        let value = yamlquery::scalar_value(&value);
-        let tag = value
-            .strip_prefix("!tagged_iterator ")
-            .or_else(|| value.strip_prefix("!tagged "))?
-            .trim()
-            .trim_matches(['\'', '"']);
-        (!tag.is_empty()).then(|| IteratedTag {
-            tag: tag.to_owned(),
-            argument,
-        })
-    };
     if yamlquery::is_sequence(arguments) {
         return yamlquery::items(arguments)
             .enumerate()
-            .filter_map(|(index, item)| tag(index.to_string(), yamlquery::item_value(&item)))
+            .filter_map(|(index, item)| {
+                yaml_argument(index.to_string(), &item, &yamlquery::item_value(&item)?)
+            })
             .collect();
-    }
-    if !yamlquery::is_mapping(arguments) {
-        return Vec::new();
     }
     yamlquery::pairs(arguments)
         .filter_map(|pair| {
             let key = yamlquery::scalar_value(&yamlquery::pair_key(&pair)?);
-            tag(key, yamlquery::pair_value(&pair))
+            yaml_argument(key, &pair, &yamlquery::pair_value(&pair)?)
         })
         .collect()
+}
+
+/// The tag of `!tagged_iterator x` or `!tagged_iterator { tag: x }`, where
+/// `parent` is the pair or sequence item that holds `value`.
+fn yaml_argument(argument: String, parent: &SyntaxNode, value: &SyntaxNode) -> Option<IteratedTag> {
+    let tag = if yamlquery::is_mapping(value) {
+        let kind = yamlquery::collection_tag(parent)?;
+        if !matches!(kind.as_str(), "!tagged_iterator" | "!tagged") {
+            return None;
+        }
+        yamlquery::scalar_value(&yamlquery::property(value, "tag")?)
+    } else {
+        let value = yamlquery::scalar_value(value);
+        value
+            .strip_prefix("!tagged_iterator ")
+            .or_else(|| value.strip_prefix("!tagged "))?
+            .trim()
+            .trim_matches(['\'', '"'])
+            .to_owned()
+    };
+    (!tag.is_empty()).then_some(IteratedTag { tag, argument })
 }
