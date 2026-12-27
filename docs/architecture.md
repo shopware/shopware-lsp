@@ -681,7 +681,7 @@ files. The costs that matter, and where they are controlled:
 Measurement entry points:
 
 ```bash
-cargo bench -p swlsp-bench                # parser and PHP benchmarks (CodSpeed in CI)
+cargo bench -p swlsp-bench                # parsers, PHP, indexing, diagnostics, requests (CodSpeed in CI)
 scripts/bench/lsp_bench.py --server target/release/shopware-lsp --root ~/shopware --out out.json
 SHOPWARE_LSP_TRACE_DIAGNOSTICS=1 shopware-lsp
 shopware-lsp --root /path/to/project info --stats
