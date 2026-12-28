@@ -108,12 +108,13 @@ fn function_definition_is_not_a_mixin_of_the_same_name() {
         &functions,
         "@mixin size() {}\n@function size($a) { @return $a; }",
     );
-    let source = ".a { b: calc(1px + #{size(1)}); c: size(feature(\"X\")); @include size; }";
+    let source = ".a { b: calc(1px + #{size(1)}); c: size(feature(\"X\")); d: \"x #{size(\"2\")}\"; @include size; }";
     let document = document(&file_uri(&p(&storefront.join("base.scss"))), source);
     let provider = CallableDefinitionProvider::new(Some(index));
     for (offset, line) in [
         (index_of(source, "size(1)"), 1),
         (index_of(source, "size(feature"), 1),
+        (index_of(source, "size(\"2"), 1),
         (index_of(source, "size; }"), 0),
     ] {
         let locations = definitions(&provider, &request_at(&document, offset));

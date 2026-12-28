@@ -98,6 +98,13 @@ fn the_parameter_of_the_argument_is_active() {
         (".a { @include badge(1, 2, 3, |); }", "badge", "$rest..."),
         (".a { @include badge($size: |); }", "badge", "$size: 1rem"),
         (
+            ".a { @include badge(\"#{$a}, b\", |); }",
+            "badge",
+            "$size: 1rem",
+        ),
+        (".a { b: \"x #{divide(1, |\"; }", "divide", "$b"),
+        (".a { b: \"x #{divide(1, |)}\"; }", "divide", "$b"),
+        (
             ".a { @include badge($si|ze: 1px); }",
             "badge",
             "$size: 1rem",

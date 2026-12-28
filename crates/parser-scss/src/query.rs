@@ -39,27 +39,37 @@ pub fn string_at(node: &SyntaxNode) -> Option<SyntaxNode> {
     ancestor_or_self(node, SCSS_STRING)
 }
 
-/// The quoted string token of the string at `node`.
+/// The quoted string token of the string at `node`, `None` for one with
+/// interpolations.
 pub fn string_token(node: &SyntaxNode) -> Option<SyntaxToken> {
-    child_token(&string_at(node)?, |kind| {
+    let string = string_at(node)?;
+    if string
+        .children()
+        .any(|child| child.kind() == SCSS_INTERPOLATION)
+    {
+        return None;
+    }
+    child_token(&string, |kind| {
         kind == TK_SINGLE_QUOTED_STRING || kind == TK_DOUBLE_QUOTED_STRING
     })
 }
 
-/// The unquoted value of the string at `node` (escapes are kept verbatim).
+/// The unquoted value of the string at `node`; escapes and interpolations are
+/// kept verbatim.
 pub fn string_value(node: &SyntaxNode) -> Option<String> {
-    let token = string_token(node)?;
-    let quote = if token.kind() == TK_SINGLE_QUOTED_STRING {
-        '\''
-    } else {
+    let text = string_at(node)?.text().to_string();
+    // The space in front of a string belongs to its node.
+    let start = text.find(['"', '\''])?;
+    let quote = if text[start..].starts_with('"') {
         '"'
+    } else {
+        '\''
     };
-    Some(trim_quoted(token.text(), quote).to_owned())
+    Some(trim_quoted(&text[start..], quote).to_owned())
 }
 
-/// The variables interpolated into a quoted string (`"#{$name}"`) or a block
-/// comment, as ranges of the document including the `$`. The tree keeps both
-/// as one token.
+/// The variables interpolated into a block comment (`/* #{$name} */`), as
+/// ranges of the document including the `$`. The tree keeps it as one token.
 pub fn interpolated_variables(token: &SyntaxToken) -> Vec<TextRange> {
     interpolated_tokens(token)
         .into_iter()
@@ -68,8 +78,8 @@ pub fn interpolated_variables(token: &SyntaxToken) -> Vec<TextRange> {
         .collect()
 }
 
-/// The names of the functions called in interpolations of a quoted string
-/// (`"#{name(1)}"`) or a block comment, as ranges of the document.
+/// The names of the functions called in interpolations of a block comment
+/// (`/* #{name(1)} */`), as ranges of the document.
 pub fn interpolated_function_names(token: &SyntaxToken) -> Vec<TextRange> {
     interpolated_tokens(token)
         .windows(2)
@@ -78,10 +88,10 @@ pub fn interpolated_function_names(token: &SyntaxToken) -> Vec<TextRange> {
         .collect()
 }
 
-/// The tokens of every interpolation in a quoted string or block comment.
-fn interpolated_tokens(string: &SyntaxToken) -> Vec<(Kind, TextRange)> {
-    let text = string.text();
-    let start = string.text_range().start();
+/// The tokens of every interpolation in a block comment.
+fn interpolated_tokens(comment: &SyntaxToken) -> Vec<(Kind, TextRange)> {
+    let text = comment.text();
+    let start = comment.text_range().start();
     let mut result = Vec::new();
     let mut position = 0;
     while let Some(open) = text[position..].find("#{").map(|index| position + index) {
@@ -267,16 +277,27 @@ mod tests {
     }
 
     #[test]
-    fn variables_interpolated_into_a_string() {
-        let source =
-            r##"$é: url("<a b='#{$one}' c='#{f($two, {$three})}' d='$no'>\#{$no} é#{$four}#{");"##;
-        let parse = parse(source);
-        let string = &nodes(&parse.root(), &[SCSS_STRING])[0];
-        let names: Vec<&str> = interpolated_variables(&string_token(string).unwrap())
-            .into_iter()
-            .map(|range| &source[range])
-            .collect();
-        assert_eq!(names, ["$one", "$two", "$three", "$four"]);
+    fn strings_with_interpolations() {
+        let parse = parse(r##"@import  "a/#{$b}/c"; d: 'e';"##);
+        let strings = nodes(&parse.root(), &[SCSS_STRING]);
+        assert_eq!(string_value(&strings[0]).as_deref(), Some("a/#{$b}/c"));
+        assert_eq!(string_token(&strings[0]), None);
+        assert_eq!(string_value(&strings[1]).as_deref(), Some("e"));
+        assert_eq!(string_token(&strings[1]).unwrap().text(), "'e'");
+    }
+
+    #[test]
+    fn names_interpolated_into_a_comment() {
+        let source = r##"/* '#{$one}' #{f($two, {$three})} $no \#{$no} é#{$four}#{ */"##;
+        let comment = parse(source).root().first_token().unwrap();
+        let names = |ranges: Vec<TextRange>| -> Vec<&str> {
+            ranges.into_iter().map(|range| &source[range]).collect()
+        };
+        assert_eq!(
+            names(interpolated_variables(&comment)),
+            ["$one", "$two", "$three", "$four"]
+        );
+        assert_eq!(names(interpolated_function_names(&comment)), ["f"]);
     }
 
     #[test]

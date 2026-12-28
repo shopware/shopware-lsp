@@ -132,15 +132,19 @@ fn parse_component(p: &mut Parser<'_>, stop: &[Kind]) -> bool {
         return false;
     }
     match kind {
-        TK_VARIABLE => parse_leaf(p, SCSS_VARIABLE, None),
-        TK_SINGLE_QUOTED_STRING => parse_leaf(p, SCSS_STRING, Some(b'\'')),
-        TK_DOUBLE_QUOTED_STRING => parse_leaf(p, SCSS_STRING, Some(b'"')),
+        TK_VARIABLE => {
+            let marker = p.start();
+            p.bump();
+            p.complete(marker, SCSS_VARIABLE);
+        }
+        TK_SINGLE_QUOTED_STRING | TK_DOUBLE_QUOTED_STRING => parse_string(p),
         TK_IDENTIFIER if p.peek_next_non_trivia_kind() == Some(TK_OPEN_PAREN) => {
             parse_function_call(p)
         }
         TK_OPEN_PAREN => parse_delimited(p, TK_CLOSE_PAREN, SCSS_PARENTHESIZED),
         TK_OPEN_BRACKET => parse_delimited(p, TK_CLOSE_BRACKET, SCSS_BRACKET_LIST),
         TK_INTERPOLATION_OPEN => parse_interpolation(p),
+        TK_CLOSE_BRACE if at_missing_brace(p) => return false,
         TK_CLOSE_PAREN | TK_CLOSE_BRACKET => {
             p.add_error(ErrorBuilder::new("SCSS expression"));
             p.bump();
@@ -152,16 +156,34 @@ fn parse_component(p: &mut Parser<'_>, stop: &[Kind]) -> bool {
     true
 }
 
-fn parse_leaf(p: &mut Parser<'_>, kind: Kind, expected_closing: Option<u8>) {
+/// A string: one token, or its texts with the interpolations between them.
+fn parse_string(p: &mut Parser<'_>) {
     let marker = p.start();
     let token = p.bump();
-    if let Some(closing) = expected_closing {
-        let text = token.text.as_bytes();
-        if text.len() < 2 || text[text.len() - 1] != closing {
-            p.add_error(ErrorBuilder::new("closing quote").at_token(&token));
+    let quote = &token.text[..1];
+    let mut is_closed = is_end_of_string(token.text, quote, 1);
+    if !is_closed && !p.at(TK_INTERPOLATION_OPEN) {
+        p.add_error(ErrorBuilder::new("closing quote").at_token(&token));
+        is_closed = true;
+    }
+    while !is_closed && p.at(TK_INTERPOLATION_OPEN) {
+        parse_interpolation(p);
+        if p.at(token.kind) {
+            is_closed = is_end_of_string(p.bump().text, quote, 0);
         }
     }
-    p.complete(marker, kind);
+    p.complete(marker, SCSS_STRING);
+}
+
+/// Whether the text of a string, which starts at byte `start` of its token,
+/// ends with the closing quote and not with an escaped one.
+fn is_end_of_string(text: &str, quote: &str, start: usize) -> bool {
+    text.get(start..)
+        .and_then(|text| text.strip_suffix(quote))
+        .is_some_and(|text| {
+            let escapes = text.bytes().rev().take_while(|byte| *byte == b'\\');
+            escapes.count() % 2 == 0
+        })
 }
 
 fn parse_function_call(p: &mut Parser<'_>) {
@@ -169,7 +191,7 @@ fn parse_function_call(p: &mut Parser<'_>) {
     p.bump();
     let arguments = p.start();
     p.expect(TK_OPEN_PAREN, &[TK_CLOSE_PAREN, TK_SEMICOLON]);
-    while !p.at_end() && !p.at(TK_CLOSE_PAREN) {
+    while !p.at_end() && !p.at(TK_CLOSE_PAREN) && !at_missing_brace(p) {
         let position = p.get_pos();
         let argument = p.start();
         while !p.at_end() && !p.at(TK_COMMA) && !p.at(TK_CLOSE_PAREN) {
@@ -208,6 +230,12 @@ fn parse_delimited(p: &mut Parser<'_>, closing: Kind, kind: Kind) {
     p.complete(marker, kind);
 }
 
+/// Whether the interpolation of a string ends here for lack of its brace, and
+/// with it every unfinished call in it.
+fn at_missing_brace(p: &Parser<'_>) -> bool {
+    p.at(TK_CLOSE_BRACE) && p.peek_token().is_some_and(|token| token.text.is_empty())
+}
+
 fn parse_interpolation(p: &mut Parser<'_>) {
     let marker = p.start();
     p.bump();
@@ -216,10 +244,13 @@ fn parse_interpolation(p: &mut Parser<'_>) {
             break;
         }
     }
-    p.expect(
+    let closing = p.expect(
         TK_CLOSE_BRACE,
         &[TK_SEMICOLON, TK_CLOSE_PAREN, TK_CLOSE_BRACKET],
     );
+    if closing.is_some_and(|closing| closing.text.is_empty()) {
+        p.add_error(ErrorBuilder::new("}"));
+    }
     p.complete(marker, SCSS_INTERPOLATION);
 }
 
@@ -254,6 +285,50 @@ mod tests {
             for error in &parse.errors {
                 assert!(u32::from(error.range.end()) as usize <= source.len());
             }
+        }
+    }
+
+    #[test]
+    fn interpolations_in_strings_are_parsed() {
+        let shape = |source: &str| {
+            let parse = parse(source);
+            assert_eq!(parse.root().text().to_string(), source);
+            let nodes: Vec<String> = parse
+                .root()
+                .descendants()
+                .filter(|node| {
+                    matches!(
+                        node.kind(),
+                        SCSS_DECLARATION | SCSS_STRING | SCSS_INTERPOLATION | SCSS_FUNCTION_CALL
+                    )
+                })
+                .map(|node| node.text().to_string().trim().to_owned())
+                .collect();
+            (nodes, parse.errors.len())
+        };
+        assert_eq!(
+            shape(r##"a: "x #{f("y")} \" #{$b}"; c: d;"##),
+            (
+                [
+                    r##"a: "x #{f("y")} \" #{$b}";"##,
+                    r##""x #{f("y")} \" #{$b}""##,
+                    r##"#{f("y")}"##,
+                    r##"f("y")"##,
+                    r##""y""##,
+                    "#{$b}",
+                    "c: d;",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                0
+            )
+        );
+        // Unfinished ones leave the code behind them alone.
+        for (unfinished, errors) in [("$b", 1), ("", 1), ("f($b", 3)] {
+            let (nodes, found) = shape(&format!("a: \"x #{{{unfinished}\"; c: d;"));
+            assert_eq!(nodes[1], format!("\"x #{{{unfinished}\""));
+            assert_eq!(nodes.last().unwrap(), "c: d;");
+            assert_eq!(found, errors, "{unfinished}");
         }
     }
 

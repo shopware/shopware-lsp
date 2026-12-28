@@ -164,7 +164,7 @@ fn function_references_connect_definition_and_calls() {
     let functions = storefront.join("_functions.scss");
     let base = storefront.join("base.scss");
     let functions_source = "@function sw-gap($a) { @return $a; } @mixin sw-gap() {}";
-    let base_source = "$a: sw_gap(1);\n.b { c: sw-gap(sw-gap(2)); @include sw-gap; }";
+    let base_source = "$a: sw_gap(1);\n.b { c: sw-gap(\"#{sw-gap(2)}\"); @include sw-gap; }";
     let index = Arc::new(swlsp_style::Index::new(cache.path(), None).unwrap());
     self::index(index.as_ref(), &functions, functions_source);
     self::index(index.as_ref(), &base, base_source);

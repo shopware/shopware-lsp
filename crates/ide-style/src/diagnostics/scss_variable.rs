@@ -119,7 +119,7 @@ impl ProblemAnalyzer for ScssVariableAnalyzer {
         for reference in &analysis.references {
             ctx.check()?;
             let name = normalize_variable_name(&reference.name);
-            if known.contains(&name) {
+            if known.contains(&name) || is_added_by_theme_compiler(&name) {
                 continue;
             }
             let exists = match indexed.get(&name) {
@@ -151,6 +151,13 @@ impl ProblemAnalyzer for ScssVariableAnalyzer {
         }
         Ok(problems)
     }
+}
+
+/// Whether Shopware's `ThemeCompiler` puts the variable in front of a theme's
+/// styles: the ID of the theme and the URL of each asset package
+/// (`$sw-asset-public-url`).
+fn is_added_by_theme_compiler(name: &str) -> bool {
+    name == "theme-id" || (name.starts_with("sw-asset-") && name.ends_with("-url"))
 }
 
 #[cfg(test)]

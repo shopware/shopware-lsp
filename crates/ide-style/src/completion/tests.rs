@@ -160,6 +160,29 @@ fn functions_of_the_application_are_offered_in_values() {
 }
 
 #[test]
+fn names_are_offered_in_interpolations_of_strings() {
+    for source in [
+        "$own: 1;\n.a { b: \"x #{|}\"; }",
+        "$own: 1;\n.a { b: \"x #{di|\"; }\n.c { d: \"e\"; }",
+        "$own: 1;\n.a { b: 'x #{1 + di|} y'; }",
+    ] {
+        assert_eq!(labels(source), ["divide", "none"], "{source}");
+    }
+    for source in [".a { b: \"x di|\"; }", ".a { b: \"#{1} di| #{2}\"; }"] {
+        assert!(labels(source).is_empty(), "{source}");
+    }
+    let all = variable_labels(".a { b: $|; }");
+    assert!(!all.is_empty());
+    for source in [
+        ".a { b: \"x #{$|}\"; }",
+        ".a { b: \"x #{$|\"; }",
+        ".a { b: \"#{none($|\"; }",
+    ] {
+        assert_eq!(variable_labels(source), all, "{source}");
+    }
+}
+
+#[test]
 fn functions_are_inserted_with_parentheses() {
     let items = complete(".a { b: di|; }");
     assert_eq!(inserted(&items[0]), ("divide(${1:\\$a}, ${2:\\$b})", 8, 10));
