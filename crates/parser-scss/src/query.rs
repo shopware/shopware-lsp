@@ -187,6 +187,26 @@ pub fn is_import_url(node: &SyntaxNode) -> bool {
     import_keyword(node).is_some() || string_in_function(node, &["load-css"])
 }
 
+/// Whether what is typed at `offset` is the name behind an `@extend` or
+/// `@include`, where no value can stand.
+pub fn is_rule_target(root: &SyntaxNode, offset: TextSize) -> bool {
+    let Some(typed) = root.token_at_offset(offset).left_biased() else {
+        return false;
+    };
+    std::iter::successors(Some(typed), SyntaxToken::prev_token)
+        .find(|token| {
+            !(token.kind().is_trivia()
+                || token.kind() == TK_IDENTIFIER
+                || matches!(token.text(), "." | "%"))
+        })
+        .is_some_and(|token| {
+            token.kind() == TK_AT_KEYWORD
+                && ["@extend", "@include"]
+                    .iter()
+                    .any(|name| token.text().eq_ignore_ascii_case(name))
+        })
+}
+
 fn ancestor_or_self(node: &SyntaxNode, kind: Kind) -> Option<SyntaxNode> {
     node.ancestors().find(|current| current.kind() == kind)
 }

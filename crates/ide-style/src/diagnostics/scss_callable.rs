@@ -147,7 +147,7 @@ fn noun(kind: CallableKind) -> &'static str {
 /// Whether the mixins every stylesheet of the application can use are
 /// indexed: Bootstrap's in the Storefront, the shared ones in the
 /// Administration. A plugin opened without Shopware lacks them.
-fn core_mixins_indexed(styles: &Index, path: &str) -> Result<bool, BoxError> {
+pub(super) fn core_mixins_indexed(styles: &Index, path: &str) -> Result<bool, BoxError> {
     let (area, marker) = match StyleArea::of(path) {
         Some(area @ StyleArea::Storefront) => (area, "media-breakpoint-up"),
         Some(area @ StyleArea::Administration) => (area, "flex-centering"),

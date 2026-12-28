@@ -11,41 +11,50 @@ use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{SyntaxNode, SyntaxToken};
 
 use crate::model::{ByteRange, ClassOccurrence, ClassOccurrenceKind};
+use crate::selectors::{extend_targets, placeholder_declarations};
 
 fn lower_extension(path: &str) -> String {
     swlsp_uriutil::filepath::ext(path).to_lowercase()
 }
 
-/// Statically named class selectors of SCSS trees. Vue SFC trees are
-/// supported because their style sections embed SCSS nodes.
+/// Statically named class and placeholder selectors of SCSS trees. The name
+/// of a placeholder starts with `%`. Vue SFC trees are supported because their
+/// style sections embed SCSS nodes.
 pub fn class_declarations(path: &str, root: &SyntaxNode) -> Vec<ClassOccurrence> {
     let extension = lower_extension(path);
     if extension != ".scss" && extension != ".vue" {
         return Vec::new();
     }
     let mut result = Vec::new();
-    walk_scss_rules(path, root, &[], &mut result);
+    walk_scss_rules(path, root, &[], None, &mut result);
+    result.extend(placeholder_declarations(path, root));
     sort_occurrences(&mut result);
     result
 }
 
+/// `enclosing` says whether the rule around `node`, if any, styles its classes
+/// alone.
 fn walk_scss_rules(
     path: &str,
     node: &SyntaxNode,
     parent_classes: &[String],
+    enclosing: Option<bool>,
     result: &mut Vec<ClassOccurrence>,
 ) {
     for child in node.children() {
         if child.kind() != SCSS_RULE {
-            walk_scss_rules(path, &child, parent_classes, result);
+            walk_scss_rules(path, &child, parent_classes, enclosing, result);
             continue;
         }
-        let Some((declarations, contexts, block)) = classes_in_rule(path, &child, parent_classes)
+        let Some((declarations, contexts, block)) =
+            classes_in_rule(path, &child, parent_classes, enclosing)
         else {
             continue;
         };
+        let alone =
+            !declarations.is_empty() && declarations.iter().all(|declaration| declaration.is_alone);
         result.extend(declarations);
-        walk_scss_rules(path, &block, &contexts, result);
+        walk_scss_rules(path, &block, &contexts, Some(alone), result);
     }
 }
 
@@ -53,6 +62,7 @@ fn classes_in_rule(
     path: &str,
     rule: &SyntaxNode,
     parent_classes: &[String],
+    enclosing: Option<bool>,
 ) -> Option<(Vec<ClassOccurrence>, Vec<String>, SyntaxNode)> {
     let block = rule.children().find(|child| child.kind() == SCSS_BLOCK)?;
     let block_start = block.text_range().start();
@@ -79,6 +89,7 @@ fn classes_in_rule(
                     path,
                     &tokens[segment_start..position],
                     parent_classes,
+                    enclosing,
                 );
                 declarations.extend(current);
                 contexts.extend(context);
@@ -88,7 +99,7 @@ fn classes_in_rule(
         }
     }
     let (current, context) =
-        classes_in_selector_segment(path, &tokens[segment_start..], parent_classes);
+        classes_in_selector_segment(path, &tokens[segment_start..], parent_classes, enclosing);
     declarations.extend(current);
     contexts.extend(context);
     Some((
@@ -110,6 +121,7 @@ fn classes_in_selector_segment(
     path: &str,
     tokens: &[SyntaxToken],
     parent_classes: &[String],
+    enclosing: Option<bool>,
 ) -> (Vec<ClassOccurrence>, Vec<String>) {
     let mut declarations = Vec::new();
     let mut direct_contexts = Vec::new();
@@ -137,6 +149,7 @@ fn classes_in_selector_segment(
                 file: path.to_owned(),
                 range: identifier.text_range().into(),
                 kind: ClassOccurrenceKind::Declaration,
+                is_alone: tokens.len() == 2 && enclosing.is_none(),
                 ..ClassOccurrence::default()
             });
             direct_contexts = vec![name];
@@ -173,6 +186,7 @@ fn classes_in_selector_segment(
                 file: path.to_owned(),
                 range: ByteRange::new(start(token), end(suffix)),
                 kind: ClassOccurrenceKind::Declaration,
+                is_alone: tokens.len() == 2 && enclosing == Some(true),
                 ..ClassOccurrence::default()
             });
         }
@@ -196,14 +210,17 @@ fn has_adjacent_interpolation(tokens: &[SyntaxToken], identifier_position: usize
         && tokens[identifier_position + 1].kind() == TK_INTERPOLATION_OPEN
 }
 
-/// Static class attribute values of Twig-compatible markup. Vue SFC template
-/// sections embed the same Twig nodes.
+/// Static class attribute values of Twig-compatible markup and the targets of
+/// `@extend` rules. Vue SFC template sections embed the same Twig nodes.
 pub fn class_usages(path: &str, root: &SyntaxNode) -> Vec<ClassOccurrence> {
     let extension = lower_extension(path);
-    if extension != ".twig" && extension != ".html" && extension != ".vue" {
+    if !matches!(extension.as_str(), ".twig" | ".html" | ".vue" | ".scss") {
         return Vec::new();
     }
-    let mut result = Vec::new();
+    let mut result: Vec<ClassOccurrence> = extend_targets(path, root)
+        .into_iter()
+        .map(|target| target.occurrence)
+        .collect();
     for node in root.descendants() {
         if node.kind() != HTML_ATTRIBUTE
             || !html_attribute_name(&node).is_some_and(|name| is_class_attribute_name(&name))
@@ -358,7 +375,7 @@ fn is_class_space(value: u8) -> bool {
 }
 
 /// Decodes CSS escapes (`\:`, `\31 `) in an identifier.
-fn decode_css_identifier(value: &str) -> String {
+pub(crate) fn decode_css_identifier(value: &str) -> String {
     if !value.contains('\\') {
         return value.to_owned();
     }
@@ -467,6 +484,23 @@ mod tests {
         ];
         expected.sort_unstable();
         assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn classes_styled_alone_are_marked() {
+        let source = ".a, .b { &-x { } .c { } & &-y { } }
+nav { .d { } }
+.e .f { &-z { } }
+.g.h { }
+.i:hover { }
+@media print { .j { } }";
+        let root = swlsp_parser_scss::parse(source).root();
+        let alone: Vec<String> = class_declarations("a.scss", &root)
+            .into_iter()
+            .filter(|declaration| declaration.is_alone)
+            .map(|declaration| declaration.name)
+            .collect();
+        assert_eq!(alone, ["a", "b", "a-x", "b-x", "j"]);
     }
 
     #[test]

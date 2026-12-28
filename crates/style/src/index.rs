@@ -14,18 +14,21 @@ use crate::callables::{
 };
 use crate::classes::{class_declarations, class_usages};
 use crate::model::{ByteRange, ClassCatalog, ClassOccurrence, SourcePosition};
+use crate::selectors::{generated_classes, matches_generated};
 use crate::variable_scopes::{VariableTarget, resolve_variables};
 use crate::variables::{
     VariableCatalog, VariableOccurrence, VariableOccurrenceKind, normalize_variable_name,
     theme_variables,
 };
 
-/// Static CSS class declarations and usages, global SCSS variables (with those
+/// Static CSS class declarations and usages, the patterns of generated
+/// classes, global SCSS variables (with those
 /// of the theme configuration) and their usages, and the definitions and calls
 /// of SCSS mixins and functions, keyed by name.
 pub struct Index {
     declarations: DataIndexer<ClassCatalog>,
     usages: DataIndexer<ClassCatalog>,
+    generated: DataIndexer<ClassCatalog>,
     variables: DataIndexer<VariableCatalog>,
     variable_usages: DataIndexer<VariableCatalog>,
     callables: DataIndexer<CallableCatalog>,
@@ -36,6 +39,7 @@ pub struct Index {
 struct PreparedStyles {
     declarations: Vec<ClassOccurrence>,
     usages: Vec<ClassOccurrence>,
+    generated: Vec<ClassOccurrence>,
     variable_declarations: Vec<VariableOccurrence>,
     variable_usages: Vec<VariableOccurrence>,
     callables: Vec<Callable>,
@@ -134,9 +138,22 @@ impl Index {
                 return Err(error);
             }
         };
+        let generated = match DataIndexer::repository(&db, "style.generated_classes", store) {
+            Ok(generated) => generated,
+            Err(error) => {
+                let _ = declarations.close();
+                let _ = usages.close();
+                let _ = variables.close();
+                let _ = variable_usages.close();
+                let _ = callables.close();
+                let _ = callable_usages.close();
+                return Err(error);
+            }
+        };
         Ok(Self {
             declarations,
             usages,
+            generated,
             variables,
             variable_usages,
             callables,
@@ -164,6 +181,10 @@ impl Index {
             for occurrence in &mut prepared.declarations {
                 (occurrence.start, occurrence.end) = source_positions(lines, occurrence.range);
             }
+            prepared.generated = generated_classes(file.path(), &root);
+            for occurrence in &mut prepared.generated {
+                (occurrence.start, occurrence.end) = source_positions(lines, occurrence.range);
+            }
             let analysis = analyze_callables(file.path(), &root);
             prepared.callables = analysis.definitions;
             for definition in &mut prepared.callables {
@@ -181,7 +202,7 @@ impl Index {
                 .map_err(|error| Error::msg(error.to_string()))?;
             prepared.variable_declarations = theme_variables(&fields);
         }
-        if matches!(extension, ".twig" | ".html" | ".vue") {
+        if matches!(extension, ".twig" | ".html" | ".vue" | ".scss") {
             prepared.usages = class_usages(file.path(), &root);
             for occurrence in &mut prepared.usages {
                 (occurrence.start, occurrence.end) = source_positions(lines, occurrence.range);
@@ -198,7 +219,24 @@ impl Index {
         Ok(flatten_catalogs(&self.declarations.get_values_view(name)?))
     }
 
-    /// Markup usages of class `name`, sorted by file and offset.
+    /// Every class and placeholder declaration, sorted by file and offset.
+    pub fn all_declarations(&self) -> Result<Vec<ClassOccurrence>> {
+        Ok(flatten_catalogs(&self.declarations.get_all_values_view()?))
+    }
+
+    /// The selectors that generate class `name`, or whose caller decides
+    /// about it, sorted by file and offset. Their names are patterns.
+    pub fn generated_declarations(&self, name: &str) -> Result<Vec<ClassOccurrence>> {
+        let catalogs = self.generated.get_all_values_view()?;
+        let matching: Vec<ClassCatalog> = catalogs
+            .iter()
+            .filter(|catalog| matches_generated(&catalog.name, name))
+            .cloned()
+            .collect();
+        Ok(flatten_catalogs(&matching))
+    }
+
+    /// Markup usages of class `name` and the `@extend` rules naming it, sorted by file and offset.
     pub fn usages(&self, name: &str) -> Result<Vec<ClassOccurrence>> {
         if name.is_empty() {
             return Ok(Vec::new());
@@ -328,6 +366,8 @@ impl Index {
             self.declarations
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.usages.batch_delete_by_file_paths_in(mutation, paths),
+            self.generated
+                .batch_delete_by_file_paths_in(mutation, paths),
             self.variables
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.variable_usages
@@ -343,6 +383,7 @@ impl Index {
         join([
             self.declarations.clear_in(mutation),
             self.usages.clear_in(mutation),
+            self.generated.clear_in(mutation),
             self.variables.clear_in(mutation),
             self.variable_usages.clear_in(mutation),
             self.callables.clear_in(mutation),
@@ -478,6 +519,7 @@ impl Indexer for Index {
         join([
             self.declarations.close(),
             self.usages.close(),
+            self.generated.close(),
             self.variables.close(),
             self.variable_usages.close(),
             self.callables.close(),
@@ -523,6 +565,10 @@ impl PreparingIndexer for Index {
         )?;
         self.usages
             .batch_save_items_in(mutation, [(path, &class_catalogs(path, &prepared.usages))])?;
+        self.generated.batch_save_items_in(
+            mutation,
+            [(path, &class_catalogs(path, &prepared.generated))],
+        )?;
         self.variables.batch_save_items_in(
             mutation,
             [(
@@ -563,6 +609,7 @@ impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         self.declarations.revision()
             + self.usages.revision()
+            + self.generated.revision()
             + self.variables.revision()
             + self.variable_usages.revision()
             + self.callables.revision()

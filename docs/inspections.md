@@ -179,6 +179,21 @@ Languages: scss. Domain: `scss`.
 - Fix: Read the custom property: var(--name). The Administration emits one for every variable of its variables.scss, and it follows runtime changes such as themes. A quick fix replaces the variable.
 - Exceptions: Only a variable of the Administration's variables.scss standing on its own in a declaration value is reported, from Shopware 6.5 on. A variable that is computed with, interpolated, passed to a function or mixin, used in a query or bound in the file itself is left alone: Sass needs its value at build time.
 
+## `scss.extend`
+
+Reports @extend rules whose class or placeholder no stylesheet declares.
+
+Languages: scss. Domain: `scss`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `scss.extend.missing` | error | yes |
+
+**`scss.extend.missing`**
+
+- Fix: Correct the name, or declare the class or placeholder. Add !optional when it may be missing.
+- Exceptions: Only Administration and Storefront styles are checked, and only when Shopware's own styles (in the Storefront, its copy of Bootstrap) are part of the workspace. A class that an interpolated selector (.btn-#{$color}), Bootstrap's utilities or a mixin's & can produce counts as declared. Elements, pseudo-classes and interpolated names are not checked. Styles of a package in node_modules are not indexed: mark an @extend of their classes with a @noinspection comment.
+
 ## `scss.function`
 
 Reports SCSS function calls whose @function does not accept the passed arguments.

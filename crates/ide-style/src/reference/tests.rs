@@ -243,3 +243,30 @@ fn variable_references_connect_declarations_usages_and_theme_fields() {
     let locations = references(&provider, &request(&field, 3, true));
     assert!(locations.is_empty());
 }
+
+#[test]
+fn class_references_include_extends() {
+    let root = tempfile::tempdir().unwrap();
+    let index_ = Arc::new(swlsp_style::Index::new(root.path().join("cache"), None).unwrap());
+    let other = root.path().join("b.scss");
+    index(&*index_, &other, ".b { @extend .card; @extend %card; }");
+    let source = "%card { }\n.card { }\n.a { @extend .card; }";
+    let document = document(&root.path().join("a.scss"), source, 1);
+    let provider = StyleClassReferenceProvider::new(Some(index_));
+    let lines = |offset: usize| -> Vec<(bool, u32, u32)> {
+        references(&provider, &request(&document, offset, false))
+            .iter()
+            .map(|found| {
+                (
+                    found.uri == file_uri(&p(&other)),
+                    found.range.start.line,
+                    found.range.start.character,
+                )
+            })
+            .collect()
+    };
+    assert_eq!(lines(2), [(true, 0, 28)]);
+    let card = [(false, 2, 14), (true, 0, 14)];
+    assert_eq!(lines(source.find(".card").unwrap() + 2), card);
+    assert_eq!(lines(source.rfind("card").unwrap() + 1), card);
+}

@@ -2151,6 +2151,21 @@ Some things are not known without a running shop:
 - [Rename](#scss-rename) of the function and its parameters
 - All of this works in the interpolations of a string (`"#{name()}"`) too
 
+### SCSS @extend
+
+- Completion after `@extend` of the classes and placeholders (`%name`) a
+  stylesheet can use
+- Go-to-definition to the rule that styles the class. A class generated in a
+  loop leads to its selector, so `.col-12` leads to
+  `.col#{$infix}-#{$i}` and `.bg-light` to Bootstrap's utility map.
+- Find-references of a class includes the `@extend` rules naming it.
+  Placeholders have references too.
+- Diagnostics for a class or placeholder no stylesheet declares
+  (`scss.extend.missing`), for which Sass stops the build. Add `!optional` when
+  it may be missing. A name that some generated class can match is not
+  reported: `.btn-primry` fits `.btn-#{$color}`.
+- Administration and Storefront styles are kept apart.
+
 ### SCSS Semantic Highlighting
 
 Semantic tokens show what the names in `.scss` files and the style sections of
@@ -2843,7 +2858,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, hover, signature help, go-to-definition, semantic highlighting, variable, mixin and function references and rename, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, hover, signature help, go-to-definition, semantic highlighting, variable, mixin and function references and rename, `@extend` navigation, unknown-variable, missing-import, missing-class, mixin and function diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 

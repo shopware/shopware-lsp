@@ -2,6 +2,7 @@
 
 mod scss_callable;
 mod scss_css_variable;
+mod scss_extend;
 mod scss_import;
 mod scss_variable;
 
@@ -13,6 +14,7 @@ pub use scss_callable::{
 pub use scss_css_variable::{
     SCSS_PREFER_CSS_VARIABLE_CODE, ScssCssVariableAnalyzer, ScssVariableSource,
 };
+pub use scss_extend::{SCSS_EXTEND_MISSING_CODE, ScssExtendAnalyzer};
 pub use scss_import::{
     SCSS_IMPORT_EXTENSION_CODE, SCSS_IMPORT_MISSING_CODE, ScssImportExtensionAnalyzer,
     ScssImportMissingAnalyzer,
