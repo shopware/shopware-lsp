@@ -1,9 +1,9 @@
 # Releasing Shopware LSP
 
 Pushing a version tag starts the release workflow for the server binaries,
-npm package, platform-specific VSIX packages, GitHub release, Homebrew cask
-and marketplaces. Configure [publishing credentials](#publishing-credentials)
-before the first release.
+npm package, platform-specific VSIX packages, GitHub release, Homebrew cask,
+VS Code/Open VSX marketplaces, and the PhpStorm EAP plugin. Configure
+[publishing credentials](#publishing-credentials) before the first release.
 
 ## Release channels
 
@@ -124,6 +124,10 @@ Plus a `SHA256SUMS` file covering all eight `.vsix` files.
 - Marketplace publication to the
   [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=shopware.shopware-lsp)
   and [Open VSX](https://open-vsx.org/extension/shopware/shopware-lsp).
+- PhpStorm plugin EAP publication to the
+  [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/17632) `eap`
+  channel (`<tag>-eap`, one signed native ZIP per platform) bundling the
+  server binaries and shared entity designer from the release's VSIX assets.
 
 ## Prerequisites
 
@@ -144,6 +148,7 @@ Plus a `SHA256SUMS` file covering all eight `.vsix` files.
 | GitHub Actions OIDC | `npm` job | publish the public `@shopware-ag/shopware-lsp` package |
 | GitHub Actions OIDC | `publish` job | `vsce publish --oidc` for Visual Studio Marketplace and `ovsx publish --trusted-publishing` for Open VSX |
 | `octo-sts` identity `lsp` → `shopware/homebrew-tap` | `homebrew` job (stable only) | short-lived token for the Homebrew cask update |
+| `PUBLISH_TOKEN`, `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, `PRIVATE_KEY_PASSWORD` (`preview` environment) | `phpstorm-publish` job | sign, verify, and upload the PhpStorm plugin variants to JetBrains Marketplace `eap` |
 
 In the [npm package settings](https://www.npmjs.com/package/@shopware-ag/shopware-lsp/access),
 [configure GitHub Actions as a trusted publisher](https://docs.npmjs.com/trusted-publishers/)
@@ -193,9 +198,13 @@ short-lived credentials after environment approval. Leave `VSCE_PAT` and
      to a draft. VSIX packaging and GoReleaser can run concurrently.
    - `github-release` waits for both packaging jobs, attaches the VSIX files
      and `SHA256SUMS`, then publishes the release with the channel flag.
-   - `homebrew` (stable only), `npm` and `publish` run after publication.
-     npm and the marketplaces use the `release` environment for stable
-     releases and `preview` for pre-releases.
+   - `homebrew` (stable only), `npm`, `publish`, and `phpstorm` run after
+     publication. npm and the VS Code/Open VSX marketplaces use the `release`
+     environment for stable releases and `preview` for pre-releases.
+     `phpstorm` downloads and verifies the release's VSIX packages, builds
+     and tests `<tag>-eap`, and `phpstorm-publish` signs and uploads all five
+     platform variants to JetBrains Marketplace's `eap` channel using the
+     `preview` environment.
 
    The workflow checks each VSIX against `SHA256SUMS` before upload and
    marketplace publication. The npm job checks the tarball against
@@ -301,6 +310,8 @@ Notes:
 | `scripts/build-vsix-release.mjs` | stage binary → `vsce package` × 8 → `SHA256SUMS` |
 | `mise.toml` (`release`, `release-dry-run`) | local host-only VSIX and archive packaging |
 | `editors/vscode/package.json` | extension manifest; `version` is overridden by the tag at release time |
+| `.github/workflows/phpstorm.yml` | PhpStorm build, tests, native distribution checks, and IDE compatibility verifier (supports release VSIX overrides) |
+| `editors/phpstorm/scripts/write-lsp-manifest.py` | generates a verified `shopware-lsp.properties` manifest from release VSIX packages and `SHA256SUMS` |
 | `crates/cli/src/main.rs` (`option_env!("SHOPWARE_LSP_VERSION")`) | server version; `dev` unless set at build time |
 
 ## Zed extension
@@ -318,10 +329,12 @@ Registry publication is a separate step from the server/VSIX release pipeline.
 
 ## PhpStorm plugin
 
-The PhpStorm plugin lives in `editors/phpstorm` and has its own version in
-`gradle.properties`. It bundles the server release pinned in
-`gradle/shopware-lsp.properties`, so publish the server first, then update the
-pin and its checksums. `.github/workflows/phpstorm.yml` builds and tests the
-plugin. A server tag does not publish it: run
-`.github/workflows/phpstorm-release.yml` by hand. See
+The PhpStorm plugin lives in `editors/phpstorm`. Every server release tag
+(`release.yml`) automatically downloads that tag's verified VSIX packages,
+builds and verifies the five platform variants as `<tag>-eap`, signs them, and
+publishes them to the JetBrains Marketplace `eap` channel (using the `preview`
+GitHub environment).
+
+`gradle/shopware-lsp.properties` keeps a pinned server release for local builds
+and pull-request CI (`.github/workflows/phpstorm.yml`). See
 [publishing the plugin](editors/phpstorm/README.md#publishing-releases).

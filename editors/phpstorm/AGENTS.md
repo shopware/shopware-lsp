@@ -10,9 +10,11 @@ shared Rust server under `crates/`.
 - Keep `ShopwareProjectDetection` and the marker list in `ShopwareProjectRoots`
   in step with the pinned server, not with this checkout. When
   `crates/projectdetect` changes, update them together with the pin.
-- `gradle/shopware-lsp.properties` pins the released server that the plugin
-  bundles. A server change reaches the plugin only after a server release and
-  a new pin. Follow `doc/lsp-integration.md` when updating it.
+- `gradle/shopware-lsp.properties` pins the released server bundled during
+  local development and pull requests. Tagged releases in
+  `.github/workflows/release.yml` automatically bundle that tag's freshly built
+  VSIX archives and publish `<tag>-eap` to the JetBrains Marketplace `eap`
+  channel. Follow `doc/lsp-integration.md` when updating the local pin.
 - Keep the plugin ID `de.shyim.shopware6`; Marketplace updates depend on it.
 - Record user-visible changes under `Unreleased` in `CHANGELOG.md`.
 

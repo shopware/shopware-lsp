@@ -39,19 +39,17 @@ if you want to downgrade immediately, reinstall the plugin from the Marketplace.
 
 ## Publishing releases
 
-1. Set `pluginVersion` in `gradle.properties` to a version that is not on the Marketplace yet, and describe the
-   changes under `Unreleased` in `CHANGELOG.md`. Merge both to `main`.
-2. Run the **Publish PhpStorm plugin** workflow on `main`. It tests the plugin, then signs and uploads one variant per
-   platform. Select **dry run** to build and sign without uploading.
-3. After a stable release, run `./gradlew patchChangelog` to move the `Unreleased` entries below the version, and
-   commit the result.
+Every server tag (`X.Y.Z`) automatically triggers `.github/workflows/release.yml`, which bundles the newly built
+server binaries from that tag's VSIX packages, runs tests and the plugin verifier, signs all five platform
+variants as `<tag>-eap`, and publishes them to the JetBrains Marketplace `eap` channel (using the `preview` GitHub
+environment).
 
-A version with a pre-release suffix, such as `0.2.1-eap.2`, goes to the `eap` channel and uses the `preview` GitHub
-environment. Other versions go to `default` and `eap` and use the `release` environment. If one platform fails, re-run
-only the failed jobs: the Marketplace rejects a variant it already has.
+All automated publications target the `eap` channel (`-PpluginChannels=eap`) and use the `preview` GitHub
+environment. If one platform fails, re-run only the failed jobs: the Marketplace rejects a variant it already has.
 
-The workflow needs the secrets `PUBLISH_TOKEN`, `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, and `PRIVATE_KEY_PASSWORD`. With the
-same environment variables, `./gradlew publishPlugin -PnativeTarget=mac-arm64` publishes one variant by hand.
+The `phpstorm-publish` job needs the secrets `PUBLISH_TOKEN`, `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, and
+`PRIVATE_KEY_PASSWORD` on the `preview` environment. With the same environment variables,
+`./gradlew publishPlugin -PnativeTarget=mac-arm64` publishes one variant to `eap` by hand.
 See JetBrains' documentation on [plugin signing](https://plugins.jetbrains.com/docs/intellij/plugin-signing.html) and
 [custom release channels](https://plugins.jetbrains.com/docs/marketplace/custom-release-channels.html).
 

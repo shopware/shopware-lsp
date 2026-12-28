@@ -19,32 +19,65 @@ plugins {
 group = properties("pluginGroup").get()
 version = properties("pluginVersion").get()
 
+val nativeTargets = listOf("mac-arm64", "mac-x86_64", "linux-arm64", "linux-x86_64", "windows-x86_64")
+val projectDirectory = layout.projectDirectory
+val shopwareLspDownloadDir = providers.gradleProperty("shopwareLspDownloadDir")
+
 val bundleShopwareLsp = tasks.register<BundleShopwareLsp>("bundleShopwareLsp") {
-    manifest = layout.projectDirectory.file("gradle/shopware-lsp.properties")
+    manifest = providers.gradleProperty("shopwareLspManifest")
+        .map { projectDirectory.file(it) }
+        .orElse(projectDirectory.file("gradle/shopware-lsp.properties"))
     outputDirectory = layout.buildDirectory.dir("shopware-lsp")
-    downloadDirectory = layout.buildDirectory.dir("downloads/shopware-lsp")
+    downloadDirectory = shopwareLspDownloadDir
+        .map { projectDirectory.dir(it) }
+        .orElse(layout.buildDirectory.dir("downloads/shopware-lsp"))
+    allowDownload = shopwareLspDownloadDir.map { false }.orElse(true)
 }
 
 val buildNativePlugins = tasks.register<NativePluginDistributions>("buildNativePlugins") {
     sourceArchive = tasks.buildPlugin.flatMap { it.archiveFile }
-    targets = listOf("mac-arm64", "mac-x86_64", "linux-arm64", "linux-x86_64", "windows-x86_64")
+    targets = nativeTargets
     outputDirectory = layout.buildDirectory.dir("native-distributions")
 }
 
 val nativeTarget = providers.gradleProperty("nativeTarget")
+val nativeArchive = providers.gradleProperty("nativeArchive")
+require(!nativeArchive.isPresent || nativeTarget.isPresent) {
+    "nativeArchive requires nativeTarget"
+}
 if (nativeTarget.isPresent) {
-    require(nativeTarget.get() in listOf("mac-arm64", "mac-x86_64", "linux-arm64", "linux-x86_64", "windows-x86_64")) {
-        "Unsupported nativeTarget: ${nativeTarget.get()}"
+    val target = nativeTarget.get()
+    require(target in nativeTargets) {
+        "Unsupported nativeTarget: $target"
     }
-    val nativeArchiveName = tasks.buildPlugin.flatMap { it.archiveFile }
-        .map { it.asFile.name.removeSuffix(".zip") }
-        .zip(nativeTarget) { name, target -> "$name-$target.zip" }
-    val nativeDirectory = buildNativePlugins.flatMap { it.outputDirectory }
+    val inputArchive = if (nativeArchive.isPresent) {
+        nativeArchive.map { path ->
+            val file = projectDirectory.file(path)
+            require(file.asFile.name.endsWith("-$target.zip")) {
+                "nativeArchive ${file.asFile.name} does not match nativeTarget $target"
+            }
+            file
+        }
+    } else {
+        val nativeArchiveName = tasks.buildPlugin.flatMap { it.archiveFile }
+            .map { it.asFile.name.removeSuffix(".zip") }
+            .zip(nativeTarget) { name, resolvedTarget -> "$name-$resolvedTarget.zip" }
+        buildNativePlugins.flatMap { it.outputDirectory }
+            .zip(nativeArchiveName) { directory, name -> directory.file(name) }
+    }
+    val signedArchiveName = if (nativeArchive.isPresent) {
+        inputArchive.map { "${it.asFile.name.removeSuffix(".zip")}-signed.zip" }
+    } else {
+        tasks.buildPlugin.flatMap { it.archiveFile }
+            .map { "${it.asFile.name.removeSuffix(".zip")}-$target-signed.zip" }
+    }
     tasks.signPlugin {
-        dependsOn(buildNativePlugins)
-        archiveFile = nativeDirectory.zip(nativeArchiveName) { directory, name -> directory.file(name) }
-        signedArchiveFile = layout.buildDirectory.file(nativeArchiveName.map {
-            "signed-native-distributions/${it.removeSuffix(".zip")}-signed.zip"
+        if (!nativeArchive.isPresent) {
+            dependsOn(buildNativePlugins)
+        }
+        archiveFile = inputArchive
+        signedArchiveFile = layout.buildDirectory.file(signedArchiveName.map {
+            "signed-native-distributions/$it"
         })
     }
     tasks.publishPlugin {
@@ -164,13 +197,10 @@ intellijPlatform {
 
     publishing {
         token = providers.environmentVariable("PUBLISH_TOKEN")
-        // GitHub Releases explicitly selects channels; local publishing infers EAP from a version suffix.
-        // Stable releases also reach EAP subscribers because custom repositories take precedence.
+        // Always publish to EAP unless a caller explicitly overrides pluginChannels.
         // https://plugins.jetbrains.com/docs/marketplace/custom-release-channels.html
         channels = providers.gradleProperty("pluginChannels").map { it.split(',') }
-            .orElse(providers.gradleProperty("pluginVersion").map {
-                if ('-' in it.substringBefore('+')) listOf("eap") else listOf("default", "eap")
-            })
+            .orElse(listOf("eap"))
     }
 
     pluginVerification {
@@ -208,10 +238,6 @@ kover {
 tasks {
     wrapper {
         gradleVersion = providers.gradleProperty("gradleVersion").get()
-    }
-
-    publishPlugin {
-        dependsOn(patchChangelog)
     }
 
     runIde {
