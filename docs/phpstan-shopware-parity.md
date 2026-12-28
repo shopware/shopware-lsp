@@ -7,7 +7,8 @@ was audited against commit `c54c45b` (2026-10-23).
 
 The LSP reports them per document, in the editor, in `check` and through MCP,
 without a PHPStan run. Suppression comments written for PHPStan
-(`@phpstan-ignore <code>`) keep working with the LSP codes.
+(`@phpstan-ignore <code>`) work with both PHPStan's `shopware.*` rule
+identifiers and the LSP codes.
 
 ## Default rules (`rules.neon`)
 

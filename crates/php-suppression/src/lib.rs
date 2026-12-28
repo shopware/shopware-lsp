@@ -47,7 +47,7 @@ pub fn parse(source: &str) -> Set {
         if let Some(marker) = lower.find(IGNORE_NEXT_LINE) {
             let directive =
                 parse_directive(slice_from(line, marker + IGNORE_NEXT_LINE.len()), false);
-            result.add(line_index + 1, directive, line_count);
+            result.add_phpstan_target(&text_lines, line_index + 1, directive);
             continue;
         }
         if let Some(marker) = lower.find(IGNORE_LINE) {
@@ -58,7 +58,11 @@ pub fn parse(source: &str) -> Set {
         if let Some(marker) = lower.find(IGNORE) {
             let target = directive_target(&text_lines, line_index, marker);
             let directive = parse_directive(slice_from(line, marker + IGNORE.len()), false);
-            result.add(target, directive, line_count);
+            if target > line_index {
+                result.add_phpstan_target(&text_lines, target, directive);
+            } else {
+                result.add(target, directive, line_count);
+            }
             continue;
         }
         if let Some((marker, length)) = no_inspection_marker(&lower) {
@@ -79,6 +83,19 @@ impl Set {
             return;
         }
         self.lines.entry(line).or_default().push(value);
+    }
+
+    fn add_phpstan_target(&mut self, lines: &[&str], target: usize, value: Directive) {
+        let line_count = lines.len();
+        if target >= line_count {
+            return;
+        }
+        if let Some(declaration) = line_after_attributes(lines, target)
+            && declaration != target
+        {
+            self.add(declaration, value.clone(), line_count);
+        }
+        self.add(target, value, line_count);
     }
 
     /// Reports whether no directive was recognized.
@@ -184,6 +201,97 @@ fn next_code_line(lines: &[&str], start: usize) -> usize {
     start + 1
 }
 
+/// When a standalone `@phpstan-ignore` targets a PHP 8 attribute (`#[...]`),
+/// PHPStan reports declaration-level errors on the first attribute line
+/// (`Node::getStartLine()`), whereas Shopware LSP anchors them on the
+/// declaration header following the attributes. Returns that header line when
+/// `start` begins an attribute list.
+fn line_after_attributes(lines: &[&str], start: usize) -> Option<usize> {
+    if !lines.get(start)?.trim_start().starts_with("#[") {
+        return None;
+    }
+    let mut bracket_depth: usize = 0;
+    let mut in_block_comment = false;
+    let mut quote: Option<u8> = None;
+
+    for (index, line) in lines.iter().enumerate().skip(start) {
+        let bytes = line.as_bytes();
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            if let Some(delim) = quote {
+                if bytes[cursor] == b'\\' {
+                    cursor = (cursor + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[cursor] == delim {
+                    quote = None;
+                }
+                cursor += 1;
+                continue;
+            }
+            if in_block_comment {
+                if starts_with_at(bytes, cursor, b"*/") {
+                    in_block_comment = false;
+                    cursor += 2;
+                } else {
+                    cursor += 1;
+                }
+                continue;
+            }
+            if bracket_depth == 0 {
+                cursor = skip_ascii_whitespace(bytes, cursor);
+                if cursor >= bytes.len()
+                    || starts_with_at(bytes, cursor, b"//")
+                    || (bytes[cursor] == b'#' && !starts_with_at(bytes, cursor, b"#["))
+                {
+                    break;
+                }
+                if starts_with_at(bytes, cursor, b"/*") {
+                    in_block_comment = true;
+                    cursor += 2;
+                    continue;
+                }
+                if starts_with_at(bytes, cursor, b"#[") {
+                    bracket_depth = 1;
+                    cursor += 2;
+                    continue;
+                }
+                return Some(index);
+            }
+            if starts_with_at(bytes, cursor, b"//") {
+                break;
+            }
+            if starts_with_at(bytes, cursor, b"/*") {
+                in_block_comment = true;
+                cursor += 2;
+                continue;
+            }
+            match bytes[cursor] {
+                b'\'' | b'"' => quote = Some(bytes[cursor]),
+                b'[' => bracket_depth += 1,
+                b']' => bracket_depth -= 1,
+                b'#' if !starts_with_at(bytes, cursor, b"#[") => break,
+                _ => {}
+            }
+            cursor += 1;
+        }
+    }
+    None
+}
+
+fn starts_with_at(bytes: &[u8], offset: usize, prefix: &[u8]) -> bool {
+    bytes
+        .get(offset..offset + prefix.len())
+        .is_some_and(|slice| slice == prefix)
+}
+
+fn skip_ascii_whitespace(bytes: &[u8], mut offset: usize) -> usize {
+    while offset < bytes.len() && bytes[offset].is_ascii_whitespace() {
+        offset += 1;
+    }
+    offset
+}
+
 fn no_inspection_marker(lower: &str) -> Option<(usize, usize)> {
     if let Some(marker) = lower.find("@noinspection") {
         return Some((marker, "@noinspection".len()));
@@ -287,6 +395,125 @@ fn identifier_matches(identifier: &str, code: &str) -> bool {
             identifier.contains("languagelevel")
                 || identifier.contains("phpversion")
                 || identifier == "version"
+        }
+        code => shopware_identifier_matches(identifier, code),
+    }
+}
+
+/// Maps `shopwarelabs/phpstan-shopware` rule identifiers to Shopware LSP's
+/// corresponding diagnostic codes. Both arguments are already lowercased.
+fn shopware_identifier_matches(identifier: &str, code: &str) -> bool {
+    match code {
+        "shopware.php.decorator.concrete_extension" => {
+            identifier == "shopware.class.extends.abstract"
+        }
+        "shopware.php.context.default" => {
+            identifier == "shopware.disallow.default.context.creation"
+        }
+        "shopware.php.function.disallowed" => identifier == "shopware.disallowfunctions",
+        "shopware.php.session.function" => identifier == "shopware.disallowsessionfunctions",
+        "shopware.php.glob_brace" => identifier == "shopware.forbidglobbrace",
+        "shopware.php.internal.class_extension" => identifier == "shopware.internalclassextends",
+        "shopware.php.internal.function_call" => identifier == "shopware.internalfunctioncall",
+        "shopware.php.internal.method_call" => identifier == "shopware.internalmethodcall",
+        "shopware.criteria.id-filter" => identifier == "shopware.dal.filterbyid",
+        "shopware.php.session.payment_handler" => {
+            identifier == "shopware.sessionusageinpaymenthandler"
+        }
+        "shopware.php.session.store_api" => identifier == "shopware.sessionusageinstoreapi",
+        "shopware.php.session.constructor" => identifier == "shopware.sessionusageinconstructor",
+        "shopware.php.user.store_token" => identifier == "shopware.nouserentitygetstoretoken",
+        "shopware.php.scheduled_task.interval" => identifier == "shopware.scheduledtasklowinterval",
+        "shopware.php.foreign_key_checks.disabled" => identifier == "shopware.foreign.key.checks",
+        "shopware.php.repository.in_loop" => identifier == "shopware.noentityrepositoryinloop",
+        "shopware.php.superglobal" => identifier == "shopware.nosuperglobals",
+        "shopware.php.filesystem.local_write" => identifier == "shopware.forbidlocaldiskwrite",
+        "shopware.php.listener.route_condition" => {
+            identifier == "shopware.bestpractise.preferrouteeventlistener"
+        }
+        "shopware.dal.entity_property.missing" => {
+            identifier == "shopware.bestpractise.dal.propertymissing"
+        }
+        "shopware.dal.entity_property.readonly" => {
+            identifier == "shopware.bestpractise.dal.propertyreadonly"
+        }
+        "shopware.dal.entity_property.private" => {
+            identifier == "shopware.bestpractise.dal.propertyprivate"
+        }
+        "shopware.dal.entity_property.getter_missing" => {
+            identifier == "shopware.bestpractise.dal.nogetter"
+        }
+        "shopware.dal.entity_property.setter_missing" => {
+            identifier == "shopware.bestpractise.dal.nosetter"
+        }
+        "shopware.php.system_config.sales_channel" => {
+            identifier == "shopware.forwardsaleschannelcontext"
+        }
+        "shopware.php.crypto.predictable_salt" => identifier == "shopware.forbidpredictablesalt",
+        "shopware.php.crypto.weak_key" => identifier == "shopware.forbidweakcryptokey",
+        "shopware.php.cookie.insecure" => identifier == "shopware.forbidinsecurecookie",
+        "shopware.php.cookie.symfony_insecure" => {
+            identifier == "shopware.forbidinsecuresymfonycookie"
+        }
+        "shopware.php.tls.verification_disabled" => {
+            identifier == "shopware.forbiddisabledsslverification"
+        }
+        "shopware.php.response.empty" => identifier == "shopware.noemptyresponse",
+        "shopware.migration.announced.internal" => matches!(
+            identifier,
+            "shopware.futureincompatibility.methodbecomesinternal"
+                | "shopware.futureincompatibility.classbecomesinternal"
+                | "shopware.futureincompatibility.extendsclassbecominginternal"
+        ),
+        "shopware.migration.announced.final" => {
+            identifier == "shopware.futureincompatibility.extendsclassbecomingfinal"
+        }
+        "shopware.migration.announced.abstract" => matches!(
+            identifier,
+            "shopware.method.becomes.abstract"
+                | "shopware.futureincompatibility.missingbecomesabstractmethodimplementation"
+        ),
+        "shopware.migration.announced.visibility" => matches!(
+            identifier,
+            "shopware.futureincompatibility.methodvisibilitychange"
+                | "shopware.futureincompatibility.propertyvisibilitychange"
+        ),
+        "shopware.migration.announced.parameter.removed" => {
+            identifier == "shopware.futureincompatibility.parameterremoval"
+        }
+        "shopware.migration.announced.parameter.renamed" => {
+            identifier == "shopware.futureincompatibility.parameternamechange"
+        }
+        "shopware.migration.announced.parameter.required" => {
+            identifier == "shopware.futureincompatibility.newrequiredparameter"
+        }
+        "shopware.migration.announced.parameter.type" => matches!(
+            identifier,
+            "shopware.futureincompatibility.newparametertype"
+                | "shopware.futureincompatibility.parametertypenarrowing"
+        ),
+        "shopware.migration.announced.property.readonly" => {
+            identifier == "shopware.futureincompatibility.propertybecomesreadonly"
+        }
+        "shopware.migration.announced.property.type" => {
+            identifier == "shopware.futureincompatibility.propertytypenarrowing"
+        }
+        "shopware.migration.announced.property.redeclared" => {
+            identifier == "shopware.futureincompatibility.propertyredeclaration"
+        }
+        "shopware.migration.declaration.parameter.add" => {
+            identifier == "shopware.futureincompatibility.missingnewoptionalparameterinoverride"
+        }
+        "shopware.migration.declaration.type" => matches!(
+            identifier,
+            "shopware.futureincompatibility.parametertypewideninginoverride"
+                | "shopware.futureincompatibility.returntypenarrowinginoverride"
+        ),
+        "shopware.migration.arguments.add_default" => {
+            identifier == "shopware.futureincompatibility.parameterdefaultvaluechange"
+        }
+        "shopware.migration.api.class.rename" => {
+            identifier == "shopware.futureincompatibility.classmoved"
         }
         _ => false,
     }
