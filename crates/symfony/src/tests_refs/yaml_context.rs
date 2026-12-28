@@ -37,6 +37,11 @@ fn yaml_service_reference_variants() {
       - '@?app.optional'
   app.alias:
     alias: app.target
+  Http\Message\MessageFactory: '@app.target'
+  Http\Message\RequestFactory:
+    alias: app.target
+    public: true
+  App\Service\Direct: ~
 ",
     );
     let mut values = HashSet::new();
@@ -53,5 +58,8 @@ fn yaml_service_reference_variants() {
     assert!(values.contains("app.parent"));
     assert!(values.contains("app.optional"));
     assert!(!classes.contains(&r"App\Service\Example".to_owned()));
+    assert!(!classes.contains(&r"Http\Message\MessageFactory".to_owned()));
+    assert!(!classes.contains(&r"Http\Message\RequestFactory".to_owned()));
     assert!(classes.contains(&r"App\Service\Concrete".to_owned()));
+    assert!(classes.contains(&r"App\Service\Direct".to_owned()));
 }

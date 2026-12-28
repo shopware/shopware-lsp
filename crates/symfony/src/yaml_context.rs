@@ -85,6 +85,9 @@ pub fn yaml_class_reference_name(node: &SyntaxNode) -> Option<String> {
     }
     let service_id = yamlquery::scalar_value(node);
     let value = yamlquery::pair_value(&pair);
+    if is_yaml_service_alias(value.as_ref()) {
+        return None;
+    }
     if yaml_is_mapping(value.as_ref())
         && (yaml_property(value.as_ref(), "class").is_some()
             || yaml_property(value.as_ref(), "resource").is_some()
@@ -93,6 +96,17 @@ pub fn yaml_class_reference_name(node: &SyntaxNode) -> Option<String> {
         return None;
     }
     static_php_class_name(&service_id).then_some(service_id)
+}
+
+fn is_yaml_service_alias(value: Option<&SyntaxNode>) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    if yaml_is_mapping(Some(value)) {
+        return yaml_property(Some(value), "alias").is_some();
+    }
+    value.kind() == yamlsyntax::YAML_SCALAR
+        && yamlquery::scalar_value(value).trim().starts_with('@')
 }
 
 pub(crate) fn static_php_class_name(value: &str) -> bool {
