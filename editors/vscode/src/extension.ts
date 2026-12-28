@@ -34,6 +34,7 @@ import {
 import type {WorkspaceClientEntry} from './clientState';
 import {IndexingStatus} from './indexingStatus';
 import {registerTwigLanguageConfiguration} from './languageConfiguration';
+import {scssColorMiddleware} from './scssColors';
 import {scssDefinitionMiddleware} from './scssDefinition';
 import {registerYamlSupportHint} from './yamlSupport';
 import {
@@ -159,6 +160,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       traceOutputChannel: output,
       revealOutputChannelOn: RevealOutputChannelOn.Error,
       middleware: {
+        ...scssColorMiddleware(),
         ...scssDefinitionMiddleware(),
         workspace: {
           willRenameFiles: (event, next) => {

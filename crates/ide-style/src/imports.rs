@@ -272,6 +272,26 @@ pub(crate) fn resources_directory(path: &str) -> Option<String> {
     .find(|directory| filepath::base(directory) == "Resources")
 }
 
+/// The directory of Shopware's Administration or Storefront when `path` is a
+/// file of it.
+fn core_bundle(
+    path: &str,
+    select: impl Fn((&'static str, &'static str)) -> &'static str,
+) -> Option<String> {
+    let bundle = filepath::dir(&resources_directory(path)?);
+    CORE_DIRECTORIES
+        .iter()
+        .any(|directories| {
+            filepath::to_slash(&bundle).ends_with(&format!("/{}", select(*directories)))
+        })
+        .then_some(bundle)
+}
+
+/// Whether `path` is a file of Shopware's Storefront.
+pub(crate) fn is_storefront_file(path: &str) -> bool {
+    core_bundle(path, |(_, storefront)| storefront).is_some()
+}
+
 /// Where the Administration or Storefront can be: around `path` when it is a
 /// file of it, or in the project.
 fn core_directories(
@@ -279,13 +299,7 @@ fn core_directories(
     path: &str,
     select: impl Fn((&'static str, &'static str)) -> &'static str,
 ) -> impl Iterator<Item = String> {
-    let own = resources_directory(path)
-        .map(|resources| filepath::dir(&resources))
-        .filter(|bundle| {
-            CORE_DIRECTORIES.iter().any(|directories| {
-                filepath::to_slash(bundle).ends_with(&format!("/{}", select(*directories)))
-            })
-        });
+    let own = core_bundle(path, &select);
     own.into_iter()
         .chain(CORE_DIRECTORIES.map(|directories| join(project_root, select(directories))))
 }

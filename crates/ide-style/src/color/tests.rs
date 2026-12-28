@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{
     ColorPresentationRequest, Context, DocumentColorProvider, DocumentColorRequest, TextDocument,
 };
 use swlsp_lsp_protocol as protocol;
+use swlsp_style::Index;
 
 use super::{AdminScssColorProvider, parse_color_function, parse_hex_color};
 
@@ -22,7 +24,7 @@ fn document_colors(
         },
         document: document.clone(),
     };
-    let colors = AdminScssColorProvider::new()
+    let colors = AdminScssColorProvider::new(None)
         .get_document_colors(&Context::background(), &request)
         .expect("document colors");
     (document, colors)
@@ -144,7 +146,7 @@ fn admin_scss_color_presentations_preserve_alpha() {
         },
         document: Arc::new(TextDocument::new(uri, ".x { color: #000; }", 1)),
     };
-    let presentations = AdminScssColorProvider::new()
+    let presentations = AdminScssColorProvider::new(None)
         .get_color_presentations(&Context::background(), &request)
         .expect("presentations");
     let labels: Vec<&str> = presentations
@@ -187,7 +189,7 @@ fn admin_scss_color_presentations_for_opaque_colors() {
         },
         document: Arc::new(TextDocument::new("file:///workspace/a.scss", "", 1)),
     };
-    let labels: Vec<String> = AdminScssColorProvider::new()
+    let labels: Vec<String> = AdminScssColorProvider::new(None)
         .get_color_presentations(&Context::background(), &request)
         .expect("presentations")
         .into_iter()
@@ -207,8 +209,245 @@ fn admin_scss_colors_ignore_other_languages_and_report_cancellation() {
         params: protocol::DocumentColorParams::default(),
         document: Arc::new(TextDocument::new("file:///a.scss", "a { color: #fff; }", 1)),
     };
-    let error = AdminScssColorProvider::new()
+    let error = AdminScssColorProvider::new(None)
         .get_document_colors(&ctx, &request)
         .expect_err("cancelled");
     assert!(swlsp_lsp::is_cancellation(error.as_ref()));
+}
+
+const STOREFRONT: &str = "/project/src/Storefront/Resources/app/storefront";
+const THEME: &str = "/project/custom/plugins/Plant/src/Resources/app/storefront";
+
+/// The variables with a swatch in the stylesheet at `path`, as `$name=#rrggbb`.
+fn variable_swatches(path: &str, source: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(Index::new(dir.path(), None).unwrap());
+    for (path, source) in [
+        (
+            format!("{STOREFRONT}/src/scss/_variables.scss"),
+            "$primary: $brand !default;\n$text: $primary;\n$size: 1rem;\n$loop: $loop;\n$shade: darken($brand, 5%);",
+        ),
+        (
+            format!("{STOREFRONT}/vendor/bootstrap/scss/_variables.scss"),
+            "$white: #fff !default;\n$primary: #0d6efd !default;\n$light: #eee !default;",
+        ),
+        (
+            "/project/src/Storefront/Resources/theme.json".to_owned(),
+            r##"{"config":{"fields":{"brand":{"value":"#0042a0"},"info":{"value":"#111111"}}}}"##,
+        ),
+        (
+            "/project/custom/plugins/Plant/src/Resources/theme.json".to_owned(),
+            r##"{"config":{"fields":{"info":{"value":"#222222"},"light":{"value":"#333333"}}}}"##,
+        ),
+        (
+            "/project/src/Administration/Resources/app/administration/src/a.scss".to_owned(),
+            "$white: #eee; $admin: #123456;",
+        ),
+    ] {
+        index
+            .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+            .unwrap();
+    }
+    let document = Arc::new(TextDocument::new(format!("file://{path}"), source, 1));
+    let mut params = protocol::DocumentColorParams::default();
+    params.text_document.uri = document.uri.clone();
+    AdminScssColorProvider::new(Some(index))
+        .get_document_colors(
+            &Context::background(),
+            &DocumentColorRequest {
+                params,
+                document: document.clone(),
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .filter_map(|information| {
+            let name = text_at(&document, information.range);
+            name.starts_with('$').then(|| {
+                format!(
+                    "{name}={}",
+                    super::presentation_labels(information.color)[0]
+                )
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn variables_show_the_color_they_hold() {
+    let path = format!("{THEME}/src/scss/base.scss");
+    let swatches = |source: &str| variable_swatches(&path, source);
+    // Through other variables, past Bootstrap's default, in any place.
+    assert_eq!(
+        swatches("a { color: $text; border: 1px solid $primary; background: rgba($white, .5); }"),
+        ["$text=#0042a0", "$primary=#0042a0", "$white=#ffffff"]
+    );
+    assert_eq!(
+        swatches("a { @include tone($brand, $c: $brand); }"),
+        ["$brand=#0042a0"; 2]
+    );
+    // Bootstrap itself uses the value Shopware sets.
+    assert_eq!(
+        variable_swatches(
+            &format!("{STOREFRONT}/vendor/bootstrap/scss/_variables.scss"),
+            "$primary: #0d6efd !default; $link: $primary; $x: #111; $y: $x;"
+        ),
+        ["$primary=#0042a0", "$x=#111111"]
+    );
+    // No color, a computed one, none of these stylesheets.
+    assert_eq!(
+        swatches("a { a: $size; b: $loop; c: $shade; d: $admin; e: $unknown; }"),
+        [""; 0]
+    );
+}
+
+#[test]
+fn the_closest_declaration_of_a_variable_gives_its_color() {
+    let theme = format!("{THEME}/src/scss/base.scss");
+    // The field of the theme, not the one of the Storefront.
+    assert_eq!(
+        variable_swatches(&theme, "a { color: $info; }"),
+        ["$info=#222222"]
+    );
+    assert_eq!(
+        variable_swatches(&theme, "$info: Red;\na { color: $info; }"),
+        ["$info=#ff0000"]
+    );
+    // A theme overrides Bootstrap for itself, not in the Storefront.
+    assert_eq!(
+        variable_swatches(&theme, "a { color: $light; }"),
+        ["$light=#333333"]
+    );
+    assert_eq!(
+        variable_swatches(
+            &format!("{STOREFRONT}/src/scss/base.scss"),
+            "a { color: $light; }"
+        ),
+        ["$light=#eeeeee"]
+    );
+    // Neither of two themes is closer to another plugin.
+    let other = THEME.replace("Plant", "Other");
+    assert_eq!(
+        variable_swatches(
+            &format!("{other}/src/scss/base.scss"),
+            "a { color: $info; }"
+        ),
+        [""; 0]
+    );
+    assert_eq!(
+        variable_swatches(&theme, "$x: #111;\n$x: #222;\na { color: $x; }"),
+        [""; 0]
+    );
+}
+
+#[test]
+fn local_variables_show_their_own_color() {
+    let path = format!("{THEME}/src/scss/base.scss");
+    let swatches = |source: &str| variable_swatches(&path, source);
+    assert_eq!(
+        swatches("a { $brand: #abc; $b: $brand; color: $b; } b { color: $brand; }"),
+        ["$brand=#aabbcc", "$b=#aabbcc", "$brand=#0042a0"]
+    );
+    // The caller decides a parameter, and @each its items.
+    assert_eq!(
+        swatches("@mixin m($brand: #abc) { color: $brand; } @each $c in #fff, #000 { a: $c; }"),
+        [""; 0]
+    );
+}
+
+#[test]
+fn picking_a_color_keeps_the_variable() {
+    let request = ColorPresentationRequest {
+        params: protocol::ColorPresentationParams {
+            color: color(1.0, 0.0, 0.0, 1.0),
+            range: protocol::Range {
+                start: protocol::Position {
+                    line: 0,
+                    character: 11,
+                },
+                end: protocol::Position {
+                    line: 0,
+                    character: 17,
+                },
+            },
+            ..Default::default()
+        },
+        document: Arc::new(TextDocument::new(
+            "file:///workspace/a.scss",
+            "a { color: $brand; }",
+            1,
+        )),
+    };
+    let presentations = AdminScssColorProvider::new(None)
+        .get_color_presentations(&Context::background(), &request)
+        .unwrap();
+    assert_eq!(presentations.len(), 1);
+    assert_eq!(presentations[0].label, "$brand");
+    assert_eq!(
+        presentations[0].text_edit.as_ref().unwrap().new_text,
+        "$brand"
+    );
+}
+
+#[test]
+fn color_names_are_sorted_for_the_search() {
+    for name in ["aliceblue", "rebeccapurple", "white", "yellowgreen"] {
+        assert!(super::named_color(name).is_some(), "{name}");
+    }
+    assert_eq!(super::named_color("transparent"), None);
+}
+
+#[test]
+fn a_theme_ignores_the_themes_it_does_not_build_on() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().display().to_string().replace('\\', "/");
+    let index = Arc::new(Index::new(project.path().join("index"), None).unwrap());
+    let theme_file = |bundle: &str| format!("{root}/{bundle}/Resources/theme.json");
+    let write = |bundle: &str, source: &str| {
+        let path = theme_file(bundle);
+        std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, source).unwrap();
+        index
+            .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+            .unwrap();
+    };
+    write(
+        "src/Storefront",
+        r##"{"config":{"fields":{"brand":{"value":"#0042a0"}}}}"##,
+    );
+    write(
+        "custom/Other",
+        r##"{"config":{"fields":{"brand":{"value":"#222222"}}}}"##,
+    );
+    let swatches = |bundle: &str| {
+        let document = Arc::new(TextDocument::new(
+            swlsp_uriutil::file_uri(&format!(
+                "{root}/{bundle}/Resources/app/storefront/src/scss/base.scss"
+            )),
+            "a { color: $brand; }",
+            1,
+        ));
+        let mut params = protocol::DocumentColorParams::default();
+        params.text_document.uri = document.uri.clone();
+        AdminScssColorProvider::new(Some(index.clone()))
+            .get_document_colors(
+                &Context::background(),
+                &DocumentColorRequest { params, document },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|information| super::presentation_labels(information.color)[0].clone())
+            .collect::<Vec<_>>()
+    };
+    write("custom/Alone", r##"{"style":["@Storefront","base.scss"]}"##);
+    write(
+        "custom/Child",
+        r##"{"configInheritance":["@Storefront","@Other"]}"##,
+    );
+    assert_eq!(swatches("custom/Alone"), ["#0042a0"]);
+    assert_eq!(swatches("src/Storefront"), ["#0042a0"]);
+    // Which one a child theme uses is up to the inheritance, and a plugin
+    // that is no theme is compiled into all of them.
+    assert_eq!(swatches("custom/Child"), [""; 0]);
+    assert_eq!(swatches("custom/Plugin"), [""; 0]);
 }

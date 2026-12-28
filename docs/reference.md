@@ -2109,6 +2109,12 @@ Some things are not known without a running shop:
 - Hover shows every declared value of a variable and its file, `theme.json`
   included. A value that only names another variable is followed to the end when
   that is unambiguous.
+- A color swatch at every usage of a variable that holds a color, `theme.json`
+  fields included, also when it gets the color through other variables. The
+  declaration closest to the stylesheet counts: its own, then one in the same
+  theme, then those of the project without the themes it does not build on.
+  There is no swatch when these disagree, for a parameter, and for a color only Sass can compute (`darken($color, 5%)`).
+  The picker leaves a variable as it is; it edits the color where it is written.
 - Go-to-definition from a variable to its declaration, and find-references from
   either of them, in `.scss` files and the style sections of `.vue` files.
 - Find-references from a field in `theme.json` to the styles using it

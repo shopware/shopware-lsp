@@ -64,6 +64,7 @@ async function main() {
       projectDetection: 'src/projectDetection.ts',
       cacheReport: 'src/cacheReport.ts',
       runOrder: 'src/runOrder.ts',
+      scssColorsModel: 'src/scssColorsModel.ts',
       scssDefinitionModel: 'src/scssDefinitionModel.ts',
       languageConfigurationModel: 'src/languageConfigurationModel.ts',
       workspaceRoots: 'src/workspaceRoots.ts',

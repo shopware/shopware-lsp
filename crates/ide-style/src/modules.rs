@@ -7,7 +7,7 @@ use swlsp_syntax::{LineIndex, SyntaxNode};
 use swlsp_uriutil::filepath;
 
 /// Which stylesheet a mixin or variable is taken from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ModuleSource {
     /// No namespace: any imported stylesheet.
     Global,

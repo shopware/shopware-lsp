@@ -3310,7 +3310,7 @@ mod admin_utils {
         require_real_world_folding_range(&folds, 1, 17, "");
         require_real_world_folding_range(&folds, 2, 16, "");
         require_real_world_folding_range(&folds, 21, 35, "");
-        let colors = swlsp_ide_style::color::AdminScssColorProvider::new();
+        let colors = swlsp_ide_style::color::AdminScssColorProvider::new(None);
         let variables = format!(
             "{root}/src/Administration/Resources/app/administration/src/app/assets/scss/variables.scss"
         );

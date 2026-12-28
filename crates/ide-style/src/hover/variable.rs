@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use swlsp_lsp::{Context, HoverProvider, HoverRequest, ProviderResult};
 use swlsp_lsp_protocol as protocol;
-use swlsp_style::{Index, VariableOccurrence, normalize_variable_name};
+use swlsp_style::{Index, VariableOccurrence};
 use swlsp_uriutil::filepath;
 
 use crate::hover::{lower_ext, markdown_hover, rel_or, request_byte_range, request_offset};
 use crate::modules::{ModuleSource, is_same_file};
-use crate::variables::{DocumentVariables, from_module};
+use crate::variables::{DocumentVariables, from_module, variable_name};
 
 /// How many declarations a hover lists.
 const MAX_DECLARATIONS: usize = 5;
@@ -120,14 +120,4 @@ fn resolved_value(
         }
     }
     Ok(None)
-}
-
-/// The name in a value that is a single variable.
-fn variable_name(value: &str) -> Option<&str> {
-    let name = value.strip_prefix('$')?;
-    (!name.is_empty()
-        && normalize_variable_name(name)
-            .chars()
-            .all(|char| char == '-' || char.is_alphanumeric()))
-    .then_some(name)
 }
