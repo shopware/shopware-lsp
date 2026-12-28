@@ -258,8 +258,13 @@ fn package_file(project_root: &str, directory: &str, name: &str) -> Option<Strin
     }
 }
 
+/// The `theme.json` of the extension `path` belongs to, which may not exist.
+pub(crate) fn theme_file(path: &str) -> Option<String> {
+    Some(join(&resources_directory(path)?, "theme.json"))
+}
+
 /// The `Resources` directory around `path`.
-fn resources_directory(path: &str) -> Option<String> {
+pub(crate) fn resources_directory(path: &str) -> Option<String> {
     std::iter::successors(Some(filepath::dir(path)), |directory| {
         let parent = filepath::dir(directory);
         (parent != *directory).then_some(parent)

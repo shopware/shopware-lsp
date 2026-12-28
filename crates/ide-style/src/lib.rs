@@ -2,6 +2,7 @@
 
 mod callables;
 mod classes;
+pub mod codeaction;
 pub mod color;
 pub mod completion;
 pub mod definition;
@@ -14,6 +15,7 @@ pub mod refactor;
 pub mod reference;
 pub mod semantic;
 pub mod signature;
+mod theme_field;
 mod variables;
 
 use std::sync::Arc;
@@ -42,7 +44,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                 code: "scss.variable.unknown",
                 fix: "Define the variable, or correct its name to one the workspace or a Shopware \
                   theme provides. A variable of a theme field must be declared in the theme's \
-                  theme.json.",
+                  theme.json; in a theme, a quick fix adds the field.",
                 exceptions: "Module variables (math.$pi) and named arguments are not checked. A \
                          variable bound anywhere in the file (a parameter, a loop variable) \
                          counts as defined. Nothing is reported until indexing has finished.",
@@ -222,6 +224,10 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.semantic_tokens(Arc::new(crate::semantic::ScssSymbolProvider::new(
         s.root.clone(),
         styles.clone(),
+    )));
+    server.action(Arc::new(codeaction::ThemeFieldActionProvider::new(
+        styles.clone(),
+        Arc::new(server.server.downgrade()),
     )));
     server.rename(Arc::new(crate::refactor::ScssRenameProvider::new(
         s.root.clone(),

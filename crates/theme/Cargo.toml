@@ -12,6 +12,7 @@ swlsp-store = { path = "../store" }
 swlsp-parser-json = { path = "../parser-json" }
 swlsp-uriutil = { path = "../uriutil" }
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
