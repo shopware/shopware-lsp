@@ -2061,11 +2061,11 @@ Some things are not known without a running shop:
   that is unambiguous.
 - Go-to-definition from a variable to its declaration, and find-references from
   either of them, in `.scss` files and the style sections of `.vue` files.
-  Variables interpolated into a string are found too.
 - Find-references from a field in `theme.json` to the styles using it
 - Sass's scoping applies: a parameter or a variable of a block is not mixed up
   with a global one of the same name. Administration and Storefront styles are
   kept apart, and a `@use` namespace limits a variable to its module.
+- All of this works in the interpolations of a string (`"#{$name}"`) too
 - Rename of a variable, from its declaration or a usage. A parameter is renamed
   together with the named arguments of its calls (see
   [SCSS Rename](#scss-rename)).
@@ -2104,7 +2104,6 @@ Some things are not known without a running shop:
   placeholders
 - Go-to-definition from a call to its `@function`, and find-references from
   either of them, in `.scss` files and the style sections of `.vue` files.
-  Calls inside a quoted string (`"#{name()}"`) are not found.
 - Hover with the parameters, their default values and the comment above the
   definition
 - Signature help with the current parameter while the arguments are typed
@@ -2114,14 +2113,16 @@ Some things are not known without a running shop:
   reported, because Sass writes its call to the CSS. A function named like one
   of CSS or Sass, such as `scale`, is only checked in the file defining it.
 - [Rename](#scss-rename) of the function and its parameters
+- All of this works in the interpolations of a string (`"#{name()}"`) too
 
 ### SCSS Rename
 
 Rename changes a variable, parameter, mixin or function in every stylesheet that
 can use it, unsaved changes included. Names interpolated into a string or a
 `/* */` comment and those passed to `mixin-exists()`, `get-function()` and
-similar functions follow; plain mentions in comments do not. Each changed stylesheet is read again to make sure that every
-name in it still means the same.
+similar functions follow; plain mentions in comments do not. Each changed
+stylesheet is read again to make sure that every name in it still means the
+same.
 
 A rename is refused, with the reason, when:
 

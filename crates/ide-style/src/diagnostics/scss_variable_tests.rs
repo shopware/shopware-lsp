@@ -52,7 +52,8 @@ $later: red;
 @include paint($color: $project-value);
 @each $item in $items { color: $item; }
 .module { z-index: math.$pi; }
-.missing { color: {|scss.variable.unknown:$missing|}; }";
+.missing { color: {|scss.variable.unknown:$missing|}; }
+.string { a: url(\"#{$sw-asset-public-url}/#{$project-value}/#{{|scss.variable.unknown:$gone|}}\"); }";
     let (_, problems) = check_problems(
         &ScssVariableAnalyzer::new(Some(index), None),
         "file:///project/main.scss",

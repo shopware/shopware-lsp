@@ -182,6 +182,7 @@ $b: (key: {|scss.function.missing-argument:divide|}(1));
 .a-#{divide(1, 2, 3, {|scss.function.invalid-argument:4|})} {
   width: calc(100% - #{divide(1, $divisor: 2)});
   height: -divide(1);
+  content: \"divide(1) #{divide(1, 2)} #{{|scss.function.missing-argument:divide|}(1)}\";
   @include divide(divide(1, 2, {|scss.function.invalid-argument:$scale: 1|}));
   @if divide($values...) == own() { b: own(1, {|scss.function.invalid-argument:2|}); }
 }",
@@ -193,6 +194,7 @@ $b: (key: {|scss.function.missing-argument:divide|}(1));
             "SCSS function 'divide' requires the argument $divisor",
             "SCSS function 'divide' requires the arguments $dividend, $divisor",
             "SCSS function 'divide' takes only 3 arguments",
+            "SCSS function 'divide' requires the argument $divisor",
             "SCSS function 'divide' has no parameter $scale",
             "SCSS function 'own' takes only 1 argument",
         ]

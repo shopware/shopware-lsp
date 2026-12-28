@@ -69,6 +69,15 @@ impl<'a> Tokens<'a> {
         });
     }
 
+    /// Appends a token without text where the source lacks one, so that the
+    /// parser finds the structure around it closed. Never the first token.
+    pub fn push_missing(&mut self, kind: Kind) {
+        if let Some(previous) = self.entries.last() {
+            let end = previous.end;
+            self.entries.push(Lexeme { kind, end });
+        }
+    }
+
     #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()

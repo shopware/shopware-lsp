@@ -137,6 +137,19 @@ fn a_function_is_not_its_namesake_mixin() {
 }
 
 #[test]
+fn names_in_a_string_show_the_same() {
+    assert_eq!(
+        hover(".a { b: \"x #{$g|ap}\"; }"),
+        hover(".a { b: $g|ap; }")
+    );
+    assert_eq!(
+        callable_hover(".a { b: \"x #{bad|ge()}\"; }"),
+        callable_hover(".a { b: bad|ge(); }")
+    );
+    assert_eq!(callable_hover(".a { b: \"bad|ge()\"; }"), None);
+}
+
+#[test]
 fn a_long_signature_has_a_line_for_each_parameter() {
     let long = callable_hover(".a { b: lo|ng(red); }").unwrap();
     assert!(

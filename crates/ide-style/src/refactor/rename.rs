@@ -13,9 +13,7 @@ use swlsp_lsp::{
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_scss::query;
-use swlsp_parser_scss::syntax::{
-    SCSS_AT_RULE, TK_BLOCK_COMMENT, TK_DOUBLE_QUOTED_STRING, TK_SINGLE_QUOTED_STRING,
-};
+use swlsp_parser_scss::syntax::{SCSS_AT_RULE, TK_BLOCK_COMMENT};
 use swlsp_style::{
     ByteRange, Callable, CallableKind, Index, StyleArea, VariableOccurrenceKind, VariableTarget,
     is_native_function, normalize_variable_name, shares_style_area,
@@ -248,12 +246,7 @@ impl<'a> Sheet<'a> {
                 self.root
                     .descendants_with_tokens()
                     .filter_map(NodeOrToken::into_token)
-                    .filter(|token| {
-                        matches!(
-                            token.kind(),
-                            TK_BLOCK_COMMENT | TK_DOUBLE_QUOTED_STRING | TK_SINGLE_QUOTED_STRING
-                        )
-                    })
+                    .filter(|token| token.kind() == TK_BLOCK_COMMENT)
                     .flat_map(|token| query::interpolated_function_names(&token))
                     .map(ByteRange::from)
                     .filter(|range| same_name(self.text(*range), name)),

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use swlsp_parser_scss::query;
 use swlsp_parser_scss::syntax::{
-    SCSS_ARGUMENT, SCSS_AT_RULE, SCSS_BLOCK, SCSS_STRING, SCSS_STYLESHEET, SCSS_VARIABLE,
+    SCSS_ARGUMENT, SCSS_AT_RULE, SCSS_BLOCK, SCSS_STYLESHEET, SCSS_VARIABLE,
     SCSS_VARIABLE_DECLARATION, TK_BLOCK_COMMENT, TK_COLON, TK_OPERATOR, TK_SEMICOLON,
 };
 use swlsp_syntax::rowan::NodeOrToken;
@@ -88,10 +88,6 @@ pub fn resolve_variables(path: &str, root: &SyntaxNode) -> VariableResolution {
         };
         if node.kind() == SCSS_VARIABLE {
             resolver.variable(&node);
-        } else if node.kind() == SCSS_STRING {
-            if let Some(token) = query::string_token(&node) {
-                resolver.interpolations(&token);
-            }
         } else if let Some(flow_control) = scope_kind(&node) {
             resolver.enter(&node, flow_control);
         }
@@ -160,8 +156,7 @@ impl Resolver<'_> {
         }
     }
 
-    /// The variables in a quoted string or in a block comment, which Sass
-    /// writes to the CSS.
+    /// The variables in a block comment, which Sass writes to the CSS.
     fn interpolations(&mut self, token: &SyntaxToken) {
         self.leave(token.text_range().start().into());
         for range in query::interpolated_variables(token) {
