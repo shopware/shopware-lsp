@@ -6,11 +6,13 @@
 //! arguments on. The call is only judged when the receiver's class is known
 //! and has no magic `__call`; arguments of unknown type match anything.
 
+use std::collections::HashMap;
+
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::*;
 use swlsp_php_resolver::{Argument, MemberResolver, ResolvedMember, resolve_signature};
-use swlsp_php_semantic::{Flags, Parameter, Snapshot, SymbolKind};
-use swlsp_php_types::{Kind as TypeKind, Relations, Type};
+use swlsp_php_semantic::{Flags, Parameter, Snapshot, Symbol, SymbolKind};
+use swlsp_php_types::{Kind as TypeKind, Relations, Type, substitute};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
@@ -81,7 +83,7 @@ impl PhpAccessResolver<'_> {
             if !only_methods || !self.plain_object(&receiver) {
                 return None;
             }
-            return self.arguments_problem(name_node, &methods, &[]);
+            return self.arguments_problem(name_node, &receiver, &methods, &[]);
         };
         if methods.is_empty() {
             return Some(PhpCallProblem {
@@ -95,7 +97,7 @@ impl PhpAccessResolver<'_> {
             });
         }
         let passed = self.passed_arguments(template_path, root, &arguments)?;
-        self.arguments_problem(name_node, &methods, &passed)
+        self.arguments_problem(name_node, &receiver, &methods, &passed)
     }
 
     /// Can a rewrite move this attribute to another receiver without
@@ -106,13 +108,13 @@ impl PhpAccessResolver<'_> {
         path: &str,
         root: &SyntaxNode,
         accessor: &SyntaxNode,
-        source: &ResolvedMember,
-        target: &ResolvedMember,
+        source: (&Type, &ResolvedMember),
+        target: (&Type, &ResolvedMember),
     ) -> bool {
         let methods = [source, target];
         if methods
             .iter()
-            .any(|m| m.symbol.flags.has(Flags::GENERATED_STUB))
+            .any(|(_, m)| m.symbol.flags.has(Flags::GENERATED_STUB))
         {
             return false;
         }
@@ -133,7 +135,7 @@ impl PhpAccessResolver<'_> {
             Vec::new()
         };
         if passed.is_empty() {
-            return methods.iter().all(|m| {
+            return methods.iter().all(|(_, m)| {
                 m.symbol
                     .parameters
                     .iter()
@@ -141,9 +143,9 @@ impl PhpAccessResolver<'_> {
             });
         }
         let mismatch_for = self.signature_checker(&passed);
-        methods.iter().all(|method| {
+        methods.iter().all(|(receiver, method)| {
             can_forward_arguments(&method.symbol.parameters, &passed)
-                && mismatch_for(method).is_none()
+                && mismatch_for(receiver, method).is_none()
         })
     }
 
@@ -215,9 +217,10 @@ impl PhpAccessResolver<'_> {
     fn signature_checker<'a>(
         &'a self,
         passed: &'a [Passed],
-    ) -> impl Fn(&ResolvedMember) -> Option<String> + 'a {
+    ) -> impl Fn(&Type, &ResolvedMember) -> Option<String> + 'a {
+        let snapshot = self.snapshot();
         let relations = Relations {
-            hierarchy: Some(&**self.snapshot()),
+            hierarchy: Some(&**snapshot),
         };
         let arguments: Vec<Argument> = passed
             .iter()
@@ -226,10 +229,11 @@ impl PhpAccessResolver<'_> {
                 Passed::Unknown | Passed::Scalar => Argument::of(Type::UNKNOWN),
             })
             .collect();
-        move |method| {
-            let resolved = resolve_signature(relations, method.symbol.clone(), &arguments);
+        move |receiver, method| {
+            let symbol = resolve_member_special_types(snapshot, method.symbol.clone(), receiver);
+            let resolved = resolve_signature(relations, symbol.clone(), &arguments);
             if resolved.compatible {
-                scalar_mismatch(relations, &method.symbol.parameters, passed)
+                scalar_mismatch(relations, snapshot, &symbol, passed)
             } else {
                 Some(resolved.mismatch)
             }
@@ -239,6 +243,7 @@ impl PhpAccessResolver<'_> {
     fn arguments_problem(
         &self,
         name_node: SyntaxNode,
+        receiver: &Type,
         methods: &[&ResolvedMember],
         passed: &[Passed],
     ) -> Option<PhpCallProblem> {
@@ -250,7 +255,7 @@ impl PhpAccessResolver<'_> {
                 return None;
             }
             // `None`: one method Twig may call accepts the arguments.
-            mismatches.push((method, mismatch_for(method)?));
+            mismatches.push((method, mismatch_for(receiver, method)?));
         }
         let (method, mismatch) = mismatches.first()?;
         let callable = method.symbol.fully_qualified.trim_start_matches('\\');
@@ -360,9 +365,12 @@ fn can_forward_arguments(parameters: &[Parameter], passed: &[Passed]) -> bool {
 /// The first scalar argument passed to a parameter that accepts no scalar.
 fn scalar_mismatch(
     relations: Relations<'_>,
-    parameters: &[Parameter],
+    snapshot: &Snapshot,
+    symbol: &Symbol,
     passed: &[Passed],
 ) -> Option<String> {
+    let parameters = &symbol.parameters;
+    let bounds = template_bounds(snapshot, symbol);
     for (index, argument) in passed.iter().enumerate() {
         if !matches!(argument, Passed::Scalar) {
             continue;
@@ -376,11 +384,11 @@ fn scalar_mismatch(
             },
         };
         let parameter = &parameters[position];
-        let expected = &parameter.ty;
+        let expected = widen_unbound_templates(&substitute(&parameter.ty, &bounds));
         if expected.is_unknown()
             || [Type::STRING, Type::INT, Type::FLOAT, Type::BOOL]
                 .iter()
-                .any(|scalar| relations.is_assignable_to(scalar, expected))
+                .any(|scalar| relations.is_assignable_to(scalar, &expected))
         {
             continue;
         }
@@ -392,4 +400,217 @@ fn scalar_mismatch(
         ));
     }
     None
+}
+
+/// Template bounds visible on `symbol` (its enclosing class first, then the
+/// method itself). An unbounded template parameter accepts any type.
+fn template_bounds(snapshot: &Snapshot, symbol: &Symbol) -> HashMap<String, Type> {
+    let mut bounds = HashMap::new();
+    let mut insert = |templates: &[swlsp_php_semantic::TemplateParameter]| {
+        for template in templates {
+            let bound = if template.bound.is_unknown() {
+                Type::MIXED
+            } else {
+                substitute(&template.bound, &bounds)
+            };
+            bounds.insert(template.name.to_string(), bound);
+        }
+    };
+    if let Some(container) = declaring_class_symbol(snapshot, symbol) {
+        insert(container.templates());
+    }
+    insert(symbol.templates());
+    bounds
+}
+
+/// Any remaining template variable without a bound in scope can stand for
+/// any type, including a scalar.
+fn widen_unbound_templates(value: &Type) -> Type {
+    match value.kind() {
+        TypeKind::Template => Type::MIXED,
+        TypeKind::Union => Type::union(value.arguments().iter().map(widen_unbound_templates)),
+        TypeKind::Intersection => {
+            Type::intersection(value.arguments().iter().map(widen_unbound_templates))
+        }
+        _ => value.clone(),
+    }
+}
+
+fn declaring_class_symbol(snapshot: &Snapshot, member: &Symbol) -> Option<Symbol> {
+    let mut container = member.container.clone();
+    while !container.is_empty() {
+        let symbol = snapshot.symbol(container.as_str())?;
+        if symbol.is_class_like() {
+            return Some(symbol);
+        }
+        container = symbol.container;
+    }
+    None
+}
+
+/// Resolves `self`, `static` and `parent` across `symbol`'s signature so
+/// argument checking compares concrete class types instead of raw keywords.
+fn resolve_member_special_types(
+    snapshot: &Snapshot,
+    mut symbol: Symbol,
+    receiver: &Type,
+) -> Symbol {
+    let (self_type, static_type, parent_type) = member_special_types(snapshot, &symbol, receiver);
+    symbol.return_type =
+        resolve_special_type(&symbol.return_type, &self_type, &static_type, &parent_type);
+    for parameter in &mut symbol.parameters {
+        parameter.ty = resolve_special_type(&parameter.ty, &self_type, &static_type, &parent_type);
+        parameter.native_type = resolve_special_type(
+            &parameter.native_type,
+            &self_type,
+            &static_type,
+            &parent_type,
+        );
+        parameter.doc_type =
+            resolve_special_type(&parameter.doc_type, &self_type, &static_type, &parent_type);
+    }
+    symbol
+}
+
+fn member_special_types(
+    snapshot: &Snapshot,
+    member: &Symbol,
+    receiver: &Type,
+) -> (Type, Type, Type) {
+    let Some(container) = declaring_class_symbol(snapshot, member) else {
+        let concrete = non_null_receiver(receiver);
+        return (concrete.clone(), concrete, Type::UNKNOWN);
+    };
+    let declaring_name = container.fully_qualified.trim_start_matches('\\');
+    let static_type = matching_receiver_object(snapshot, receiver, declaring_name)
+        .unwrap_or_else(|| non_null_receiver(receiver));
+    let self_type = if container.kind == SymbolKind::Trait {
+        static_type.clone()
+    } else if static_type.kind() == TypeKind::Object {
+        let static_name = static_type.name().trim_start_matches('\\');
+        if eq_ignore_case(static_name, declaring_name) {
+            static_type.clone()
+        } else {
+            snapshot
+                .as_supertype(&static_type, declaring_name)
+                .unwrap_or_else(|| Type::named(declaring_name, Vec::new()))
+        }
+    } else {
+        Type::named(declaring_name, Vec::new())
+    };
+    let parent_type = container
+        .extends()
+        .first()
+        .map(|parent| {
+            snapshot
+                .as_supertype(&self_type, parent)
+                .unwrap_or_else(|| Type::named(parent, Vec::new()))
+        })
+        .unwrap_or(Type::UNKNOWN);
+    (self_type, static_type, parent_type)
+}
+
+fn matching_receiver_object(
+    snapshot: &Snapshot,
+    receiver: &Type,
+    declaring_name: &str,
+) -> Option<Type> {
+    match receiver.kind() {
+        TypeKind::Object => {
+            let name = receiver.name().trim_matches('\\');
+            (!name.is_empty() && snapshot.is_subtype_of(name, declaring_name))
+                .then(|| receiver.clone())
+        }
+        TypeKind::Union => {
+            let matched: Vec<Type> = receiver
+                .arguments()
+                .iter()
+                .filter_map(|alt| matching_receiver_object(snapshot, alt, declaring_name))
+                .collect();
+            match matched.as_slice() {
+                [] => None,
+                [one] => Some(one.clone()),
+                _ => Some(Type::union(matched)),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn non_null_receiver(receiver: &Type) -> Type {
+    match receiver.kind() {
+        TypeKind::Union => {
+            let non_null: Vec<Type> = receiver
+                .arguments()
+                .iter()
+                .filter(|alt| alt.kind() != TypeKind::Null)
+                .cloned()
+                .collect();
+            match non_null.as_slice() {
+                [] => receiver.clone(),
+                [one] => one.clone(),
+                _ => Type::union(non_null),
+            }
+        }
+        _ => receiver.clone(),
+    }
+}
+
+fn resolve_special_type(
+    value: &Type,
+    self_type: &Type,
+    static_type: &Type,
+    parent_type: &Type,
+) -> Type {
+    let apply_args = |target: &Type, original: &Type| {
+        if original.argument_count() == 0 || target.kind() != TypeKind::Object {
+            return target.clone();
+        }
+        let args = original
+            .arguments()
+            .iter()
+            .map(|arg| resolve_special_type(arg, self_type, static_type, parent_type))
+            .collect();
+        Type::named(target.name(), args)
+    };
+    let map_args = || -> Vec<Type> {
+        value
+            .arguments()
+            .iter()
+            .map(|arg| resolve_special_type(arg, self_type, static_type, parent_type))
+            .collect()
+    };
+    match value.kind() {
+        TypeKind::SelfType => apply_args(self_type, value),
+        TypeKind::Static => apply_args(static_type, value),
+        TypeKind::Parent => apply_args(parent_type, value),
+        TypeKind::Union => Type::union(map_args()),
+        TypeKind::Intersection => Type::intersection(map_args()),
+        TypeKind::Object if !value.name().is_empty() && value.argument_count() > 0 => {
+            Type::named(value.name(), map_args())
+        }
+        TypeKind::Array | TypeKind::NonEmptyArray | TypeKind::Iterable
+            if value.argument_count() == 2 =>
+        {
+            let mut args = map_args();
+            let element = args.pop().unwrap_or_default();
+            let key = args.pop().unwrap_or_default();
+            match value.kind() {
+                TypeKind::Array => Type::array(key, element),
+                TypeKind::NonEmptyArray => Type::non_empty_array(key, element),
+                _ => Type::iterable(key, element),
+            }
+        }
+        TypeKind::List | TypeKind::NonEmptyList | TypeKind::ClassString
+            if value.argument_count() == 1 =>
+        {
+            let element = map_args().pop().unwrap_or_default();
+            match value.kind() {
+                TypeKind::List => Type::list(element),
+                TypeKind::NonEmptyList => Type::non_empty_list(element),
+                _ => Type::class_string(element),
+            }
+        }
+        _ => value.clone(),
+    }
 }

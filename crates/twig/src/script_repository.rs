@@ -111,10 +111,16 @@ impl PhpAccessResolver<'_> {
         }
         let target = self.php_members(&collection, &access.name);
         matches!(target.members.as_slice(), [read]
-            if read.symbol.kind == SymbolKind::Method
-                && read.symbol.name.as_str() == method
-                && !read.symbol.flags.has(Flags::DEPRECATED)
-                && self.can_forward_call(path, root, accessor, member, read))
+        if read.symbol.kind == SymbolKind::Method
+            && read.symbol.name.as_str() == method
+            && !read.symbol.flags.has(Flags::DEPRECATED)
+                && self.can_forward_call(
+                    path,
+                    root,
+                    accessor,
+                    (&access.receiver, member),
+                    (&collection, read),
+                ))
     }
 
     /// The receiver may be a local alias. Require a repository available

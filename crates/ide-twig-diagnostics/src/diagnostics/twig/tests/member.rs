@@ -316,3 +316,70 @@ class ProductCollection implements \IteratorAggregate {
     Indexer::close(&php).unwrap();
     drop(php);
 }
+
+#[test]
+fn twig_member_call_resolves_special_and_template_parameter_types() {
+    let cache = tempdir();
+    let source_dir = tempdir();
+    let php = php_index(cache.path());
+    index_file(
+        &php,
+        &source_dir.path().join("src/Generics.php").to_string_lossy(),
+        r#"<?php
+namespace App;
+class Context {}
+class NoteCollection {
+    public function without(self $notes): self {}
+    /** @param static $notes */
+    public function mergeStatic($notes): static {}
+}
+class ChildNoteCollection extends NoteCollection {
+    public function mergeParent(parent $notes): self {}
+}
+class InputBag {
+    /**
+     * @template TDefault of string|int|float|bool|null
+     * @param TDefault $default
+     * @return TDefault
+     */
+    public function get(string $key, mixed $default = null): string|int|float|bool|null {}
+
+    /**
+     * @template T
+     * @param T $value
+     */
+    public function any(mixed $value): void {}
+
+    /**
+     * @template T of Context
+     * @param T $context
+     */
+    public function requireContext(mixed $context): void {}
+}
+"#,
+    );
+    let fixture = r#"{# @var notes \App\NoteCollection #}
+{# @var child \App\ChildNoteCollection #}
+{# @var context \App\Context #}
+{# @var bag \App\InputBag #}
+{{ notes.without(notes) }}
+{{ notes.without(child) }}
+{{ notes.{|twig.member.arguments:without|}(context) }}
+{{ child.without(notes) }}
+{{ child.mergeStatic(child) }}
+{{ child.{|twig.member.arguments:mergeStatic|}(notes) }}
+{{ child.mergeParent(notes) }}
+{{ child.{|twig.member.arguments:mergeParent|}(context) }}
+{{ bag.get('p', 1) }}
+{{ bag.get('redirectTo', '') }}
+{{ bag.any('scalar') }}
+{{ bag.{|twig.member.arguments:requireContext|}('scalar') }}
+{{ bag.requireContext(context) }}
+"#;
+    check_problems(
+        &TwigMemberCallAnalyzer::new(None, Some(php.clone())),
+        "file:///project/templates/generics.html.twig",
+        fixture,
+    );
+    Indexer::close(&php).unwrap();
+}
