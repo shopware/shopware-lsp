@@ -6,7 +6,9 @@ pub mod definition;
 pub mod diagnostics;
 pub mod inspections;
 mod mixins;
+mod modules;
 pub mod reference;
+mod variables;
 
 use std::sync::Arc;
 
@@ -114,16 +116,25 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.completion(Arc::new(crate::completion::MixinCompletionProvider::new(
         styles.clone(),
     )));
+    server.completion(Arc::new(
+        crate::completion::VariableCompletionProvider::new(styles.clone()),
+    ));
     server.definition(Arc::new(
         crate::definition::StyleClassDefinitionProvider::new(styles.clone()),
     ));
     server.definition(Arc::new(crate::definition::MixinDefinitionProvider::new(
         styles.clone(),
     )));
+    server.definition(Arc::new(
+        crate::definition::VariableDefinitionProvider::new(styles.clone()),
+    ));
     server.references(Arc::new(
         crate::reference::StyleClassReferenceProvider::new(styles.clone()),
     ));
     server.references(Arc::new(crate::reference::MixinReferenceProvider::new(
+        styles.clone(),
+    )));
+    server.references(Arc::new(crate::reference::VariableReferenceProvider::new(
         styles,
     )));
     if !server.framework_presentation() {

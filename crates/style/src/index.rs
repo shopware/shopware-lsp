@@ -5,26 +5,29 @@ use swlsp_store::{
     DataIndexer, Error, Indexer, Mutation, ParsedFile, Prepared, PreparingIndexer, Result, Store,
     TransactionalClearer, TransactionalRemover,
 };
-use swlsp_syntax::LineIndex;
+use swlsp_syntax::{LineIndex, SyntaxNode};
 use swlsp_uriutil::filepath;
 
 use crate::classes::{class_declarations, class_usages};
 use crate::mixins::{
     MixinDefinition, MixinDefinitionCatalog, MixinUsage, MixinUsageCatalog, analyze_mixins,
+    module_namespaces,
 };
 use crate::model::{ByteRange, ClassCatalog, ClassOccurrence, SourcePosition};
+use crate::variable_scopes::{VariableTarget, resolve_variables};
 use crate::variables::{
-    VariableCatalog, VariableOccurrence, analyze_variables, normalize_variable_name,
+    VariableCatalog, VariableOccurrence, VariableOccurrenceKind, normalize_variable_name,
     theme_variables,
 };
 
-/// Static CSS class declarations and usages, global SCSS variable and theme
-/// configuration declarations, and SCSS mixin definitions and includes, keyed
-/// by name.
+/// Static CSS class declarations and usages, global SCSS variables (with those
+/// of the theme configuration) and their usages, and SCSS mixin definitions
+/// and includes, keyed by name.
 pub struct Index {
     declarations: DataIndexer<ClassCatalog>,
     usages: DataIndexer<ClassCatalog>,
     variables: DataIndexer<VariableCatalog>,
+    variable_usages: DataIndexer<VariableCatalog>,
     mixin_definitions: DataIndexer<MixinDefinitionCatalog>,
     mixin_usages: DataIndexer<MixinUsageCatalog>,
 }
@@ -34,6 +37,7 @@ struct PreparedStyles {
     declarations: Vec<ClassOccurrence>,
     usages: Vec<ClassOccurrence>,
     variable_declarations: Vec<VariableOccurrence>,
+    variable_usages: Vec<VariableOccurrence>,
     mixin_definitions: Vec<MixinDefinition>,
     mixin_usages: Vec<MixinUsage>,
     selected: bool,
@@ -44,6 +48,33 @@ fn join(results: impl IntoIterator<Item = Result<()>>) -> Result<()> {
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+/// The declarations and usages in one file of variables other files can see.
+fn shared_variables(
+    path: &str,
+    root: &SyntaxNode,
+    lines: &LineIndex,
+) -> (Vec<VariableOccurrence>, Vec<VariableOccurrence>) {
+    let built_in: Vec<String> = module_namespaces(root)
+        .into_iter()
+        .filter(|(_, url)| url.starts_with("sass:"))
+        .filter_map(|(namespace, _)| namespace)
+        .collect();
+    resolve_variables(path, root)
+        .variables
+        .into_iter()
+        .filter(|variable| match &variable.target {
+            VariableTarget::Global | VariableTarget::Configured { .. } => true,
+            VariableTarget::Local(_) => false,
+            VariableTarget::Member { namespace } => !built_in.contains(namespace),
+        })
+        .map(|variable| {
+            let mut occurrence = variable.occurrence;
+            (occurrence.start, occurrence.end) = source_positions(lines, occurrence.range);
+            occurrence
+        })
+        .partition(|occurrence| occurrence.kind == VariableOccurrenceKind::GlobalDeclaration)
 }
 
 fn source_positions(lines: &LineIndex, range: ByteRange) -> (SourcePosition, SourcePosition) {
@@ -73,6 +104,15 @@ impl Index {
                 return Err(error);
             }
         };
+        let variable_usages = match DataIndexer::repository(&db, "style.variable_usages", store) {
+            Ok(usages) => usages,
+            Err(error) => {
+                let _ = declarations.close();
+                let _ = usages.close();
+                let _ = variables.close();
+                return Err(error);
+            }
+        };
         let mixin_definitions = match DataIndexer::repository(&db, "style.mixin_definitions", store)
         {
             Ok(definitions) => definitions,
@@ -80,6 +120,7 @@ impl Index {
                 let _ = declarations.close();
                 let _ = usages.close();
                 let _ = variables.close();
+                let _ = variable_usages.close();
                 return Err(error);
             }
         };
@@ -89,6 +130,7 @@ impl Index {
                 let _ = declarations.close();
                 let _ = usages.close();
                 let _ = variables.close();
+                let _ = variable_usages.close();
                 let _ = mixin_definitions.close();
                 return Err(error);
             }
@@ -97,6 +139,7 @@ impl Index {
             declarations,
             usages,
             variables,
+            variable_usages,
             mixin_definitions,
             mixin_usages,
         })
@@ -135,13 +178,8 @@ impl Index {
             for usage in &mut prepared.mixin_usages {
                 (usage.start, usage.end) = source_positions(lines, usage.range);
             }
-        }
-        if extension == ".scss" {
-            prepared.variable_declarations =
-                analyze_variables(file.path(), &root).global_declarations;
-            for occurrence in &mut prepared.variable_declarations {
-                (occurrence.start, occurrence.end) = source_positions(lines, occurrence.range);
-            }
+            (prepared.variable_declarations, prepared.variable_usages) =
+                shared_variables(file.path(), &root, lines);
         }
         if is_theme_config {
             let fields = swlsp_theme::parse_theme_config_tree(tree, lines, file.path())
@@ -178,17 +216,29 @@ impl Index {
         if name.is_empty() {
             return Ok(Vec::new());
         }
-        let catalogs = self
-            .variables
-            .get_values_view(&normalize_variable_name(name))?;
-        let mut result: Vec<VariableOccurrence> = catalogs
-            .iter()
-            .flat_map(|catalog| catalog.occurrences.iter().cloned())
-            .collect();
-        result.sort_by(|left, right| {
-            (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
-        });
-        Ok(result)
+        Ok(flatten_variables(
+            &self
+                .variables
+                .get_values_view(&normalize_variable_name(name))?,
+        ))
+    }
+
+    /// Every global declaration, sorted by file and offset.
+    pub fn all_variable_declarations(&self) -> Result<Vec<VariableOccurrence>> {
+        Ok(flatten_variables(&self.variables.get_all_values_view()?))
+    }
+
+    /// Usages of the global variable `name` (Sass-normalized), sorted by file
+    /// and offset.
+    pub fn variable_usages(&self, name: &str) -> Result<Vec<VariableOccurrence>> {
+        if name.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(flatten_variables(
+            &self
+                .variable_usages
+                .get_values_view(&normalize_variable_name(name))?,
+        ))
     }
 
     /// Whether a declaration exists outside `excluded_path`. Excluding the
@@ -279,6 +329,8 @@ impl Index {
             self.usages.batch_delete_by_file_paths_in(mutation, paths),
             self.variables
                 .batch_delete_by_file_paths_in(mutation, paths),
+            self.variable_usages
+                .batch_delete_by_file_paths_in(mutation, paths),
             self.mixin_definitions
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.mixin_usages
@@ -291,6 +343,7 @@ impl Index {
             self.declarations.clear_in(mutation),
             self.usages.clear_in(mutation),
             self.variables.clear_in(mutation),
+            self.variable_usages.clear_in(mutation),
             self.mixin_definitions.clear_in(mutation),
             self.mixin_usages.clear_in(mutation),
         ])
@@ -387,6 +440,17 @@ fn flatten_catalogs(catalogs: &[ClassCatalog]) -> Vec<ClassOccurrence> {
     result
 }
 
+fn flatten_variables(catalogs: &[VariableCatalog]) -> Vec<VariableOccurrence> {
+    let mut result: Vec<VariableOccurrence> = catalogs
+        .iter()
+        .flat_map(|catalog| catalog.occurrences.iter().cloned())
+        .collect();
+    result.sort_by(|left, right| {
+        (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
+    });
+    result
+}
+
 impl Indexer for Index {
     fn id(&self) -> &str {
         "style.classes"
@@ -406,6 +470,7 @@ impl Indexer for Index {
             self.declarations.close(),
             self.usages.close(),
             self.variables.close(),
+            self.variable_usages.close(),
             self.mixin_definitions.close(),
             self.mixin_usages.close(),
         ])
@@ -456,6 +521,10 @@ impl PreparingIndexer for Index {
                 &variable_catalogs(path, &prepared.variable_declarations),
             )],
         )?;
+        self.variable_usages.batch_save_items_in(
+            mutation,
+            [(path, &variable_catalogs(path, &prepared.variable_usages))],
+        )?;
         self.mixin_definitions.batch_save_items_in(
             mutation,
             [(
@@ -489,6 +558,7 @@ impl swlsp_store::Revisioned for Index {
         self.declarations.revision()
             + self.usages.revision()
             + self.variables.revision()
+            + self.variable_usages.revision()
             + self.mixin_definitions.revision()
             + self.mixin_usages.revision()
     }

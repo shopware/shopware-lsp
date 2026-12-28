@@ -3801,6 +3801,7 @@ dependencies = [
  "swlsp-style",
  "swlsp-syntax",
  "swlsp-textutil",
+ "swlsp-theme",
  "swlsp-uriutil",
  "tempfile",
 ]

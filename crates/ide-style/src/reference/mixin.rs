@@ -6,7 +6,8 @@ use swlsp_lsp::{Context, ProviderResult, ReferenceRequest, ReferencesProvider};
 use swlsp_lsp_protocol as protocol;
 use swlsp_style::{Index, shares_style_area};
 
-use crate::mixins::{DocumentMixins, MixinSource, location};
+use crate::mixins::DocumentMixins;
+use crate::modules::{ModuleSource, location};
 use crate::reference::{lower_ext, request_offset, sort_locations};
 
 /// Finds the `@include` rules of a mixin, from its definition or from one of
@@ -44,7 +45,7 @@ impl ReferencesProvider for MixinReferenceProvider {
         let mixins = DocumentMixins::new(index, &path, root);
         let name = match (mixins.definition_at(offset), mixins.include_at(offset)) {
             (Some(definition), _) => definition.name.clone(),
-            (None, Some(include)) if mixins.source(include) != MixinSource::BuiltIn => {
+            (None, Some(include)) if mixins.source(include) != ModuleSource::BuiltIn => {
                 include.usage.name.clone()
             }
             _ => return Ok(Vec::new()),

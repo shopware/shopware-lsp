@@ -164,3 +164,43 @@ fn index_tracks_mixin_definitions_and_usages() {
     assert_eq!(index.mixin_definitions("sw-button").unwrap().len(), 1);
     index.close().unwrap();
 }
+
+#[test]
+fn index_tracks_usages_of_shared_variables() {
+    let cache = tempfile::tempdir().unwrap();
+    let index = Index::new(cache.path(), None).unwrap();
+    for (path, source) in [
+        ("/project/_variables.scss", "$gap_size: 1px; $pi: 3;"),
+        (
+            "/project/base.scss",
+            "@use \"sass:math\";\n.a { b: $gap-size; $c: 1; d: $c math.$pi; }",
+        ),
+        (
+            "/project/a.vue",
+            "<style lang=\"scss\">$own: 1; .a { b: $own $gap-size; }</style>",
+        ),
+    ] {
+        index.index(&file(path, source)).unwrap();
+    }
+
+    let usages = index.variable_usages("gap_size").unwrap();
+    let places: Vec<_> = usages
+        .iter()
+        .map(|usage| (usage.file.as_str(), usage.start.line, usage.start.character))
+        .collect();
+    assert_eq!(
+        places,
+        [("/project/a.vue", 0, 41), ("/project/base.scss", 1, 8)]
+    );
+    for name in ["c", "pi", "own"] {
+        assert!(index.variable_usages(name).unwrap().is_empty(), "{name}");
+    }
+    assert!(index.variable_declarations("own").unwrap().is_empty());
+    assert_eq!(index.all_variable_declarations().unwrap().len(), 2);
+
+    index
+        .removed_files(&["/project/base.scss".to_owned()])
+        .unwrap();
+    assert_eq!(index.variable_usages("gap-size").unwrap().len(), 1);
+    index.close().unwrap();
+}

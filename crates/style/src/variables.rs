@@ -4,7 +4,7 @@ use swlsp_parser_scss::syntax::{
     SCSS_VARIABLE_DECLARATION, TK_AT_KEYWORD, TK_COLON, TK_IDENTIFIER, TK_OPERATOR, TK_VARIABLE,
 };
 use swlsp_syntax::rowan::NodeOrToken;
-use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, SyntaxToken};
+use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt, SyntaxToken};
 use swlsp_theme::ThemeConfigField;
 
 use crate::model::{ByteRange, SourcePosition};
@@ -75,11 +75,11 @@ pub fn analyze_variables(path: &str, root: &SyntaxNode) -> VariableAnalysis {
                 analysis.bindings.push(occurrence.clone());
                 analysis.global_declarations.push(occurrence);
             }
-            Role::LocalBinding => {
+            Role::LocalDeclaration | Role::Parameter | Role::LoopVariable => {
                 occurrence.kind = VariableOccurrenceKind::LocalBinding;
                 analysis.bindings.push(occurrence);
             }
-            Role::Ignored => {}
+            Role::ModuleMember | Role::ArgumentName => {}
             Role::Reference => analysis.references.push(occurrence),
         }
     }
@@ -109,14 +109,24 @@ pub fn theme_variables(fields: &[ThemeConfigField]) -> Vec<VariableOccurrence> {
     result
 }
 
-enum Role {
+/// What an SCSS variable node stands for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
     Reference,
     GlobalDeclaration,
-    LocalBinding,
-    Ignored,
+    /// A declaration below the top level.
+    LocalDeclaration,
+    /// A parameter of a mixin, a function or a content block.
+    Parameter,
+    /// A variable `@each` or `@for` binds.
+    LoopVariable,
+    /// A variable behind a `@use` namespace (`theme.$color`).
+    ModuleMember,
+    /// The name of a named argument.
+    ArgumentName,
 }
 
-fn classify_variable(variable: &SyntaxNode) -> Role {
+pub(crate) fn classify_variable(variable: &SyntaxNode) -> Role {
     if let Some(declaration) = variable.ancestor_or_self_of_kind(SCSS_VARIABLE_DECLARATION)
         && first_variable(&declaration).as_ref() == Some(variable)
     {
@@ -127,31 +137,40 @@ fn classify_variable(variable: &SyntaxNode) -> Role {
         {
             return Role::GlobalDeclaration;
         }
-        return Role::LocalBinding;
+        return Role::LocalDeclaration;
     }
 
     if let Some(at_rule) = variable.ancestor_or_self_of_kind(SCSS_AT_RULE)
         && before_at_rule_block(variable, &at_rule)
     {
-        let binding = match at_rule_name(&at_rule).as_str() {
-            "mixin" | "function" => leading_argument_variable(variable),
-            "each" => direct_variable_before_identifier(variable, &at_rule, "in"),
-            "for" => first_direct_variable(variable, &at_rule),
-            "content" => function_name(variable, "using") && leading_argument_variable(variable),
-            _ => false,
+        let role = match at_rule_name(&at_rule).as_str() {
+            "mixin" | "function" if leading_argument_variable(variable) => Some(Role::Parameter),
+            "each" if direct_variable_before_identifier(variable, &at_rule, "in") => {
+                Some(Role::LoopVariable)
+            }
+            "for" if first_direct_variable(variable, &at_rule) => Some(Role::LoopVariable),
+            "content" | "include"
+                if function_name(variable, "using") && leading_argument_variable(variable) =>
+            {
+                Some(Role::Parameter)
+            }
+            _ => None,
         };
-        if binding {
-            return Role::LocalBinding;
+        if let Some(role) = role {
+            return role;
         }
     }
 
-    if is_module_variable(variable) || leading_named_argument_variable(variable) {
-        return Role::Ignored;
+    if is_module_variable(variable) {
+        return Role::ModuleMember;
+    }
+    if leading_named_argument_variable(variable) {
+        return Role::ArgumentName;
     }
     Role::Reference
 }
 
-fn variable_name_and_range(variable: &SyntaxNode) -> Option<(String, ByteRange)> {
+pub(crate) fn variable_name_and_range(variable: &SyntaxNode) -> Option<(String, ByteRange)> {
     let token = variable.child_token_of_kind(TK_VARIABLE)?;
     let text = token.text();
     let name = text.strip_prefix('$').unwrap_or(text);
@@ -245,7 +264,7 @@ fn first_direct_variable(variable: &SyntaxNode, at_rule: &SyntaxNode) -> bool {
         == Some(variable)
 }
 
-fn function_name(variable: &SyntaxNode, name: &str) -> bool {
+pub(crate) fn function_name(variable: &SyntaxNode, name: &str) -> bool {
     variable
         .ancestor_or_self_of_kind(SCSS_FUNCTION_CALL)
         .and_then(|call| swlsp_parser_scss::query::function_name(&call))
@@ -253,15 +272,23 @@ fn function_name(variable: &SyntaxNode, name: &str) -> bool {
 }
 
 fn is_module_variable(variable: &SyntaxNode) -> bool {
-    let mut sibling = variable.prev_sibling_or_token();
-    while let Some(current) = sibling {
-        if current.kind().is_trivia() {
-            sibling = current.prev_sibling_or_token();
-            continue;
-        }
-        return matches!(current, NodeOrToken::Token(token) if token.text() == ".");
+    previous_significant(variable.prev_sibling_or_token()).is_some_and(
+        |previous| matches!(previous, NodeOrToken::Token(token) if token.text() == "."),
+    )
+}
+
+/// The namespace in front of a module variable (`theme` of `theme.$color`).
+pub(crate) fn module_namespace(variable: &SyntaxNode) -> Option<String> {
+    let dot = previous_significant(variable.prev_sibling_or_token())?;
+    match previous_significant(dot.prev_sibling_or_token())? {
+        NodeOrToken::Token(token) if token.kind() == TK_IDENTIFIER => Some(token.text().to_owned()),
+        _ => None,
     }
-    false
+}
+
+fn previous_significant(element: Option<SyntaxElement>) -> Option<SyntaxElement> {
+    std::iter::successors(element, SyntaxElement::prev_sibling_or_token)
+        .find(|element| !element.kind().is_trivia())
 }
 
 /// Case-insensitive comparison against an ASCII `target`: besides ASCII
@@ -316,6 +343,7 @@ mod tests {
 @each $key, $value in $items { color: $value; }
 @for $i from 1 through $count { z-index: $i; }
 @include button($color: $global-value);
+@include slides() using ($slide) { color: $slide; }
 math.$pi;
 @use "theme" with ($configured: $global-value);"#;
         let parsed = swlsp_parser_scss::parse(source);
@@ -332,7 +360,8 @@ math.$pi;
                 "input",
                 "key",
                 "value",
-                "i"
+                "i",
+                "slide"
             ])
         );
         assert_eq!(
@@ -352,6 +381,7 @@ math.$pi;
                 "value",
                 "count",
                 "i",
+                "slide",
                 "global-value",
                 "global-value",
             ])
