@@ -128,37 +128,45 @@ impl IconProvider {
         filepath::join(&parts)
     }
 
+    /// The icon pack directories named in an extension's `theme.json`
+    /// `iconSets` (relative to `Resources/`).
+    fn declared_pack_directories(path: &str) -> Vec<(String, String)> {
+        let root = Self::extension_root(path);
+        let resources = filepath::join(&[root.as_str(), "Resources"]);
+        let mut result = Vec::new();
+        let Ok(source) = std::fs::read(filepath::join(&[resources.as_str(), "theme.json"])) else {
+            return result;
+        };
+        let text = String::from_utf8_lossy(&source);
+        let parse = swlsp_parser_json::parse(&text);
+        let Some(sets) =
+            json::root_value(&parse.tree.root()).and_then(|root| json::property(&root, "iconSets"))
+        else {
+            return result;
+        };
+        for pair in json::pairs(&sets) {
+            let (Some(name), Some(path)) = (json::pair_key(&pair), json::pair_value(&pair)) else {
+                continue;
+            };
+            let (name, path) = (json::string_value(&name), json::string_value(&path));
+            if name.is_empty() || path.is_empty() {
+                continue;
+            }
+            let directory = if Path::new(&path).is_absolute() {
+                path
+            } else {
+                filepath::join(&[resources.as_str(), path.as_str()])
+            };
+            result.push((name, directory));
+        }
+        result
+    }
+
     /// The icon pack directories of an extension: those its `theme.json`
     /// names under `iconSets` (relative to `Resources/`), and the packs in
     /// the built default directory.
     fn pack_directories(path: &str) -> Vec<(String, String)> {
-        let root = Self::extension_root(path);
-        let resources = filepath::join(&[root.as_str(), "Resources"]);
-        let mut result = Vec::new();
-        if let Ok(source) = std::fs::read(filepath::join(&[resources.as_str(), "theme.json"])) {
-            let text = String::from_utf8_lossy(&source);
-            let parse = swlsp_parser_json::parse(&text);
-            if let Some(sets) = json::root_value(&parse.tree.root())
-                .and_then(|root| json::property(&root, "iconSets"))
-            {
-                for pair in json::pairs(&sets) {
-                    let (Some(name), Some(path)) = (json::pair_key(&pair), json::pair_value(&pair))
-                    else {
-                        continue;
-                    };
-                    let (name, path) = (json::string_value(&name), json::string_value(&path));
-                    if name.is_empty() || path.is_empty() {
-                        continue;
-                    }
-                    let directory = if Path::new(&path).is_absolute() {
-                        path
-                    } else {
-                        filepath::join(&[resources.as_str(), path.as_str()])
-                    };
-                    result.push((name, directory));
-                }
-            }
-        }
+        let mut result = Self::declared_pack_directories(path);
         if let Ok(entries) = std::fs::read_dir(Self::icon_directory(path, &[])) {
             for entry in entries.flatten() {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -170,6 +178,16 @@ impl IconProvider {
             }
         }
         result
+    }
+
+    /// Whether any extension declares `pack` in `theme.json` `iconSets`,
+    /// regardless of whether its directory has been populated on disk.
+    pub fn is_pack_declared(&self, pack: &str) -> bool {
+        self.extensions().iter().any(|extension| {
+            Self::declared_pack_directories(extension)
+                .iter()
+                .any(|(name, _)| name == pack)
+        })
     }
 
     /// Distinct icon pack directory names, sorted.
@@ -263,7 +281,7 @@ mod tests {
         std::fs::write(format!("{source_icons}/car.svg"), "<svg/>").unwrap();
         std::fs::write(
             format!("{plugin}/Resources/theme.json"),
-            r#"{"iconSets": {"brand": "app/storefront/src/assets/icon/brand"}}"#,
+            r#"{"iconSets": {"brand": "app/storefront/src/assets/icon/brand", "ionicons": "app/storefront/src/assets/icon/ionicons"}}"#,
         )
         .unwrap();
 
@@ -272,6 +290,10 @@ mod tests {
         // holds the plugin icons.
         let provider = IconProvider::new(root.clone(), extensions);
         assert_eq!(provider.icon_packs(), ["brand", "custom", "default"]);
+        assert!(provider.is_pack_declared("brand"));
+        assert!(provider.is_pack_declared("ionicons"));
+        assert!(!provider.is_pack_declared("unknown"));
+        assert!(provider.icons("ionicons").is_empty());
         assert_eq!(provider.icons("default"), ["arrow"]);
         assert_eq!(provider.icons("custom"), ["star"]);
         assert_eq!(provider.icons("brand"), ["car"]);

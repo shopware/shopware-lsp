@@ -9,6 +9,7 @@ use crate::diagnostics::test_support::check_problems;
 
 struct MockIconProvider {
     icons: HashMap<&'static str, HashMap<&'static str, String>>,
+    declared_packs: Vec<&'static str>,
 }
 
 impl IconProvider for MockIconProvider {
@@ -29,6 +30,10 @@ impl IconProvider for MockIconProvider {
             .and_then(|icons| icons.get(icon))
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn is_pack_declared(&self, pack: &str) -> bool {
+        self.declared_packs.contains(&pack)
     }
 }
 
@@ -94,6 +99,20 @@ fn theme_analyzer_twig_diagnostics() {
                 "default",
             )],
         ),
+        (
+            "unpopulated pack declared in theme.json is skipped",
+            "{% sw_icon 'arrow-forward-outline' style { pack: 'ionicons' } %}",
+            vec![],
+        ),
+        (
+            "populated pack declared in theme.json still reports missing icons",
+            "{% sw_icon {|theme.icon.missing:'missing'|} style { pack: 'solid' } %}",
+            vec![(
+                "Icon 'missing' not found in pack 'solid'",
+                "missing",
+                "solid",
+            )],
+        ),
     ];
     for (name, fixture, expected) in cases {
         let dir = tempfile::tempdir().unwrap();
@@ -115,6 +134,7 @@ fn theme_analyzer_twig_diagnostics() {
                     )]),
                 ),
             ]),
+            declared_packs: vec!["ionicons", "solid"],
         };
         let analyzer = ThemeAnalyzer::with_icon_provider(Arc::new(provider));
         let (_, problems) = check_problems(&analyzer, "test.twig", fixture);

@@ -1,5 +1,6 @@
 //! `sw_icon` names missing from their icon pack.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -21,6 +22,11 @@ pub trait IconProvider: Send + Sync {
     fn icons(&self, pack: &str) -> Vec<String>;
     /// The icon path, or `""` when the pack has no such icon.
     fn icon(&self, pack: &str, icon: &str) -> String;
+    /// Whether `pack` is declared in a theme's `theme.json` `iconSets`,
+    /// even when its icon directory has not been generated yet.
+    fn is_pack_declared(&self, _pack: &str) -> bool {
+        false
+    }
     /// A revision that advances whenever the answers above change; `None`
     /// when the provider cannot tell.
     fn revision(&self) -> Option<u64> {
@@ -43,6 +49,10 @@ impl IconProvider for swlsp_theme::IconProvider {
 
     fn icon(&self, pack: &str, icon: &str) -> String {
         swlsp_theme::IconProvider::icon(self, pack, icon)
+    }
+
+    fn is_pack_declared(&self, pack: &str) -> bool {
+        swlsp_theme::IconProvider::is_pack_declared(self, pack)
     }
 }
 
@@ -116,6 +126,7 @@ impl ProblemAnalyzer for ThemeAnalyzer {
             return Ok(Vec::new());
         };
         let mut diagnostics = Vec::new();
+        let mut unpopulated_packs: HashMap<String, bool> = HashMap::new();
         for tag in twigquery::iterate_nodes(&root, &[SHOPWARE_ICON]) {
             if ctx.is_cancelled() {
                 return Ok(Vec::new());
@@ -137,6 +148,13 @@ impl ProblemAnalyzer for ThemeAnalyzer {
                 None => "default".to_owned(),
             };
             if self.icon_provider.icon(&pack, &icon_name).is_empty() {
+                let unpopulated = *unpopulated_packs.entry(pack.clone()).or_insert_with(|| {
+                    self.icon_provider.is_pack_declared(&pack)
+                        && self.icon_provider.icons(&pack).is_empty()
+                });
+                if unpopulated {
+                    continue;
+                }
                 diagnostics.push(Problem {
                     id: DiagnosticId::from("theme.icon.missing"),
                     range: icon_name_node.range_trimmed_trivia(),
