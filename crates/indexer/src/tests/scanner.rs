@@ -1176,6 +1176,40 @@ fn watcher_indexes_changes_and_removals() {
     scanner.close().unwrap();
 }
 
+/// A branch switch, or a generator that takes its files back and tries again,
+/// deletes a directory and creates it once more.
+#[test]
+fn watcher_follows_directories_that_come_back() {
+    for moved in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let directory = root.path().join("src/Content");
+        let first = write(&directory.join("Post/First.php"), "<?php");
+        let indexer = Arc::new(MockIndexer::default());
+        let mut scanner = scanner(root.path(), &cache.path().join("scanner.db"), None);
+        scanner.add_indexer(indexer.clone());
+        scanner.index_all(&none()).unwrap();
+        scanner.start_watcher().unwrap();
+
+        if moved {
+            std::fs::rename(&directory, cache.path().join("Content")).unwrap();
+        } else {
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
+        assert!(eventually(Duration::from_secs(5), || !indexer.has(&first)));
+        write(&directory.join("Post/First.php"), "<?php");
+        assert!(eventually(Duration::from_secs(5), || indexer.has(&first)));
+
+        // The directories exist by now: only a watch of their own tells.
+        let second = write(&directory.join("Post/Second.php"), "<?php");
+        assert!(
+            eventually(Duration::from_secs(5), || indexer.has(&second)),
+            "moved: {moved}"
+        );
+        scanner.close().unwrap();
+    }
+}
+
 #[test]
 fn watcher_refreshes_phar_sources() {
     let root = tempfile::tempdir().unwrap();

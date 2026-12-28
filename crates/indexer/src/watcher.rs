@@ -81,7 +81,8 @@ struct WatcherHandle {
     watcher: notify::RecommendedWatcher,
     sender: Sender<Event>,
     watched_roots: BTreeSet<PathBuf>,
-    watched_dirs: HashSet<PathBuf>,
+    /// Ordered, so that a directory precedes everything below it.
+    watched_dirs: BTreeSet<PathBuf>,
     cancel: CancelToken,
     thread: JoinHandle<()>,
 }
@@ -104,7 +105,7 @@ pub(crate) fn start(scanner: &Arc<Inner>) -> Result<()> {
     let (sender, events) = crossbeam_channel::unbounded();
     let (watcher, watched_roots, watched_dirs) = if RECURSIVE {
         let (watcher, watched_roots) = watch_roots_recursive(&slot.roots, sender.clone())?;
-        (watcher, watched_roots, HashSet::new())
+        (watcher, watched_roots, BTreeSet::new())
     } else {
         let pre_discovered = slot.discovered_dirs.take();
         let (watcher, watched_dirs) =
@@ -278,12 +279,12 @@ fn watch_roots_non_recursive(
     roots: &DirectoryRoots,
     pre_discovered: Option<HashSet<PathBuf>>,
     sender: Sender<Event>,
-) -> Result<(notify::RecommendedWatcher, HashSet<PathBuf>)> {
+) -> Result<(notify::RecommendedWatcher, BTreeSet<PathBuf>)> {
     let mut watcher = new_notify_watcher(sender)?;
     if roots.links.len() > MAX_LINKED_WATCHES {
         log_watch_limit();
     }
-    let mut watched_dirs = HashSet::new();
+    let mut watched_dirs = BTreeSet::new();
     if let Some(dirs) = pre_discovered {
         watcher
             .watch(&roots.project.physical, RecursiveMode::NonRecursive)
@@ -380,6 +381,7 @@ fn collect_enterable_dirs(
 /// Diff non-recursive directory watches in place, unwatching removed
 /// directories first so descriptor usage never spikes to 2x during updates.
 fn sync_non_recursive_watches(handle: &mut WatcherHandle, desired: HashSet<PathBuf>) {
+    let desired: BTreeSet<PathBuf> = desired.into_iter().collect();
     if handle.watched_dirs == desired {
         return;
     }
@@ -403,6 +405,27 @@ fn sync_non_recursive_watches(handle: &mut WatcherHandle, desired: HashSet<PathB
     }
 }
 
+/// Forget the watches of a directory that is gone. The system drops them with
+/// the directory, so one created at the same path needs a watch of its own.
+fn forget_directory(handle: &mut WatcherHandle, directory: &Path) {
+    if !handle.watched_dirs.contains(directory) {
+        return;
+    }
+    let gone: Vec<PathBuf> = handle
+        .watched_dirs
+        .range(directory.to_path_buf()..)
+        .take_while(|watched| watched.starts_with(directory))
+        .cloned()
+        .collect();
+    for old in gone {
+        // A directory that was moved away still has its watch.
+        if let Err(error) = handle.watcher.unwatch(&old) {
+            log::debug!("Could not unwatch {}: {error}", old.display());
+        }
+        handle.watched_dirs.remove(&old);
+    }
+}
+
 fn prepare_child_prefix(buffer: &mut String, directory: &str) {
     buffer.clear();
     buffer.push_str(directory);
@@ -416,7 +439,7 @@ fn prepare_child_prefix(buffer: &mut String, directory: &str) {
 /// symlink is found so the scanner can run its owner selection pass.
 fn visit_directory(
     scanner: &Inner,
-    mut watcher: Option<(&mut notify::RecommendedWatcher, &mut HashSet<PathBuf>)>,
+    mut watcher: Option<(&mut notify::RecommendedWatcher, &mut BTreeSet<PathBuf>)>,
     physical: &Path,
     workspace: &str,
     mut pending: Option<&mut HashSet<String>>,
@@ -533,6 +556,9 @@ impl WatchLoop {
         {
             return false;
         }
+        if !RECURSIVE {
+            self.forget_removed_directories(&event);
+        }
         if self.full_scan {
             return self.event_affects_workspace(&event.paths);
         }
@@ -580,6 +606,21 @@ impl WatchLoop {
             }
         }
         changed
+    }
+
+    fn forget_removed_directories(&self, event: &notify::Event) {
+        let gone = match event.kind {
+            EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
+                &event.paths[..]
+            }
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => &event.paths[..1],
+            _ => return,
+        };
+        if let Some(handle) = &mut lock(&self.scanner.watcher).handle {
+            for directory in gone {
+                forget_directory(handle, directory);
+            }
+        }
     }
 
     /// Cheap in-memory debounce check used once a full scan is already queued,
