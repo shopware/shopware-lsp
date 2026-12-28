@@ -10,6 +10,7 @@ mod dal_field;
 mod json_keys;
 mod snippet_collision;
 mod snippet_files;
+mod theme_texts;
 mod util;
 
 #[cfg(test)]
@@ -31,3 +32,4 @@ pub(crate) use snippet_files::{
     MISSING_CODE as SNIPPET_FILE_MISSING_CODE, is_snippet_file, main_snippet_file,
     translated_snippet_files,
 };
+pub(crate) use theme_texts::{DEPRECATED_CODE as THEME_TEXT_DEPRECATED_CODE, ThemeTextAnalyzer};

@@ -4,3 +4,4 @@ mod admin_dataset;
 mod app_script;
 mod dal_entity;
 mod snippet_files;
+mod theme_texts;

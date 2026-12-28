@@ -5,7 +5,8 @@ mod namespace;
 
 pub use indexer::SystemConfigIndexer;
 pub use namespace::{
-    SystemConfigEntry, index_system_config_file, index_system_config_tree, namespace_from_path,
+    SystemConfigEntry, extension_name, index_system_config_file, index_system_config_tree,
+    namespace_from_path,
 };
 
 use swlsp_parser_xml::query;

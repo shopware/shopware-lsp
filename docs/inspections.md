@@ -2145,6 +2145,21 @@ Languages: twig. Domain: `shopware.theme`.
 - Fix: Use the name of an icon the pack contains, or name the pack that has it: {% sw_icon 'name' style {'pack': 'solid'} %}.
 - Exceptions: A pack given by a variable is not checked.
 
+## `shopware.theme_texts`
+
+`label` and `helpText` translations in a `theme.json`, which Shopware 6.8 no longer shows. A fix moves them into the Administration snippet files of the theme.
+
+Languages: json. Domain: `shopware.theme`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.theme.deprecated-text` | warning | yes |
+
+**`shopware.theme.deprecated-text`**
+
+- Fix: Move the texts into the theme's Administration snippets under the keys the theme manager builds: sw-theme.<theme>.<tab>.<block>.<section>.<field>.label. The quick fix writes the snippet files and removes the texts from theme.json, as bin/console theme:migrate-translations <theme> --strip does. Texts a snippet file already has win.
+- Exceptions: Only reported when every Shopware version the theme supports is 6.7.1 or newer: older ones show the texts of theme.json. The label of a block or section without a field has no key and is not reported. The fix is not offered when the theme's technical name or a theme it inherits from is unknown.
+
 ## `shopware.twig_versioning`
 
 Storefront block overrides whose `shopware-block` version comment is missing, outdated or unmatched, and overrides of missing, deprecated or unchanged blocks. Opt-in.
