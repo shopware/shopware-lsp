@@ -232,8 +232,6 @@ fn uncertain_matches_suggest_nothing() {
         // Nothing close, and short names are too close to each other.
         "Missing",
         "Tga",
-        // The name is right, the import is missing.
-        "OrderEntity",
         // Two classes have the closest name.
         "CustomerRepositry",
         // Another version is another class.

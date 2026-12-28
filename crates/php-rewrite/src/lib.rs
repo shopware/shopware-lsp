@@ -8,6 +8,7 @@
 
 mod class;
 mod editor;
+mod imports;
 mod list;
 mod phpdoc;
 mod types;
@@ -16,4 +17,5 @@ mod types;
 mod tests;
 
 pub use editor::{Editor, Error};
+pub use imports::ImportPosition;
 pub use phpdoc::{PhpDocAnnotation, find_phpdoc_annotation};

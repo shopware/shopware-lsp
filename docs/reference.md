@@ -757,6 +757,14 @@ missing and non-public providers and requires static methods for attributes
 or when Composer identifies PHPUnit 10 or newer. Yielded data sets in the
 same file show the consuming test's parameter names as inlay hints.
 
+Accepting a class completion adds its `use` declaration, or writes the class
+fully qualified when its short name is taken. Global classes get a leading
+backslash inside a namespace. In a `use` declaration, completion inserts the
+class to import. A class that is used without its import gets an
+**Import 'Vendor\Package\Order'** quick fix on `php.undefined`, one for each
+class of that name: classes of the same Composer package first, deprecated
+classes last, up to ten.
+
 Unused namespace imports produce `php.unusedImport` hints with an unnecessary
 tag and a lazy **Remove unused import** quick fix. The `php.imports`
 inspection accounts for aliases, separate class/function/constant namespaces,

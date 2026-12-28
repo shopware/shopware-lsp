@@ -15,7 +15,7 @@ use swlsp_php::PhpContext;
 use swlsp_php_resolver::NameContext;
 use swlsp_php_semantic::{Document, Flags, Parameter, Symbol, SymbolKind, Visibility};
 use swlsp_php_types::Type;
-use swlsp_syntax::{Kind, LineIndex, SyntaxNode, TextRange, TextSize};
+use swlsp_syntax::{Kind, LineIndex, SyntaxNode, SyntaxNodeExt, SyntaxToken, TextRange, TextSize};
 use swlsp_textutil::lowercase;
 
 /// The member access or call enclosing `node` and whether it is static.
@@ -312,6 +312,18 @@ pub(crate) fn symbol_range_at(document: &Document, offset: u32) -> TextRange {
         }
     }
     TextRange::empty(at)
+}
+
+/// The last token before `offset` that is not trivia. Looked up by offset,
+/// because `prev_token` stops at the empty parameter of an unfinished list.
+pub(crate) fn previous_token(root: &SyntaxNode, mut offset: u32) -> Option<SyntaxToken> {
+    loop {
+        let token = root.token_at(TextSize::from(offset.checked_sub(1)?))?;
+        if !token.kind().is_trivia() {
+            return Some(token);
+        }
+        offset = token.text_range().start().into();
+    }
 }
 
 pub(crate) fn range_from_text(index: &LineIndex, range: TextRange) -> Range {

@@ -6,14 +6,17 @@ use std::sync::OnceLock;
 use swlsp_lsp::CompletionRequest;
 use swlsp_lsp_protocol::TextEdit;
 use swlsp_parser_php::query;
-use swlsp_parser_php::syntax::{PHP_NAMESPACE, TK_OPEN_TAG};
+use swlsp_parser_php::syntax::{
+    PHP_USE_DECLARATION, TK_BACKSLASH, TK_COMMA, TK_IDENTIFIER, TK_KEYWORD, TK_OPEN_BRACE,
+};
 use swlsp_php_project::Model;
 use swlsp_php_resolver::{ImportKind, parse_use_declaration};
+use swlsp_php_rewrite::ImportPosition;
 use swlsp_php_semantic::{Document, Flags, Symbol};
 use swlsp_syntax::{SyntaxNode, TextRange, TextSize};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
-use crate::helpers::range_from_text;
+use crate::helpers::{previous_token, range_from_text};
 
 #[derive(Debug, Default)]
 pub(crate) struct ClassCompletionPlan {
@@ -32,11 +35,12 @@ pub(crate) struct GlobalCompletionContext<'a> {
     imports_by_target: HashMap<String, String>,
     imports_by_alias: HashMap<String, String>,
     local_classes: HashMap<String, String>,
-    import_offset: u32,
-    has_imports: bool,
+    import_position: Option<ImportPosition>,
+    /// The cursor stands at the name a `use` declaration imports.
+    use_position: Option<UsePosition>,
     /// The Composer ownership of namespaces and the package of the current
     /// document, built on first use: sorting asks for every candidate.
-    packages: OnceLock<(Packages, String)>,
+    packages: OnceLock<PackageProximity>,
 }
 
 impl<'a> GlobalCompletionContext<'a> {
@@ -56,8 +60,8 @@ impl<'a> GlobalCompletionContext<'a> {
             imports_by_target: HashMap::new(),
             imports_by_alias: HashMap::new(),
             local_classes: HashMap::new(),
-            import_offset: 0,
-            has_imports: false,
+            import_position: None,
+            use_position: None,
             packages: OnceLock::new(),
         };
         if let Some(document) = document {
@@ -90,14 +94,9 @@ impl<'a> GlobalCompletionContext<'a> {
         let Some(root) = &request.root else {
             return context;
         };
-        let declarations = query::use_declarations(root);
-        context.has_imports = !declarations.is_empty();
-        for declaration in &declarations {
-            let range = declaration.text_range();
-            if u32::from(range.start()) <= offset && u32::from(range.end()) > context.import_offset
-            {
-                context.import_offset = range.end().into();
-            }
+        context.use_position = UsePosition::at(root, context.replacement.start().into());
+        context.import_position = Some(ImportPosition::new(root, offset));
+        for declaration in &query::use_declarations(root) {
             for imported in parse_use_declaration(&declaration.text().to_string()) {
                 if imported.kind != ImportKind::Class {
                     continue;
@@ -111,13 +110,22 @@ impl<'a> GlobalCompletionContext<'a> {
                     .insert(lowercase(&imported.alias), target);
             }
         }
-        if context.import_offset == 0 {
-            context.import_offset = global_import_insertion_offset(root, offset);
-        }
         context
     }
 
-    pub(crate) fn class_plan(&self, symbol: &Symbol) -> ClassCompletionPlan {
+    /// How to write the class at the cursor. `None` when the group of a
+    /// `use` declaration cannot contain it.
+    pub(crate) fn class_plan(&self, symbol: &Symbol) -> Option<ClassCompletionPlan> {
+        let Some(position) = &self.use_position else {
+            return Some(self.reference_plan(symbol));
+        };
+        Some(ClassCompletionPlan {
+            qualifier: position.imported_name(&symbol.fully_qualified)?.to_owned(),
+            ..ClassCompletionPlan::default()
+        })
+    }
+
+    fn reference_plan(&self, symbol: &Symbol) -> ClassCompletionPlan {
         let fqn = symbol.fully_qualified.trim_matches('\\');
         let short = if symbol.name.is_empty() {
             short_name(fqn).to_owned()
@@ -141,11 +149,16 @@ impl<'a> GlobalCompletionContext<'a> {
             };
         }
         let namespace = namespace_name(fqn);
-        if eq_ignore_case(namespace, &self.namespace) || namespace.is_empty() {
+        if eq_ignore_case(namespace, &self.namespace) {
             return ClassCompletionPlan {
                 qualifier: short,
                 ..ClassCompletionPlan::default()
             };
+        }
+        // PHP looks up a bare name in the current namespace only. Shopware
+        // writes global classes with a backslash instead of importing them.
+        if namespace.is_empty() {
+            return qualified();
         }
         if let Some(target) = self.imports_by_alias.get(&lowercase(&short))
             && !eq_ignore_case(target, fqn)
@@ -160,22 +173,18 @@ impl<'a> GlobalCompletionContext<'a> {
         let Some(request) = self.request else {
             return qualified();
         };
-        let Some(line_index) = request.line_index() else {
+        let (Some(line_index), Some(position)) = (request.line_index(), self.import_position)
+        else {
             return qualified();
         };
         let range = range_from_text(
             line_index,
-            TextRange::empty(TextSize::from(self.import_offset)),
+            TextRange::empty(TextSize::from(position.offset)),
         );
-        let new_text = if self.has_imports {
-            format!("\nuse {fqn};")
-        } else {
-            format!("\n\nuse {fqn};")
-        };
         ClassCompletionPlan {
             qualifier: short,
             imported: false,
-            edit: Some(TextEdit::new(range, new_text)),
+            edit: Some(TextEdit::new(range, position.declaration(fqn))),
         }
     }
 
@@ -191,7 +200,11 @@ impl<'a> GlobalCompletionContext<'a> {
             0
         } else if imported {
             1
-        } else if self.in_current_package(&symbol.fully_qualified) {
+        } else if self
+            .packages
+            .get_or_init(|| PackageProximity::new(self.project, &self.namespace))
+            .contains(&symbol.fully_qualified)
+        {
             2
         } else {
             3
@@ -233,25 +246,59 @@ fn completion_name_byte(value: u8) -> bool {
     value == b'\\' || value == b'_' || value >= 0x80 || value.is_ascii_alphanumeric()
 }
 
-fn global_import_insertion_offset(root: &SyntaxNode, offset: u32) -> u32 {
-    let mut namespace_end = 0u32;
-    for namespace in query::nodes(root, &[PHP_NAMESPACE]) {
-        let namespace_start: u32 = namespace.text_range().start().into();
-        if namespace_start > offset {
-            continue;
+/// A name being typed in a `use` declaration.
+struct UsePosition {
+    /// What precedes the braces of a group, with the last backslash. Empty
+    /// outside a group.
+    group: String,
+}
+
+impl UsePosition {
+    /// `name_start` is where the name being typed begins. An unfinished
+    /// declaration contains the code after it, so only the tokens before the
+    /// name tell whether the cursor stands at an import.
+    fn at(root: &SyntaxNode, name_start: u32) -> Option<Self> {
+        let previous = previous_token(root, name_start)?;
+        let after_keyword =
+            previous.kind() == TK_KEYWORD && !previous.text().eq_ignore_ascii_case("as");
+        if !after_keyword && !matches!(previous.kind(), TK_COMMA | TK_OPEN_BRACE) {
+            return None;
         }
-        let text = namespace.text().to_string();
-        if let Some(end) = text.find([';', '{']) {
-            let candidate = namespace_start + end as u32 + 1;
-            namespace_end = namespace_end.max(candidate);
+        let declaration = previous
+            .parent()
+            .filter(|parent| parent.kind() == PHP_USE_DECLARATION)?;
+        let mut name = String::new();
+        let mut group = None;
+        for token in declaration
+            .children_with_tokens()
+            .filter_map(|child| child.into_token())
+            .take_while(|token| u32::from(token.text_range().start()) < name_start)
+        {
+            match token.kind() {
+                kind if kind.is_trivia() => {}
+                TK_IDENTIFIER | TK_BACKSLASH => name.push_str(token.text()),
+                TK_COMMA => name.clear(),
+                TK_OPEN_BRACE if group.is_none() => group = Some(std::mem::take(&mut name)),
+                TK_KEYWORD
+                    if ["use", "function", "const", "as"]
+                        .iter()
+                        .any(|keyword| token.text().eq_ignore_ascii_case(keyword)) => {}
+                _ => return None,
+            }
         }
+        Some(Self {
+            group: group
+                .unwrap_or_default()
+                .trim_start_matches('\\')
+                .to_owned(),
+        })
     }
-    if namespace_end != 0 {
-        return namespace_end;
-    }
-    match root.first_token() {
-        Some(open_tag) if open_tag.kind() == TK_OPEN_TAG => open_tag.text_range().end().into(),
-        _ => 0,
+
+    /// How the declaration names the class, without a leading backslash.
+    fn imported_name<'a>(&self, class: &'a str) -> Option<&'a str> {
+        let class = class.trim_matches('\\');
+        let start = class.get(..self.group.len())?;
+        eq_ignore_case(start, &self.group).then(|| &class[start.len()..])
     }
 }
 
@@ -277,24 +324,37 @@ fn completion_match(prefix: &str, name: &str, fully_qualified: &str) -> u8 {
     }
 }
 
-impl GlobalCompletionContext<'_> {
+/// Tells the classes of the package a namespace belongs to from others.
+pub(crate) struct PackageProximity {
+    packages: Packages,
+    namespace: String,
+    current: String,
+}
+
+impl PackageProximity {
+    pub(crate) fn new(project: Option<&Model>, namespace: &str) -> Self {
+        let packages = Packages::of(project);
+        let current = packages
+            .package(&format!("{namespace}\\_CurrentDocument"))
+            .into_owned();
+        Self {
+            packages,
+            namespace: namespace.to_owned(),
+            current,
+        }
+    }
+
     /// Whether `fully_qualified` belongs to the Composer package of the
-    /// current document; without Composer ownership, whether both share
-    /// the first namespace segment.
-    fn in_current_package(&self, fully_qualified: &str) -> bool {
-        let current_document = || format!("{}\\_CurrentDocument", self.namespace);
-        let (packages, current) = self.packages.get_or_init(|| {
-            let packages = Packages::of(self.project);
-            let current = packages.package(&current_document()).into_owned();
-            (packages, current)
-        });
-        let package = packages.package(fully_qualified);
-        if !package.is_empty() && !current.is_empty() {
-            return eq_ignore_case(&package, current);
+    /// namespace; without Composer ownership, whether both share the first
+    /// namespace segment.
+    pub(crate) fn contains(&self, fully_qualified: &str) -> bool {
+        let package = self.packages.package(fully_qualified);
+        if !package.is_empty() && !self.current.is_empty() {
+            return eq_ignore_case(&package, &self.current);
         }
         same_namespace_package(
             namespace_name(fully_qualified),
-            namespace_name(&current_document()),
+            self.namespace.trim_matches('\\'),
         )
     }
 }

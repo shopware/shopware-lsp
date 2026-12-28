@@ -1,10 +1,18 @@
-//! The class a misspelled class name most likely means.
+//! The classes an undefined class name most likely means.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use swlsp_php_semantic::{Document, Flags, Reference, Snapshot};
+use swlsp_php_semantic::{Document, Flags, Reference, Snapshot, SymbolKind};
 use swlsp_suggestion::{Case, unique_closest_by};
 use swlsp_textutil::{eq_ignore_case, lowercase};
+
+/// What the author of an undefined class reference most likely meant.
+pub(super) enum Suggestion {
+    Typo(ClassTypo),
+    /// The classes with exactly this name, fully qualified, that the file does
+    /// not import. Not empty.
+    Import(Vec<String>),
+}
 
 /// A correction for one undefined class reference.
 pub(super) struct ClassTypo {
@@ -43,6 +51,7 @@ struct Entry<'a> {
     class: &'a str,
     /// A `class_alias()` has the name of another class.
     synthetic: bool,
+    is_trait: bool,
 }
 
 impl<'a> Classes<'a> {
@@ -55,6 +64,7 @@ impl<'a> Classes<'a> {
                 characters: characters(name),
                 class: view.fully_qualified().trim_matches('\\'),
                 synthetic: view.flags().has(Flags::SYNTHETIC),
+                is_trait: view.kind() == SymbolKind::Trait,
             });
         });
         Self { snapshot, entries }
@@ -64,8 +74,13 @@ impl<'a> Classes<'a> {
     /// ties to a namespace (by an import or a qualified name) may be
     /// misspelled in its namespace or in its short name, not both. A bare
     /// name is compared with the classes the file sees first, and then with
-    /// every class.
-    pub fn closest_to(&self, document: &Document, reference: &Reference) -> Option<ClassTypo> {
+    /// every class. A bare name that is right only lacks its import.
+    pub fn suggest(
+        &self,
+        document: &Document,
+        reference: &Reference,
+        trait_use: bool,
+    ) -> Option<Suggestion> {
         let target = reference.qualified_names().first()?.trim_matches('\\');
         let (namespace, short) = split(target);
         let imports = &document
@@ -101,14 +116,14 @@ impl<'a> Classes<'a> {
         if !bare {
             let class = closest(namespace, &namespaces, edit_limit(namespace))
                 .or_else(|| closest(short, &siblings, limit))?;
-            return Some(ClassTypo {
+            return Some(Suggestion::Typo(ClassTypo {
                 class,
                 visible: false,
-            });
+            }));
         }
         if !namespaces.is_empty() {
-            // The name is right and only its import is missing.
-            return None;
+            let classes = self.importable(short, trait_use);
+            return (!classes.is_empty()).then_some(Suggestion::Import(classes));
         }
         for (alias, target) in imports {
             if let Some(view) = self.snapshot.class_views(target).first() {
@@ -118,15 +133,30 @@ impl<'a> Classes<'a> {
         }
         if let Some(class) = closest(short, &siblings, limit.min(1)) {
             let visible = siblings.contains_key(&lowercase(split(&class).1));
-            return Some(ClassTypo { class, visible });
+            return Some(Suggestion::Typo(ClassTypo { class, visible }));
         }
         for (name, classes) in siblings {
             others.entry(name).or_default().extend(classes);
         }
-        closest(short, &others, limit).map(|class| ClassTypo {
-            class,
-            visible: false,
+        closest(short, &others, limit).map(|class| {
+            Suggestion::Typo(ClassTypo {
+                class,
+                visible: false,
+            })
         })
+    }
+
+    /// The classes named `short`. Only a trait fits where a class uses a
+    /// trait, and nowhere else.
+    fn importable(&self, short: &str, trait_use: bool) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.is_trait == trait_use && eq_ignore_case(entry.name, short))
+            .map(|entry| entry.class)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
     }
 }
 

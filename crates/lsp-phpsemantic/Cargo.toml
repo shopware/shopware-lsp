@@ -17,6 +17,7 @@ swlsp-php-languagelevel = { path = "../php-languagelevel" }
 swlsp-php-literal = { path = "../php-literal" }
 swlsp-php-project = { path = "../php-project" }
 swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-php-rewrite = { path = "../php-rewrite" }
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-stubs = { path = "../php-stubs" }
 swlsp-php-suppression = { path = "../php-suppression" }

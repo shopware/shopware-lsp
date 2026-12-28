@@ -251,7 +251,9 @@ fn global_completions(
         let mut imported = false;
         let mut class_edit = None;
         if symbol.is_class_like() {
-            let plan = completion_context.class_plan(&symbol);
+            let Some(plan) = completion_context.class_plan(&symbol) else {
+                continue;
+            };
             label = symbol.name.to_string();
             insert_text = plan.qualifier;
             imported = plan.imported;
