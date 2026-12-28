@@ -750,7 +750,9 @@ Consequences that are easy to get wrong:
 - **MCP run order** (`crates/mcp/src/run_order.rs`) is one tool over
   `shopware/run-order/get`. `crates/ide-shopware-scaffold/src/run_order/container.rs`
   repeats what Symfony's compiler passes do with tags and decorators, so a
-  change there needs a look at the pass it stands for.
+  change there needs a look at the pass it stands for. Which plugins are active
+  comes from the parameter `kernel.plugin_infos` of the compiled container
+  (`crates/symfony/src/compiled_plugins.rs`).
 - **`lsp workspace-symbol` keeps its fast direct FTS path** unless `--fresh` is
   requested; do not make it restore semantic graphs by default.
 - **CLI mode changes behavior in a few places** (`initializationOptions.cliMode`):

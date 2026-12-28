@@ -6,6 +6,7 @@
 //! Tag sets are ordered `BTreeMap`s so iteration is deterministic.
 
 mod compiled_catalog_index;
+mod compiled_plugins;
 mod compiled_route_catalog;
 mod constructor_bindings;
 mod container_catalog;
@@ -14,6 +15,7 @@ mod model;
 mod path_match;
 mod reference;
 mod service_index;
+mod tag_name;
 mod twig_components;
 mod twig_globals;
 mod util;
@@ -142,6 +144,7 @@ pub use crate::yaml_named_argument::{
 };
 pub use crate::yaml_routes::{parse_yaml_routes, parse_yaml_routes_tree};
 pub use compiled_catalog_index::{CompiledCatalogIndex, CompiledCatalogRecord};
+pub use compiled_plugins::CompiledPlugin;
 pub use compiled_route_catalog::{
     CompiledRouteCatalog, parse_compiled_routes, parse_compiled_routes_tree,
 };
@@ -154,6 +157,7 @@ pub use model::{
 };
 pub use reference::{normalize_service_reference, parameter_references, parse_service_reference};
 pub use service_index::ServiceIndex;
+pub use tag_name::resolve_tag_name;
 pub use twig_components::{parse_xml_twig_components, parse_xml_twig_components_tree};
 pub use twig_globals::{parse_xml_twig_globals, parse_xml_twig_globals_tree};
 pub use xml_services::{parse_xml_services, parse_xml_services_tree};

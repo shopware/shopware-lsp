@@ -7,6 +7,7 @@
 //! [`provider`] offers them to editors and to the MCP server. [`lens`] shows the
 //! [`position`] of a class above it.
 
+mod activity;
 mod container;
 mod lens;
 mod lookup;

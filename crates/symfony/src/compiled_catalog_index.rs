@@ -14,6 +14,7 @@ use swlsp_store::{
     SupplementalPathIndexer, SupplementalSyntaxIndexer, TransactionalClearer, TransactionalRemover,
 };
 
+use crate::compiled_plugins::{CompiledPlugin, parse_xml_plugins_tree};
 use crate::compiled_route_catalog::{
     CompiledRouteCatalog, is_compiled_route_file_name, parse_compiled_routes_tree,
 };
@@ -34,6 +35,7 @@ pub struct CompiledCatalogRecord {
     pub parameters: Vec<Parameter>,
     pub globals: Vec<ContainerTwigGlobal>,
     pub components: Vec<ContainerTwigComponent>,
+    pub plugins: Vec<CompiledPlugin>,
     pub routes: Vec<Route>,
 }
 
@@ -208,6 +210,7 @@ impl CompiledCatalogIndex {
         record.services = services;
         record.parameters = parameters;
         record.globals = parse_xml_twig_globals_tree(path, Some(tree));
+        record.plugins = parse_xml_plugins_tree(Some(tree));
         record.components = parse_xml_twig_components_tree(path, Some(tree));
         Some(record)
     }
@@ -317,6 +320,7 @@ impl Shared {
                     .collect();
                 state.twig_globals = record.globals;
                 state.twig_components = record.components;
+                state.plugins = record.plugins;
                 state.revision += 1;
             }
         }

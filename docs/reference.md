@@ -1881,17 +1881,29 @@ The order follows the rules of Symfony's container: priorities from tags,
 `getDefaultPriority()` and `getSubscribedEvents()`, then the order of
 registration. Entries of your own project and extensions are marked. Your own
 listeners that never run, for example because the class is no service or has no
-`autoconfigure`, are listed with the reason.
+`autoconfigure`, are listed with the reason. So is everything of a plugin that is
+not active.
+
+The names of tags may be class constants, in PHP and attributes as
+`Contract::TAG` and in YAML as `!php/const Contract::TAG`.
+
+The shop keeps the state of its plugins in the database, which the language
+server does not read. Shopware also writes it into the container it compiles in
+a debug environment such as `dev`, and the run order takes it from there
+(`var/cache/<env>/*DebugContainer.xml`, not from the test environment). It is as
+current as that file: clear the cache of the shop when it is out of date.
+Without such a file every extension counts, and so does a plugin the container
+does not know, for example one that was never installed. The answer says which
+of these applies.
 
 Some things are not known without a running shop:
 
-- Whether an extension is active. Every extension in the project counts.
+- Whether an extension is active, when there is no compiled container.
 - The order of equal priorities across files. It is marked as assumed: services
   of Shopware first, then those of plugins, then those of Symfony.
 - What code or a compiler pass adds or removes when the container is built, such
   as telemetry listeners that a setting turns off. An installed Shopware with a
   compiled container in `var/cache` helps: services it leaves out are not listed.
-- A tag whose name is a constant in a PHP service configuration.
 
 ### Feature Flag Support
 - Feature flag completion in PHP (`Feature::isActive()`), Twig (`feature()`), and SCSS files
