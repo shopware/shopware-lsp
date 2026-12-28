@@ -9,10 +9,12 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-/// The version of the format this crate reads. The rules that derive a
-/// module from an entity belong to the version: version 1 always derives
-/// the same module from the same entity.
-pub const VERSION: u32 = 1;
+/// The version of the format of a description that names none. The rules
+/// that derive a module from an entity belong to the version: version 1
+/// always derives the same fields from the same entity. Version 2 also
+/// derives an input for many-to-many associations, and a media field
+/// instead of a select for associations to media.
+pub const VERSION: u32 = 2;
 
 /// Where the description lives, relative to the plugin root.
 pub const CONFIG_RELATIVE_PATH: &str = "src/Resources/shopware-lsp/admin-modules.yaml";
@@ -215,10 +217,19 @@ pub enum Component {
         #[serde(default)]
         props: Props,
     },
-    /// A component of the plugin: it gets the value, the label and the
-    /// error of the field.
+    /// The field that shows, uploads and picks a medium.
+    Media {
+        #[serde(default)]
+        props: Props,
+    },
+    /// A component of the plugin or of Shopware: it gets the value, the
+    /// label and the error of the field.
     Custom {
         name: String,
+        /// The argument of `v-model`, for a component whose value is not
+        /// the default one (`value`, `entity-collection`).
+        #[serde(default)]
+        model: Option<String>,
         #[serde(default)]
         props: Props,
     },
@@ -241,10 +252,23 @@ pub struct SelectOption {
 /// The description could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
-    #[error("{0}")]
-    Decode(String),
-    #[error("version {found} is not supported; this server reads version {VERSION}")]
+    #[error("the description has a YAML syntax error in line {line}: {message}")]
+    Syntax { line: usize, message: String },
+    #[error("{}{message}", location(.path))]
+    Decode {
+        /// The keys that lead to what does not fit.
+        path: Vec<String>,
+        message: String,
+    },
+    #[error("version {found} is not supported; this server reads versions 1 to {VERSION}")]
     Version { found: u32 },
+}
+
+fn location(path: &[String]) -> String {
+    match path {
+        [] => String::new(),
+        path => format!("{}: ", path.join(".")),
+    }
 }
 
 /// Reads a description. A file without `version` is of the current one.
@@ -252,19 +276,25 @@ pub fn parse(source: &str) -> Result<Config, ConfigError> {
     let tree = swlsp_parser_yaml::parse(source);
     // What a broken file still decodes to is not what its author wrote:
     // modules must not look removed.
-    if !tree.errors.is_empty() {
-        return Err(ConfigError::Decode(
-            "the description has a YAML syntax error".to_owned(),
-        ));
+    if let Some(error) = tree.errors.first() {
+        let start = usize::from(error.range.start()).min(source.len());
+        let before = source.as_bytes()[..start].iter();
+        return Err(ConfigError::Syntax {
+            line: before.filter(|byte| **byte == b'\n').count() + 1,
+            message: error.message().to_owned(),
+        });
     }
     let root = tree.root();
     let mut config: Option<Config> =
-        swlsp_parser_yaml::query::decode(&root).map_err(|error| ConfigError::Decode(error.0))?;
+        swlsp_parser_yaml::query::decode(&root).map_err(|error| ConfigError::Decode {
+            path: error.path,
+            message: error.message,
+        })?;
     let config = config.get_or_insert_default();
     if config.version == 0 {
         config.version = VERSION;
     }
-    if config.version != VERSION {
+    if config.version > VERSION {
         return Err(ConfigError::Version {
             found: config.version,
         });

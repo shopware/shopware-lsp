@@ -254,7 +254,7 @@ impl Provider {
                 |(namespace, _)| namespace.to_owned(),
             );
         Ok(Target {
-            entity: Entity::from_spec(&spec, &|_| String::new()),
+            entity: Entity::from_spec(&spec, &()),
             directory: paths::dir(&definition.path),
             namespace,
             spec,

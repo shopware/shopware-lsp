@@ -329,7 +329,8 @@ one); it previews and writes the same way. `shopware_admin_module` takes a
 plugin directory and the names of its entities, adds them to
 `admin-modules.yaml` and [generates their Administration
 modules](admin-modules.md) in one call. Without entities it regenerates what
-the file describes. To show an entity to customers, `shopware_scaffold` has two kinds that take
+the file describes. `format` in the answer to a call with entities explains
+that file, and `notes` name the associations a page leaves out. To show an entity to customers, `shopware_scaffold` has two kinds that take
 the plugin directory and the entity as name. `store-api-route` writes a list
 and a detail route with their abstract classes and responses, and imports them
 in `routes.yaml` when no route configuration covers them. `storefront-page`
@@ -432,8 +433,9 @@ The server derives the rest: the directory (`src/Content/<className>`), the
 versioned entity, and the migration. It never changes a value the spec sets or
 a field the call does not name.
 
-Call `_field_types` without an ID to filter or list available kinds, or with an
-exact returned ID to obtain one copyable template. Changed definitions retain
+Call `_field_types` without an ID to filter or list available kinds. Each ID,
+such as `specialized:EmailField`, is a `kind` of `shopware_entity_schema_write`.
+An exact ID returns one copyable template with every option of the field. Changed definitions retain
 typed behavior and metadata flags, scoped `ApiAware` sources, `JsonField`
 property mappings and defaults, and version-gated to-one association shapes
 rather than flattening them into raw PHP.

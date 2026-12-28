@@ -53,12 +53,25 @@ impl Value {
 
 /// A decoding failure (unresolvable tagged scalar or a target type mismatch).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct DecodeError(pub String);
+#[error("{message}")]
+pub struct DecodeError {
+    pub message: String,
+    /// The mapping keys that lead to the value that does not fit.
+    pub path: Vec<String>,
+}
+
+impl DecodeError {
+    fn new(message: String) -> Self {
+        Self {
+            message,
+            path: Vec::new(),
+        }
+    }
+}
 
 impl de::Error for DecodeError {
     fn custom<T: fmt::Display>(message: T) -> Self {
-        DecodeError(message.to_string())
+        DecodeError::new(message.to_string())
     }
 }
 
@@ -237,7 +250,9 @@ impl Decoder {
 
     fn resolve(&self, id: Id, depth: usize) -> Result<Value, DecodeError> {
         if depth > MAX_DEPTH * 2 {
-            return Err(DecodeError("yaml: document nesting is too deep".to_owned()));
+            return Err(DecodeError::new(
+                "yaml: document nesting is too deep".to_owned(),
+            ));
         }
         let repr = &self.arena[id];
         match &repr.data {
@@ -276,7 +291,7 @@ impl Decoder {
             };
             for source in sources {
                 let Value::Mapping(merged) = source else {
-                    return Err(DecodeError(
+                    return Err(DecodeError::new(
                         "yaml: map merge requires map or sequence of maps as the value".to_owned(),
                     ));
                 };
@@ -301,7 +316,7 @@ fn resolve_scalar(tag: &str, text: &str) -> Result<Value, DecodeError> {
         .strip_prefix("tag:yaml.org,2002:")
         .map_or(tag.to_owned(), |short| format!("!!{short}"));
     let mismatch = |resolved: &Value| {
-        DecodeError(format!(
+        DecodeError::new(format!(
             "yaml: cannot decode {} `{text}` as a {tag}",
             short_tag(resolved)
         ))
@@ -533,6 +548,44 @@ pub fn is_blank(line: &[u8]) -> bool {
 
 // -- serde ----------------------------------------------------------------------
 
+/// The entries of a mapping; an error in a value names the key it is below.
+struct Entries {
+    entries: std::vec::IntoIter<(Value, Value)>,
+    current: Option<(Value, Value)>,
+}
+
+impl<'de> de::MapAccess<'de> for &mut Entries {
+    type Error = DecodeError;
+
+    fn next_key_seed<K: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, DecodeError> {
+        self.current = self.entries.next();
+        match &self.current {
+            Some((key, _)) => seed.deserialize(key.clone()).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn next_value_seed<V: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, DecodeError> {
+        let Some((key, value)) = self.current.take() else {
+            return Err(de::Error::custom("a mapping value without its key"));
+        };
+        seed.deserialize(value).map_err(|mut error| {
+            error.path.insert(0, key.scalar_text().unwrap_or_default());
+            error
+        })
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.entries.len())
+    }
+}
+
 impl IntoDeserializer<'_, DecodeError> for Value {
     type Deserializer = Value;
 
@@ -572,10 +625,18 @@ impl<'de> de::Deserializer<'de> for Value {
                 Ok(result)
             }
             Value::Mapping(entries) => {
-                let mut access = de::value::MapDeserializer::new(entries.into_iter());
+                let mut access = Entries {
+                    entries: entries.into_iter(),
+                    current: None,
+                };
                 let result = visitor.visit_map(&mut access)?;
-                access.end()?;
-                Ok(result)
+                match access.entries.len() {
+                    0 => Ok(result),
+                    rest => Err(de::Error::invalid_length(
+                        rest,
+                        &"a mapping without further entries",
+                    )),
+                }
             }
         }
     }

@@ -17,6 +17,8 @@ use swlsp_rewrite::{HandleError, WorkspacePlan};
 use swlsp_syntax::{SyntaxNode, TextRange, TextSize};
 use swlsp_uriutil::filepath;
 
+use swlsp_shopware_adminmodule::ConfigError;
+
 use super::plan::{self, Action, Snapshot};
 use super::{GenerateError, Generator, plugin_root};
 use crate::diagnostics::ProblemAnalyzer;
@@ -81,17 +83,35 @@ fn key_range(root: &SyntaxNode, path: &[String]) -> TextRange {
     found
 }
 
-/// The first key named like the field a decoding error calls unknown
-/// (``unknown field `name`, expected …``).
-fn unknown_key_range(root: &SyntaxNode, message: &str) -> Option<TextRange> {
-    let name = message.strip_prefix("unknown field `")?.split('`').next()?;
-    root.descendants()
-        .filter(yaml::is_mapping)
-        .flat_map(|mapping| yaml::pairs(&mapping))
-        .filter_map(|pair| yaml::pair_key(&pair))
-        .filter(|key| yaml::scalar_value(key) == name)
-        .find_map(|key| yaml::scalar_token(&key))
-        .map(|token| token.text_range())
+/// Where the description could not be read.
+fn error_range(root: &SyntaxNode, source: &str, error: &GenerateError) -> Option<TextRange> {
+    let GenerateError::Config(error) = error else {
+        return None;
+    };
+    match error {
+        ConfigError::Syntax { line, .. } => {
+            let start: usize = source
+                .split_inclusive('\n')
+                .take(line.saturating_sub(1))
+                .map(str::len)
+                .sum();
+            let length = source[start..].lines().next().map_or(0, str::len);
+            let start = TextSize::try_from(start).ok()?;
+            Some(TextRange::at(start, TextSize::try_from(length).ok()?))
+        }
+        ConfigError::Decode { path, message } => {
+            let mut path = path.clone();
+            // The error names the key it does not know.
+            path.extend(
+                message
+                    .strip_prefix("unknown field `")
+                    .and_then(|rest| rest.split('`').next())
+                    .map(str::to_owned),
+            );
+            Some(key_range(root, &path))
+        }
+        ConfigError::Version { .. } => Some(key_range(root, &["version".to_owned()])),
+    }
 }
 
 fn problem(
@@ -138,7 +158,7 @@ impl ProblemAnalyzer for AdminModuleAnalyzer {
                 return Ok(vec![problem(
                     INVALID_CODE,
                     protocol::DiagnosticSeverity::ERROR,
-                    unknown_key_range(&tree, &message).unwrap_or(start),
+                    error_range(&tree, document.source(), &error).unwrap_or(start),
                     message,
                 )]);
             }

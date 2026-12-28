@@ -4,7 +4,8 @@
 use super::{Names, header, js, options_name};
 use crate::config::Align;
 use crate::render::Style;
-use crate::resolve::Input;
+use crate::render::template::{PRODUCT_CONTEXT, PRODUCT_CRITERIA};
+use crate::resolve::{Input, PRODUCT};
 
 pub(super) fn index_js(names: &Names) -> String {
     let module = names.module;
@@ -120,10 +121,29 @@ pub(super) fn acl_js(names: &Names) -> Option<String> {
     let entity = &names.module.entity;
     let mut lines = Vec::new();
     header(&mut lines);
+    // Media brings more privileges than its own: folders, thumbnails.
+    let media = |role: &str| {
+        acl.media
+            .then(|| format!("Shopware.Service('privileges').getPrivileges('media.{role}')"))
+    };
     let read: Vec<String> = std::iter::once(entity)
         .chain(&acl.read)
-        .map(|entity| format!("                {},", js(&format!("{entity}:read"))))
+        .map(|entity| js(&format!("{entity}:read")))
+        .chain(media("viewer"))
+        .map(|privilege| format!("                {privilege},"))
         .collect();
+    let update: Vec<String> = std::iter::once(format!("{entity}:update"))
+        .chain(acl.write.iter().cloned())
+        .map(|privilege| js(&privilege))
+        .chain(media("creator"))
+        .collect();
+    let update = match update.as_slice() {
+        [one] => format!("[{one}]"),
+        many => format!(
+            "[\n                {},\n            ]",
+            many.join(",\n                ")
+        ),
+    };
     let parent = match &acl.parent {
         Some(parent) => js(parent),
         None => "null".to_owned(),
@@ -141,7 +161,7 @@ pub(super) fn acl_js(names: &Names) -> Option<String> {
             dependencies: [],
         }},
         editor: {{
-            privileges: [{update}],
+            privileges: {update},
             dependencies: [{viewer}],
         }},
         creator: {{
@@ -156,7 +176,6 @@ pub(super) fn acl_js(names: &Names) -> Option<String> {
 }});",
         key = js(entity),
         read = read.join("\n"),
-        update = js(&format!("{entity}:update")),
         create = js(&format!("{entity}:create")),
         delete = js(&format!("{entity}:delete")),
         viewer = js(&names.privilege("viewer")),
@@ -176,8 +195,8 @@ pub(super) fn list_js(names: &Names) -> String {
         let mut entry = |key: &str, value: String| {
             columns.push_str(&format!("                    {key}: {value},\n"));
         };
-        entry("property", js(&column.property));
-        entry("dataIndex", js(&column.property));
+        entry("property", js(&column.accessor));
+        entry("dataIndex", js(&column.accessor));
         entry(
             "label",
             js(&names.snippet(&format!("list.columns.{}", column.property))),
@@ -262,7 +281,7 @@ export default {{
             const criteria = new Criteria(this.page, this.limit);
             criteria.setTerm(this.term);
             criteria.addSorting(Criteria.sort(this.sortBy, this.sortDirection, this.naturalSorting));
-
+{associations}
             return criteria;
         }},
 
@@ -287,12 +306,81 @@ export default {{
     }},
 }};",
         component = names.list(),
+        associations = associations(
+            listing
+                .columns
+                .iter()
+                .filter(|column| column.association)
+                .map(|column| column.property.clone()),
+        ),
         limit = listing.limit,
         sort_by = js(&listing.sort_by),
         direction = if listing.descending { "DESC" } else { "ASC" },
         entity = js(&module.entity),
     ));
     lines.join("\n") + "\n"
+}
+
+/// The statements that load `associations`.
+fn associations(associations: impl Iterator<Item = String>) -> String {
+    associations
+        .map(|association| {
+            format!(
+                "            criteria.addAssociation({});\n",
+                js(&association)
+            )
+        })
+        .collect()
+}
+
+/// The parts of a detail page that choose products.
+#[derive(Default)]
+struct Products {
+    computed: String,
+    /// The context the record is loaded with.
+    context: &'static str,
+}
+
+fn products(names: &Names) -> Products {
+    let fields = || {
+        let cards = names.module.detail.cards.iter();
+        cards.flat_map(|card| &card.fields)
+    };
+    let of_product = |input: &Input| {
+        matches!(
+            input,
+            Input::EntitySelect { entity, .. } | Input::EntityMultiSelect { entity, .. }
+                if entity == PRODUCT
+        )
+    };
+    let context = match fields().any(|field| field.association && of_product(&field.input)) {
+        true => "this.productContext",
+        false => "Shopware.Context.api",
+    };
+    if !fields().any(|field| of_product(&field.input)) {
+        return Products {
+            computed: String::new(),
+            context,
+        };
+    }
+    Products {
+        computed: format!(
+            "
+        // A variant inherits its name and is told apart by its options.
+        {PRODUCT_CONTEXT}() {{
+            return {{ ...Shopware.Context.api, inheritance: true }};
+        }},
+
+        {PRODUCT_CRITERIA}() {{
+            const criteria = new Criteria(1, 25);
+            criteria.addAssociation('options.group');
+
+            return criteria;
+        }},
+"
+        ),
+        context,
+    }
 }
 
 pub(super) fn detail_js(names: &Names) -> String {
@@ -324,6 +412,25 @@ pub(super) fn detail_js(names: &Names) -> String {
         }
         options.push_str("            ];\n        },\n");
     }
+    let products = products(names);
+    let loaded =
+        associations(
+            fields()
+                .filter(|field| field.association)
+                .map(|field| match &field.input {
+                    Input::EntityMultiSelect { entity, .. } if entity == PRODUCT => {
+                        format!("{}.options.group", field.name)
+                    }
+                    _ => field.name.clone(),
+                }),
+        );
+    let detail_criteria = if loaded.is_empty() {
+        "            return new Criteria(1, 1);".to_owned()
+    } else {
+        format!(
+            "            const criteria = new Criteria(1, 1);\n{loaded}\n            return criteria;"
+        )
+    };
     let new_title = format!("this.$t({})", js(&names.snippet("detail.titleNew")));
     let identifier = match &module.label_field {
         Some(label) => format!("this.placeholder(this.item, {}, {new_title})", js(label)),
@@ -418,7 +525,7 @@ export default {{
         allowSave() {{
             {allow_save}
         }},
-{options}
+{options}{products}
         ...mapPropertyErrors('item', [
 {errors}
         ]),
@@ -436,7 +543,7 @@ export default {{
 
     methods: {{
         getDetailCriteria() {{
-            return new Criteria(1, 1);
+{detail_criteria}
         }},
 
         loadEntity() {{
@@ -449,7 +556,7 @@ export default {{
             this.isLoading = true;
 
             return this.repository
-                .get(this.entityId, Shopware.Context.api, this.getDetailCriteria())
+                .get(this.entityId, {context}, this.getDetailCriteria())
                 .then((item) => {{
                     this.item = item;
                 }})
@@ -497,6 +604,8 @@ export default {{
     }},
 }};",
         component = names.detail(),
+        products = products.computed,
+        context = products.context,
         entity = js(&module.entity),
         errors = errors.join("\n"),
         detail_route = js(&names.route("detail")),

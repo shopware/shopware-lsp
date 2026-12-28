@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use swlsp_shopware::SupportedVersions;
 use swlsp_shopware_adminmodule::{
-    self as adminmodule, CONFIG_RELATIVE_PATH, Entity, GENERATED_DIRECTORY, Problem, Style,
+    self as adminmodule, CONFIG_RELATIVE_PATH, Entity, GENERATED_DIRECTORY, Problem, Related, Style,
 };
 use swlsp_shopware_dal::Index as DalIndex;
 use swlsp_shopware_entityschema::{self as entityschema, IndexedCatalog};
@@ -65,6 +65,8 @@ pub(crate) struct Generation {
     /// The files by the name of their module.
     pub(crate) modules: BTreeMap<String, Vec<Target>>,
     pub(crate) problems: Vec<Problem>,
+    /// What the pages of a module do not show although nobody said so.
+    pub(crate) notes: Vec<String>,
 }
 
 impl Generation {
@@ -107,6 +109,14 @@ impl Generator {
 
     /// The property that names a record of `entity`.
     fn label_property(&self, entity: &str) -> String {
+        // Where a `title` is something else, or nothing says the name.
+        match entity {
+            "media" => return "fileName".to_owned(),
+            "user" => return "username".to_owned(),
+            "customer" => return "customerNumber".to_owned(),
+            "order" => return "orderNumber".to_owned(),
+            _ => {}
+        }
         let definitions = self.dal.definition(entity).unwrap_or_default();
         let has = |name: &str| {
             definitions
@@ -129,9 +139,7 @@ impl Generator {
         };
         definitions
             .iter()
-            .map(|definition| {
-                Entity::from_spec(&definition.spec, &|target| self.label_property(target))
-            })
+            .map(|definition| Entity::from_spec(&definition.spec, self))
             .collect()
     }
 
@@ -174,11 +182,17 @@ impl Generator {
                 });
                 continue;
             };
-            let entity = Entity::from_spec(spec, &|target| self.label_property(target));
-            let (resolved, problems) = adminmodule::resolve(name, module, &entity);
+            let entity = Entity::from_spec(spec, self);
+            let (resolved, problems) = adminmodule::resolve(name, module, &entity, config.version);
             if !problems.is_empty() {
                 generation.problems.extend(problems);
                 continue;
+            }
+            if !resolved.left_out.is_empty() {
+                generation.notes.push(format!(
+                    "The detail page of {name} has no input for the to-many associations {}. Give a one-to-many entity a module of its own; name a many-to-many association in a card.",
+                    resolved.left_out.join(", ")
+                ));
             }
             let directory = generation.module_directory(name);
             let targets = adminmodule::render(&resolved, style)
@@ -192,6 +206,23 @@ impl Generator {
             generation.modules.insert(name.clone(), targets);
         }
         Ok(generation)
+    }
+}
+
+impl Related for Generator {
+    fn label(&self, entity: &str) -> String {
+        self.label_property(entity)
+    }
+
+    fn entity_of(&self, class: &str) -> String {
+        self.dal
+            .definitions()
+            .ok()
+            .and_then(|definitions| {
+                swlsp_shopware_dal::unique_class_definition(&definitions, class)
+                    .map(|definition| definition.name.clone())
+            })
+            .unwrap_or_default()
     }
 }
 

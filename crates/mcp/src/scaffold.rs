@@ -115,6 +115,11 @@ struct AdminModuleOutput {
     modules: Vec<String>,
     files: Vec<String>,
     diff: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
+    /// How to write the description, when the call added to it.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    format: &'static str,
     next_action: String,
 }
 
@@ -342,6 +347,12 @@ fn admin_module(
             modules: response.modules,
             files,
             diff,
+            notes: response.notes,
+            format: if input.entities.is_empty() {
+                ""
+            } else {
+                swlsp_shopware_adminmodule::FORMAT
+            },
             next_action,
         })
     })

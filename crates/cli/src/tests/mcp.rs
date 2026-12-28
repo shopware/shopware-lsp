@@ -628,6 +628,13 @@ abstract class EntityDefinition {}
     let mut arguments = json!({"directory": plugin, "entities": ["acme_blog_post"]});
     let preview = client.call_ok("shopware_admin_module", arguments.clone());
     assert_eq!(preview["applied"], false);
+    // Whoever adds a module learns how to describe it.
+    assert!(
+        preview["format"]
+            .as_str()
+            .unwrap()
+            .contains("entity-select")
+    );
     assert!(!root.path().join(description).exists());
 
     arguments["write"] = json!(true);
@@ -650,6 +657,86 @@ abstract class EntityDefinition {}
     let again = client.call_ok("shopware_admin_module", arguments);
     assert_eq!(again["applied"], false);
     assert_eq!(again["files"], json!([]));
+
+    // An error says where it is; an association gets its input, its data and
+    // its rights, and one that has none is named.
+    let describe = |text: &str| std::fs::write(root.path().join(description), text).unwrap();
+    let arguments = json!({"directory": plugin, "write": true});
+    write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([
+            {"entityName": "acme_blog_post", "fields": [
+                {"kind": "many-to-many", "propertyName": "topics", "targetEntityName": "acme_blog_topic"},
+                {"kind": "one-to-many", "propertyName": "comments", "targetEntityName": "acme_blog_comment", "referenceStorageName": "post_id"},
+            ]},
+            {"className": "BlogTopic", "entityName": "acme_blog_topic", "fields": [{"kind": "string", "propertyName": "name"}]},
+            {"className": "BlogComment", "entityName": "acme_blog_comment", "fields": [
+                {"kind": "string", "propertyName": "text"},
+                {"kind": "many-to-one", "propertyName": "post", "targetEntityName": "acme_blog_post"},
+            ]},
+        ]),
+    );
+    describe(
+        "modules:\n  acme-blog-post:\n    entity: acme_blog_post\n    listing: { limit: many }\n",
+    );
+    let wrong = client.call_tool("shopware_admin_module", arguments.clone());
+    assert!(
+        wrong
+            .text
+            .contains("modules.acme-blog-post.listing.limit: invalid type"),
+        "{}",
+        wrong.text
+    );
+    describe("modules:\n  acme-blog-post:\n    entity: acme_blog_post\n");
+    let updated = client.call_ok("shopware_admin_module", arguments);
+    assert!(updated.get("format").is_none());
+    let notes = updated["notes"].to_string();
+    assert!(notes.contains("to-many associations comments."), "{notes}");
+    let module = root
+        .path()
+        .join(plugin)
+        .join("src/Resources/app/administration/src/module/acme-blog-post/generated");
+    let acl = std::fs::read_to_string(module.join("acl.js")).unwrap();
+    assert!(
+        acl.contains("'acme_blog_post_acme_blog_topic:create'"),
+        "{acl}"
+    );
+}
+
+/// Every id the field types list is a kind of a field.
+#[test]
+fn mcp_fields_take_the_id_of_a_special_type() {
+    let root = temp_dir();
+    let plugin = shop_with_plugin(root.path(), "~6.7.0");
+    let mut client = McpClient::connect(root.path());
+    let post = |fields: Value| json!([{"className": "BlogPost", "entityName": "acme_blog_post", "fields": fields}]);
+    write_entities(
+        &mut client,
+        "AcmeBlog",
+        post(json!([
+            {"kind": "specialized:EmailField", "propertyName": "authorEmail", "required": true},
+            {"kind": "specialized:CreatedByField"},
+        ])),
+    );
+    let definition =
+        std::fs::read_to_string(plugin.join("src/Content/BlogPost/BlogPostDefinition.php"))
+            .unwrap();
+    assert!(
+        definition.contains("new EmailField('author_email', 'authorEmail')")
+            && definition.contains("new CreatedByField("),
+        "{definition}"
+    );
+    let answer = refused(
+        &mut client,
+        json!({"directory": "custom/plugins/AcmeBlog", "entities": [
+            {"entityName": "acme_blog_post", "fields": [{"kind": "specialized:Nope", "propertyName": "nope"}]},
+        ]}),
+    );
+    assert!(
+        answer.contains("field type \"specialized:Nope\" is unavailable"),
+        "{answer}"
+    );
 }
 
 /// Every file below `directory` with its content.

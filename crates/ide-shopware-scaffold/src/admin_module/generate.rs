@@ -26,6 +26,7 @@ struct Planned {
     /// The URI of the description.
     description: String,
     modules: Vec<String>,
+    notes: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -163,6 +164,7 @@ impl AdminModuleGenerateProvider {
             plan,
             description: uri,
             modules: generation.modules.into_keys().collect(),
+            notes: generation.notes,
         })
     }
 
@@ -181,6 +183,7 @@ impl AdminModuleGenerateProvider {
             plan,
             description,
             modules,
+            notes,
         } = self.plan(ctx, &request)?;
         ctx.check()?;
         let changed =
@@ -191,6 +194,7 @@ impl AdminModuleGenerateProvider {
                 .transpose()?,
             primary_file_uri: description,
             modules,
+            notes,
         })
     }
 }

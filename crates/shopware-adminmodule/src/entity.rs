@@ -19,6 +19,8 @@ pub enum Kind {
     DateTime,
     Enum,
     ManyToOne,
+    ManyToMany,
+    OneToMany,
     /// Created and updated dates: shown in a list, never edited.
     Timestamp,
     /// Anything a generated form has no input for.
@@ -37,11 +39,34 @@ pub struct EntityField {
     pub read_only: bool,
     pub allow_html: bool,
     pub choices: Vec<String>,
-    /// For a many-to-one association: the property of its foreign key, the
-    /// entity it points at and the property that names a record of it.
+    /// For a many-to-one association: the property of its foreign key.
     pub foreign_key: String,
+    /// For a many-to-many association: the entity of its mapping table.
+    pub mapping_entity: String,
+    /// For either of them: the entity it points at and the property that
+    /// names a record of it.
     pub target_entity: String,
     pub target_label: String,
+}
+
+/// What the entity of a plugin does not say about the entities it is
+/// associated with.
+pub trait Related {
+    /// The property that names a record of `entity`.
+    fn label(&self, entity: &str) -> String;
+    /// The entity the definition `class` defines; empty when unknown.
+    fn entity_of(&self, class: &str) -> String;
+}
+
+/// Nothing is known about other entities.
+impl Related for () {
+    fn label(&self, _entity: &str) -> String {
+        String::new()
+    }
+
+    fn entity_of(&self, _class: &str) -> String {
+        String::new()
+    }
 }
 
 impl Entity {
@@ -53,9 +78,8 @@ impl Entity {
         self.fields.iter().any(|field| field.translated)
     }
 
-    /// The entity as the entity designer imported it. `target_label` names
-    /// the label property of an associated entity.
-    pub fn from_spec(spec: &schema::EntitySpec, target_label: &dyn Fn(&str) -> String) -> Self {
+    /// The entity as the entity designer imported it.
+    pub fn from_spec(spec: &schema::EntitySpec, related: &dyn Related) -> Self {
         // A definition has `createdAt` and `updatedAt` unless it replaces
         // its default fields, which then stand in the specification.
         let replaced = spec
@@ -82,6 +106,8 @@ impl Entity {
                     schema::FIELD_DATE_TIME => Kind::DateTime,
                     schema::FIELD_ENUM => Kind::Enum,
                     schema::FIELD_MANY_TO_ONE => Kind::ManyToOne,
+                    schema::FIELD_MANY_TO_MANY => Kind::ManyToMany,
+                    schema::FIELD_ONE_TO_MANY => Kind::OneToMany,
                     schema::FIELD_CREATED_AT | schema::FIELD_UPDATED_AT => Kind::Timestamp,
                     _ => Kind::Other,
                 };
@@ -101,7 +127,13 @@ impl Entity {
                         .unwrap_or_default(),
                     foreign_key: field.foreign_key_property_name.clone(),
                     target_label: match kind {
-                        Kind::ManyToOne => target_label(&field.target_entity_name),
+                        Kind::ManyToOne | Kind::ManyToMany => {
+                            related.label(&field.target_entity_name)
+                        }
+                        _ => String::new(),
+                    },
+                    mapping_entity: match kind {
+                        Kind::ManyToMany => related.entity_of(&field.mapping_definition_class),
                         _ => String::new(),
                     },
                     target_entity: field.target_entity_name.clone(),

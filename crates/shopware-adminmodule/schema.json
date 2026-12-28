@@ -7,8 +7,8 @@
   "additionalProperties": false,
   "properties": {
     "version": {
-      "const": 1,
-      "description": "The version of the format. Version 1 always derives the same module from the same entity."
+      "enum": [1, 2],
+      "description": "The version of the format, 2 when absent. The rules that derive a module belong to it: version 2 also derives inputs for many-to-many associations and a media field for associations to media."
     },
     "modules": {
       "type": ["object", "null"],
@@ -251,7 +251,7 @@
         {
           "additionalProperties": false,
           "properties": {
-            "type": { "const": "entity-select", "description": "A choice from the records of an entity." },
+            "type": { "const": "entity-select", "description": "A choice from the records of an entity: one for a many-to-one, several for a many-to-many association." },
             "entity": { "type": "string", "description": "The entity to choose from; the target of the association when absent." },
             "labelProperty": { "type": "string", "description": "The property that names a record of the entity." },
             "props": { "$ref": "#/$defs/props" }
@@ -259,10 +259,18 @@
         },
         {
           "additionalProperties": false,
+          "properties": {
+            "type": { "const": "media", "description": "A field that shows, uploads and picks a medium." },
+            "props": { "$ref": "#/$defs/props" }
+          }
+        },
+        {
+          "additionalProperties": false,
           "required": ["name"],
           "properties": {
-            "type": { "const": "custom", "description": "A component of the plugin: it gets the value, the label and the error of the field." },
+            "type": { "const": "custom", "description": "A component of the plugin or of Shopware: it gets the value, the label and the error of the field." },
             "name": { "type": "string", "description": "The name the component is registered with." },
+            "model": { "type": "string", "description": "The argument of v-model for a component that needs one, such as value or entity-collection." },
             "props": { "$ref": "#/$defs/props" }
           }
         }
