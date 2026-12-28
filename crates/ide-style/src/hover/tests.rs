@@ -5,12 +5,28 @@ use swlsp_lsp::{Context, HoverProvider, HoverRequest, SyntaxContext, TextDocumen
 use swlsp_lsp_protocol as protocol;
 use swlsp_style::Index;
 
-use super::VariableHoverProvider;
+use super::{CallableHoverProvider, VariableHoverProvider};
 
 const STOREFRONT: &str = "/project/src/Resources/app/storefront/src/scss";
 
-/// The hover at `|` in the Storefront's `base.scss`.
+/// The variable hover at `|` in the Storefront's `base.scss`.
 fn hover(source: &str) -> Option<String> {
+    hover_with(source, |index| {
+        Box::new(VariableHoverProvider::new("/project", Some(index)))
+    })
+}
+
+/// The mixin or function hover there.
+fn callable_hover(source: &str) -> Option<String> {
+    hover_with(source, |index| {
+        Box::new(CallableHoverProvider::new("/project", Some(index)))
+    })
+}
+
+fn hover_with(
+    source: &str,
+    provider: impl Fn(Arc<Index>) -> Box<dyn HoverProvider>,
+) -> Option<String> {
     let dir = tempfile::tempdir().unwrap();
     let index = Arc::new(Index::new(dir.path(), None).unwrap());
     for (path, source) in [
@@ -24,7 +40,11 @@ fn hover(source: &str) -> Option<String> {
         ),
         (
             "/project/src/Resources/app/administration/src/a.scss".to_owned(),
-            "$gap: 9px;",
+            "$gap: 9px; @mixin badge {}",
+        ),
+        (
+            format!("{STOREFRONT}/_mixins.scss"),
+            "// Draws a <b>badge</b>:\n//\n//   `a_b` * 2\n@mixin badge($color, $size: 1rem, $rest...) {}\n@function badge() {}\n@function long($background, $contrast-dark: $color-contrast-dark, $contrast-light: 1) {}",
         ),
     ] {
         index
@@ -45,7 +65,7 @@ fn hover(source: &str) -> Option<String> {
         params,
         syntax: SyntaxContext::new(document, line, character),
     };
-    VariableHoverProvider::new("/project", Some(index))
+    provider(index)
         .get_hover(&Context::background(), &request)
         .unwrap()
         .map(|hover| hover.contents.value)
@@ -94,4 +114,49 @@ fn nothing_is_shown_for_unknown_and_built_in_variables() {
     assert_eq!(hover(".a { b: $mis|sing; }"), None);
     assert_eq!(hover("@use \"sass:math\"; .a { b: math.$g|ap; }"), None);
     assert_eq!(hover(".a { b|: 1; }"), None);
+}
+
+const MIXINS: &str = "src/Resources/app/storefront/src/scss/_mixins.scss";
+
+#[test]
+fn a_mixin_shows_its_parameters_and_comment() {
+    assert_eq!(
+        callable_hover(".a { @include bad|ge(red); }").unwrap(),
+        format!(
+            "```scss\n@mixin badge($color, $size: 1rem, $rest...)\n```\nDraws a \\<b>badge\\</b>:  \n\u{a0}  \n\u{a0}\u{a0}`a_b` \\* 2\n\n<small>{MIXINS}:4</small>"
+        )
+    );
+}
+
+#[test]
+fn a_function_is_not_its_namesake_mixin() {
+    assert_eq!(
+        callable_hover(".a { b: bad|ge(); }").unwrap(),
+        format!("```scss\n@function badge()\n```\n<small>{MIXINS}:5</small>")
+    );
+}
+
+#[test]
+fn a_long_signature_has_a_line_for_each_parameter() {
+    let long = callable_hover(".a { b: lo|ng(red); }").unwrap();
+    assert!(
+        long.starts_with("```scss\n@function long(\n  $background,\n  $contrast-dark: $color-contrast-dark,\n  $contrast-light: 1\n)\n```"),
+        "{long}"
+    );
+}
+
+#[test]
+fn unsaved_and_unknown_callables() {
+    let own = callable_hover("\n// Mine\n@mixin o|wn {}").unwrap();
+    assert!(
+        own.starts_with("```scss\n@mixin own()\n```\nMine\n\n"),
+        "{own}"
+    );
+    assert!(own.ends_with("base.scss:3</small>"), "{own}");
+    assert_eq!(callable_hover(".a { b: unkn|own(1); }"), None);
+    assert_eq!(
+        callable_hover("@use 'sass:math'; .a { b: math.bad|ge(1); }"),
+        None
+    );
+    assert_eq!(callable_hover(".a { b: badge(r|ed); }"), None);
 }

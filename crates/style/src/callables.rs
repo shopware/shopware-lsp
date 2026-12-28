@@ -7,14 +7,16 @@ use swlsp_parser_scss::query;
 use swlsp_parser_scss::syntax::{
     SCSS_ARGUMENT, SCSS_ARGUMENT_LIST, SCSS_AT_RULE, SCSS_BLOCK, SCSS_DECLARATION,
     SCSS_FUNCTION_CALL, SCSS_INTERPOLATION, SCSS_RULE, SCSS_STYLESHEET, SCSS_VARIABLE,
-    SCSS_VARIABLE_DECLARATION, TK_AT_KEYWORD, TK_CLOSE_BRACE, TK_CLOSE_PAREN, TK_COLON,
-    TK_IDENTIFIER, TK_OPERATOR, TK_SEMICOLON,
+    SCSS_VARIABLE_DECLARATION, TK_AT_KEYWORD, TK_BLOCK_COMMENT, TK_CLOSE_BRACE, TK_CLOSE_PAREN,
+    TK_COLON, TK_IDENTIFIER, TK_LINE_BREAK, TK_LINE_COMMENT, TK_OPERATOR, TK_SEMICOLON,
+    TK_WHITESPACE,
 };
 use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt, SyntaxToken};
 use swlsp_uriutil::filepath;
 
 use crate::model::{ByteRange, SourcePosition};
+use crate::variable_scopes::declared_value;
 use crate::variables::{at_rule_name, eq_ignore_case, normalize_variable_name};
 
 /// Mixins and functions have separate names: `@mixin size` and
@@ -31,6 +33,8 @@ pub struct CallableParameter {
     /// The name without the leading `$`.
     pub name: String,
     pub has_default: bool,
+    /// The source of the default value on one line, cut when it is long.
+    pub default: String,
     /// Whether it collects the remaining arguments (`$args...`).
     pub rest: bool,
 }
@@ -45,6 +49,8 @@ pub struct Callable {
     pub start: SourcePosition,
     pub end: SourcePosition,
     pub parameters: Vec<CallableParameter>,
+    /// The comment in front of the rule, without its markers.
+    pub documentation: String,
     /// Whether the parameter list was read in full; an unfinished one says
     /// nothing about the arguments it takes.
     pub complete: bool,
@@ -525,6 +531,11 @@ fn definition(path: &str, kind: CallableKind, rule: &SyntaxNode) -> Option<Calla
             parameters.push(CallableParameter {
                 name,
                 has_default,
+                default: if has_default {
+                    declared_value(&argument)
+                } else {
+                    String::new()
+                },
                 rest: !has_default && is_spread(&argument),
             });
         }
@@ -535,9 +546,71 @@ fn definition(path: &str, kind: CallableKind, rule: &SyntaxNode) -> Option<Calla
         file: path.to_owned(),
         range: name.text_range().into(),
         parameters,
+        documentation: documentation(rule),
         complete,
         ..Callable::default()
     })
+}
+
+/// The comment in front of `rule`: line comments directly above it, or a block
+/// comment, which may be followed by an empty line.
+fn documentation(rule: &SyntaxNode) -> String {
+    let Some(keyword) = rule.child_token_of_kind(TK_AT_KEYWORD) else {
+        return String::new();
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let mut breaks = 0;
+    let mut token = keyword.prev_token();
+    while let Some(current) = token {
+        token = current.prev_token();
+        match current.kind() {
+            TK_LINE_BREAK => breaks += 1,
+            TK_LINE_COMMENT => {
+                // Behind code, it belongs to that code.
+                let own_line = std::iter::successors(token.clone(), SyntaxToken::prev_token)
+                    .find(|before| before.kind() != TK_WHITESPACE)
+                    .is_none_or(|before| before.kind() == TK_LINE_BREAK);
+                if breaks > 1 || !own_line {
+                    break;
+                }
+                breaks = 0;
+                let text = current.text().trim_start_matches('/');
+                lines.push(text.strip_prefix(' ').unwrap_or(text).trim_end().to_owned());
+            }
+            TK_BLOCK_COMMENT if lines.is_empty() && breaks <= 2 => {
+                let text = current
+                    .text()
+                    .trim_start_matches('/')
+                    .trim_start_matches('*');
+                let text = text.trim_end_matches('/').trim_end_matches('*');
+                lines.extend(text.lines().rev().map(|line| {
+                    let line = line.trim_end();
+                    match line.trim_start().strip_prefix('*') {
+                        Some(rest) => rest.strip_prefix(' ').unwrap_or(rest).to_owned(),
+                        None => line.to_owned(),
+                    }
+                }));
+                break;
+            }
+            kind if kind.is_trivia() && kind != TK_BLOCK_COMMENT => {}
+            _ => break,
+        }
+    }
+    lines.reverse();
+    lines.retain(|line| !is_comment_noise(line.trim()));
+    lines.dedup_by(|next, line| next.trim().is_empty() && line.trim().is_empty());
+    lines.join("\n").trim_matches('\n').trim_end().to_owned()
+}
+
+/// Directives for tools and lines drawn with punctuation.
+fn is_comment_noise(line: &str) -> bool {
+    ["stylelint-", "scss-docs-", "@sw-package"]
+        .iter()
+        .any(|directive| line.starts_with(directive))
+        || (line.len() > 2
+            && line
+                .chars()
+                .all(|char| matches!(char, '=' | '-' | '*' | '#')))
 }
 
 fn include(path: &str, rule: &SyntaxNode) -> Option<Call> {
@@ -896,6 +969,52 @@ $map: (a: one(1), \"b\": m.two($x: 1, $y...));
             assert!(is_native_function(name), "{name}");
         }
         assert!(!is_native_function("divide"));
+    }
+
+    #[test]
+    fn definitions_carry_their_comment_and_defaults() {
+        let documentation = |source: &str| {
+            let mut definitions = analyze(source).definitions;
+            definitions.pop().unwrap().documentation
+        };
+        for (source, expected) in [
+            ("// One\n//\n//   two\n@mixin a {}", "One\n\n  two"),
+            (
+                "/// One\n/// @param {Number} $a\n@function a($a) {}",
+                "One\n@param {Number} $a",
+            ),
+            ("$a: 1; // of $a\n// One\n@mixin a {}", "One"),
+            ("$a: 1; // of $a\n@mixin a {}", ""),
+            ("// Section\n\n@mixin a {}", ""),
+            (
+                "// scss-docs-start x\n// One\n// stylelint-disable-next-line y\n@mixin a {}",
+                "One",
+            ),
+            (
+                "/*\nOne\n\n=====\n@sw-package framework\n\nExample:\n  a\n*/\n\n@mixin a {}",
+                "One\n\nExample:\n  a",
+            ),
+            ("/**\n * One\n *   two\n */\n@mixin a {}", "One\n  two"),
+            ("/* One */ @mixin a {}", " One"),
+            ("/* One */\n\n\n@mixin a {}", ""),
+            ("/* One */\n.b {}\n@mixin a {}", ""),
+            (".b {\n  // One\n  @mixin a {}\n}", "One"),
+            ("@mixin a {}", ""),
+        ] {
+            assert_eq!(
+                documentation(source).trim_start(),
+                expected.trim_start(),
+                "{source}"
+            );
+        }
+        let definitions =
+            analyze("@mixin a($b, $c: (1,\n  2), $d: map-get($m, \"x\"), $e...) {}").definitions;
+        let defaults: Vec<_> = definitions[0]
+            .parameters
+            .iter()
+            .map(|parameter| parameter.default.as_str())
+            .collect();
+        assert_eq!(defaults, ["", "(1, 2)", "map-get($m, \"x\")", ""]);
     }
 
     #[test]

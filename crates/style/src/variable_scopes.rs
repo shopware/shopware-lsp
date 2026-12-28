@@ -307,9 +307,9 @@ impl Scope {
     }
 }
 
-/// What the declaration or parameter default of `variable` assigns, on one
+/// What the declaration or parameter default at or around `variable` assigns, on one
 /// line and without flags such as `!default`.
-fn declared_value(variable: &SyntaxNode) -> String {
+pub(crate) fn declared_value(variable: &SyntaxNode) -> String {
     let Some(container) = variable
         .ancestors()
         .find(|node| matches!(node.kind(), SCSS_VARIABLE_DECLARATION | SCSS_ARGUMENT))
