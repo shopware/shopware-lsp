@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::config::RETIRED_MCP_TOOLS;
 use super::*;
 
 fn decode_str(source: &str) -> Result<Partial, ConfigError> {
@@ -65,6 +66,8 @@ fn schema_catalogs_stay_in_sync() {
             .keys()
             .map(String::as_str)
             .collect();
+        // Names that are only accepted are marked.
+        actual.retain(|name| schema["$defs"][definition]["properties"][name]["deprecated"] != true);
         let mut expected: Vec<&str> = catalog.iter().map(|entry| entry.id).collect();
         actual.sort_unstable();
         expected.sort_unstable();
@@ -711,4 +714,31 @@ fn third_party_paths_are_directories_named_vendor_or_node_modules() {
     ] {
         assert!(!is_third_party_path(path), "{path}");
     }
+}
+
+/// Released versions had tools that no longer exist.
+#[test]
+fn retired_mcp_tools_are_accepted() {
+    let schema: serde_json::Value = serde_json::from_str(SCHEMA).unwrap();
+    for name in RETIRED_MCP_TOOLS {
+        let property = &schema["$defs"]["mcpToolMap"]["properties"][name];
+        assert_eq!(property["deprecated"], true, "{name}");
+    }
+    let writes = |tools: &str| {
+        let source = format!(r#"{{"version":1,"mcp":{{"tools":{tools}}}}}"#);
+        let effective = resolve(&decode_str(&source).unwrap(), &Partial::default());
+        assert!(
+            !effective
+                .mcp
+                .tools
+                .keys()
+                .any(|name| RETIRED_MCP_TOOLS.contains(&name.as_str()))
+        );
+        effective.mcp_tool_enabled("shopware_entity_schema_write")
+    };
+    assert!(writes(r#"{"shopware_entity_schema_load": false}"#));
+    assert!(!writes(r#"{"shopware_entity_schema_apply": false}"#));
+    assert!(writes(
+        r#"{"shopware_entity_schema_apply": false, "shopware_entity_schema_write": true}"#
+    ));
 }

@@ -19,7 +19,8 @@ use swlsp_scaffold_protocol::{
 use swlsp_textutil::case::{plural, snake_to_camel, uppercase_first};
 
 use super::super::scaffold::call_command;
-use super::Batch;
+use super::change::Change;
+use super::{Action, Batch, class_base};
 
 const LANGUAGE: &str = "language";
 
@@ -30,24 +31,32 @@ struct Target {
 }
 
 impl Batch<'_> {
-    /// Adds the way back to every association of the created entities.
+    /// Adds the way back to every new association.
     pub(super) fn reverse(&mut self, directory_uri: String) -> Result<(), CliError> {
         let plugin: EntitySchemaBootstrapResponse = call_command(
             self.session,
             scaffold::ENTITY_SCHEMA_BOOTSTRAP_COMMAND,
             &EntitySchemaBootstrapRequest { directory_uri },
         )?;
-        let names: Vec<String> = self
-            .created
+        let entities: Vec<(String, bool)> = self
+            .written
             .iter()
             .filter(|entity| entity.definition_kind == es::DEFINITION_ENTITY)
-            .map(|entity| entity.entity_name.clone())
+            .map(|entity| (entity.entity_name.clone(), entity.action == Action::Created))
             .collect();
         let mut outside: BTreeMap<String, Target> = BTreeMap::new();
         let mut translations = Vec::new();
-        for name in names {
+        for (name, created) in entities {
+            // Of a changed entity only what the call added asks for more.
+            let added = self.added.get(&name).cloned().unwrap_or_default();
+            if !created && added.is_empty() {
+                continue;
+            }
             let owner = self.load(&name)?;
             for association in associations(&owner) {
+                if !created && !added.contains(&association.property_name) {
+                    continue;
+                }
                 if in_plugin(&association.target_definition_class, &plugin.plugin) {
                     self.note_missing(&owner, association, &plugin.editable)?;
                 } else {
@@ -58,7 +67,15 @@ impl Batch<'_> {
                     );
                 }
             }
-            translations.extend(translation_field(&owner));
+            let is_new = |field: &FieldSpec| added.contains(&field.property_name);
+            if created
+                || owner
+                    .fields
+                    .iter()
+                    .any(|field| field.translated && is_new(field))
+            {
+                translations.extend(translation_field(&owner));
+            }
         }
         if !translations.is_empty()
             && let Some(definition_class) = self.definition_of(LANGUAGE)?
@@ -107,24 +124,18 @@ impl Batch<'_> {
         plugin: &EntitySchemaBootstrapResponse,
         outside: BTreeMap<String, Target>,
     ) -> Result<(), CliError> {
-        let entities = outside.keys().cloned().collect::<Vec<_>>().join(", ");
         let kind = es::DEFINITION_BULK_EXTENSION;
-        let known = plugin
-            .editable
-            .iter()
-            .filter(|target| target.definition_kind == kind);
-        let mut spec = None;
-        for target in known {
-            let loaded = self.load_uri(&target.file_uri)?;
-            // A `collect()` that is more than a list cannot be extended.
-            if loaded.collect_method_raw.trim().is_empty() {
-                spec = Some(loaded);
-                break;
-            }
-        }
-        let mut spec =
-            spec.unwrap_or_else(|| extension_spec(kind, plugin, &plugin_name(&plugin.plugin)));
+        let mut spec = match self.open_bulk_extension(plugin)? {
+            Some(spec) => spec,
+            None => extension_spec(kind, plugin, &plugin_name(&plugin.plugin)),
+        };
+        let mut extended = Vec::new();
         for (entity_name, target) in outside {
+            let fields = self.lacking(plugin, &entity_name, target.fields)?;
+            if fields.is_empty() {
+                continue;
+            }
+            extended.push(entity_name.clone());
             let index = spec
                 .bulk_extensions
                 .iter()
@@ -138,9 +149,12 @@ impl Batch<'_> {
                     });
                     spec.bulk_extensions.len() - 1
                 });
-            spec.bulk_extensions[index].fields.extend(target.fields);
+            spec.bulk_extensions[index].fields.extend(fields);
         }
-        self.write_extension(spec, entities)
+        if extended.is_empty() {
+            return Ok(());
+        }
+        self.write_extension(spec, extended.join(", "), &Change::default())
     }
 
     fn extension(
@@ -149,6 +163,10 @@ impl Batch<'_> {
         entity_name: String,
         target: Target,
     ) -> Result<(), CliError> {
+        let fields = self.lacking(plugin, &entity_name, target.fields)?;
+        if fields.is_empty() {
+            return Ok(());
+        }
         let kind = es::DEFINITION_EXTENSION;
         let known = plugin
             .editable
@@ -162,22 +180,61 @@ impl Batch<'_> {
                 ..extension_spec(kind, plugin, class_base(&target.definition_class))
             },
         };
-        spec.fields.extend(target.fields);
-        self.write_extension(spec, entity_name)
+        spec.fields.extend(fields);
+        self.write_extension(spec, entity_name, &Change::default())
     }
 
-    fn write_extension(&mut self, mut spec: EntitySpec, entities: String) -> Result<(), CliError> {
-        spec.create_migration = true;
+    /// The bulk extension of the plugin that can take more entities.
+    pub(super) fn open_bulk_extension(
+        &self,
+        plugin: &EntitySchemaBootstrapResponse,
+    ) -> Result<Option<EntitySpec>, CliError> {
+        for target in &plugin.editable {
+            if target.definition_kind != es::DEFINITION_BULK_EXTENSION {
+                continue;
+            }
+            let loaded = self.load_uri(&target.file_uri)?;
+            // A `collect()` that is more than a list cannot be extended.
+            if loaded.collect_method_raw.trim().is_empty() {
+                return Ok(Some(loaded));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Those of `fields` no extension of the plugin adds to the entity yet.
+    fn lacking(
+        &self,
+        plugin: &EntitySchemaBootstrapResponse,
+        entity_name: &str,
+        mut fields: Vec<FieldSpec>,
+    ) -> Result<Vec<FieldSpec>, CliError> {
+        for (spec, bulk) in self.extensions_of(plugin, entity_name)? {
+            let known = bulk.map_or(&spec.fields, |index| &spec.bulk_extensions[index].fields);
+            fields.retain(|field| !known.iter().any(|known| same_side(known, field)));
+        }
+        Ok(fields)
+    }
+
+    /// Writes an extension class.
+    pub(super) fn write_extension(
+        &mut self,
+        spec: EntitySpec,
+        entities: String,
+        change: &Change,
+    ) -> Result<(), CliError> {
         let definition_kind = spec.definition_kind.clone();
-        let (definition, _) = self.write(spec).map_err(|error| {
-            let reason = error.message.trim_start_matches(": ");
-            CliError::fail(format!("extension of {entities}: {reason}"))
-        })?;
-        self.created.push(super::CreatedEntity {
-            entity_name: entities,
-            definition_kind,
-            definition,
-        });
+        let action = if spec.mode == "new" {
+            Action::Created
+        } else {
+            Action::Updated
+        };
+        let (definition, _) = self
+            .write(spec, change, action == Action::Updated)
+            .map_err(|error| {
+                CliError::fail(format!("extension of {entities}: {}", error.message))
+            })?;
+        self.record(entities, definition_kind, definition, action);
         Ok(())
     }
 
@@ -200,8 +257,16 @@ impl Batch<'_> {
             .iter()
             .any(|field| same_side(field, &expected))
         {
+            let mut field = serde_json::json!({
+                "kind": expected.kind,
+                "propertyName": expected.property_name,
+                "targetEntityName": owner.entity_name,
+            });
+            if expected.kind == es::FIELD_ONE_TO_MANY {
+                field["referenceStorageName"] = expected.reference_storage_name.into();
+            }
             self.notes.push(format!(
-                "{} has no {} back to {}.{}; dal:validate reports that. Add one with shopware_entity_schema_load, _preview and _apply.",
+                "{0} has no {1} back to {2}.{3}, which dal:validate reports. To add it, call this tool with entityName={0} and a field like {field}.",
                 target.entity_name, expected.kind, owner.entity_name, association.property_name
             ));
         }
@@ -304,7 +369,7 @@ fn translation_field(owner: &EntitySpec) -> Option<FieldSpec> {
 }
 
 /// Whether `field` is the side of the association that `expected` describes.
-fn same_side(field: &FieldSpec, expected: &FieldSpec) -> bool {
+pub(super) fn same_side(field: &FieldSpec, expected: &FieldSpec) -> bool {
     field.kind == expected.kind
         && field.target_definition_class == expected.target_definition_class
         && match expected.kind.as_str() {
@@ -316,7 +381,7 @@ fn same_side(field: &FieldSpec, expected: &FieldSpec) -> bool {
         }
 }
 
-fn extension_spec(
+pub(super) fn extension_spec(
     kind: &str,
     plugin: &EntitySchemaBootstrapResponse,
     class_name: &str,
@@ -324,6 +389,7 @@ fn extension_spec(
     let base = plugin.plugin.base_namespace.trim_matches('\\');
     EntitySpec {
         mode: "new".into(),
+        create_migration: true,
         definition_kind: kind.into(),
         plugin_root_uri: plugin.plugin.root_uri.clone(),
         class_name: class_name.into(),
@@ -332,13 +398,7 @@ fn extension_spec(
     }
 }
 
-fn plugin_name(plugin: &PluginContext) -> String {
+pub(super) fn plugin_name(plugin: &PluginContext) -> String {
     let class = plugin.plugin_class.trim_matches('\\');
     class.rsplit('\\').next().unwrap_or(class).to_owned()
-}
-
-/// `Product` of `…\ProductDefinition`.
-fn class_base(class: &str) -> &str {
-    let short = class.rsplit('\\').next().unwrap_or(class);
-    short.strip_suffix("Definition").unwrap_or(short)
 }

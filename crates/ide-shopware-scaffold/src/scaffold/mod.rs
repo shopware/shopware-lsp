@@ -206,19 +206,4 @@ pub(crate) fn pascal_name(name: &str) -> String {
     result
 }
 
-pub(crate) fn snake_case(value: &str) -> String {
-    let characters: Vec<char> = value.chars().collect();
-    let mut result = String::with_capacity(value.len() + 4);
-    for (index, &current) in characters.iter().enumerate() {
-        if current.is_uppercase()
-            && index > 0
-            && (characters[index - 1].is_lowercase()
-                || characters[index - 1].is_numeric()
-                || index + 1 < characters.len() && characters[index + 1].is_lowercase())
-        {
-            result.push('_');
-        }
-        result.push(swlsp_textutil::lowercase_char(current));
-    }
-    result.trim_matches('_').to_owned()
-}
+pub(crate) use swlsp_textutil::case::camel_to_snake as snake_case;

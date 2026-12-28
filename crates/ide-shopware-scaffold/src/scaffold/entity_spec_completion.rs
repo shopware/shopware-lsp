@@ -193,7 +193,7 @@ pub(crate) fn already_defined(spec: &EntitySpec, lookup: &Lookup) -> Option<Stri
     let existing = lookup.entity(&spec.entity_name)?;
     (!is_test_definition(&existing.definition_class)).then(|| {
         format!(
-            "{} is already defined by {}; load that definition to edit it, or choose another name",
+            "{} is already defined by {}; change that definition, or choose another name",
             spec.entity_name, existing.definition_class
         )
     })

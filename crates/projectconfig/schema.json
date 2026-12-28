@@ -169,14 +169,14 @@
         "shopware_scaffold": { "type": "boolean" },
         "shopware_admin_api_service": { "type": "boolean" },
         "shopware_admin_module": { "type": "boolean" },
-        "shopware_entity_schema_bootstrap": { "type": "boolean" },
         "shopware_entity_schema_field_types": { "type": "boolean" },
-        "shopware_entity_schema_search": { "type": "boolean" },
-        "shopware_entity_schema_load": { "type": "boolean" },
-        "shopware_entity_schema_create": { "type": "boolean" },
-        "shopware_entity_schema_preview": { "type": "boolean" },
-        "shopware_entity_schema_apply": { "type": "boolean" },
-        "shopware_entity_schema_reconcile": { "type": "boolean" }
+        "shopware_entity_schema_write": { "type": "boolean" },
+        "shopware_entity_schema_reconcile": { "type": "boolean" },
+        "shopware_entity_schema_bootstrap": { "type": "boolean", "deprecated": true },
+        "shopware_entity_schema_search": { "type": "boolean", "deprecated": true },
+        "shopware_entity_schema_load": { "type": "boolean", "deprecated": true },
+        "shopware_entity_schema_preview": { "type": "boolean", "deprecated": true },
+        "shopware_entity_schema_apply": { "type": "boolean", "deprecated": true }
       }
     },
     "domainMap": {

@@ -74,6 +74,25 @@ pub fn snake_to_camel(value: &str) -> String {
     result
 }
 
+/// Turn a property or class name into a column name: `coverMedia` as
+/// `cover_media`.
+pub fn camel_to_snake(value: &str) -> String {
+    let characters: Vec<char> = value.chars().collect();
+    let mut result = String::with_capacity(value.len() + 4);
+    for (index, &current) in characters.iter().enumerate() {
+        if current.is_uppercase()
+            && index > 0
+            && (characters[index - 1].is_lowercase()
+                || characters[index - 1].is_numeric()
+                || index + 1 < characters.len() && characters[index + 1].is_lowercase())
+        {
+            result.push('_');
+        }
+        result.push(lowercase_char(current));
+    }
+    result.trim_matches('_').to_owned()
+}
+
 /// The English plural by its spelling: `Blog post` as `Blog posts`.
 pub fn plural(label: &str) -> String {
     match label.strip_suffix('y') {

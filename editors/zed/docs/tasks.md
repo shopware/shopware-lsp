@@ -128,7 +128,7 @@ comment; on a core template the server replies "No version comment found for
 block", which the script surfaces as-is.
 
 The `entity-definition` scaffold is a multi-step
-bootstrap/preview/apply workflow, so the script points you at the
+workflow with fields and relations, so the script points you at the
 `shopware_entity_schema_*` MCP tools instead.
 
 ---

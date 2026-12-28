@@ -12,7 +12,7 @@ contributes: `shopware_diagnostics`, `shopware_explain_diagnostic`, `shopware_ho
 `shopware_references`, `shopware_workspace_symbols`, `shopware_code_actions`,
 `shopware_apply_code_action`, `shopware_scaffold`, `shopware_scaffold_catalog`,
 `shopware_admin_api_service`, `shopware_admin_module`, `shopware_admin_components`, `shopware_admin_component`, `shopware_dal_entities`, `shopware_extension_points`, `shopware_run_order`,
-and the eight `shopware_entity_schema_*` tools.
+and the three `shopware_entity_schema_*` tools.
 
 Nothing to install: it reuses the same binary as the language server.
 

@@ -339,12 +339,12 @@ a detail page, writes the routes too when the entity has none, and requires
 are only returned while it is true. `notes` in the answer say what is left to
 do, such as fields the Store API leaves out for want of the `ApiAware` flag.
 The typed DAL entity workflow is
-available through `shopware_entity_schema_create`, `_bootstrap`,
-`_field_types`, `_search`, `_load`, `_preview`, `_apply`, and `_reconcile`.
+available through `shopware_entity_schema_write`, `_field_types` and
+`_reconcile`.
 
-`shopware_entity_schema_create` writes new entities in one call, one or several
-that refer to each other. A spec names the class, the entity and its fields,
-and a relation names its target entity:
+`shopware_entity_schema_write` creates, changes and extends entities in one
+call, one or several that refer to each other. A new entity names its class
+and its fields, and a relation names its target entity:
 
 ```json
 {
@@ -385,26 +385,62 @@ has. A plugin that supports Shopware before 6.6.10, which lacks that class,
 gets an `EntityExtension` for each entity. An entity of the plugin is not
 changed for this; `notes` names each one that lacks its side.
 
-The tool only creates; editing an entity,
-extensions and separate mapping definitions go through `_preview` and `_apply`.
+An entity the plugin already has is changed by what differs. It is found by
+its `entityName`, and a field by its `propertyName`:
+
+```json
+{
+  "directory": "custom/plugins/AcmeBlog",
+  "entities": [
+    {
+      "entityName": "acme_blog_post",
+      "fields": [
+        { "kind": "int", "propertyName": "readingTime" },
+        { "propertyName": "teaser", "required": true, "migrationDefault": "''" },
+        { "propertyName": "cover", "renameTo": "image" }
+      ],
+      "removeFields": ["subtitle"]
+    },
+    {
+      "entityName": "product",
+      "fields": [
+        { "kind": "many-to-one", "propertyName": "acmeMainPost", "targetEntityName": "acme_blog_post" }
+      ]
+    }
+  ]
+}
+```
+
+A new field needs its `kind`, a known one only what changes. `renameTo`
+renames the property and, when the column follows its name, the column with its
+data. Associations in other classes of the plugin that point to a renamed or
+removed column are changed with it. `removeFields` and `removeIndexes` remove,
+and a given index replaces the one of the same name. An entity outside of the
+plugin, such as `product`, gets the fields through the extension class
+described above. The diff of every changed class and the migration are in the
+answer.
+
+A change that loses data (a dropped column or table, a narrower type, another
+primary key) is refused with what would be lost until the call says
+`allowDestructive: true`. When a definition was changed by hand after the last
+schema snapshot, the call is refused until `driftDecision` says whether the
+migration takes that along (`migrate`) or the database already has it
+(`adopt`); an entity without any change in the call is enough for that.
 
 The server derives the rest: the directory (`src/Content/<className>`), the
 `id` field, columns, target classes, the version field of a relation to a
 versioned entity, and the migration. It never changes a value the spec sets or
-a field loaded from a definition. `_preview` accepts the same short specs with
-the plugin as `pluginRootUri`; when a many-to-many field needs a mapping
-definition that does not exist, it returns its spec in `nextSpecs`.
+a field the call does not name.
 
-Bootstrap keeps its
-result inline by returning compact field summaries and omitting relation rows.
 Call `_field_types` without an ID to filter or list available kinds, or with an
-exact returned ID to obtain one copyable template; agents must not inspect
-editor-generated `content.json` payloads. Apply requires the exact preview
-revision, and destructive migrations additionally require
-`allowDestructive: true`. Loaded definitions retain typed behavior
-and metadata flags, scoped `ApiAware` sources, `JsonField` property mappings
-and defaults, and version-gated to-one association shapes rather than
-flattening them into raw PHP.
+exact returned ID to obtain one copyable template. Changed definitions retain
+typed behavior and metadata flags, scoped `ApiAware` sources, `JsonField`
+property mappings and defaults, and version-gated to-one association shapes
+rather than flattening them into raw PHP.
+
+The tools `_bootstrap`, `_search`, `_load`, `_preview` and `_apply` of 0.4.0
+are gone. A project configuration may still name them; `false` for
+`shopware_entity_schema_apply` turns `shopware_entity_schema_write` off.
 
 Indexing is lazy on the first analysis or scaffold call and the resulting
 workspace session is reused. Files a tool writes are indexed before it
@@ -3009,7 +3045,7 @@ indexing:
 mcp:
   tools:
     shopware_apply_code_action: false
-    shopware_entity_schema_apply: false
+    shopware_entity_schema_write: false
 domains:
   symfony.doctrine: false
 diagnostics:
