@@ -1,11 +1,27 @@
 name: PhpStorm plugin
 
-# Separate from tests.yml: the build downloads a whole IDE, and server changes
-# reach the plugin only through the release pinned in
-# editors/phpstorm/gradle/shopware-lsp.properties. tests.yml checks the
-# plugin's requests against the server of the checkout.
+# Separate from tests.yml: the build downloads a whole IDE. On pull requests and
+# pushes to main, it bundles the server release pinned in
+# editors/phpstorm/gradle/shopware-lsp.properties. When called from release.yml
+# with server-version, it bundles that release's VSIX packages instead.
 on:
   workflow_call:
+    inputs:
+      server-version:
+        description: Published server release tag (X.Y.Z) to bundle instead of the pinned manifest
+        required: false
+        type: string
+        default: ''
+      pre-release:
+        description: Whether the server release VSIX assets carry the -pre-release infix
+        required: false
+        type: boolean
+        default: false
+      plugin-version:
+        description: Override pluginVersion from editors/phpstorm/gradle.properties
+        required: false
+        type: string
+        default: ''
   push:
     branches: [ main ]
     paths: &paths
@@ -36,14 +52,70 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download release VSIX packages
+        if: ${{ inputs.server-version != '' }}
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SERVER_VERSION: ${{ inputs.server-version }}
+          PRE_RELEASE: ${{ inputs.pre-release }}
+        run: |
+          vsix_dir="$RUNNER_TEMP/shopware-lsp-vsix"
+          manifest="$RUNNER_TEMP/shopware-lsp.properties"
+          mkdir -p "$vsix_dir"
+          gh release download "$SERVER_VERSION" \
+            --pattern "*.vsix" --pattern "SHA256SUMS" \
+            --dir "$vsix_dir"
+          (cd "$vsix_dir" && sha256sum --check SHA256SUMS)
+          args=(
+            --version "$SERVER_VERSION"
+            --vsix-dir "$vsix_dir"
+            --output "$manifest"
+          )
+          if [ "$PRE_RELEASE" = "true" ]; then
+            args+=(--pre-release)
+          fi
+          python3 scripts/write-lsp-manifest.py "${args[@]}"
+          echo "SHOPWARE_LSP_MANIFEST=$manifest" >> "$GITHUB_ENV"
+          echo "SHOPWARE_LSP_VSIX_DIR=$vsix_dir" >> "$GITHUB_ENV"
+
       # Gradle runs on the runner's JDK and provisions JDK 25 for the build.
       - name: Run tests
-        run: ./gradlew check
+        env:
+          PLUGIN_VERSION: ${{ inputs.plugin-version }}
+        run: |
+          python3 scripts/test-packaging.py
+          gradle_args=()
+          if [ -n "${PLUGIN_VERSION:-}" ]; then
+            gradle_args+=(-PpluginVersion="$PLUGIN_VERSION")
+          fi
+          if [ -n "${SHOPWARE_LSP_MANIFEST:-}" ]; then
+            gradle_args+=(
+              -PshopwareLspManifest="$SHOPWARE_LSP_MANIFEST"
+              -PshopwareLspDownloadDir="$SHOPWARE_LSP_VSIX_DIR"
+            )
+          fi
+          ./gradlew check "${gradle_args[@]}"
 
       - name: Package every platform
+        env:
+          PLUGIN_VERSION: ${{ inputs.plugin-version }}
         run: |
-          ./gradlew buildNativePlugins
-          python3 scripts/check-native-distributions.py build/native-distributions
+          gradle_args=()
+          check_args=(build/native-distributions)
+          if [ -n "${PLUGIN_VERSION:-}" ]; then
+            gradle_args+=(-PpluginVersion="$PLUGIN_VERSION")
+            check_args+=(--plugin-version "$PLUGIN_VERSION")
+          fi
+          if [ -n "${SHOPWARE_LSP_MANIFEST:-}" ]; then
+            gradle_args+=(
+              -PshopwareLspManifest="$SHOPWARE_LSP_MANIFEST"
+              -PshopwareLspDownloadDir="$SHOPWARE_LSP_VSIX_DIR"
+            )
+            check_args+=(--manifest "$SHOPWARE_LSP_MANIFEST")
+          fi
+          ./gradlew buildNativePlugins "${gradle_args[@]}"
+          python3 scripts/check-native-distributions.py "${check_args[@]}"
 
       - name: Check the bundled server
         run: python3 scripts/check-lsp-integration.py --pinned build/shopware-lsp/linux-x86_64/shopware-lsp
@@ -66,9 +138,50 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download release VSIX packages
+        if: ${{ inputs.server-version != '' }}
+        working-directory: editors/phpstorm
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SERVER_VERSION: ${{ inputs.server-version }}
+          PRE_RELEASE: ${{ inputs.pre-release }}
+        run: |
+          vsix_dir="$RUNNER_TEMP/shopware-lsp-vsix"
+          manifest="$RUNNER_TEMP/shopware-lsp.properties"
+          mkdir -p "$vsix_dir"
+          gh release download "$SERVER_VERSION" \
+            --pattern "*.vsix" --pattern "SHA256SUMS" \
+            --dir "$vsix_dir"
+          (cd "$vsix_dir" && sha256sum --check SHA256SUMS)
+          args=(
+            --version "$SERVER_VERSION"
+            --vsix-dir "$vsix_dir"
+            --output "$manifest"
+          )
+          if [ "$PRE_RELEASE" = "true" ]; then
+            args+=(--pre-release)
+          fi
+          python3 scripts/write-lsp-manifest.py "${args[@]}"
+          echo "SHOPWARE_LSP_MANIFEST=$manifest" >> "$GITHUB_ENV"
+          echo "SHOPWARE_LSP_VSIX_DIR=$vsix_dir" >> "$GITHUB_ENV"
+
       - name: Free disk space for the verified IDEs
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - name: Run the plugin verifier
         working-directory: editors/phpstorm
-        run: ./gradlew verifyPlugin
+        env:
+          PLUGIN_VERSION: ${{ inputs.plugin-version }}
+        run: |
+          gradle_args=()
+          if [ -n "${PLUGIN_VERSION:-}" ]; then
+            gradle_args+=(-PpluginVersion="$PLUGIN_VERSION")
+          fi
+          if [ -n "${SHOPWARE_LSP_MANIFEST:-}" ]; then
+            gradle_args+=(
+              -PshopwareLspManifest="$SHOPWARE_LSP_MANIFEST"
+              -PshopwareLspDownloadDir="$SHOPWARE_LSP_VSIX_DIR"
+            )
+          fi
+          ./gradlew verifyPlugin "${gradle_args[@]}"

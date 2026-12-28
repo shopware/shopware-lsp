@@ -9,6 +9,8 @@ name: Release
 # waits for tests before creating a draft. Publication requires both outputs.
 #
 # GoReleaser's prebuilt builder imports the same binaries as the VSIX job.
+# After the GitHub release is public, PhpStorm bundles those VSIX binaries and
+# always publishes <tag>-eap to the JetBrains Marketplace EAP channel.
 
 # The binaries and the VSIX tooling restore caches. A tag run can only read
 # caches saved on the default branch (pull requests cannot write there), and
@@ -319,3 +321,81 @@ jobs:
             echo "- [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=shopware.shopware-lsp)"
             echo "- [Open VSX](https://open-vsx.org/extension/shopware/shopware-lsp)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  phpstorm:
+    name: Build and verify PhpStorm plugin
+    needs: [channel, github-release]
+    uses: ./.github/workflows/phpstorm.yml
+    with:
+      server-version: ${{ github.ref_name }}
+      pre-release: ${{ needs.channel.outputs.name == 'pre-release' }}
+      plugin-version: ${{ github.ref_name }}-eap
+
+  phpstorm-publish:
+    name: Publish PhpStorm ${{ github.ref_name }}-eap for ${{ matrix.target }}
+    needs: [github-release, phpstorm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # PhpStorm always publishes to the JetBrains Marketplace EAP channel.
+    environment: preview
+    strategy:
+      # Each variant is a separate Marketplace upload. Let the others finish so
+      # that only failed ones have to be re-run.
+      fail-fast: false
+      matrix:
+        target: [mac-arm64, mac-x86_64, linux-arm64, linux-x86_64, windows-x86_64]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download PhpStorm plugin packages
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: phpstorm-plugin
+          path: ${{ runner.temp }}/phpstorm-plugin
+
+      - name: Sign and verify
+        working-directory: editors/phpstorm
+        env: &phpstorm-secrets
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          PLUGIN_VERSION: ${{ github.ref_name }}-eap
+          TARGET: ${{ matrix.target }}
+        run: |
+          for name in CERTIFICATE_CHAIN PRIVATE_KEY PRIVATE_KEY_PASSWORD PUBLISH_TOKEN; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The $name secret is not configured"
+              exit 1
+            fi
+          done
+          archive="$RUNNER_TEMP/phpstorm-plugin/shopware6-phpstorm-plugin-${PLUGIN_VERSION}-${TARGET}.zip"
+          test -f "$archive"
+          ./gradlew signPlugin verifyPluginSignature \
+            -PpluginVersion="$PLUGIN_VERSION" \
+            -PpluginChannels=eap \
+            -PnativeTarget="$TARGET" \
+            -PnativeArchive="$archive"
+
+      - name: Upload signed plugin
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phpstorm-plugin-${{ matrix.target }}
+          path: editors/phpstorm/build/signed-native-distributions/*-signed.zip
+          if-no-files-found: error
+
+      - name: Publish to the JetBrains Marketplace (EAP)
+        working-directory: editors/phpstorm
+        env: *phpstorm-secrets
+        run: |
+          archive="$RUNNER_TEMP/phpstorm-plugin/shopware6-phpstorm-plugin-${PLUGIN_VERSION}-${TARGET}.zip"
+          ./gradlew publishPlugin \
+            -PpluginVersion="$PLUGIN_VERSION" \
+            -PpluginChannels=eap \
+            -PnativeTarget="$TARGET" \
+            -PnativeArchive="$archive"

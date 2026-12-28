@@ -74,8 +74,11 @@ are rejected. Opening or saving generated files remains under IDE control.
 ## Native distributions
 
 `gradle/shopware-lsp.properties` pins the LSP release and archive SHA-256 checksums
-from that release's `SHA256SUMS`. Releases publish platform VSIX archives;
-the build extracts only the executable, license, and shared designer script.
+from that release's `SHA256SUMS` for local development and pull-request checks.
+Tagged releases in `.github/workflows/release.yml` generate a verified manifest
+from the tag's freshly built VSIX archives (`scripts/write-lsp-manifest.py`) and
+pass `-PshopwareLspManifest` and `-PshopwareLspDownloadDir` so `bundleShopwareLsp`
+extracts the local archives without hitting the network.
 There are no runtime binary downloads.
 
 `./gradlew buildPlugin` creates a universal development ZIP with all binaries.
@@ -97,11 +100,13 @@ The OS/architecture routing is an experimental JetBrains feature, so compatibili
 is intentionally bounded to the tested 262 platform line. Windows ARM64 is omitted
 because the pinned LSP release does not provide that executable.
 
-`-PnativeTarget=mac-arm64` selects an already-packaged native ZIP for `signPlugin`
-and `publishPlugin`. Signing happens **after** descriptor and binary selection;
-publishing a native variant requires its signed archive. Publish all five variants
-of a version; see the [README](../README.md#publishing-releases). Channel selection
-uses the base release version, not the platform suffix.
+`-PnativeTarget=mac-arm64` selects a native ZIP for `signPlugin` and
+`publishPlugin` (pass `-PnativeArchive=/path/to/...-mac-arm64.zip` to sign and
+publish an already-packaged variant without rebuilding). Signing happens **after**
+descriptor and binary selection; publishing a native variant requires its signed
+archive. Publish all five variants of a version; see the
+[README](../README.md#publishing-releases). Publishing defaults to the `eap`
+channel unless `-PpluginChannels` is explicitly overridden.
 
 ## Development and validation
 

@@ -3,6 +3,7 @@ package de.shyim.packaging;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
+import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.*;
 import java.io.*;
 import java.net.URI;
@@ -16,6 +17,7 @@ public abstract class BundleShopwareLsp extends DefaultTask {
     @InputFile public abstract RegularFileProperty getManifest();
     @OutputDirectory public abstract DirectoryProperty getOutputDirectory();
     @LocalState public abstract DirectoryProperty getDownloadDirectory();
+    @Input @org.gradle.api.tasks.Optional public abstract Property<Boolean> getAllowDownload();
 
     @TaskAction public void bundle() throws Exception {
         Properties manifest = new Properties();
@@ -25,11 +27,15 @@ public abstract class BundleShopwareLsp extends DefaultTask {
         Files.createDirectories(output);
         Files.createDirectories(downloads);
         String version = manifest.getProperty("version");
+        boolean allowDownload = getAllowDownload().getOrElse(true);
         for (String target : manifest.getProperty("targets").split(",")) {
             String asset = manifest.getProperty(target + ".asset");
             String checksum = manifest.getProperty(target + ".sha256");
             Path archive = downloads.resolve(asset);
             if (!Files.exists(archive) || !sha256(archive).equals(checksum)) {
+                if (!allowDownload) {
+                    throw new IOException("Expected local Shopware LSP archive with matching SHA-256: " + archive);
+                }
                 Path temporary = Files.createTempFile(downloads, "download-", ".tmp");
                 try {
                     var connection = URI.create("https://github.com/shopware/shopware-lsp/releases/download/" + version + "/" + asset).toURL().openConnection();
