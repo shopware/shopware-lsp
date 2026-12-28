@@ -9,6 +9,7 @@ use swlsp_style::{
     analyze_mixins, is_module_file, module_namespaces, normalize_variable_name, shares_style_area,
 };
 use swlsp_syntax::{LineIndex, SyntaxNode};
+use swlsp_uriutil::filepath;
 
 /// Which stylesheet an include takes its mixin from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +40,12 @@ impl<'a> DocumentMixins<'a> {
             analysis: analyze_mixins(path, root),
             namespaces: module_namespaces(root),
         }
+    }
+
+    /// Whether `file` is the open document, whose live tree wins over its
+    /// index entry. An indexed path may use other separators on Windows.
+    fn is_open(&self, file: &str) -> bool {
+        file == self.path || filepath::clean(file) == filepath::clean(self.path)
     }
 
     pub fn include_at(&self, offset: u32) -> Option<&MixinInclude> {
@@ -96,7 +103,7 @@ impl<'a> DocumentMixins<'a> {
             self.index
                 .mixin_definitions(name)?
                 .into_iter()
-                .filter(|definition| definition.file != self.path),
+                .filter(|definition| !self.is_open(&definition.file)),
         );
         Ok(result)
     }
@@ -114,7 +121,8 @@ impl<'a> DocumentMixins<'a> {
                 .all_mixin_definitions()?
                 .into_iter()
                 .filter(|definition| {
-                    definition.file != self.path && shares_style_area(&definition.file, self.path)
+                    !self.is_open(&definition.file)
+                        && shares_style_area(&definition.file, self.path)
                 }),
         );
         if let MixinSource::Module(url) = &source
@@ -141,11 +149,9 @@ impl<'a> DocumentMixins<'a> {
             })
             .map(|include| include.usage.clone())
             .collect();
-        result.extend(
-            self.index.mixin_usages(name)?.into_iter().filter(|usage| {
-                usage.file != self.path && shares_style_area(&usage.file, self.path)
-            }),
-        );
+        result.extend(self.index.mixin_usages(name)?.into_iter().filter(|usage| {
+            !self.is_open(&usage.file) && shares_style_area(&usage.file, self.path)
+        }));
         Ok(result)
     }
 
