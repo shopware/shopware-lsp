@@ -11,6 +11,7 @@
 mod admin_components;
 mod catalog;
 mod dal_entities;
+mod entity_batch;
 mod extension_points;
 mod prompts;
 mod run_order;
@@ -44,7 +45,7 @@ pub(crate) use schema::{ToolDefinition, tool_definitions};
 
 pub(crate) const INSTRUCTIONS: &str = "Use Shopware MCP generators instead of manually creating supported files. \
 For plugin/artifact requests always use shopware_scaffold with family=\"shopware\", kind=\"plugin\" for plugins. \
-Never handwrite entity PHP, services, migrations, snapshots, or Administration modules. For a new DAL entity call shopware_entity_schema_preview with a short spec {pluginRootUri, className, entityName, fields:[{kind, propertyName, required, translated, targetEntityName}]} and then shopware_entity_schema_apply; columns, classes, version fields and the migration are derived, and nextSpecs of the preview are the mapping definitions to create next. \
+Never handwrite entity PHP, services, migrations, snapshots, or Administration modules. For new DAL entities call shopware_entity_schema_create once with the plugin directory and all of them as short specs {className, entityName, fields:[{kind, propertyName, required, translated, targetEntityName}]}; order, columns, classes, version fields, mapping definitions and migrations are derived. \
 To edit an entity, or for a mapping, EntityExtension or BulkEntityExtension, always run shopware_entity_schema_bootstrap, optionally field-types/search/load, then shopware_entity_schema_preview and shopware_entity_schema_apply, and do not use shopware_scaffold for entities. \
 For list and detail pages of an entity in the Administration call shopware_admin_module with the plugin directory and the entity names after the entities exist. \
 To show an entity to customers call shopware_scaffold with kind=\"storefront-page\", the plugin directory and the entity as name; it writes the list and detail page and the Store API routes they read from, kind=\"store-api-route\" only the routes. Set apiAware on the entity fields customers may read, or the Store API leaves them out. \

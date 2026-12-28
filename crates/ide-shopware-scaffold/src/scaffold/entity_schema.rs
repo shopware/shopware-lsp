@@ -85,6 +85,14 @@ impl Lookup {
         self.0.get(class).cloned()
     }
 
+    /// The technical names of all entities.
+    pub(crate) fn entity_names(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !key.contains('\\'))
+    }
+
     /// The definition of the entity with the technical name `name`.
     pub(crate) fn entity(&self, name: &str) -> Option<RelationTarget> {
         self.get(name)
@@ -93,7 +101,7 @@ impl Lookup {
 
 /// Whether a definition is a fixture. Tests define entities under the names
 /// of real ones, such as `media`.
-fn is_test_definition(class: &str) -> bool {
+pub(crate) fn is_test_definition(class: &str) -> bool {
     class
         .split('\\')
         .any(|segment| segment == "Test" || segment == "Tests")
@@ -618,6 +626,12 @@ impl Provider {
         let relation_lookup = self.entity_relation_lookup()?;
         entity_spec_completion::complete_fields(&mut spec, &relation_lookup);
         spec = es::complete_spec(spec);
+        if let Some(message) = entity_spec_completion::already_defined(&spec, &relation_lookup) {
+            response
+                .issues
+                .push(entity_issue("entity.name.exists", &message));
+            return Ok(Prepared::response_only(response));
+        }
         response.next_specs = entity_spec_completion::missing_mappings(&spec, &relation_lookup);
         let sources = entity_schema_sources_for(&directory, &spec, &request.documents)?;
         let resolve = |class: &str| relation_lookup.get(class);
@@ -702,6 +716,7 @@ impl Provider {
         response
             .issues
             .extend(validate_entity_schema_spec(self, &spec));
+        entity_spec_completion::name_unknown_targets(&mut response.issues, &spec, &relation_lookup);
         let (mut scanned, scanned_specs) =
             self.scan_entity_schema(&plugin.root, &relation_lookup)?;
         merge_previous_entity_spec(&spec, previous_spec.as_ref(), &scanned_specs, &mut scanned)?;

@@ -584,6 +584,7 @@ pub static MCP_TOOL_CATALOG: &[CatalogEntry] = &[
     ),
     entry("shopware_entity_schema_search", "Entity Schema Search"),
     entry("shopware_entity_schema_load", "Entity Schema Load"),
+    entry("shopware_entity_schema_create", "Entity Schema Create"),
     entry("shopware_entity_schema_preview", "Entity Schema Preview"),
     entry("shopware_entity_schema_apply", "Entity Schema Apply"),
     entry(

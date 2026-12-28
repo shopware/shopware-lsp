@@ -21,6 +21,9 @@ const ENTITY_SPEC_TOOLS: [&str; 2] = [
     "shopware_entity_schema_apply",
 ];
 
+/// The tool that takes several as `entities`.
+const ENTITY_CREATE_TOOL: &str = "shopware_entity_schema_create";
+
 pub struct ToolDefinition {
     pub name: String,
     pub tool: Tool,
@@ -73,6 +76,12 @@ pub fn tool_definitions() -> &'static [ToolDefinition] {
                 let mut input_schema = value["inputSchema"].clone();
                 if ENTITY_SPEC_TOOLS.contains(&name.as_str()) {
                     input_schema["properties"]["spec"] = entity_spec_schema();
+                }
+                if name == ENTITY_CREATE_TOOL {
+                    let mut item = entity_spec_schema();
+                    item["required"] =
+                        input_schema["properties"]["entities"]["items"]["required"].take();
+                    input_schema["properties"]["entities"]["items"] = item;
                 }
                 ToolDefinition {
                     name,
@@ -294,14 +303,17 @@ mod tests {
 
     #[test]
     fn the_advertised_spec_is_a_part_of_the_validated_one() {
-        for name in ENTITY_SPEC_TOOLS {
+        for (name, spec) in [
+            ("shopware_entity_schema_preview", "/properties/spec"),
+            (ENTITY_CREATE_TOOL, "/properties/entities/items"),
+        ] {
             let tool = tool_definitions()
                 .iter()
                 .find(|tool| tool.name == name)
                 .unwrap();
             let advertised = serde_json::to_value(&tool.tool).unwrap();
-            let advertised = &advertised["inputSchema"]["properties"]["spec"];
-            let validated = &tool.input_schema["properties"]["spec"];
+            let advertised = advertised["inputSchema"].pointer(spec).unwrap();
+            let validated = tool.input_schema.pointer(spec).unwrap();
             for path in [
                 "",
                 "/properties/fields/items",

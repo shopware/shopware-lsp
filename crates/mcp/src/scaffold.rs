@@ -22,7 +22,7 @@ use swlsp_scaffold_protocol::{
 };
 
 use super::tools::{bounded_limit, decode};
-use super::{McpRuntime, ToolCall, output};
+use super::{McpRuntime, ToolCall, entity_batch, output};
 use swlsp_cli_core::CliError;
 use swlsp_cli_core::edit::{EditMode, apply_workspace_edit};
 use swlsp_cli_core::session::CliSession;
@@ -49,6 +49,10 @@ pub(crate) fn dispatch(
         "shopware_entity_schema_field_types" => output(&field_types(runtime, decode(arguments)?)?),
         "shopware_entity_schema_search" => output(&search(runtime, decode(arguments)?)?),
         "shopware_entity_schema_load" => output(&load(runtime, decode(arguments)?)?),
+        "shopware_entity_schema_create" => output(&entity_batch::create(
+            runtime,
+            decode(entity_batch::with_migrations(arguments))?,
+        )?),
         "shopware_entity_schema_preview" => {
             output(&preview(runtime, decode(with_migration(arguments))?)?)
         }
@@ -336,8 +340,8 @@ struct WriteOutput {
 }
 
 /// Runs a server command; a `null` result becomes the default response and
-/// errors read `command: method: cause`.
-fn call_command<Request: Serialize, Response: serde::de::DeserializeOwned + Default>(
+/// errors read `command: cause`.
+pub(crate) fn call_command<Request: Serialize, Response: serde::de::DeserializeOwned + Default>(
     session: &CliSession,
     command: &str,
     request: &Request,
@@ -346,7 +350,6 @@ fn call_command<Request: Serialize, Response: serde::de::DeserializeOwned + Defa
     session
         .call::<Option<Response>>(command, params)
         .map(Option::unwrap_or_default)
-        .map_err(|error| CliError::fail(format!("{command}: {}", error.message)))
 }
 
 /// A scaffold that creates more files than this lists them instead of
@@ -542,7 +545,7 @@ fn apply_mcp_workspace_edit(
 }
 
 /// The URIs of the files `edit` touches.
-fn edit_uris(edit: &WorkspaceEdit) -> std::collections::BTreeSet<&str> {
+pub(crate) fn edit_uris(edit: &WorkspaceEdit) -> std::collections::BTreeSet<&str> {
     edit.changes
         .keys()
         .map(String::as_str)
@@ -1054,7 +1057,7 @@ impl McpRuntime {
         Ok(swlsp_uriutil::file_uri(&path))
     }
 
-    fn preview_request(
+    pub(crate) fn preview_request(
         &self,
         mut spec: EntitySpec,
         decisions: Vec<Decision>,

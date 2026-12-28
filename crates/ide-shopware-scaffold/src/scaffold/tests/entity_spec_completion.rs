@@ -250,6 +250,38 @@ fn a_directory_that_does_not_exist_is_created_only_below_the_sources() {
 }
 
 #[test]
+fn a_wrong_target_and_a_taken_name_are_named() {
+    let shop = shop();
+    let root = shop.root.path();
+    let messages = |spec: Value| -> Vec<String> {
+        preview(&shop.provider, &short(root, spec))
+            .issues
+            .into_iter()
+            .map(|issue| issue.message)
+            .collect()
+    };
+    let related = |target: &str| {
+        json!({"className": "Tag", "entityName": "acme_tag", "fields": [
+            {"kind": "many-to-one", "propertyName": "owner", "targetEntityName": target},
+        ]})
+    };
+    assert_eq!(
+        messages(related("prodcut")),
+        ["The entity prodcut does not exist; did you mean product?"]
+    );
+    assert_eq!(
+        messages(related("acme_other")),
+        ["The entity acme_other does not exist"]
+    );
+    assert_eq!(
+        messages(json!({"className": "Product", "entityName": "product", "fields": []})),
+        [
+            "product is already defined by Shopware\\Core\\Content\\Product\\ProductDefinition; load that definition to edit it, or choose another name"
+        ]
+    );
+}
+
+#[test]
 fn search_lists_the_named_entity_first_and_fixtures_last() {
     let shop = shop();
     let found: Vec<String> = shop

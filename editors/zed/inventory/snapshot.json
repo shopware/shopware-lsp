@@ -149,6 +149,7 @@
     "shopware_diagnostics",
     "shopware_entity_schema_apply",
     "shopware_entity_schema_bootstrap",
+    "shopware_entity_schema_create",
     "shopware_entity_schema_field_types",
     "shopware_entity_schema_load",
     "shopware_entity_schema_preview",

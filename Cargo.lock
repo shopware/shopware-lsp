@@ -4188,6 +4188,7 @@ dependencies = [
 name = "swlsp-mcp"
 version = "0.1.0"
 dependencies = [
+ "log",
  "rmcp",
  "serde",
  "serde_json",
@@ -4200,6 +4201,7 @@ dependencies = [
  "swlsp-projectconfig",
  "swlsp-scaffold-protocol",
  "swlsp-uriutil",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
