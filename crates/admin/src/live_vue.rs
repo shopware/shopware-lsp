@@ -183,6 +183,12 @@ impl AdminComponentIndexer {
                     let mut live = self.live_mut();
                     live.runtime_documents
                         .insert(file_path.clone(), Arc::new(runtime));
+                    if is_vue_override_path(&file_path) {
+                        live.native_override_blocks.insert(
+                            file_path.clone(),
+                            parse_native_override_blocks(root, &file_path, line_index),
+                        );
+                    }
                     match parsed {
                         Some((definition, mut live_types)) => {
                             if !live_types.is_empty() {
@@ -217,6 +223,7 @@ impl AdminComponentIndexer {
             }
             removed |= live.runtime_documents.remove(&file_path).is_some();
             removed |= live.twig_templates.remove(&file_path).is_some();
+            removed |= live.native_override_blocks.remove(&file_path).is_some();
             removed |= live.type_files.remove(&file_path).is_some();
             removed
         };

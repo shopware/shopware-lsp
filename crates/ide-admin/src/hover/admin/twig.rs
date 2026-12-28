@@ -39,6 +39,12 @@ impl AdminHoverProvider {
         }
         let mut vue_expression = false;
         if let (Some(root), Some(offset)) = (request.root.as_ref(), request_offset(request)) {
+            if swlsp_admin::is_vue_override_path(&template_path)
+                && let Some((block_name, range)) =
+                    swlsp_admin::native_block_reference_at(node, offset)
+            {
+                return Ok(self.parent_block_hover(request, &template_path, &block_name, range));
+            }
             if let Some(directive) = swlsp_admin::twig_directive_at_offset(root, offset) {
                 let mut hover =
                     self.directive_hover_for_template(&directive.name, &template_path)?;
@@ -168,7 +174,7 @@ impl AdminHoverProvider {
             .ok()
             .flatten()?;
         let block = parent.component_block(block_name)?;
-        let mut markdown = format!("**Administration Twig block:** `{}`\n\n", block.name);
+        let mut markdown = format!("**Administration block:** `{}`\n\n", block.name);
         let _ = write!(markdown, "**Parent component:** `{}`", parent.name);
         if !block.file_path.is_empty() {
             let _ = write!(

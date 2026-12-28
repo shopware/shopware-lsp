@@ -1627,8 +1627,8 @@ but an editor may still move the file without updating references.
   extensions add to the block. Every extension in the workspace counts, active
   or not. The lenses claim no order: it depends on the template priorities, the
   installed extensions and the theme. In the Administration, the lenses compare
-  the `Component.override` templates of one component; `<sw-block extends>`
-  overrides are not covered
+  the `Component.override` templates and the `.override.vue` files of one
+  component
 - Twig filter and function completion with snippet support
 - Deprecated Twig function/filter metadata from callable options and callback
   deprecation triggers, plus typed PHP member deprecations from PHPDoc or
@@ -2087,6 +2087,14 @@ Some things are not known without a running shop:
   Lexical inputs captured at the parent block declaration, such as data-grid
   `item` and `column` variables, remain typed and navigable inside overriding
   templates and survive persistent-cache restoration
+- Native Administration blocks (experimental since Shopware 6.7.16) work beside
+  Twig blocks. A `.vue` component declares them with `<sw-block name="…">`, and
+  the component an `.override.vue` file overrides comes from its file name. The
+  name in `<sw-block extends="…">` is completed from the blocks of that
+  component, Twig and native, with hover and definition navigation. A name the
+  component does not have is reported, because Shopware silently ignores it;
+  nothing is reported while the component, its parent or its blocks are unknown.
+  Twig overrides see the native blocks of a `.vue` component as well
 - Administration `<sw-block extends="…">` declarations are diagnosed when
   nested or placed under conditional/repeated Vue or Twig control flow;
   conditional and repeated `<sw-block-parent>` rendering is rejected as well

@@ -499,3 +499,44 @@ fn template_blocks_tell_what_shopware_overrides_and_keeps() {
         [block("a", false)]
     );
 }
+
+#[test]
+fn native_blocks_tell_what_an_override_keeps() {
+    let blocks = |source: &str| -> Vec<(String, u32, bool)> {
+        let root = swlsp_parser_twig::parse(source).root();
+        parse_native_override_blocks(&root, "/x.override.vue", &LineIndex::new(source))
+            .into_iter()
+            .map(|block| (block.name, block.line, block.calls_parent))
+            .collect()
+    };
+    for (body, calls_parent) in [
+        ("<sw-block-parent />", true),
+        ("<p><sw-block-parent></sw-block-parent></p>", true),
+        ("<p>mine</p>", false),
+        ("<!-- <sw-block-parent /> -->", false),
+    ] {
+        assert_eq!(
+            blocks(&format!("\n<sw-block extends=\"a\">{body}</sw-block>")),
+            [("a".to_owned(), 2, calls_parent)],
+            "{body}"
+        );
+    }
+    // Only a static name is a name.
+    assert!(
+        blocks("<sw-block :extends=\"a\" /><sw-block extends=\"\" /><sw-block name=\"a\" />")
+            .is_empty()
+    );
+}
+
+#[test]
+fn vue_file_names_spell_the_component() {
+    for (path, name, is_override) in [
+        ("/src/sw-card.vue", "sw-card", false),
+        ("/src/sw-card/index.vue", "sw-card", false),
+        ("/src/sw-card.override.vue", "sw-card", true),
+        ("/src/sw-card/index.override.vue", "sw-card", true),
+    ] {
+        assert_eq!(vue_component_name(path), name, "{path}");
+        assert_eq!(is_vue_override_path(path), is_override, "{path}");
+    }
+}

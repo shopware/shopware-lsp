@@ -75,6 +75,14 @@ fn sections_keeps_nested_template_inside_sfc_body() {
 }
 
 #[test]
+fn sections_ignores_tags_in_comments() {
+    let source = "<!-- <plugin root>/src/a.vue <template> -->\n<template><p /></template>";
+    let sections = sections(source);
+    assert_eq!(sections.len(), 1);
+    assert_eq!(&source[sections[0].body_range], "<p />");
+}
+
+#[test]
 fn unterminated_section_extends_to_end_of_file() {
     let source = "<!-- <script> --><script>const a = 1;\n<i18n lang=json>";
     let parsed = parse_sfc(source);

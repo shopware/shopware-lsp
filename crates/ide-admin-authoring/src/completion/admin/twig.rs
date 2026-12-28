@@ -2,6 +2,7 @@
 
 use swlsp_admin::{
     AdminSymbolKind, is_twig_block_name_completion_at, is_twig_vue_expression_at,
+    is_vue_override_path, native_block_reference_at,
     twig_component_object_binding_key_context_at_offset,
 };
 use swlsp_lsp::CompletionRequest;
@@ -47,6 +48,12 @@ impl AdminCompletionProvider {
         let live_owner = live_owner.as_ref();
         if let (Some(node), Some(offset)) = (node, offset)
             && is_twig_block_name_completion_at(node, offset)
+        {
+            return self.get_parent_block_completions(&template_path);
+        }
+        if let (Some(node), Some(offset)) = (node, offset)
+            && is_vue_override_path(&template_path)
+            && native_block_reference_at(node, offset).is_some()
         {
             return self.get_parent_block_completions(&template_path);
         }
@@ -178,7 +185,7 @@ impl AdminCompletionProvider {
             let mut completion = item(
                 &block.name,
                 protocol::CompletionItemKind::METHOD,
-                format!("Administration Twig block · {}", parent.name),
+                format!("Administration block · {}", parent.name),
             );
             set_markdown(
                 &mut completion,

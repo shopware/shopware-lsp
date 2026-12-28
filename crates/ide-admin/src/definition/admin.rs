@@ -87,6 +87,11 @@ impl AdminDefinitionProvider {
                 request.params.position.line,
                 request.params.position.character,
             );
+            if admin::is_vue_override_path(&template_path)
+                && let Some((block_name, _)) = admin::native_block_reference_at(node, offset)
+            {
+                return self.parent_block_definition(&template_path, &block_name);
+            }
             if let Some(directive) = admin::twig_directive_at_offset(root, offset) {
                 return self.directive_definition_for_template(&directive.name, &template_path);
             }

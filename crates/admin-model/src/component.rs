@@ -775,6 +775,9 @@ pub struct OverrideBlock {
     pub line: u32,
     /// Renders what the component has in this block so far.
     pub calls_parent: bool,
+    /// The `.override.vue` file of a `<sw-block extends>`, which names the
+    /// component. Empty for a Twig block, whose registration does.
+    pub file_path: String,
 }
 
 /// One lexical input available while rendering a Twig extensibility block.

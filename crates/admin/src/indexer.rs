@@ -98,6 +98,8 @@ pub(crate) struct LiveDocuments {
     pub legacy_documents: HashMap<String, std::sync::Arc<LiveLegacyDocument>>,
     pub runtime_documents: HashMap<String, std::sync::Arc<LiveLegacyDocument>>,
     pub twig_templates: HashMap<String, TemplateParseResult>,
+    /// The `<sw-block extends>` blocks of open `.override.vue` files.
+    pub native_override_blocks: HashMap<String, Vec<OverrideBlock>>,
     pub type_files: HashMap<String, AdminTypeFile>,
     /// Bumped whenever `legacy_documents` changes.
     pub legacy_generation: u64,
@@ -427,6 +429,12 @@ impl AdminComponentIndexer {
             default_definition,
             &preparsed_objects,
         );
+        if is_vue_override_path(file_path) {
+            prepared.override_blocks = Some(keyed(
+                &parse_native_override_blocks(&root, file_path, line_index),
+                |block| block.name.clone(),
+            ));
+        }
         if ext == ".vue" {
             usages.extend(parse_admin_twig_usages_with_source(
                 &root,
@@ -792,6 +800,14 @@ fn parse_vue_definition_with_base(
         set_template_source_paths(&mut template, file_path);
         definition.slots = template.slots;
         definition.blocks = template.blocks;
+        if !is_vue_override_path(file_path) {
+            let mut native = TemplateParseResult {
+                blocks: parse_native_blocks(root, line_index),
+                ..Default::default()
+            };
+            set_template_source_paths(&mut native, file_path);
+            definition.blocks.extend(native.blocks);
+        }
     }
     set_definition_file_path(&mut definition, file_path);
     Some(definition)
@@ -1276,7 +1292,10 @@ pub(crate) fn is_meteor_declaration_path(file_path: &str) -> bool {
 /// `/path/mt-card/index.ts` -> `mt-card`; `/path/sw-button.js` -> `sw-button`.
 pub(crate) fn derive_component_name_from_path(file_path: &str) -> String {
     let base = filepath::base(file_path);
-    if base == "index.js" || base == "index.ts" || base == "index.vue" {
+    if base.ends_with(".vue") {
+        return vue_component_name(file_path);
+    }
+    if base == "index.js" || base == "index.ts" {
         return filepath::base(&filepath::dir(file_path));
     }
     let ext = filepath::ext(&base);
