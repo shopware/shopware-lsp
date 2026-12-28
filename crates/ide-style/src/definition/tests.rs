@@ -148,3 +148,116 @@ e: $my-gap; }";
     assert_eq!(at("e: $my-gap"), [place("base.scss", 2, 5)]);
     assert_eq!(at("{ $my"), [place("base.scss", 2, 5)]);
 }
+
+// -- imports ------------------------------------------------------------------
+
+/// Creates `files` and returns where the import at `|` leads, relative to the
+/// project.
+fn imported(files: &[&str], file: &str, source: &str) -> Option<String> {
+    let root = tempfile::tempdir().unwrap();
+    for file in files {
+        let path = root.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let theme = r#"{"style": [{"base.scss": {"resolve": {"lib": "app/lib"}}}]}"#;
+        std::fs::write(path, theme).unwrap();
+    }
+    let offset = index_of(source, "|");
+    let document = document(
+        &file_uri(&p(&root.path().join(file))),
+        &source.replacen('|', "", 1),
+    );
+    let provider = ImportDefinitionProvider::new(p(root.path()));
+    let locations = definitions(&provider, &request_at(&document, offset));
+    assert!(locations.len() <= 1);
+    let path = swlsp_uriutil::path(&locations.first()?.uri).unwrap();
+    let relative = swlsp_uriutil::filepath::rel(&p(root.path()), &path).unwrap();
+    Some(swlsp_uriutil::filepath::to_slash(&relative))
+}
+
+#[test]
+fn import_definition_follows_sass_file_names() {
+    let files = [
+        "a/_x.scss",
+        "a/x/_index.scss",
+        "a/dir/_index.scss",
+        "a/y.scss",
+        "a/z.min.css",
+    ];
+    for (source, expected) in [
+        ("@import '|x';", Some("a/_x.scss")),
+        ("@import 'y', 'x|';", Some("a/_x.scss")),
+        ("@use \"./di|r\" as d;", Some("a/dir/_index.scss")),
+        ("@forward '../a/y|.scss';", Some("a/y.scss")),
+        ("@import 'z.m|in';", Some("a/z.min.css")),
+        ("@include meta.load-css('|y');", Some("a/y.scss")),
+        ("@import 'missing|';", None),
+        ("@import| 'y';", None),
+        ("@import 'https://example.com/|y';", None),
+        ("@use 'sass:|y';", None),
+        (".a { content: '|y'; }", None),
+        ("@use 'x' with ($a: '|y');", None),
+    ] {
+        assert_eq!(
+            imported(&files, "a/b.scss", source).as_deref(),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn import_definition_knows_the_aliases_of_shopware() {
+    const ADMIN: &str = "Resources/app/administration/src";
+    const STOREFRONT: &str = "Resources/app/storefront";
+    for core in ["src", "vendor/shopware/platform/src", "vendor/shopware"] {
+        let (administration, storefront) = if core == "vendor/shopware" {
+            (
+                format!("{core}/administration"),
+                format!("{core}/storefront"),
+            )
+        } else {
+            (
+                format!("{core}/Administration"),
+                format!("{core}/Storefront"),
+            )
+        };
+        let variables = format!("{administration}/{ADMIN}/app/assets/scss/variables.scss");
+        let bootstrap = format!("{storefront}/{STOREFRONT}/vendor/bootstrap/scss/_mixins.scss");
+        let shared = format!("{storefront}/Resources/app/lib/_shared.scss");
+        let files = [
+            variables.as_str(),
+            bootstrap.as_str(),
+            shared.as_str(),
+            &format!("{storefront}/Resources/theme.json"),
+            "custom/plugins/A/src/Resources/theme.json",
+            "custom/plugins/A/src/Resources/app/lib/own.scss",
+            "custom/plugins/A/node_modules/pkg/dist/pkg.css",
+        ];
+        let plugin = "custom/plugins/A/src";
+        let admin_file = format!("{plugin}/{ADMIN}/a.scss");
+        let storefront_file = format!("{plugin}/{STOREFRONT}/src/scss/a.scss");
+        for (file, source, expected) in [
+            (
+                &admin_file,
+                "@import '~scss/|variables';",
+                Some(variables.as_str()),
+            ),
+            (&admin_file, "@import '~pkg/dist/|pkg';", Some(files[6])),
+            (&storefront_file, "@import '~lib/|own';", Some(files[5])),
+            (&storefront_file, "@import '~lib/|shared';", Some(&shared)),
+            (
+                &storefront_file,
+                "@use 'bootstrap/scss/|mixins';",
+                Some(&bootstrap),
+            ),
+            (&storefront_file, "@import '~scss/|variables';", None),
+            (&storefront_file, "@import '~library/|own';", None),
+        ] {
+            assert_eq!(
+                imported(&files, file, source).as_deref(),
+                expected,
+                "{core}: {source}"
+            );
+        }
+    }
+}

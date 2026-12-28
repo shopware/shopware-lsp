@@ -103,6 +103,37 @@ pub fn scss_field_at(root: &SyntaxNode, offset: u32) -> Option<String> {
     })
 }
 
+/// The import aliases the `style` entries of a `theme.json` declare
+/// (`"resolve": {"vendor": "app/storefront/vendor"}`), each with its path
+/// relative to the directory of the file.
+pub fn style_aliases(source: &str) -> Vec<(String, String)> {
+    let parse = swlsp_parser_json::parse(source);
+    let Some(styles) = root_value(&parse.tree.root()).and_then(|root| property(&root, "style"))
+    else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    // An entry is a path, or an object from paths to their options.
+    for options in styles
+        .children()
+        .flat_map(|entry| pairs(&entry))
+        .filter_map(|entry| pair_value(&entry))
+    {
+        let Some(aliases) = property(&options, "resolve") else {
+            continue;
+        };
+        for alias in pairs(&aliases) {
+            if let (Some(name), Some(target)) = (pair_key(&alias), pair_value(&alias)) {
+                let alias = (string_value(&name), string_value(&target));
+                if !alias.0.is_empty() && !result.contains(&alias) {
+                    result.push(alias);
+                }
+            }
+        }
+    }
+    result
+}
+
 fn config_fields(root: &SyntaxNode) -> Option<SyntaxNode> {
     property(root, "config")
         .filter(|config| config.kind() == JSON_OBJECT)
@@ -154,6 +185,19 @@ mod tests {
             parse_theme_config(b"{\"config\": []}", "theme.json").unwrap(),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn style_aliases_of_a_theme() {
+        let source = r#"{"style": ["@Storefront", {"a.scss": {"resolve": {"vendor": "app/vendor"}}},
+            {"b.scss": {"resolve": {"vendor": "app/vendor", "lib": "lib"}}}, {"c.scss": {}}]}"#;
+        let alias = |name: &str, target: &str| (name.to_owned(), target.to_owned());
+        assert_eq!(
+            style_aliases(source),
+            [alias("vendor", "app/vendor"), alias("lib", "lib")]
+        );
+        assert!(style_aliases("{}").is_empty());
+        assert!(style_aliases("").is_empty());
     }
 
     #[test]

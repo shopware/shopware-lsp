@@ -5,6 +5,7 @@ pub mod completion;
 pub mod definition;
 pub mod diagnostics;
 pub mod hover;
+mod imports;
 pub mod inspections;
 mod mixins;
 mod modules;
@@ -125,6 +126,9 @@ fn register(server: &Registrar<'_>, s: &Services) {
     ));
     server.definition(Arc::new(crate::definition::MixinDefinitionProvider::new(
         styles.clone(),
+    )));
+    server.definition(Arc::new(crate::definition::ImportDefinitionProvider::new(
+        s.root.clone(),
     )));
     server.definition(Arc::new(
         crate::definition::VariableDefinitionProvider::new(styles.clone()),
