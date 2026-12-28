@@ -78,7 +78,7 @@ impl AdminAnalyzer {
                     "Component '{}' has no method or computed property '{name}' for $super to call",
                     members.component
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.unknown-super-member".into(),
                 payload: Some(payload(vec![

@@ -406,6 +406,7 @@ protocol::Diagnostic {
     range: protocol_range(self.document.line_index(), problem.range),
     severity: Some(severity),
     code: Some(Value::String(problem.id.0)),
+    code_description,   // RuleHelp::url, or docs/inspections.md#rule-<slug>
     source,
     message: problem.message,
     tags: problem.tags,

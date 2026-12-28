@@ -13,6 +13,7 @@ const fn help(
         fix,
         exceptions,
         opt_out,
+        url: "",
     }
 }
 

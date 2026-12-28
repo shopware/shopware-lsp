@@ -114,6 +114,8 @@ pub struct ConfigurationRuleHelp {
     pub exceptions: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub opt_out: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -467,6 +469,7 @@ impl Server {
                                 fix: help.fix.to_owned(),
                                 exceptions: help.exceptions.to_owned(),
                                 opt_out: help.opt_out.to_owned(),
+                                url: help.resolved_url(),
                             }
                         }),
                     })

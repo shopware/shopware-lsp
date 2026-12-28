@@ -925,6 +925,13 @@ pub struct DiagnosticResult {
     pub result_id: String,
 }
 
+/// Link to documentation explaining a diagnostic code (LSP 3.16+).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CodeDescription {
+    #[serde(default, deserialize_with = "nullable")]
+    pub href: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostic {
@@ -934,6 +941,8 @@ pub struct Diagnostic {
     pub severity: Option<DiagnosticSeverity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_description: Option<CodeDescription>,
     #[serde(
         default,
         deserialize_with = "nullable",

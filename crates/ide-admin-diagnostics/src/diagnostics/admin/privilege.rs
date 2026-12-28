@@ -73,7 +73,7 @@ impl AdminAnalyzer {
                     "Administration privilege '{}' is not registered",
                     reference.name
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.privilege.not-found".into(),
                 payload: Some(payload(vec![

@@ -174,6 +174,10 @@ What `analyzer_inspection` gives you automatically:
 - `.opt_in()` — marks the rule `disabled_by_default = true`
 - `.exceptions("...")` / `.opt_out("...")` — populates `RuleHelp` for
   `docs/inspections.md` and MCP `shopware_explain_diagnostic`
+- `.url("https://...")` — attaches a specific migration, documentation, or
+  GitHub URL as the LSP `codeDescription.href` (and `- Docs:` in
+  `docs/inspections.md`); when omitted, every diagnostic automatically links to
+  its `### Rule \`<code>\`` anchor in `docs/inspections.md`
 - `Problem::from_rule(&RULE, range, message)` or `Problem::new(code, range, message)`
 - `.with_element(node_or_token)` — anchor for quick fixes when the edited node
   is wider than the squiggle range

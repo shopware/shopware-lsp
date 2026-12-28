@@ -8,18 +8,19 @@
 
 use swlsp_lsp::RuleHelp;
 
+const UPGRADE_6_5_URL: &str = "https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.5.md";
+const UPGRADE_6_7_URL: &str = "https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md";
+const STORE_REVIEW_URL: &str = "https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#more-review-checks";
+
 const fn help(
     code: &'static str,
     fix: &'static str,
     exceptions: &'static str,
     opt_out: &'static str,
 ) -> RuleHelp {
-    RuleHelp {
-        code,
-        fix,
-        exceptions,
-        opt_out,
-    }
+    RuleHelp::new(code, fix)
+        .exceptions(exceptions)
+        .opt_out(opt_out)
 }
 
 /// A Twig component the Meteor component library replaces.
@@ -46,6 +47,7 @@ macro_rules! migration {
              attributes, complex label slots) is reported without a quick fix.",
             "",
         )
+        .url(UPGRADE_6_7_URL)
     };
 }
 
@@ -341,7 +343,8 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
          rewrites the tag.",
         "slot on an element other than <template> is not reported.",
         "",
-    ),
+    )
+    .url(UPGRADE_6_7_URL),
     help(
         "admin.api.route-not-found",
         "Correct the path, or declare the route in a controller with the api route scope. \
@@ -371,31 +374,36 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "Remove the duplicate Locale.extend call and any unused import. Shopware loads the matching JSON file from the snippet directory.",
         "Only top-level calls with a matching literal locale and relative default import are checked, from Shopware 6.1. Runtime dictionaries and unknown versions are skipped.",
         "Suppress the call if the explicit registration is required by a custom loader.",
-    ),
+    )
+    .url(STORE_REVIEW_URL),
     help(
         "admin.component.console-only-catch",
         "Show the user a failure notification, recover from the error or propagate it to the caller.",
         "Checks a single console.warn or console.error in a catch block or a Promise catch callback. Handlers with other statements are skipped.",
         "Suppress an intentional logging-only handler.",
-    ),
+    )
+    .url(STORE_REVIEW_URL),
     help(
         "admin.component.legacy-unmount",
         "Rename beforeDestroy to beforeUnmount and destroyed to unmounted in a registered Vue 3 component.",
         "Requires a minimum Shopware target of 6.7. Compatibility pairs that already declare the new hook are skipped.",
         "Keep the older hook for supported Vue 2 versions or suppress it for a compatibility adapter.",
-    ),
+    )
+    .url(UPGRADE_6_7_URL),
     help(
         "admin.component.inline-lifecycle",
         "Move initialization into a component method such as createdComponent or mountedComponent and delegate to it so extensions can override it.",
         "Empty hooks and hooks that delegate directly to a component method are left alone.",
         "Suppress the hook if its logic must stay inline.",
-    ),
+    )
+    .url(STORE_REVIEW_URL),
     help(
         "admin.privilege.route-mismatch",
         "Compare the route’s _acl entry with the extension’s Administration grants. Correct the spelling or register the intended permission.",
         "Only a unique nearby local grant with the same prefix and operation is suggested. A known permission from another extension is accepted.",
         "Suppress the finding if another service supplies the permission at runtime.",
-    ),
+    )
+    .url(STORE_REVIEW_URL),
     help(
         "admin.module.snippets-import",
         "Keep translations in a directory named snippet. Remove duplicate entries and unused imports.",
@@ -403,13 +411,15 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
          component registrations that map a locale directly to its matching snippet import. \
          Extensionless imports require indexed JSON translations.",
         "Keep custom dictionaries and suppress intentional duplicates.",
-    ),
+    )
+    .url(STORE_REVIEW_URL),
     help(
         "admin.component.extension-manager-override",
         "Remove the override. The Store rejects extensions that change the Extension Manager.",
         "",
         "",
-    ),
+    )
+    .url(STORE_REVIEW_URL),
     help(
         "admin.state.deprecated",
         "Read and change the Pinia store through Shopware.Store.get(). A quick fix rewrites \
@@ -418,7 +428,8 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "Reported from Shopware 6.7 on. A mapState() mapping through a function is reported \
          without a quick fix.",
         "",
-    ),
+    )
+    .url(UPGRADE_6_7_URL),
     help(
         "admin.component.undeclared-emit",
         "List the event in the emits option of the component; a quick fix adds it for an \
@@ -427,7 +438,8 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
          by a parent component or a mixin count. A component whose parent or mixins are not \
          indexed is not checked.",
         "",
-    ),
+    )
+    .url(UPGRADE_6_7_URL),
     help(
         "admin.component.sync-registration",
         "Export the configuration from the component's file and register it with \
@@ -440,14 +452,16 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
          so is a configuration imported from another file.",
         "Components marked with Component.markComponentAsSync() in the same file are skipped; \
          suppress the registration of any other component that has to load on boot.",
-    ),
+    )
+    .url(UPGRADE_6_5_URL),
     help(
         "admin.vue-i18n.tc-deprecated",
         "Call $t() with the same arguments; it handles pluralization. A quick fix renames \
          the call.",
         "",
         "",
-    ),
+    )
+    .url(UPGRADE_6_7_URL),
     migration!("alert", "sw-alert", "mt-banner"),
     migration!("button", "sw-button", "mt-button"),
     migration!("card", "sw-card", "mt-card"),

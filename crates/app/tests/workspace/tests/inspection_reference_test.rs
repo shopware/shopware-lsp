@@ -2,11 +2,12 @@
 //! and fails when the committed reference is out of date. Regenerate with
 //! `SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference`.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use swlsp_lsp::Server;
+use swlsp_lsp::{INSPECTION_REFERENCE_URL, Server, rule_reference_slug};
 
 use super::support::{TestClient, write_file};
 use crate::workspace_factory_in;
@@ -63,7 +64,7 @@ fn render(catalog: &Value) -> String {
             };
             let _ = write!(
                 out,
-                "\n**`{}`**\n\n- Fix: {fix}\n",
+                "\n### Rule `{}`\n\n- Fix: {fix}\n",
                 rule["id"].as_str().unwrap_or_default()
             );
             if let Some(exceptions) = help["exceptions"].as_str() {
@@ -71,6 +72,12 @@ fn render(catalog: &Value) -> String {
             }
             if let Some(opt_out) = help["optOut"].as_str() {
                 let _ = writeln!(out, "- Opt out: {opt_out}");
+            }
+            if let Some(url) = help["url"].as_str()
+                && !url.is_empty()
+                && !url.starts_with(INSPECTION_REFERENCE_URL)
+            {
+                let _ = writeln!(out, "- Docs: {url}");
             }
         }
     }
@@ -112,6 +119,32 @@ fn inspection_reference_is_up_to_date() {
         Vec::<&str>::new(),
         "diagnostic codes without help"
     );
+
+    // Every code has a valid https:// documentation URL, a unique Markdown
+    // anchor in docs/inspections.md, and a standardized source (never bare
+    // "shopware").
+    let mut slugs: BTreeMap<String, &str> = BTreeMap::new();
+    for inspection in catalog["inspections"].as_array().into_iter().flatten() {
+        for rule in inspection["rules"].as_array().into_iter().flatten() {
+            let code = rule["id"].as_str().unwrap_or_default();
+            let source = rule["source"].as_str().unwrap_or_default();
+            assert_ne!(
+                source, "shopware",
+                "rule {code:?} uses legacy source \"shopware\"; use \"shopware-lsp\""
+            );
+            let url = rule["help"]["url"].as_str().unwrap_or_default();
+            assert!(
+                url.starts_with("https://"),
+                "rule {code:?} missing https:// documentation URL: {url:?}"
+            );
+            let slug = rule_reference_slug(code);
+            if let Some(existing) = slugs.insert(slug.clone(), code) {
+                panic!(
+                    "duplicate docs/inspections.md anchor #{slug} for {existing:?} and {code:?}"
+                );
+            }
+        }
+    }
 
     let expected = render(&catalog);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/inspections.md");

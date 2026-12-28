@@ -49,6 +49,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                          variable bound anywhere in the file (a parameter, a loop variable) \
                          counts as defined. Nothing is reported until indexing has finished.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.variable.prefer-css-variable",
@@ -61,6 +62,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              function or mixin, used in a query or bound in the file itself is \
                              left alone: Sass needs its value at build time.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.mixin.missing-argument",
@@ -71,6 +73,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              accepts the include is enough. Administration and Storefront \
                              styles are kept apart.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.mixin.invalid-argument",
@@ -80,6 +83,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              any. Where several stylesheets define the mixin, one that accepts \
                              the include is enough.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.mixin.unknown",
@@ -92,6 +96,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              mixin of a package in node_modules is not indexed: mark its \
                              include with a @noinspection comment.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.function.missing-argument",
@@ -104,6 +109,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              several stylesheets define the function, one that accepts the call \
                              is enough. Administration and Storefront styles are kept apart.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.function.invalid-argument",
@@ -114,6 +120,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              only checked in the file defining it. Where several stylesheets \
                              define the function, one that accepts the call is enough.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.extend.missing",
@@ -128,6 +135,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              indexed: mark an @extend of their classes with a @noinspection \
                              comment.",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.import.missing",
@@ -140,6 +148,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                              is an @import that stays CSS (of a .css file or with a media \
                              query).",
                 opt_out: "",
+                url: "",
             },
             swlsp_lsp::RuleHelp {
                 code: "scss.import.extension",
@@ -148,6 +157,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
                 exceptions: "Only @import of a path starting with ~scss in Administration files \
                          is checked.",
                 opt_out: "",
+                url: "",
             },
         ],
     );
