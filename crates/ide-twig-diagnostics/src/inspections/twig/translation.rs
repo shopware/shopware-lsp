@@ -46,7 +46,7 @@ const SNIPPETS: InspectionSpec = InspectionSpec {
     domain: "shopware.snippets",
     scope: InspectionScope::Framework,
     languages: &[LanguageId::JavaScript, LanguageId::Twig],
-    source: "shopware",
+    source: "shopware-lsp",
     codes: &[ADMIN_SNIPPET_MISSING, FRONTEND_SNIPPET_MISSING],
 };
 

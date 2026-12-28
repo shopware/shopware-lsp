@@ -2,22 +2,36 @@
 
 use swlsp_lsp::RuleHelp;
 
+const ANNOUNCED_URL: &str = "https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes";
+const MIGRATION_URL: &str =
+    "https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md";
+
 const fn help(
     code: &'static str,
     fix: &'static str,
     exceptions: &'static str,
     opt_out: &'static str,
 ) -> RuleHelp {
-    RuleHelp {
-        code,
-        fix,
-        exceptions,
-        opt_out,
-    }
+    RuleHelp::new(code, fix)
+        .exceptions(exceptions)
+        .opt_out(opt_out)
+        .url(MIGRATION_URL)
+}
+
+const fn announced(
+    code: &'static str,
+    fix: &'static str,
+    exceptions: &'static str,
+    opt_out: &'static str,
+) -> RuleHelp {
+    RuleHelp::new(code, fix)
+        .exceptions(exceptions)
+        .opt_out(opt_out)
+        .url(ANNOUNCED_URL)
 }
 
 pub(crate) const ANNOUNCED: &[RuleHelp] = &[
-    help(
+    announced(
         "shopware.migration.announced.internal",
         "Stop using the class or method before the version in the message: it leaves the \
          public API then. Look for the replacement in its deprecation note or the upgrade guide.",
@@ -25,21 +39,21 @@ pub(crate) const ANNOUNCED: &[RuleHelp] = &[
          the same version, is not reported.",
         "Mark the class or function that goes away with the change: @deprecated tag:<version>.",
     ),
-    help(
+    announced(
         "shopware.migration.announced.final",
         "Stop extending the class; decorate the service or use its extension points. There \
          is no declaration that works before and after the change.",
         "",
         "Mark the subclass @deprecated tag:<version> when it is removed with the change.",
     ),
-    help(
+    announced(
         "shopware.migration.announced.abstract",
         "Implement the method in the subclass now; an implementation is valid before and \
          after the change.",
         "A subclass that inherits an implementation from a class in between is not reported.",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.visibility",
         "Stop calling the method or reading the property from outside the scope it will be \
          visible in.",
@@ -47,54 +61,54 @@ pub(crate) const ANNOUNCED: &[RuleHelp] = &[
          protected) is not reported.",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.parameter.removed",
         "Stop passing the argument; the method ignores it from the version in the message.",
         "",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.parameter.renamed",
         "Pass the argument by position instead of by name: no name is valid before and \
          after the change.",
         "",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.parameter.required",
         "Pass the new argument by position now, after the existing ones; Shopware already \
          accepts it.",
         "Calls with a spread argument are not judged.",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.parameter.type",
         "Pass a value of the announced type.",
         "Only values that can never fit are reported: an int|string value for a parameter \
          narrowed to int is not.",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.property.readonly",
         "Stop assigning the property from outside its class; pass the value to the \
          constructor or use the method that sets it.",
         "",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.property.type",
         "Assign a value of the announced type.",
         "Only values that can never fit are reported.",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.property.redeclared",
         "Remove the redeclaration and use the inherited property; no declaration is valid \
          before and after the change.",
         "",
         "",
     ),
-    help(
+    announced(
         "shopware.migration.announced.type.widened",
         "Handle the announced type where the value is used: check for null before \
          dereferencing or passing it on, or use ?->.",

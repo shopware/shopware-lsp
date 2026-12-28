@@ -141,7 +141,7 @@ impl ProblemAnalyzer for ThemeAnalyzer {
                     id: DiagnosticId::from("theme.icon.missing"),
                     range: icon_name_node.range_trimmed_trivia(),
                     message: format!("Icon '{icon_name}' not found in pack '{pack}'"),
-                    source: "shopware".to_owned(),
+                    source: "shopware-lsp".to_owned(),
                     severity: Some(DiagnosticSeverity::ERROR),
                     payload: Some(json!({"iconName": icon_name, "pack": pack})),
                     ..Problem::default()

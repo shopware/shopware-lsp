@@ -45,7 +45,7 @@ impl ProblemAnalyzer for AdminSnippetAnalyzer {
                     id: ADMIN_SNIPPET_MISSING.into(),
                     range,
                     message: format!("Admin snippet '{key}' not found"),
-                    source: "shopware".into(),
+                    source: "shopware-lsp".into(),
                     severity: Some(protocol::DiagnosticSeverity::ERROR),
                     payload: Some(json!({"snippetText": key})),
                     ..Problem::default()

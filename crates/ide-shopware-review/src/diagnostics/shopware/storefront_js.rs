@@ -25,6 +25,9 @@ pub const STOREFRONT_DOM_ACCESS_CODE: &str = "storefront.dom-access.deprecated";
 pub const STOREFRONT_HTTP_CLIENT_CODE: &str = "storefront.http-client.deprecated";
 pub const STOREFRONT_QUERY_STRING_CODE: &str = "storefront.query-string.deprecated";
 
+const UPGRADE_6_6_URL: &str = "https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.6.md";
+const UPGRADE_6_7_URL: &str = "https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md";
+
 const STOREFRONT_RULES: &[RuleSpec] = &[
     RuleSpec::warning(
         STOREFRONT_PLUGIN_SYSTEM_IMPORT_CODE,
@@ -33,7 +36,8 @@ const STOREFRONT_RULES: &[RuleSpec] = &[
     .exceptions(
         "Reported from Shopware 6.6 on. An import that does not bind a default name is \
          reported without a quick fix.",
-    ),
+    )
+    .url(UPGRADE_6_6_URL),
     RuleSpec::warning(
         STOREFRONT_DOM_ACCESS_CODE,
         "Call the DOM API on the element: querySelector(), getAttribute(), dataset. A quick \
@@ -41,19 +45,22 @@ const STOREFRONT_RULES: &[RuleSpec] = &[
          attribute where the DOM API returns null, so check each call. The import can be \
          removed by a quick fix once nothing uses it.",
     )
-    .exceptions("Reported from Shopware 6.7 on, for the default import of the helper."),
+    .exceptions("Reported from Shopware 6.7 on, for the default import of the helper.")
+    .url(UPGRADE_6_7_URL),
     RuleSpec::warning(
         STOREFRONT_HTTP_CLIENT_CODE,
         "Use fetch(): await the response and read it with text() or json().",
     )
-    .exceptions("Reported from Shopware 6.7 on, at the import."),
+    .exceptions("Reported from Shopware 6.7 on, at the import.")
+    .url(UPGRADE_6_7_URL),
     RuleSpec::warning(
         STOREFRONT_QUERY_STRING_CODE,
         "Use URLSearchParams. A quick fix rewrites parse() and stringify() with one \
          argument; repeated keys become the last value and values stay strings, so check \
          each call.",
     )
-    .exceptions("Reported from Shopware 6.7 on, for the default import of the package."),
+    .exceptions("Reported from Shopware 6.7 on, for the default import of the package.")
+    .url(UPGRADE_6_7_URL),
 ];
 
 /// Every code of [`StorefrontJavaScriptAnalyzer`].

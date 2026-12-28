@@ -462,6 +462,7 @@ impl Server {
             result = registry.inspections.register(inspection);
             if result.is_ok() {
                 for entry in help {
+                    validate_rule_help_url(&entry);
                     assert!(
                         registry.rule_help.insert(entry.code, entry).is_none(),
                         "diagnostic {:?} is explained more than once",
@@ -480,6 +481,7 @@ impl Server {
     pub fn register_rule_help(&self, help: &'static [RuleHelp]) {
         self.update_registry(|registry| {
             for entry in help {
+                validate_rule_help_url(entry);
                 assert!(
                     registry.rule_help.insert(entry.code, *entry).is_none(),
                     "diagnostic {:?} is explained more than once",
@@ -1006,4 +1008,14 @@ fn result_handler<P: DeserializeOwned, R: Serialize>(
 /// than `[]`.
 pub(crate) fn null_if_empty<T>(values: Vec<T>) -> Option<Vec<T>> {
     (!values.is_empty()).then_some(values)
+}
+
+fn validate_rule_help_url(entry: &RuleHelp) {
+    assert!(
+        entry.url.is_empty()
+            || (entry.url.starts_with("https://") && !entry.url.chars().any(char::is_whitespace)),
+        "diagnostic {:?} has invalid documentation URL {:?}",
+        entry.code,
+        entry.url
+    );
 }

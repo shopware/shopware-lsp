@@ -113,6 +113,29 @@ impl ProblemDefinition {
     }
 }
 
+/// Base GitHub URL of the generated inspection reference.
+pub const INSPECTION_REFERENCE_URL: &str =
+    "https://github.com/shopware/shopware-lsp/blob/main/docs/inspections.md";
+
+/// GitHub Flavored Markdown heading slug for `### Rule \`<code>\`` in
+/// `docs/inspections.md`.
+pub fn rule_reference_slug(code: &str) -> String {
+    let mut slug = String::from("rule-");
+    for ch in code.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            slug.push(ch.to_ascii_lowercase());
+        } else if ch == ' ' {
+            slug.push('-');
+        }
+    }
+    slug
+}
+
+/// Default documentation URL for diagnostic `code` in `docs/inspections.md`.
+pub fn rule_reference_url(code: &str) -> String {
+    format!("{INSPECTION_REFERENCE_URL}#{}", rule_reference_slug(code))
+}
+
 /// What to do about one diagnostic code, for people and agents who meet it:
 /// the part of a rule its one-line message cannot carry. Declared next to
 /// the rule via [`RuleSpec`] or registered with [`crate::Server::register_rule_help`].
@@ -128,6 +151,46 @@ pub struct RuleHelp {
     /// A way to tell the rule that a finding is intended, beyond switching
     /// the code off or suppressing the line; empty when there is none.
     pub opt_out: &'static str,
+    /// Specific documentation, migration guide, or GitHub context URL for this
+    /// rule; empty falls back to [`rule_reference_url`].
+    pub url: &'static str,
+}
+
+impl RuleHelp {
+    pub const fn new(code: &'static str, fix: &'static str) -> Self {
+        Self {
+            code,
+            fix,
+            exceptions: "",
+            opt_out: "",
+            url: "",
+        }
+    }
+
+    pub const fn exceptions(mut self, exceptions: &'static str) -> Self {
+        self.exceptions = exceptions;
+        self
+    }
+
+    pub const fn opt_out(mut self, opt_out: &'static str) -> Self {
+        self.opt_out = opt_out;
+        self
+    }
+
+    pub const fn url(mut self, url: &'static str) -> Self {
+        self.url = url;
+        self
+    }
+
+    /// Concrete documentation URL for this rule: its explicit [`Self::url`]
+    /// when set, otherwise its section in `docs/inspections.md`.
+    pub fn resolved_url(&self) -> String {
+        if self.url.is_empty() {
+            rule_reference_url(self.code)
+        } else {
+            self.url.to_owned()
+        }
+    }
 }
 
 /// Complete static declaration of one diagnostic rule: code, default
@@ -151,12 +214,7 @@ impl RuleSpec {
             code,
             default_severity,
             disabled_by_default: false,
-            help: RuleHelp {
-                code,
-                fix,
-                exceptions: "",
-                opt_out: "",
-            },
+            help: RuleHelp::new(code, fix),
         }
     }
 
@@ -189,6 +247,11 @@ impl RuleSpec {
 
     pub const fn opt_out(mut self, opt_out: &'static str) -> Self {
         self.help.opt_out = opt_out;
+        self
+    }
+
+    pub const fn url(mut self, url: &'static str) -> Self {
+        self.help.url = url;
         self
     }
 

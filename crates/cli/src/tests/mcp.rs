@@ -1458,6 +1458,10 @@ fn mcp_explains_diagnostic_codes_and_inspections() {
         "{rule}"
     );
     assert_eq!(
+        rule["url"],
+        "https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks"
+    );
+    assert_eq!(
         explained["configuration"]["file"],
         ".config/shopware-lsp.yaml"
     );
@@ -1477,6 +1481,10 @@ fn mcp_explains_diagnostic_codes_and_inspections() {
     assert!(codes.len() > 1);
     for rule in inspection["rules"].as_array().unwrap() {
         assert!(!rule["fix"].as_str().unwrap().is_empty(), "{rule}");
+        assert_eq!(
+            rule["url"],
+            "https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md"
+        );
     }
 
     let unknown = client.call_tool(

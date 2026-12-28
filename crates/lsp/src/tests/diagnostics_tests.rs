@@ -858,6 +858,7 @@ fn inline_rule_help_rejects_mismatched_code() {
                         fix: "Fix it.",
                         exceptions: "",
                         opt_out: "",
+                        url: "",
                     }),
                 ],
                 ..InspectionDefinition::default()
@@ -893,6 +894,7 @@ fn inline_rule_help_rejects_duplicate_external_help() {
         fix: "Duplicate.",
         exceptions: "",
         opt_out: "",
+        url: "",
     }];
 
     struct DupInspection;
@@ -920,4 +922,96 @@ fn inline_rule_help_rejects_duplicate_external_help() {
     let server = Server::new(None, "", "test");
     server.register_rule_help(EXTERNAL);
     server.register_inspection(Arc::new(DupInspection));
+}
+
+#[test]
+fn diagnostics_emit_code_description_with_custom_or_default_url() {
+    use crate::inspection::{InspectionSpec, RuleSpec, rule_reference_url};
+
+    const CUSTOM_URL: &str = "https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md";
+    const DEFAULT_RULE: RuleSpec = RuleSpec::warning("test.doc.default_link", "Fix default.");
+    const CUSTOM_RULE: RuleSpec =
+        RuleSpec::warning("test.doc.custom_link", "Fix custom.").url(CUSTOM_URL);
+
+    struct DocInspection;
+    impl Inspection for DocInspection {
+        fn definition(&self) -> InspectionDefinition {
+            InspectionSpec::new("test.doc", "Doc.", "", &[LanguageId::Yaml], "shopware-lsp")
+                .definition_with_rules(&[DEFAULT_RULE, CUSTOM_RULE])
+        }
+        fn inspect(
+            &self,
+            _: &Context,
+            document: &Arc<TextDocument>,
+            reporter: &mut dyn ProblemReporter,
+        ) -> Result<(), BoxError> {
+            let len = document.source().len().min(5) as u32;
+            reporter.report(Problem::from_rule(
+                &DEFAULT_RULE,
+                swlsp_syntax::TextRange::new(TextSize::from(0), TextSize::from(len)),
+                "Default doc",
+            ))?;
+            reporter.report(Problem::from_rule(
+                &CUSTOM_RULE,
+                swlsp_syntax::TextRange::new(TextSize::from(0), TextSize::from(len)),
+                "Custom doc",
+            ))?;
+            Ok(())
+        }
+        fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
+            Vec::new()
+        }
+    }
+
+    let dir = temp_dir();
+    let uri = file_uri(&dir.path().join("test.yaml"));
+    let server = Server::new(None, &root_string(&dir), "test");
+    server.register_inspection(Arc::new(DocInspection));
+    server.documents.open_document(&uri, "key: val\n", 1);
+    let doc = server.documents.get_document(&uri).unwrap();
+    let diagnostics = server.collect_diagnostics(&Context::background(), &doc);
+    assert_eq!(diagnostics.len(), 2);
+
+    let custom = diagnostics
+        .iter()
+        .find(|d| d.code == Some(json!("test.doc.custom_link")))
+        .unwrap();
+    assert_eq!(
+        custom.code_description.as_ref().map(|d| d.href.as_str()),
+        Some(CUSTOM_URL)
+    );
+    let default = diagnostics
+        .iter()
+        .find(|d| d.code == Some(json!("test.doc.default_link")))
+        .unwrap();
+    assert_eq!(
+        default.code_description.as_ref().map(|d| d.href.as_str()),
+        Some(rule_reference_url("test.doc.default_link").as_str())
+    );
+    assert_eq!(
+        rule_reference_url("test.doc.default_link"),
+        "https://github.com/shopware/shopware-lsp/blob/main/docs/inspections.md#rule-testdocdefault_link"
+    );
+
+    let catalog = server.configuration_catalog();
+    let inspection = catalog
+        .inspections
+        .iter()
+        .find(|i| i.id == "test.doc")
+        .unwrap();
+    let custom_rule = inspection
+        .rules
+        .iter()
+        .find(|r| r.id == "test.doc.custom_link")
+        .unwrap();
+    assert_eq!(custom_rule.help.as_ref().unwrap().url, CUSTOM_URL);
+}
+
+#[test]
+#[should_panic(expected = "invalid documentation URL")]
+fn invalid_rule_help_url_is_rejected_at_registration() {
+    const BAD: &[crate::RuleHelp] =
+        &[crate::RuleHelp::new("test.bad.url", "Fix.").url("http://insecure")];
+    let server = Server::new(None, "", "test");
+    server.register_rule_help(BAD);
 }

@@ -3,63 +3,72 @@
 
 use swlsp_lsp::RuleHelp;
 
+const MARKUP_URL: &str =
+    "https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md";
+
 const fn help(
     code: &'static str,
     fix: &'static str,
     exceptions: &'static str,
     opt_out: &'static str,
 ) -> RuleHelp {
-    RuleHelp {
-        code,
-        fix,
-        exceptions,
-        opt_out,
-    }
+    RuleHelp::new(code, fix)
+        .exceptions(exceptions)
+        .opt_out(opt_out)
+}
+
+const fn markup_help(
+    code: &'static str,
+    fix: &'static str,
+    exceptions: &'static str,
+    opt_out: &'static str,
+) -> RuleHelp {
+    help(code, fix, exceptions, opt_out).url(MARKUP_URL)
 }
 
 pub(crate) const MARKUP: &[RuleHelp] = &[
-    help(
+    markup_help(
         "twig.raw.attribute",
         "Remove |raw so Twig escapes the value, or use |escape('html_attr') for a value \
          that is not quoted. For JSON in an attribute use |json_encode without raw.",
         "raw in element content is not reported.",
         "",
     ),
-    help(
+    markup_help(
         "twig.sanitize.attribute",
         "Remove |sw_sanitize so Twig escapes the value; to drop markup from the text use \
          |striptags.",
         "sw_sanitize in element content is not reported.",
         "",
     ),
-    help(
+    markup_help(
         "twig.raw.translation",
         "Replace |raw with |sw_sanitize: it keeps the allowed formatting of the snippet and \
          removes scripts.",
         "json_encode|raw and raw on a plain variable are not reported.",
         "",
     ),
-    help(
+    markup_help(
         "twig.html.target_blank",
         "Add rel=\"noopener\" to the link (rel=\"noopener noreferrer\" to also hide the referrer).",
         "A rel or target built with Twig is not judged.",
         "",
     ),
-    help(
+    markup_help(
         "twig.html.button_type",
         "Add type=\"button\" for a button that runs a script, type=\"submit\" for one that \
          submits its form.",
         "A tag with Twig between its attributes is not judged; it may add the type.",
         "",
     ),
-    help(
+    markup_help(
         "twig.html.img_alt",
         "Add alt text that says what the image shows, from a snippet; use alt=\"\" for a \
          decorative image.",
         "A tag with Twig between its attributes is not judged.",
         "",
     ),
-    help(
+    markup_help(
         "twig.html.duplicate_attribute",
         "Remove one of the two; browsers ignore the second. Merge class values into one \
          attribute.",
