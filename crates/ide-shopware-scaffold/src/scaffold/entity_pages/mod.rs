@@ -11,7 +11,9 @@ use serde::Deserialize;
 use swlsp_rewrite::{Builder, DocumentPlan};
 use swlsp_shopware_adminmodule::{Entity, EntityField, Kind};
 use swlsp_shopware_entityschema::{self as entityschema, find_plugin_context};
-use swlsp_shopware_entityschema::{DEFINITION_ENTITY, EntitySpec, PluginContext};
+use swlsp_shopware_entityschema::{
+    DEFINITION_ENTITY, EntitySpec, FIELD_BOOL, FIELD_ONE_TO_MANY, FieldSpec, PluginContext,
+};
 use swlsp_textutil::lowercase_char;
 use swlsp_uriutil::{file_uri, filepath};
 
@@ -29,6 +31,9 @@ struct Target {
     /// The directory and namespace of the definition.
     directory: String,
     namespace: String,
+    /// The one-to-many associations whose records a merchant releases, such
+    /// as comments, with the field that says so.
+    guarded: Vec<(String, &'static str)>,
 }
 
 impl Target {
@@ -156,6 +161,7 @@ impl Provider {
         let mut routed = Vec::new();
 
         let api = store_api::files(&target, &route_attribute);
+        let api_paths: Vec<String> = api.iter().map(|file| file.path.clone()).collect();
         let exists = |file: &GeneratedFile| std::path::Path::new(&file.path).exists();
         // A page reuses the routes the plugin already has.
         if kind == STORE_API_ROUTE || !api.iter().any(exists) {
@@ -197,13 +203,40 @@ impl Provider {
                 target.plugin.base_namespace.trim_matches('\\')
             ));
         }
-        if target.has_active() {
-            notes.push("Only records with active = true are returned.".to_owned());
-        } else {
+        let date = target
+            .date()
+            .map(|date| format!("{} is empty or in the past", date.name));
+        let conditions: Vec<String> = target
+            .has_active()
+            .then(|| "active = true".to_owned())
+            .into_iter()
+            .chain(date)
+            .collect();
+        if conditions.is_empty() {
             notes.push(format!(
                 "{} has no active field, so every record is public.",
                 target.spec.entity_name
             ));
+        } else {
+            // Routes the plugin already has are its own.
+            let routes = if scaffold
+                .files
+                .iter()
+                .any(|file| api_paths.contains(&file.path))
+            {
+                "Only records are returned where"
+            } else {
+                "The existing routes were kept; they should only return records where"
+            };
+            notes.push(format!("{routes} {}.", conditions.join(" and ")));
+        }
+        for (association, flag) in &target.guarded {
+            notes.push(format!(
+                "The routes return {association} only with {flag} = true. Through other entities customers can read all of them once the association is ApiAware."
+            ));
+        }
+        if kind == STOREFRONT_PAGE {
+            notes.extend(not_shown(&target));
         }
         scaffold.notes = notes;
         Ok(scaffold)
@@ -253,7 +286,30 @@ impl Provider {
                 || spec.namespace.clone(),
                 |(namespace, _)| namespace.to_owned(),
             );
+        // The field of the target that has to be true before customers see it.
+        let release = |field: &FieldSpec| {
+            let class = field.target_definition_class.trim_start_matches('\\');
+            let target = &definitions
+                .iter()
+                .find(|definition| {
+                    definition.spec.definition_class.trim_start_matches('\\') == class
+                })?
+                .spec;
+            ["approved", "active"].into_iter().find(|name| {
+                target
+                    .fields
+                    .iter()
+                    .any(|field| field.property_name == *name && field.kind == FIELD_BOOL)
+            })
+        };
+        let guarded = spec
+            .fields
+            .iter()
+            .filter(|field| field.kind == FIELD_ONE_TO_MANY)
+            .filter_map(|field| Some((field.property_name.clone(), release(field)?)))
+            .collect();
         Ok(Target {
+            guarded,
             entity: Entity::from_spec(&spec, &()),
             directory: paths::dir(&definition.path),
             namespace,
@@ -324,6 +380,30 @@ fn storefront_requirement(plugin: &PluginContext) -> Result<Requirement> {
         source,
         edits,
     ))))
+}
+
+/// The associations the pages do not show.
+fn not_shown(target: &Target) -> Option<String> {
+    let picture = target.picture().map(|field| field.name.as_str());
+    let names: Vec<&str> = target
+        .entity
+        .fields
+        .iter()
+        .filter(|field| {
+            matches!(
+                field.kind,
+                Kind::ManyToOne | Kind::ManyToMany | Kind::OneToMany
+            )
+        })
+        .map(|field| field.name.as_str())
+        .filter(|name| Some(*name) != picture)
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "The pages do not show {}. To show one, load it with $criteria->addAssociation() in the page loader and print it in the template.",
+            names.join(", ")
+        )
+    })
 }
 
 /// The Store API leaves out every field without the `ApiAware` flag.

@@ -160,7 +160,7 @@ modules:
 | `labelField` | The property that names a record. |
 | `navigation` | The menu entry: `parent` is the id of the entry above it (`sw-extension` when absent). |
 | `acl` | The roles of the module; `parent` is the group of the permission grid, derived from the navigation parent. |
-| `locales` | The locales snippet files are written for: `en-GB` and `de-DE` when absent. A locale without a text takes the one of `en-GB`. |
+| `locales` | The locales snippet files are written for: `en-GB` and `de-DE` when absent. A locale without a text takes the one of `en-GB`; the MCP tool then names it in `notes`. |
 | `listing.auto`, `detail.auto` | `false` generates only what is named. |
 | `listing.columns.<field>` | `enable`, `position`, `label`, `sortable`, `align` (`left`, `center`, `right`), `inlineEdit`. |
 | `detail.cards.<name>` | `enable`, `position`, `title`, `fields`. Derived fields go into `general`; a field named in another card moves there. |

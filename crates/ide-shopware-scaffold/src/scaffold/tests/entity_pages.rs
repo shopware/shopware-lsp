@@ -99,6 +99,10 @@ class {class}Definition extends EntityDefinition
 }
 
 fn plugin() -> Plugin {
+    plugin_with(POST_FIELDS, &[])
+}
+
+fn plugin_with(post_fields: &str, more: &[(&str, &str, &str)]) -> Plugin {
     let root = TempDir::new().unwrap();
     let cache = TempDir::new().unwrap();
     let php = php_index(cache.path());
@@ -121,12 +125,18 @@ class MediaDefinition extends \\Shopware\\Core\\Framework\\DataAbstractionLayer\
     );
     index(
         "plugin/src/Content/BlogPost/BlogPostDefinition.php",
-        &definition("BlogPost", "acme_blog_post", POST_FIELDS),
+        &definition("BlogPost", "acme_blog_post", post_fields),
     );
     index(
         "plugin/src/Content/BlogTag/BlogTagDefinition.php",
         &definition("BlogTag", "acme_blog_tag", TAG_FIELDS),
     );
+    for (class, entity, fields) in more {
+        index(
+            &format!("plugin/src/Content/{class}/{class}Definition.php"),
+            &definition(class, entity, fields),
+        );
+    }
     write(root.path().join("plugin/composer.json"), COMPOSER);
     write(
         root.path()
@@ -209,6 +219,9 @@ fn a_page_brings_the_routes_it_reads_from() {
             "private readonly EntityRepository $acmeBlogPostRepository,",
             "path: '/store-api/acme-blog-post/{blogPostId}',",
             "$criteria->addFilter(new EqualsFilter('active', true));",
+            "use Shopware\\Core\\Defaults;",
+            "new EqualsFilter('publishedAt', null),",
+            "RangeFilter::LTE => (new \\DateTimeImmutable())->format(Defaults::STORAGE_DATE_TIME_FORMAT),",
         ],
     );
     assert_contains(
@@ -251,7 +264,7 @@ fn a_page_brings_the_routes_it_reads_from() {
         response.notes,
         [
             "The Store API leaves out fields without the ApiAware flag: teaser, content, publishedAt, cover. Set apiAware, or associationApiAware for an association, on those that customers may read.",
-            "Only records with active = true are returned.",
+            "Only records are returned where active = true and publishedAt is empty or in the past.",
         ]
     );
 }
@@ -279,6 +292,40 @@ fn a_second_entity_needs_no_new_configuration() {
     assert_eq!(
         response.notes,
         ["acme_blog_tag has no active field, so every record is public."]
+    );
+}
+
+/// A comment waits for its approval, also when a caller of the Store API
+/// loads it with the post.
+#[test]
+fn what_a_merchant_releases_is_filtered_in_associations() {
+    let comments = "(new \\Shopware\\Core\\Framework\\DataAbstractionLayer\\Field\\OneToManyAssociationField('comments', \\Acme\\Blog\\Content\\BlogComment\\BlogCommentDefinition::class, 'post_id')),";
+    let comment = "\
+(new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required()),
+(new BoolField('approved', 'approved')),
+(new FkField('post_id', 'postId', \\Acme\\Blog\\Content\\BlogPost\\BlogPostDefinition::class)),";
+    let plugin = plugin_with(
+        &format!("{POST_FIELDS}\n{comments}"),
+        &[("BlogComment", "acme_blog_comment", comment)],
+    );
+    let response = plugin.create("storefront-page", "acme_blog_post").unwrap();
+    let texts = plugin.texts(&response);
+    for route in ["BlogPostListRoute", "BlogPostDetailRoute"] {
+        assert_contains(
+            &texts[&format!("src/Content/BlogPost/SalesChannel/{route}.php")],
+            &[
+                "if ($criteria->hasAssociation('comments')) {",
+                "$criteria->getAssociation('comments')->addFilter(new EqualsFilter('approved', true));",
+            ],
+        );
+    }
+    let notes = response.notes.join("\n");
+    assert_contains(
+        &notes,
+        &[
+            "The routes return comments only with approved = true.",
+            "The pages do not show comments.",
+        ],
     );
 }
 

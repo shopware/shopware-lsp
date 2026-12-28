@@ -181,20 +181,64 @@ class %Class%DetailRouteResponse extends StoreApiResponse
 }
 ";
 
+/// What keeps records from customers that are not meant for them yet: the
+/// imports and the statements.
+fn filters(target: &Target) -> (String, String) {
+    let mut classes: Vec<&str> = Vec::new();
+    let mut statements = String::new();
+    if target.has_active() {
+        classes.push("DataAbstractionLayer\\Search\\Filter\\EqualsFilter");
+        statements.push_str("\n        $criteria->addFilter(new EqualsFilter('active', true));");
+    }
+    if let Some(date) = target.date() {
+        classes.extend([
+            "DataAbstractionLayer\\Search\\Filter\\EqualsFilter",
+            "DataAbstractionLayer\\Search\\Filter\\MultiFilter",
+            "DataAbstractionLayer\\Search\\Filter\\RangeFilter",
+        ]);
+        let date = &date.name;
+        statements.push_str(&format!(
+            "
+        $criteria->addFilter(new MultiFilter(MultiFilter::CONNECTION_OR, [
+            new EqualsFilter('{date}', null),
+            new RangeFilter('{date}', [
+                RangeFilter::LTE => (new \\DateTimeImmutable())->format(Defaults::STORAGE_DATE_TIME_FORMAT),
+            ]),
+        ]));"
+        ));
+    }
+    // A caller of the Store API may ask for the association as well.
+    for (association, flag) in &target.guarded {
+        classes.push("DataAbstractionLayer\\Search\\Filter\\EqualsFilter");
+        statements.push_str(&format!(
+            "
+        if ($criteria->hasAssociation('{association}')) {{
+            $criteria->getAssociation('{association}')->addFilter(new EqualsFilter('{flag}', true));
+        }}"
+        ));
+    }
+    if statements.is_empty() {
+        return (String::new(), String::new());
+    }
+    classes.sort_unstable();
+    classes.dedup();
+    let mut imports: String = classes
+        .iter()
+        .map(|class| format!("\nuse Shopware\\Core\\Framework\\{class};"))
+        .collect();
+    if target.date().is_some() {
+        imports.push_str("\nuse Shopware\\Core\\Defaults;");
+    }
+    (imports, statements + "\n")
+}
+
 /// The files of both routes, the list route first.
 pub(super) fn files(target: &Target, route_attribute: &str) -> Vec<GeneratedFile> {
     let mut placeholders = target.placeholders();
     placeholders.insert("RouteAttribute", route_attribute.to_owned());
-    let (import, filter) = if target.has_active() {
-        (
-            "\nuse Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\EqualsFilter;",
-            "\n        $criteria->addFilter(new EqualsFilter('active', true));\n",
-        )
-    } else {
-        ("", "")
-    };
-    placeholders.insert("filter_import", import.to_owned());
-    placeholders.insert("filter", filter.to_owned());
+    let (import, filter) = filters(target);
+    placeholders.insert("filter_import", import);
+    placeholders.insert("filter", filter);
     let class = target.class();
     [
         (format!("{class}ListRoute"), LIST),

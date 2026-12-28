@@ -710,3 +710,19 @@ fn the_format_example_is_complete() {
         );
     }
 }
+
+#[test]
+fn a_locale_without_texts_of_its_own_is_named() {
+    let untranslated = |source: &str| resolved(source).0.untranslated;
+    let head = "modules:\n  acme-review:\n    entity: acme_review\n";
+    assert_eq!(untranslated(head), ["de-DE"]);
+    let page = "    detail: { auto: false, cards: { one: { title: { de-DE: Eins }, fields: { title: { label: { de-DE: Titel } } } } } }\n";
+    let list = |label: &str| {
+        format!(
+            "{head}    title: {{ de-DE: Bewertungen }}\n{page}    listing: {{ auto: false, columns: {{ rating: {{ {label} }} }} }}\n"
+        )
+    };
+    assert_eq!(untranslated(&list("position: 1")), ["de-DE"]);
+    assert!(untranslated(&list("label: { de-DE: Sterne }")).is_empty());
+    assert!(untranslated(&format!("{head}    locales: {{ en-GB: {{}} }}\n")).is_empty());
+}

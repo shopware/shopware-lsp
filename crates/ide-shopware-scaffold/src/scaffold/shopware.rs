@@ -34,6 +34,9 @@ pub(super) struct Scaffold {
     pub(super) notes: Vec<String>,
 }
 
+/// What the scaffold of a plugin cannot know.
+const PLUGIN_NOTE: &str = "Fill in \"extra\" of the composer.json: manufacturerLink and supportLink are examples, and label and description are the same text in de-DE and en-GB.";
+
 pub(super) fn generated(path: String, content: impl Into<String>) -> GeneratedFile {
     GeneratedFile {
         path,
@@ -90,6 +93,10 @@ impl Provider {
                 Scaffold {
                     files,
                     primary,
+                    notes: match request.kind.as_str() {
+                        "plugin" => vec![PLUGIN_NOTE.to_owned()],
+                        _ => Vec::new(),
+                    },
                     ..Scaffold::default()
                 }
             }
