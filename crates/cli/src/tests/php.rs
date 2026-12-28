@@ -206,10 +206,15 @@ fn check_php_version_uses_the_minimum_of_each_package() {
         &path(directory, "custom/plugins/New/composer.json"),
         r#"{"require":{"php":"^8.4 || ^8.2","shopware/core":"~6.5.0"}}"#,
     );
+    write(
+        &path(directory, "custom/plugins/Platform/composer.json"),
+        r#"{"require":{"shopware/core":"6.7.17.1"},"config":{"platform":{"php":"8.5"}}}"#,
+    );
     for relative in [
         "Root.php",
         "custom/plugins/Old/src/Old.php",
         "custom/plugins/New/src/New.php",
+        "custom/plugins/Platform/src/Platform.php",
     ] {
         write(
             &path(directory, relative),
