@@ -1,4 +1,6 @@
 //! One field path and the same live service and PHP inputs across providers.
+mod write;
+
 use super::{TestClient, file_uri, json, write_file};
 use crate::tests::{support::workspace_server, twig_app_script_test::repository::fixture};
 use serde_json::Value;
@@ -22,6 +24,10 @@ const CONFIG: &str = r#"<container><services><service id="reader.service" class=
 </service></services></container>"#;
 
 fn with_reader(config: &str, test: impl FnOnce(&TestClient, &str, &str)) {
+    with_reader_options(config, json!({}), test);
+}
+
+fn with_reader_options(config: &str, options: Value, test: impl FnOnce(&TestClient, &str, &str)) {
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let root = project.path();
@@ -43,7 +49,7 @@ class EntityRepository {
     }
     let server = workspace_server(root, cache.path());
     let client = TestClient::start(&server);
-    client.initialize(root, json!({}));
+    client.initialize(root, options);
     client.wait_notification("shopware/indexingCompleted");
     let uri = file_uri(&root.join("src/Reader.php"));
     client.open(&uri, 1, QUERY);

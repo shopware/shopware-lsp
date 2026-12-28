@@ -79,6 +79,7 @@ impl FieldFlags {
                     | "TranslatedField"
             )
             || !known_input(creation, kind)
+            || conditional(creation)
         {
             CreateRequirement::Optional
         } else if self.inherited {
@@ -87,6 +88,22 @@ impl FieldFlags {
             CreateRequirement::Required
         }
     }
+}
+
+/// A field added behind a feature flag may be absent or optional at runtime.
+fn conditional(creation: &SyntaxNode) -> bool {
+    creation
+        .ancestors()
+        .take_while(|node| node.kind() != PHP_METHOD_DECLARATION)
+        .any(|node| {
+            matches!(
+                node.kind(),
+                PHP_IF_STATEMENT
+                    | PHP_SWITCH_STATEMENT
+                    | PHP_TERNARY_EXPRESSION
+                    | PHP_MATCH_EXPRESSION
+            )
+        })
 }
 
 fn known_input(creation: &SyntaxNode, kind: &str) -> bool {

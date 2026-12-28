@@ -27,6 +27,14 @@ pub(crate) fn has_criteria_calls(source: &str) -> bool {
             || source.contains("addFields"))
 }
 
+pub(crate) fn name_context(root: &SyntaxNode) -> NameContext {
+    let mut names = NameContext::new(&php::namespace(root));
+    for declaration in php::use_declarations(root) {
+        names.add_use_declaration(&declaration.text_string());
+    }
+    names
+}
+
 pub(crate) struct Scopes<'a, 'd> {
     pub names: NameContext,
     resolver: Option<&'a RepositoryResolver>,
@@ -59,12 +67,8 @@ impl<'a, 'd> Scopes<'a, 'd> {
         document: &'a TextDocument,
         resolver: Option<&'a RepositoryResolver>,
     ) -> Self {
-        let mut names = NameContext::new(&php::namespace(root));
-        for declaration in php::use_declarations(root) {
-            names.add_use_declaration(&declaration.text_string());
-        }
         Self {
-            names,
+            names: name_context(root),
             document,
             resolver,
             owners: HashMap::new(),

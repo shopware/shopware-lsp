@@ -1,6 +1,9 @@
 //! Resolve a Shopware repository receiver independently of any Criteria API.
-//! Only a collection linked to a DAL definition or explicit service wiring
-//! proves the entity. A property name is a completion hint.
+//! Only a collection linked to a DAL definition, explicit service wiring or
+//! the ID of a container lookup proves the entity. A property name is a
+//! completion hint.
+mod container;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use swlsp_php::DocumentTypeExt as _;
@@ -110,9 +113,16 @@ impl RepositoryResolver {
         names: &NameContext,
     ) -> Option<Repository<'d>> {
         let ty = &state.document.type_of(receiver).ty;
+        // The type of a container lookup is usually unknown: Shopware
+        // registers the repositories while it compiles the container.
+        let fetched = container::repository_id(receiver, definitions, names);
         let sales_channel =
-            php_type_is_subtype(ty, Some(&state.snapshot), SALES_CHANNEL_REPOSITORY_CLASS);
+            php_type_is_subtype(ty, Some(&state.snapshot), SALES_CHANNEL_REPOSITORY_CLASS)
+                || fetched
+                    .as_ref()
+                    .is_some_and(|id| id.starts_with("sales_channel."));
         if !sales_channel
+            && fetched.is_none()
             && !php_type_is_subtype(ty, Some(&state.snapshot), ENTITY_REPOSITORY_CLASS)
         {
             return None;
@@ -134,9 +144,20 @@ impl RepositoryResolver {
             }
         }
 
+        if let Some(id) = &fetched {
+            let entity = id.strip_prefix("sales_channel.").unwrap_or(id);
+            let entity = entity.strip_suffix(".repository")?;
+            match owner {
+                Some(current) if current.name != entity => return None,
+                Some(_) => {}
+                None => owner = Some(unique_entity_definition(definitions, entity)?),
+            }
+        }
+
         // An explicit binding can supply an erased type. Conflicting
         // registrations or a disagreement with PHPDoc are ambiguous.
-        if let Some(services) = &self.services
+        if fetched.is_none()
+            && let Some(services) = &self.services
             && let Some((class, position, parameter)) = constructor_parameter(receiver)
         {
             let name = php::parameter_name(&parameter);

@@ -954,6 +954,16 @@ unrelated comments between the statements. Set
   and `Criteria.equalsAny`. Each literal list member is checked separately.
   Numeric strings can match numeric choices. The check skips ambiguous
   paths, dynamic inputs, nulls, incomplete sets and documentation-only lists.
+- `shopware.dal.missing-required-field` checks the rows PHP passes to a
+  repository as array literals. `$taxRepository->create([['name' => $name]], $context)`
+  warns that `taxRate` and `position` are missing. `upsert()` is checked only
+  when the row has no ID, because one with an ID can update a record. Values
+  can be any expression, but the keys must be literal: rows held in variables,
+  spreads and computed keys are skipped, and so are nested rows. The entity
+  comes from the repository's collection type, its service binding or
+  `$container->get('tax.repository')`, directly or through a variable or
+  property assigned once. In VS Code, **Insert missing required fields** adds
+  the keys and tabs through the values.
 - `shopware.dal.unknown-field` warns about the first unknown segment of
   a literal path in a DAL filter or Criteria call. For example, in
   `new EqualsFilter('product.manufacturer.nmae', $value)`, the quick fix

@@ -5,6 +5,7 @@ pub mod codeaction;
 pub mod commands;
 pub mod completion;
 mod dal_criteria;
+mod dal_write;
 pub mod definition;
 pub mod diagnostics;
 mod extension_config;
