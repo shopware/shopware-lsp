@@ -7,6 +7,7 @@ use std::sync::Arc;
 use swlsp_lsp::{Context, HoverProvider, HoverRequest, ProviderResult};
 use swlsp_lsp_protocol as protocol;
 use swlsp_style::{Index, VariableOccurrence, normalize_variable_name};
+use swlsp_uriutil::filepath;
 
 use crate::hover::{lower_ext, markdown_hover, rel_or, request_byte_range, request_offset};
 use crate::modules::{ModuleSource, is_same_file};
@@ -82,7 +83,8 @@ impl HoverProvider for VariableHoverProvider {
             {
                 let _ = write!(text, "= `{value}`\n\n");
             }
-            let file = rel_or(&self.project_root, &declaration.file);
+            // Markdown would read the backslashes of a Windows path as escapes.
+            let file = filepath::to_slash(&rel_or(&self.project_root, &declaration.file));
             let _ = write!(text, "<small>{file}:{}</small>\n\n", line + 1);
         }
         if declarations.len() > MAX_DECLARATIONS {
