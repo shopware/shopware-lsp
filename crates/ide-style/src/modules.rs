@@ -61,6 +61,19 @@ pub(crate) fn touches(range: ByteRange, offset: u32) -> bool {
     offset >= range.start && offset <= range.end
 }
 
+/// Whether `path` belongs to an installed package of the project.
+pub(crate) fn is_package(project_root: &str, path: &str) -> bool {
+    filepath::to_slash(&swlsp_ide::hover::rel_or(project_root, path))
+        .split('/')
+        .any(|part| matches!(part, "vendor" | "node_modules"))
+}
+
+/// The name of a named argument (`$name: value`) without its `$`.
+pub(crate) fn argument_name(argument: ByteRange, name: &str) -> ByteRange {
+    let start = argument.start + 1;
+    ByteRange::new(start, start + name.len() as u32)
+}
+
 /// The location of an occurrence, computed from the live lines when it is in
 /// the open document.
 pub(crate) fn location(
