@@ -12,10 +12,11 @@ pub struct ComponentOverrides {
     pub others: Vec<ComponentOverride>,
 }
 
-/// One `Component.override` registration with a template.
+/// One `Component.override` registration with a template, or an
+/// `.override.vue` file.
 #[derive(Clone, Debug, Default)]
 pub struct ComponentOverride {
-    /// The registering script.
+    /// The registering script, or the `.override.vue` file itself.
     pub file_path: String,
     pub template_path: String,
     pub blocks: Vec<OverrideBlock>,
@@ -233,9 +234,10 @@ impl AdminComponentIndexer {
         Ok(matches.into_iter().next())
     }
 
-    /// The registrations `Component.override` adds to the component
-    /// `template_path` belongs to, without the one using that template, and
-    /// whether the template is such an override too.
+    /// The overrides of the component `template_path` belongs to, registered
+    /// with `Component.override` or found as `.override.vue` files, without
+    /// the one using that template, and whether the template is an override
+    /// too.
     pub fn get_component_overrides_for_template(
         &self,
         template_path: &str,
@@ -246,13 +248,20 @@ impl AdminComponentIndexer {
         self.ensure_template_component_catalog(&self.get_all_components_view()?)?;
         let mut name = self.cached_template_component(&normalized_path);
         if name.is_empty() {
-            let Some(owner) = self.get_component_registration_by_template_path(template_path)?
-            else {
+            name = if template_path.ends_with(".vue") {
+                vue_component_name(template_path)
+            } else if let Some(owner) =
+                self.get_component_registration_by_template_path(template_path)?
+            {
+                owner.name
+            } else {
                 return Ok(None);
             };
-            name = owner.name;
         }
-        let mut result = ComponentOverrides::default();
+        let mut result = ComponentOverrides {
+            is_override: is_vue_override_path(template_path),
+            ..Default::default()
+        };
         for component in self.get_component(&name)? {
             let is_override = component.kind == ComponentRegistrationKind::Override;
             let own_path = self.registration_template_path(&component)?;
@@ -264,6 +273,15 @@ impl AdminComponentIndexer {
                     blocks: self.override_blocks_of_template(&template_path)?,
                     file_path: component.file_path,
                     template_path,
+                });
+            }
+        }
+        for (path, blocks) in self.native_overrides(&name)? {
+            if normalize_definition_path(&path) != normalized_path {
+                result.others.push(ComponentOverride {
+                    file_path: path.clone(),
+                    template_path: path,
+                    blocks,
                 });
             }
         }
@@ -280,13 +298,76 @@ impl AdminComponentIndexer {
         Ok(self.override_blocks.get_values_by_path_view(path)?.to_vec())
     }
 
+    /// The `<sw-block extends>` blocks of the `.override.vue` files of a
+    /// component, by file.
+    fn native_overrides(&self, name: &str) -> IndexResult<BTreeMap<String, Vec<OverrideBlock>>> {
+        let mut result: BTreeMap<String, Vec<OverrideBlock>> = BTreeMap::new();
+        let live = read_lock(&self.live);
+        for block in self.override_blocks.get_all_values_view()?.iter() {
+            if !block.file_path.is_empty()
+                && vue_component_name(&block.file_path) == name
+                && !live
+                    .native_override_blocks
+                    .contains_key(&filepath::clean(&block.file_path))
+            {
+                result
+                    .entry(filepath::clean(&block.file_path))
+                    .or_default()
+                    .push(block.clone());
+            }
+        }
+        for (path, blocks) in &live.native_override_blocks {
+            if vue_component_name(path) == name {
+                result.insert(path.clone(), blocks.clone());
+            }
+        }
+        Ok(result)
+    }
+
+    /// The component an `.override.vue` file overrides: the registered one,
+    /// or the `.vue` files of that name when nothing registers it.
+    fn native_override_target(&self, name: &str) -> IndexResult<Option<VueComponent>> {
+        if let Some(component) = self.get_effective_component(name)? {
+            return self.component_with_live_vue_document(component).map(Some);
+        }
+        let definitions = self.definition_index.get_all_values_view()?;
+        let mut paths: BTreeSet<&str> = definitions
+            .iter()
+            .map(|definition| definition.file_path.as_str())
+            .filter(|path| {
+                path.ends_with(".vue")
+                    && !is_vue_override_path(path)
+                    && vue_component_name(path) == name
+            })
+            .collect();
+        let mut result: Option<VueComponent> = None;
+        while let Some(path) = paths.pop_first() {
+            let mut component = VueComponent {
+                name: name.to_owned(),
+                definition_path: path.to_owned(),
+                ..Default::default()
+            };
+            self.populate_component_definition(&mut component)?;
+            let component = self.component_with_live_vue_document(component)?;
+            result = Some(match result {
+                Some(previous) => overlay_components(&previous, &component),
+                None => component,
+            });
+        }
+        Ok(result)
+    }
+
     /// The effective contract immediately before the registration owning
     /// `template_path`: the named parent for extend, or the base registration
-    /// plus preceding overrides for override.
+    /// plus preceding overrides for override. An `.override.vue` file comes
+    /// after every `Component.override`, whichever is loaded first.
     pub fn get_parent_component_for_template(
         &self,
         template_path: &str,
     ) -> IndexResult<Option<VueComponent>> {
+        if is_vue_override_path(template_path) {
+            return self.native_override_target(&vue_component_name(template_path));
+        }
         let Some(owner) = self.get_component_registration_by_template_path(template_path)? else {
             return Ok(None);
         };

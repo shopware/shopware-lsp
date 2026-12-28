@@ -1732,3 +1732,43 @@ fn dynamic_component_selector_and_prop_definitions() {
         assert_eq!(sorted_uris(&locations), both);
     }
 }
+
+#[test]
+fn vue_override_block_definition_navigates_to_the_component() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let index = new_index(&root.join("cache"));
+    let admin_root = root.join("Resources/app/administration/src");
+    let component = admin_root.join("acme-hint.vue");
+    // Nothing registers the component: the file name is enough.
+    index_file(
+        &index,
+        &component,
+        "<template>\n<sw-block name=\"acme_hint_text\"><p /></sw-block>\n</template>\n<script setup>\nswDefinePublic({});\n</script>",
+    );
+    let provider = AdminDefinitionProvider::new(index);
+    let source =
+        "<template><sw-block extends=\"acme_hint_text\"><sw-block-parent /></sw-block></template>";
+    let offset = find(source, "acme_hint_text") + 2;
+    let locations = at_shape(
+        &provider,
+        &admin_root.join("acme-hint.override.vue"),
+        source,
+        1,
+        offset,
+        Shape {
+            position: Some(offset),
+            language: true,
+            ..FULL
+        },
+    );
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].uri, uri(&component));
+    assert_eq!(
+        locations[0].range.start,
+        Position {
+            line: 1,
+            character: 16
+        }
+    );
+}

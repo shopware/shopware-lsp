@@ -91,6 +91,7 @@ mod dynamic_component_helpers;
 mod indexer_javascript;
 mod javascript_analysis;
 mod meteor_declaration;
+mod native_block;
 mod object_binding;
 mod patterns;
 mod privilege;
@@ -152,6 +153,8 @@ pub use javascript_analysis::*;
 #[allow(unused_imports)]
 pub use meteor_declaration::*;
 #[allow(unused_imports)]
+pub use native_block::*;
+
 pub use object_binding::*;
 #[allow(unused_imports)]
 pub use patterns::*;

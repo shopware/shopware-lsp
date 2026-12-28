@@ -418,7 +418,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 **`admin.component.block-not-found`**
 
 - Fix: Correct the block name to one the parent component's template defines; a quick fix offers the close name.
-- Exceptions: Reported only for a block name close to a parent block: a template of an extended or overridden component may define blocks of its own.
+- Exceptions: In a Twig template, reported only for a name close to a parent block, since the template may define blocks of its own. An .override.vue file can't, so there every unknown <sw-block extends> name is reported.
 
 **`admin.component.deprecated`**
 

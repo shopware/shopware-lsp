@@ -87,7 +87,11 @@ pub fn parse_template_content(content: &str) -> TemplateParseResult {
     parse_template_tree(&parsed.root(), content, &LineIndex::new(content))
 }
 
-fn utf16_source_range(line_index: &LineIndex, start: u32, end: u32) -> (u32, AdminSourceRange) {
+pub(crate) fn utf16_source_range(
+    line_index: &LineIndex,
+    start: u32,
+    end: u32,
+) -> (u32, AdminSourceRange) {
     let (line, character) = line_index.position_utf16(start);
     let (end_line, end_character) = line_index.position_utf16(end);
     (
@@ -195,6 +199,7 @@ pub fn parse_override_blocks(root: &SyntaxNode, line_index: &LineIndex) -> Vec<O
                 name: name.text().to_owned(),
                 line: line + 1,
                 calls_parent: block_calls_parent(&node),
+                ..Default::default()
             })
         })
         .filter(|block| !block.name.is_empty() && seen.insert(block.name.clone()))

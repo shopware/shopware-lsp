@@ -142,6 +142,12 @@ pub fn is_administration_twig_path(file_path: &str) -> bool {
     normalized.ends_with(".twig") && normalized.contains("/Resources/app/administration/src/")
 }
 
+/// A Vue single file component of an Administration.
+pub fn is_administration_vue_path(file_path: &str) -> bool {
+    let normalized = swlsp_uriutil::filepath::to_slash(&swlsp_uriutil::filepath::clean(file_path));
+    normalized.ends_with(".vue") && normalized.contains("/Resources/app/administration/src/")
+}
+
 pub fn decode_generator_request<T: DeserializeOwned>(raw: Option<&Value>) -> Result<T, BoxError> {
     let Some(raw) = raw else {
         return Err("missing generator request".into());

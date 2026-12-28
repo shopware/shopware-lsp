@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use swlsp_admin::{
     VueAttributeReference, VueComponent, VueComponentProp, VueDynamicComponentCandidate,
-    VueObjectBindingField, camel_to_kebab, canonical_event_name, is_component_tag,
-    is_shopware_component_tag, normalize_model_argument, normalize_prop_name,
+    VueObjectBindingField, camel_to_kebab, canonical_event_name, is_build_provided_prop,
+    is_component_tag, is_shopware_component_tag, normalize_model_argument, normalize_prop_name,
     twig_dynamic_component_selector, vue_event_payload_type, vue_event_reference_for_attribute,
     vue_model_expression_assignable, vue_model_reference_for_attribute, vue_object_binding_fields,
     vue_object_binding_names, vue_prop_allowed_values, vue_prop_reference_for_attribute,
@@ -336,7 +336,7 @@ impl AdminAnalyzer {
             return Ok(());
         }
         for prop in &component.props {
-            if !prop.required {
+            if !prop.required || is_build_provided_prop(&prop.name) {
                 continue;
             }
             if is_prop_present(&prop.name, &present_attributes)
