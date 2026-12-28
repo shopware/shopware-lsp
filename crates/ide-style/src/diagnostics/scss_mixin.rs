@@ -15,7 +15,8 @@ use swlsp_textutil::eq_ignore_case;
 use swlsp_uriutil::filepath;
 
 use crate::diagnostics::{LookupError, ProblemAnalyzer, ScssVariableIndexReadiness};
-use crate::mixins::{DocumentMixins, MixinSource, location};
+use crate::mixins::DocumentMixins;
+use crate::modules::{ModuleSource, location};
 
 pub const SCSS_MIXIN_MISSING_ARGUMENT_CODE: &str = "scss.mixin.missing-argument";
 pub const SCSS_MIXIN_INVALID_ARGUMENT_CODE: &str = "scss.mixin.invalid-argument";
@@ -85,7 +86,7 @@ impl ProblemAnalyzer for ScssMixinAnalyzer {
             }
             let definitions = &looked_up[name];
             if definitions.is_empty() {
-                if mixins.source(include) != MixinSource::Global || mixins.uses_global_module() {
+                if mixins.source(include) != ModuleSource::Global || mixins.uses_global_module() {
                     continue;
                 }
                 let known = match knows_core_mixins {

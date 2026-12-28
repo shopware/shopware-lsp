@@ -8,6 +8,7 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_theme::ThemeConfigIndexer;
 
 use super::lower_ext;
+use crate::completion::common::{protocol_range, text_edit};
 
 pub struct ThemeCompletionProvider {
     index: Arc<ThemeConfigIndexer>,
@@ -26,6 +27,15 @@ fn label_item(label: String) -> protocol::CompletionItem {
     }
 }
 
+/// The range of the SCSS variable being typed.
+fn typed_variable(request: &CompletionRequest) -> Option<protocol::Range> {
+    let (root, lines) = (request.root.as_ref()?, request.line_index()?);
+    let position = request.params.position;
+    let offset = lines.offset_utf16(position.line, position.character);
+    let typed = swlsp_parser_scss::query::typed_variable(root, offset.into())?;
+    Some(protocol_range(typed.text_range(), lines))
+}
+
 impl CompletionProvider for ThemeCompletionProvider {
     fn get_completions(
         &self,
@@ -40,11 +50,18 @@ impl CompletionProvider for ThemeCompletionProvider {
                 let Ok(fields) = self.index.all_theme_config_fields() else {
                     return Vec::new();
                 };
+                // Editors disagree on whether `$` is part of a word, so a
+                // typed one is replaced explicitly.
+                let typed = typed_variable(request);
                 let mut seen = HashSet::new();
                 fields
                     .iter()
                     .filter(|field| field.scss && seen.insert(field.key.as_str()))
-                    .map(|field| label_item(format!("${}", field.key)))
+                    .map(|field| {
+                        let mut item = label_item(format!("${}", field.key));
+                        item.text_edit = typed.map(|range| text_edit(range, item.label.clone()));
+                        item
+                    })
                     .collect()
             }
             ".twig" => {

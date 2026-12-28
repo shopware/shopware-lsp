@@ -1979,6 +1979,18 @@ Some things are not known without a running shop:
 - Twig `theme_config()` function key completion
 - Go-to-definition for theme config fields
 
+### SCSS Variables
+- Completion after `$` of the variables a stylesheet can use: those declared in
+  the stylesheets of the workspace, Bootstrap's included, and the parameters
+  and local variables in scope
+- Go-to-definition from a variable to its declaration, and find-references from
+  either of them, in `.scss` files and the style sections of `.vue` files.
+  Variables interpolated into a string are found too.
+- Find-references from a field in `theme.json` to the styles using it
+- Sass's scoping applies: a parameter or a variable of a block is not mixed up
+  with a global one of the same name. Administration and Storefront styles are
+  kept apart, and a `@use` namespace limits a variable to its module.
+
 ### SCSS Mixins
 - Mixin name completion after `@include`, which inserts the required arguments
   as placeholders
@@ -2619,7 +2631,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, go-to-definition, mixin references, unknown-variable and mixin diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, go-to-definition, variable and mixin references, unknown-variable and mixin diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 

@@ -5,7 +5,8 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_style::{Index, shares_style_area};
 
 use crate::definition::common::{ext_lower, request_offset, request_uri};
-use crate::mixins::{DocumentMixins, MixinSource, location};
+use crate::mixins::DocumentMixins;
+use crate::modules::{ModuleSource, location};
 
 /// Goes from an `@include` to the `@mixin` it uses.
 pub struct MixinDefinitionProvider {
@@ -52,7 +53,7 @@ impl GotoDefinitionProvider for MixinDefinitionProvider {
         let Some(include) = mixins.include_at(offset) else {
             return Vec::new();
         };
-        if mixins.source(include) == MixinSource::BuiltIn {
+        if mixins.source(include) == ModuleSource::BuiltIn {
             return Vec::new();
         }
         let Ok(definitions) = mixins.definitions(&include.usage.name) else {

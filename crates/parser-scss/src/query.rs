@@ -4,8 +4,9 @@
 //! construct itself) and walk up to the nearest enclosing one. Start from a
 //! token with `token.parent()`.
 
-use swlsp_syntax::{Kind, SyntaxNode, SyntaxToken};
+use swlsp_syntax::{Kind, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
+use crate::lexer;
 use crate::syntax::*;
 
 /// All nodes of `kinds` in the subtree of `root` (including `root`), in
@@ -54,6 +55,49 @@ pub fn string_value(node: &SyntaxNode) -> Option<String> {
         '"'
     };
     Some(trim_quoted(token.text(), quote).to_owned())
+}
+
+/// The variables interpolated into a quoted string token
+/// (`"#{$name}"`), as ranges of the document including the `$`. The tree
+/// keeps such a string as one token.
+pub fn interpolated_variables(string: &SyntaxToken) -> Vec<TextRange> {
+    let text = string.text();
+    let start = string.text_range().start();
+    let mut result = Vec::new();
+    let mut position = 0;
+    while let Some(open) = text[position..].find("#{").map(|index| position + index) {
+        position = open + 2;
+        if text[..open].ends_with('\\') {
+            continue;
+        }
+        let mut depth = 0usize;
+        for token in lexer::lex(&text[open + 2..]).iter() {
+            let token_start = position;
+            position += token.text.len();
+            match token.kind {
+                TK_VARIABLE => result.push(TextRange::new(
+                    start + TextSize::of(&text[..token_start]),
+                    start + TextSize::of(&text[..position]),
+                )),
+                TK_INTERPOLATION_OPEN => depth += 1,
+                TK_CLOSE_BRACE if depth == 0 => break,
+                TK_CLOSE_BRACE => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    result
+}
+
+/// The variable being typed at `offset`, from its `$` on; just the `$` when
+/// no name follows yet.
+pub fn typed_variable(root: &SyntaxNode, offset: TextSize) -> Option<SyntaxToken> {
+    root.token_at_offset(offset)
+        .left_biased()
+        .filter(|token| token.text_range().start() < offset)
+        .filter(|token| {
+            token.kind() == TK_VARIABLE || (token.kind() == TK_OPERATOR && token.text() == "$")
+        })
 }
 
 /// The nearest `SCSS_FUNCTION_CALL` at or above `node`.
@@ -165,5 +209,32 @@ mod tests {
         let parse = parse("a: f(\"FLAG");
         let string = &nodes(&parse.root(), &[SCSS_STRING])[0];
         assert_eq!(string_value(string).as_deref(), Some("FLAG"));
+    }
+
+    #[test]
+    fn variables_interpolated_into_a_string() {
+        let source =
+            r##"$é: url("<a b='#{$one}' c='#{f($two, {$three})}' d='$no'>\#{$no} é#{$four}#{");"##;
+        let parse = parse(source);
+        let string = &nodes(&parse.root(), &[SCSS_STRING])[0];
+        let names: Vec<&str> = interpolated_variables(&string_token(string).unwrap())
+            .into_iter()
+            .map(|range| &source[range])
+            .collect();
+        assert_eq!(names, ["$one", "$two", "$three", "$four"]);
+    }
+
+    #[test]
+    fn typed_variable_ends_at_the_cursor() {
+        let source = "a: $; b: $na; /* $c */";
+        let root = parse(source).root();
+        let typed = |offset: u32| {
+            typed_variable(&root, TextSize::from(offset)).map(|token| token.text().to_owned())
+        };
+        assert_eq!(typed(3), None);
+        assert_eq!(typed(4).as_deref(), Some("$"));
+        assert_eq!(typed(10).as_deref(), Some("$na"));
+        assert_eq!(typed(12).as_deref(), Some("$na"));
+        assert_eq!(typed(18), None);
     }
 }

@@ -96,3 +96,55 @@ fn mixin_definition_navigates_within_the_application() {
     assert!(at(index_of(source, "meta.badge") + 6).is_empty());
     assert!(at(index_of(source, "red")).is_empty());
 }
+
+// -- variables ----------------------------------------------------------------
+
+#[test]
+fn variable_definition_follows_scope_and_module() {
+    let root = tempfile::tempdir().unwrap();
+    let storefront = root.path().join("src/Resources/app/storefront/src/scss");
+    let shared = p(&storefront.join("_variables.scss"));
+    let theme = p(&storefront.join("_theme.scss"));
+    let administration = p(&root
+        .path()
+        .join("src/Resources/app/administration/src/variables.scss"));
+    let index = Arc::new(swlsp_style::Index::new(cache(root.path()), None).unwrap());
+    index_file(&*index, &shared, "\n$my-gap: 1px;");
+    index_file(&*index, &theme, "\n\n$my-gap: 2px;");
+    index_file(&*index, &administration, "$my-gap: 3px;");
+    index_file(
+        &*index,
+        &p(&root.path().join("src/Resources/theme.json")),
+        r#"{"config":{"fields":{"my-gap":{}}}}"#,
+    );
+    let source = "@use \"theme\"; @use \"sass:math\";
+.a { b: $my_gap; c: theme.$my-gap; d: math.$my-gap; }
+.b { $my-gap: 0;
+e: $my-gap; }";
+    let document = document(&file_uri(&p(&storefront.join("base.scss"))), source);
+    let provider = VariableDefinitionProvider::new(Some(index));
+    let at = |needle: &str| -> Vec<(String, u32, u32)> {
+        let offset = index_of(source, needle) + needle.len();
+        definitions(&provider, &request_at(&document, offset))
+            .into_iter()
+            .map(|location| {
+                let name = location.uri.rsplit('/').next().unwrap().to_owned();
+                (
+                    name,
+                    location.range.start.line,
+                    location.range.start.character,
+                )
+            })
+            .collect()
+    };
+    let place = |file: &str, line, character| (file.to_owned(), line, character);
+
+    assert_eq!(
+        at("$my_g"),
+        [place("_theme.scss", 2, 0), place("_variables.scss", 1, 0)]
+    );
+    assert_eq!(at("theme.$my"), [place("_theme.scss", 2, 0)]);
+    assert!(at("math.$my").is_empty());
+    assert_eq!(at("e: $my-gap"), [place("base.scss", 2, 5)]);
+    assert_eq!(at("{ $my"), [place("base.scss", 2, 5)]);
+}

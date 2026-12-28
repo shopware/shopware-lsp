@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use swlsp_parser_scss::query;
 use swlsp_parser_scss::syntax::{
     SCSS_ARGUMENT, SCSS_ARGUMENT_LIST, SCSS_AT_RULE, SCSS_BLOCK, SCSS_FUNCTION_CALL,
-    SCSS_INTERPOLATION, SCSS_VARIABLE, TK_AT_KEYWORD, TK_CLOSE_PAREN, TK_COLON, TK_IDENTIFIER,
-    TK_OPERATOR, TK_SEMICOLON,
+    SCSS_INTERPOLATION, SCSS_STYLESHEET, SCSS_VARIABLE, TK_AT_KEYWORD, TK_CLOSE_PAREN, TK_COLON,
+    TK_IDENTIFIER, TK_OPERATOR, TK_SEMICOLON,
 };
 use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt, SyntaxToken};
@@ -151,9 +151,16 @@ pub fn analyze_mixins(path: &str, root: &SyntaxNode) -> MixinAnalysis {
 }
 
 /// The URL each `@use` namespace of the document stands for, `None` as the
-/// namespace for `as *`.
+/// namespace for `as *`. The stylesheets of a `.vue` file are read too.
 pub fn module_namespaces(root: &SyntaxNode) -> Vec<(Option<String>, String)> {
-    root.children()
+    // A stylesheet is the root of a `.scss` file and part of a section of a
+    // `.vue` file.
+    let sections = std::iter::once(root.clone())
+        .chain(root.children())
+        .chain(root.children().flat_map(|section| section.children()))
+        .filter(|node| node.kind() == SCSS_STYLESHEET);
+    sections
+        .flat_map(|stylesheet| stylesheet.children())
         .filter(|rule| rule.kind() == SCSS_AT_RULE && at_rule_name(rule) == "use")
         .filter_map(|rule| {
             let url = rule

@@ -2,34 +2,21 @@
 //! definitions and includes, with those of the open document taken from its
 //! live tree.
 
-use swlsp_lsp_protocol as protocol;
 use swlsp_store::Result;
 use swlsp_style::{
-    ByteRange, Index, MixinAnalysis, MixinDefinition, MixinInclude, MixinUsage, SourcePosition,
-    analyze_mixins, is_module_file, module_namespaces, normalize_variable_name, shares_style_area,
+    Index, MixinAnalysis, MixinDefinition, MixinInclude, MixinUsage, analyze_mixins,
+    is_module_file, normalize_variable_name, shares_style_area,
 };
-use swlsp_syntax::{LineIndex, SyntaxNode};
-use swlsp_uriutil::filepath;
+use swlsp_syntax::SyntaxNode;
 
-/// Which stylesheet an include takes its mixin from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum MixinSource {
-    /// No namespace: any imported stylesheet.
-    Global,
-    /// The module behind a `@use` namespace.
-    Module(String),
-    /// A namespace no `@use` of the document declares.
-    UnknownModule,
-    /// A module of Sass itself (`meta.load-css`).
-    BuiltIn,
-}
+use crate::modules::{ModuleSource, Modules, is_same_file, touches};
 
 /// The mixins of one open document and the workspace behind it.
 pub(crate) struct DocumentMixins<'a> {
     index: &'a Index,
     path: &'a str,
     pub analysis: MixinAnalysis,
-    namespaces: Vec<(Option<String>, String)>,
+    modules: Modules,
 }
 
 impl<'a> DocumentMixins<'a> {
@@ -38,14 +25,12 @@ impl<'a> DocumentMixins<'a> {
             index,
             path,
             analysis: analyze_mixins(path, root),
-            namespaces: module_namespaces(root),
+            modules: Modules::of(root),
         }
     }
 
-    /// Whether `file` is the open document, whose live tree wins over its
-    /// index entry. An indexed path may use other separators on Windows.
     fn is_open(&self, file: &str) -> bool {
-        file == self.path || filepath::clean(file) == filepath::clean(self.path)
+        is_same_file(file, self.path)
     }
 
     pub fn include_at(&self, offset: u32) -> Option<&MixinInclude> {
@@ -62,31 +47,14 @@ impl<'a> DocumentMixins<'a> {
             .find(|definition| touches(definition.range, offset))
     }
 
-    pub fn source(&self, include: &MixinInclude) -> MixinSource {
-        self.namespace_source(include.namespace.as_deref())
-    }
-
-    fn namespace_source(&self, namespace: Option<&str>) -> MixinSource {
-        let Some(namespace) = namespace else {
-            return MixinSource::Global;
-        };
-        match self
-            .namespaces
-            .iter()
-            .find(|(name, _)| name.as_deref() == Some(namespace))
-        {
-            Some((_, url)) if url.starts_with("sass:") => MixinSource::BuiltIn,
-            Some((_, url)) => MixinSource::Module(url.clone()),
-            None => MixinSource::UnknownModule,
-        }
+    pub fn source(&self, include: &MixinInclude) -> ModuleSource {
+        self.modules.source(include.namespace.as_deref())
     }
 
     /// Whether `@use … as *` puts the members of a module, which may rename
     /// what it forwards, into the global scope.
     pub fn uses_global_module(&self) -> bool {
-        self.namespaces
-            .iter()
-            .any(|(namespace, _)| namespace.is_none())
+        self.modules.has_global()
     }
 
     /// Every definition of `name` in the workspace.
@@ -111,8 +79,8 @@ impl<'a> DocumentMixins<'a> {
     /// The mixins an include can name behind `namespace`, those of the open
     /// document first.
     pub fn available(&self, namespace: Option<&str>) -> Result<Vec<MixinDefinition>> {
-        let source = self.namespace_source(namespace);
-        if matches!(source, MixinSource::UnknownModule | MixinSource::BuiltIn) {
+        let source = self.modules.source(namespace);
+        if matches!(source, ModuleSource::UnknownModule | ModuleSource::BuiltIn) {
             return Ok(Vec::new());
         }
         let mut result = self.analysis.definitions.clone();
@@ -125,7 +93,7 @@ impl<'a> DocumentMixins<'a> {
                         && shares_style_area(&definition.file, self.path)
                 }),
         );
-        if let MixinSource::Module(url) = &source
+        if let ModuleSource::Module(url) = &source
             && result
                 .iter()
                 .any(|definition| is_module_file(&definition.file, url))
@@ -145,7 +113,7 @@ impl<'a> DocumentMixins<'a> {
             .iter()
             .filter(|include| {
                 normalize_variable_name(&include.usage.name) == normalized
-                    && self.source(include) != MixinSource::BuiltIn
+                    && self.source(include) != ModuleSource::BuiltIn
             })
             .map(|include| include.usage.clone())
             .collect();
@@ -166,43 +134,11 @@ impl<'a> DocumentMixins<'a> {
             .iter()
             .filter(|definition| shares_style_area(&definition.file, self.path))
             .filter(|definition| match &source {
-                MixinSource::Global => true,
-                MixinSource::Module(url) => is_module_file(&definition.file, url),
-                MixinSource::UnknownModule | MixinSource::BuiltIn => false,
+                ModuleSource::Global => true,
+                ModuleSource::Module(url) => is_module_file(&definition.file, url),
+                ModuleSource::UnknownModule | ModuleSource::BuiltIn => false,
             })
             .cloned()
             .collect()
-    }
-}
-
-/// Whether `offset` is on `range` or directly behind it, where an editor
-/// puts the cursor after a name.
-fn touches(range: ByteRange, offset: u32) -> bool {
-    offset >= range.start && offset <= range.end
-}
-
-/// The location of an occurrence, computed from the live lines when it is in
-/// the open document.
-pub(crate) fn location(
-    file: &str,
-    range: ByteRange,
-    (start, end): (SourcePosition, SourcePosition),
-    current_path: &str,
-    current_lines: &LineIndex,
-) -> protocol::Location {
-    let position = |position: SourcePosition| protocol::Position {
-        line: position.line,
-        character: position.character,
-    };
-    protocol::Location {
-        uri: swlsp_uriutil::file_uri(file),
-        range: if file == current_path {
-            swlsp_lsp::protocol_range(current_lines, range.into())
-        } else {
-            protocol::Range {
-                start: position(start),
-                end: position(end),
-            }
-        },
     }
 }

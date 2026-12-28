@@ -5,8 +5,8 @@ use swlsp_lsp::{CompletionProvider, Context};
 use swlsp_lsp_protocol as protocol;
 use swlsp_style::Index;
 
-use super::MixinCompletionProvider;
 use super::test_support::request_with_cursor;
+use super::{MixinCompletionProvider, VariableCompletionProvider};
 
 const STOREFRONT: &str = "/project/src/Resources/app/storefront/src/scss";
 
@@ -114,4 +114,87 @@ fn required_arguments_are_inserted_unless_present() {
 
     let items = complete(".a { @include ba|x(red, blue); }");
     assert_eq!(inserted(&items[0]), ("badge", 14, 17));
+}
+
+/// Completes a variable at `|` in the Storefront's `base.scss`.
+fn complete_variable(source: &str) -> Vec<protocol::CompletionItem> {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(Index::new(dir.path(), None).unwrap());
+    for (path, source) in [
+        (
+            format!("{STOREFRONT}/_variables.scss"),
+            "$my_gap: 1px; $brand: red; .a { $hidden: 1; }",
+        ),
+        (format!("{STOREFRONT}/_theme.scss"), "$themed: 1;"),
+        (format!("{STOREFRONT}/base.scss"), "$stale: 1;"),
+        (
+            "/project/src/Resources/app/administration/src/a.scss".to_owned(),
+            "$admin-only: 1;",
+        ),
+        (
+            "/project/src/Resources/theme.json".to_owned(),
+            r#"{"config":{"fields":{"brand":{}}}}"#,
+        ),
+    ] {
+        index
+            .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+            .unwrap();
+    }
+    VariableCompletionProvider::new(Some(index)).get_completions(
+        &Context::background(),
+        &request_with_cursor(&format!("file://{STOREFRONT}/base.scss"), source),
+    )
+}
+
+fn variable_labels(source: &str) -> Vec<String> {
+    complete_variable(source)
+        .into_iter()
+        .map(|item| item.label)
+        .collect()
+}
+
+#[test]
+fn visible_variables_are_offered_after_a_dollar_sign() {
+    // `$brand` is a theme field, which the theme domain offers.
+    for source in [
+        "$own: 1; .a { $in: 1; b: $|",
+        "$own: 1; .a { $in: 1; b: $|; }",
+        "$own: 1; .a { $in: 1; b: calc(1px + $m|y); }",
+        "$own: 1; @mixin m($in) { b: $|; }",
+        "$own: 1; .b { $out: 1; } @each $in in a { b: $|; }",
+        "$own: 1; .a { $in: 1; $n|: 1; }",
+        "$own: 1; @mixin m($in, $b: $|) {}",
+    ] {
+        assert_eq!(
+            variable_labels(source),
+            ["$in", "$my_gap", "$own", "$themed"],
+            "{source}"
+        );
+    }
+    assert_eq!(variable_labels("$o|: 1;"), ["$my_gap", "$themed"]);
+}
+
+#[test]
+fn variables_are_not_offered_elsewhere() {
+    for source in [
+        ".a { b: |; }",
+        ".a { b: |$my; }",
+        "/* $| */",
+        "@mixin m($|) {}",
+        "@mixin m($a, $na|) {}",
+        "@each $| in a {}",
+        "@use \"sass:math\"; .a { b: math.$|; }",
+    ] {
+        let labels = variable_labels(source);
+        assert!(labels.is_empty(), "{source}: {labels:?}");
+    }
+}
+
+#[test]
+fn a_variable_is_replaced_from_its_dollar_sign_on() {
+    let items = complete_variable(".a { b: $m|x; }");
+    assert_eq!(inserted(&items[0]), ("$my_gap", 8, 11));
+    let items = complete_variable("@use \"theme\" as t; .a { b: t.$|; }");
+    assert_eq!(items.len(), 1);
+    assert_eq!(inserted(&items[0]), ("$themed", 29, 30));
 }

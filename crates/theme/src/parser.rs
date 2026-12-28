@@ -1,5 +1,5 @@
 use swlsp_parser_json::syntax::{JSON_OBJECT, JSON_STRING};
-use swlsp_syntax::{LineIndex, SyntaxNodeExt, Tree};
+use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextSize, Tree};
 
 use crate::json::{
     boolean_value, integer_value, pair_key, pair_value, pairs, property, root_value, string_value,
@@ -32,11 +32,7 @@ pub fn parse_theme_config_tree(
     let root = root_value(&tree.root())
         .filter(|root| root.kind() == JSON_OBJECT)
         .ok_or(ThemeConfigError::RootNotObject)?;
-    let Some(fields) = property(&root, "config")
-        .filter(|config| config.kind() == JSON_OBJECT)
-        .and_then(|config| property(&config, "fields"))
-        .filter(|fields| fields.kind() == JSON_OBJECT)
-    else {
+    let Some(fields) = config_fields(&root) else {
         return Ok(Vec::new());
     };
 
@@ -92,6 +88,28 @@ pub fn parse_theme_config_tree(
     Ok(result)
 }
 
+/// The key of the field whose name is at `offset`, when it is an SCSS
+/// variable too.
+pub fn scss_field_at(root: &SyntaxNode, offset: u32) -> Option<String> {
+    let offset = TextSize::from(offset);
+    pairs(&config_fields(&root_value(root)?)?).find_map(|pair| {
+        let key = pair_key(&pair)?;
+        let value = pair_value(&pair).filter(|value| value.kind() == JSON_OBJECT)?;
+        let in_scss = property(&value, "scss")
+            .and_then(|node| boolean_value(&node))
+            .unwrap_or(true);
+        (in_scss && key.range_trimmed_trivia().contains_inclusive(offset))
+            .then(|| string_value(&key))
+    })
+}
+
+fn config_fields(root: &SyntaxNode) -> Option<SyntaxNode> {
+    property(root, "config")
+        .filter(|config| config.kind() == JSON_OBJECT)
+        .and_then(|config| property(&config, "fields"))
+        .filter(|fields| fields.kind() == JSON_OBJECT)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -136,5 +154,17 @@ mod tests {
             parse_theme_config(b"{\"config\": []}", "theme.json").unwrap(),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn scss_field_at_the_cursor() {
+        let source = r#"{"config": {"fields": {"color": {"type": "color"}, "logo": {"scss": false}}}, "color": {}}"#;
+        let root = swlsp_parser_json::parse(source).tree.root();
+        let at = |needle: &str| scss_field_at(&root, source.find(needle).unwrap() as u32);
+        assert_eq!(at("\"color\"").as_deref(), Some("color"));
+        assert_eq!(at("olor").as_deref(), Some("color"));
+        for needle in ["\"type", "logo", "\"color\": {}}", "config"] {
+            assert_eq!(at(needle), None, "{needle}");
+        }
     }
 }

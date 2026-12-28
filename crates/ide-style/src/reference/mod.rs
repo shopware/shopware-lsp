@@ -5,9 +5,11 @@
 
 mod mixin;
 mod style;
+mod variable;
 
 pub use mixin::MixinReferenceProvider;
 pub use style::StyleClassReferenceProvider;
+pub use variable::VariableReferenceProvider;
 // What the reference providers of all domains share.
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::reference::*;

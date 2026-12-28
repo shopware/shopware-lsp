@@ -15,6 +15,7 @@ swlsp-syntax.workspace = true
 swlsp-store = { path = "../store" }
 swlsp-style = { path = "../style" }
 swlsp-shopware = { path = "../shopware" }
+swlsp-theme = { path = "../theme" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-indexer = { path = "../indexer" }

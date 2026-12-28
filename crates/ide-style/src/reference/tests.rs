@@ -155,3 +155,63 @@ fn mixin_references_connect_definition_and_includes() {
     let locations = references(&provider, &request(&include, offset, false));
     assert_eq!(locations.len(), 3);
 }
+
+#[test]
+fn variable_references_connect_declarations_usages_and_theme_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let storefront = root.path().join("src/Resources/app/storefront/src/scss");
+    let variables = storefront.join("_variables.scss");
+    let base = storefront.join("base.scss");
+    let other = storefront.join("other.scss");
+    let theme = root.path().join("src/Resources/theme.json");
+    let administration = root
+        .path()
+        .join("src/Resources/app/administration/src/a.scss");
+    let index = Arc::new(swlsp_style::Index::new(cache.path(), None).unwrap());
+    let variables_source = "$gap: 1px !default;";
+    let base_source = "@mixin m($gap) { a: $gap; }\n.a { b: $gap; c: \"#{$gap}\"; }";
+    let theme_source = r#"{"config":{"fields":{"gap":{"type":"text"}}}}"#;
+    for (path, source) in [
+        (&variables, variables_source),
+        (&base, ".stale { b: $gap $gap $gap; }"),
+        (&other, ".c { b: $gap; }"),
+        (&theme, theme_source),
+        (&administration, ".d { b: $gap; }"),
+    ] {
+        self::index(index.as_ref(), path, source);
+    }
+    let provider = VariableReferenceProvider::new(Some(index));
+    let uris = |paths: &[&std::path::PathBuf]| -> Vec<String> {
+        paths.iter().map(|path| file_uri(&p(path))).collect()
+    };
+
+    let declaration = document(&variables, variables_source, 1);
+    let locations = references(&provider, &request(&declaration, 2, false));
+    assert_uris_match(&locations, &uris(&[&base, &base, &base, &other]));
+
+    let usage = document(&base, base_source, 2);
+    let offset = base_source.find("b: $gap").unwrap() + 4;
+    let locations = references(&provider, &request(&usage, offset, false));
+    assert_uris_match(&locations, &uris(&[&base, &base, &other]));
+    let locations = references(&provider, &request(&usage, offset, true));
+    assert_uris_match(
+        &locations,
+        &uris(&[&base, &base, &other, &variables, &theme]),
+    );
+
+    // A parameter has nothing to do with the global variable.
+    let parameter = base_source.find("$gap").unwrap() + 1;
+    let locations = references(&provider, &request(&usage, parameter, true));
+    assert_uris_match(&locations, &uris(&[&base, &base]));
+    let locations = references(&provider, &request(&usage, parameter, false));
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].range.start.character, 20);
+
+    let field = document(&theme, theme_source, 1);
+    let offset = theme_source.find("gap").unwrap();
+    let locations = references(&provider, &request(&field, offset, false));
+    assert_uris_match(&locations, &uris(&[&base, &base, &base, &other]));
+    let locations = references(&provider, &request(&field, 3, true));
+    assert!(locations.is_empty());
+}
