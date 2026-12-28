@@ -466,6 +466,27 @@ fn remove_files_batches_state_deletion() {
     assert_eq!(tracked(&scanner, Path::new("/survivor.php")), 1);
 }
 
+/// A late removal of the watcher must not drop a file written again since.
+#[test]
+fn a_file_that_came_back_stays_indexed() {
+    let root = tempfile::tempdir().unwrap();
+    let back = write(&root.path().join("back.php"), "<?php");
+    let gone = write(&root.path().join("gone.php"), "<?php");
+    let mut scanner = scanner(root.path(), &root.path().join("scanner.db"), None);
+    scanner.add_indexer(Arc::new(ControlledIndexer::default()));
+    scanner
+        .index_files(&none(), &[text(&back), text(&gone)])
+        .unwrap();
+    std::fs::remove_file(&gone).unwrap();
+    let left = scanner
+        .inner
+        .remove_missing_files(&none(), vec![text(&back), text(&gone)])
+        .unwrap();
+    assert_eq!(left, [text(&back)]);
+    assert!(scanner.is_indexed(&text(&back)).unwrap());
+    assert!(!scanner.is_indexed(&text(&gone)).unwrap());
+}
+
 #[test]
 fn honors_cancelled_token() {
     let root = tempfile::tempdir().unwrap();

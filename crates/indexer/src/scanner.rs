@@ -914,6 +914,27 @@ impl Inner {
         Ok(())
     }
 
+    /// Removes the reported paths that are still gone and returns the others.
+    /// A file can come back while its removal waits in the watcher; whoever
+    /// wrote it may have indexed it by then, and expects it to stay indexed.
+    pub(crate) fn remove_missing_files(
+        &self,
+        cancel: &CancelToken,
+        paths: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let operation = lock(&self.operation);
+        let (back, gone): (Vec<String>, Vec<String>) = paths
+            .into_iter()
+            .partition(|path| fs::metadata(path).is_ok_and(|metadata| metadata.is_file()));
+        if !gone.is_empty() {
+            self.remove_files_locked(cancel, &gone)?;
+            self.refresh_workspace_symbols(cancel, Some(&gone))?;
+            self.refresh_skipped_files(&gone);
+        }
+        drop(operation);
+        Ok(back)
+    }
+
     /// Removes stale entries during `index_all` before bulk population; the
     /// full workspace-symbol reconciliation runs once the scan settles.
     fn remove_stale_files(&self, cancel: &CancelToken, paths: &[String]) -> Result<()> {
