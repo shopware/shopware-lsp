@@ -148,7 +148,7 @@ pub(crate) fn classify_variable(variable: &SyntaxNode) -> Role {
         && before_at_rule_block(variable, &at_rule)
     {
         let role = match at_rule_name(&at_rule).as_str() {
-            "mixin" | "function" if leading_argument_variable(variable) => Some(Role::Parameter),
+            "mixin" | "function" if is_parameter(variable) => Some(Role::Parameter),
             "each" if direct_variable_before_identifier(variable, &at_rule, "in") => {
                 Some(Role::LoopVariable)
             }
@@ -228,6 +228,17 @@ fn leading_argument_variable(variable: &SyntaxNode) -> bool {
     variable
         .ancestor_or_self_of_kind(SCSS_ARGUMENT)
         .is_some_and(|argument| first_variable(&argument).as_ref() == Some(variable))
+}
+
+/// Whether `variable` is a parameter of the rule around it and not an
+/// argument of a call in a default value (`$b: fn($a)`).
+fn is_parameter(variable: &SyntaxNode) -> bool {
+    leading_argument_variable(variable)
+        && variable
+            .ancestors()
+            .filter(|node| node.kind() == SCSS_ARGUMENT)
+            .count()
+            == 1
 }
 
 fn leading_named_argument_variable(variable: &SyntaxNode) -> bool {

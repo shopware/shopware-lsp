@@ -2057,6 +2057,9 @@ Some things are not known without a running shop:
 - Sass's scoping applies: a parameter or a variable of a block is not mixed up
   with a global one of the same name. Administration and Storefront styles are
   kept apart, and a `@use` namespace limits a variable to its module.
+- Rename of a variable, from its declaration or a usage. A parameter is renamed
+  together with the named arguments of its calls (see
+  [SCSS Rename](#scss-rename)).
 
 ### SCSS Imports
 - Path completion in `@import`, `@use`, `@forward` and `meta.load-css`, one
@@ -2085,6 +2088,7 @@ Some things are not known without a running shop:
   (`scss.mixin.unknown`)
 - Administration and Storefront styles are kept apart, and a `@use` namespace
   limits an include to its module
+- [Rename](#scss-rename) of the mixin and its parameters
 
 ### SCSS Functions
 - Function name completion in values, which inserts the required arguments as
@@ -2100,6 +2104,31 @@ Some things are not known without a running shop:
   (`scss.function.invalid-argument`). A function that is not defined is not
   reported, because Sass writes its call to the CSS. A function named like one
   of CSS or Sass, such as `scale`, is only checked in the file defining it.
+- [Rename](#scss-rename) of the function and its parameters
+
+### SCSS Rename
+
+Rename changes a variable, parameter, mixin or function in every stylesheet that
+can use it, unsaved changes included. Names interpolated into a string or a
+`/* */` comment and those passed to `mixin-exists()`, `get-function()` and
+similar functions follow; plain mentions in comments do not. Each changed stylesheet is read again to make sure that every
+name in it still means the same.
+
+A rename is refused, with the reason, when:
+
+- an installed package (below `vendor` or `node_modules`) declares the name, or
+  uses it in the Storefront. A theme that sets `$primary` cannot rename it.
+- the variable is a field of a `theme.json`: shops save their settings under the
+  field's name
+- the new name is already used, or a local variable of that name would take over
+- a function has the same name as one of CSS or Sass, or is passed by name to
+  another one (`map-loop($map, name)`)
+- calls name a parameter of a mixin or function that has several definitions
+- a `@forward` rule lists the mixin or function
+
+Names that PHP or the `<css>` element of a `config.xml` gives to the theme
+compiler, and prefixes added with `@forward … as`, are not followed. Shopware's
+own use of a variable is only known when its styles are in the workspace.
 
 ### Admin Component Support
 - Native `.vue` single-file component support preserves one lossless tree with
@@ -2737,7 +2766,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, hover, signature help, go-to-definition, variable, mixin and function references, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, hover, signature help, go-to-definition, variable, mixin and function references and rename, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 
