@@ -72,7 +72,7 @@ fn document(path: &[Step], value: Value) -> String {
 
 /// The fields the format expects where it met [`UNKNOWN`].
 fn expected(error: &ConfigError) -> BTreeSet<String> {
-    let ConfigError::Decode(message) = error else {
+    let ConfigError::Decode { message, .. } = error else {
         panic!("{error}");
     };
     assert!(message.contains(UNKNOWN), "{message}");

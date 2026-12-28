@@ -10,6 +10,10 @@ use crate::entity::{Entity, EntityField, Kind};
 pub const MAIN_LOCALE: &str = "en-GB";
 const DEFAULT_LOCALES: [&str; 2] = ["de-DE", MAIN_LOCALE];
 
+/// Entities the Administration has more for than for any other.
+pub(crate) const PRODUCT: &str = "product";
+pub(crate) const TAG: &str = "tag";
+
 /// The card fields derived from the entity are put in.
 pub const DEFAULT_CARD: &str = "general";
 
@@ -45,6 +49,8 @@ pub struct Module {
     pub acl: Option<Acl>,
     pub listing: Listing,
     pub detail: Detail,
+    /// The to-many associations no card names and none is derived for.
+    pub left_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +64,11 @@ pub struct Acl {
     pub parent: Option<String>,
     /// The entities a viewer reads besides the one of the module.
     pub read: Vec<String>,
+    /// What an editor may do besides updating the entity of the module.
+    pub write: Vec<String>,
+    /// Whether the detail page shows and uploads media, which has roles of
+    /// its own.
+    pub media: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,7 +82,12 @@ pub struct Listing {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
+    /// The key of the column in the description: the property of the entity.
     pub property: String,
+    /// What the grid reads: the label of the record for an association.
+    pub accessor: String,
+    /// Whether the property is an association the list has to load.
+    pub association: bool,
     pub label: Labels,
     pub sortable: bool,
     pub align: Option<Align>,
@@ -83,13 +99,15 @@ pub struct Column {
 }
 
 /// How a cell shows its value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cell {
     Text,
     /// A check mark or a cross.
     Bool,
     /// The time in the format of the user.
     Time,
+    /// The records of a to-many association by this property.
+    Names(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +127,9 @@ pub struct Card {
 pub struct Field {
     /// The key of the field in the description: the property of the entity.
     pub name: String,
+    /// Whether the input edits the records of a to-many association, which
+    /// the page has to load.
+    pub association: bool,
     /// The property the input writes: the foreign key of an association.
     pub model: String,
     pub label: Labels,
@@ -134,8 +155,16 @@ pub enum Input {
         entity: String,
         label_property: String,
     },
+    /// Records of a many-to-many association.
+    EntityMultiSelect {
+        entity: String,
+        label_property: String,
+    },
+    Media,
     Custom {
         name: String,
+        /// The argument of `v-model`.
+        model: Option<String>,
     },
 }
 
@@ -220,7 +249,7 @@ fn in_list(field: &EntityField) -> bool {
 }
 
 /// The input of a field in a form, `None` when a form has none for it.
-fn derived_input(field: &EntityField) -> Option<Input> {
+fn derived_input(field: &EntityField, version: u32) -> Option<Input> {
     if field.read_only {
         return None;
     }
@@ -234,17 +263,31 @@ fn derived_input(field: &EntityField) -> Option<Input> {
         Kind::Bool => Input::Switch,
         Kind::Date => Input::Date,
         Kind::DateTime => Input::Datetime,
+        Kind::ManyToOne
+            if version >= 2 && field.target_entity == "media" && !field.foreign_key.is_empty() =>
+        {
+            Input::Media
+        }
+        Kind::ManyToMany if version >= 2 && !field.target_entity.is_empty() => {
+            Input::EntityMultiSelect {
+                entity: field.target_entity.clone(),
+                label_property: field.target_label.clone(),
+            }
+        }
         Kind::ManyToOne if !field.foreign_key.is_empty() && !field.target_entity.is_empty() => {
             Input::EntitySelect {
                 entity: field.target_entity.clone(),
                 label_property: field.target_label.clone(),
             }
         }
-        Kind::ManyToOne | Kind::Timestamp | Kind::Other => return None,
+        Kind::ManyToOne | Kind::ManyToMany | Kind::OneToMany | Kind::Timestamp | Kind::Other => {
+            return None;
+        }
     })
 }
 
 struct Resolver<'a> {
+    version: u32,
     name: &'a str,
     module: &'a config::Module,
     entity: &'a Entity,
@@ -324,6 +367,21 @@ impl Resolver<'_> {
                     None
                 }
             };
+            if field.kind == Kind::OneToMany {
+                self.problem(
+                    &["listing", "columns", &field.name],
+                    format!(
+                        "Field \"{}\" is a one-to-many association, which a list cannot show",
+                        field.name
+                    ),
+                );
+                continue;
+            }
+            let label = match field.target_label.as_str() {
+                "" => "id",
+                label => label,
+            };
+            let association = matches!(field.kind, Kind::ManyToOne | Kind::ManyToMany);
             let position = column
                 .position
                 .unwrap_or((index as i64 + 1) * POSITION_STEP);
@@ -331,10 +389,15 @@ impl Resolver<'_> {
                 position,
                 Column {
                     property: field.name.clone(),
+                    accessor: match field.kind {
+                        Kind::ManyToOne => format!("{}.{label}", field.name),
+                        _ => field.name.clone(),
+                    },
+                    association,
                     label: labels(&column.label, &humanize(&field.name), &self.locales),
                     sortable: column
                         .sortable
-                        .unwrap_or(field.kind != Kind::ManyToOne && field.kind != Kind::Other),
+                        .unwrap_or(!matches!(field.kind, Kind::ManyToMany | Kind::Other)),
                     align: column.align.or(match field.kind {
                         Kind::Int | Kind::Float => Some(Align::Right),
                         _ => None,
@@ -346,6 +409,7 @@ impl Resolver<'_> {
                         _ if editable => Cell::Text,
                         Kind::Bool => Cell::Bool,
                         Kind::DateTime | Kind::Timestamp => Cell::Time,
+                        Kind::ManyToMany => Cell::Names(label.to_owned()),
                         _ => Cell::Text,
                     },
                 },
@@ -367,8 +431,13 @@ impl Resolver<'_> {
                 if self.entity.field(&sorting.field).is_none() {
                     self.unknown_field(&["listing", "sorting", "field"], &sorting.field);
                 }
+                // An association is sorted like its column.
+                let sorted = columns
+                    .iter()
+                    .find(|column| column.property == sorting.field)
+                    .map_or(&sorting.field, |column| &column.accessor);
                 (
-                    sorting.field.clone(),
+                    sorted.clone(),
                     sorting.direction == Some(Direction::Descending),
                 )
             }
@@ -398,7 +467,7 @@ impl Resolver<'_> {
         configured: &config::Field,
     ) -> Option<Field> {
         let path = ["detail", "cards", card, "fields", field.name.as_str()];
-        let derived = derived_input(field);
+        let derived = derived_input(field, self.version);
         let mut props = Props::new();
         let input = match &configured.component {
             None => derived,
@@ -449,18 +518,30 @@ impl Resolver<'_> {
                         entity,
                         label_property,
                         props,
-                    } => (
-                        Input::EntitySelect {
-                            entity: entity.clone().unwrap_or(field.target_entity.clone()),
-                            label_property: label_property
-                                .clone()
-                                .unwrap_or(field.target_label.clone()),
+                    } => {
+                        let entity = entity.clone().unwrap_or(field.target_entity.clone());
+                        let label_property =
+                            label_property.clone().unwrap_or(field.target_label.clone());
+                        let input = match field.kind {
+                            Kind::ManyToMany => Input::EntityMultiSelect {
+                                entity,
+                                label_property,
+                            },
+                            _ => Input::EntitySelect {
+                                entity,
+                                label_property,
+                            },
+                        };
+                        (input, props)
+                    }
+                    Component::Media { props } => (Input::Media, props),
+                    Component::Custom { name, model, props } => (
+                        Input::Custom {
+                            name: name.clone(),
+                            model: model.clone(),
                         },
                         props,
                     ),
-                    Component::Custom { name, props } => {
-                        (Input::Custom { name: name.clone() }, props)
-                    }
                 };
                 props = given.clone();
                 Some(input)
@@ -476,6 +557,35 @@ impl Resolver<'_> {
             );
             return None;
         };
+        // A to-many association is edited by an input for its records.
+        let to_many = matches!(field.kind, Kind::ManyToMany | Kind::OneToMany);
+        let fits = match &input {
+            Input::EntityMultiSelect { .. } => field.kind == Kind::ManyToMany,
+            Input::Custom { .. } => true,
+            _ => !to_many,
+        };
+        if !fits {
+            self.problem(
+                &[&path[..], &["component"]].concat(),
+                match field.kind {
+                    Kind::ManyToMany => format!(
+                        "Field \"{}\" is a many-to-many association: use the type \"entity-select\" or a \"custom\" component",
+                        field.name
+                    ),
+                    _ => format!(
+                        "Field \"{}\" is a one-to-many association: only a \"custom\" component can edit it",
+                        field.name
+                    ),
+                },
+            );
+            return None;
+        }
+        if input == Input::Media && !configured.help_text.is_empty() {
+            self.problem(
+                &[&path[..], &["helpText"]].concat(),
+                "A media field shows no help text".to_owned(),
+            );
+        }
         match &mut input {
             Input::Select(choices) if choices.is_empty() => {
                 *choices = field
@@ -496,6 +606,10 @@ impl Resolver<'_> {
             Input::EntitySelect {
                 entity,
                 label_property,
+            }
+            | Input::EntityMultiSelect {
+                entity,
+                label_property,
             } => {
                 if entity.is_empty() {
                     self.problem(
@@ -511,13 +625,16 @@ impl Resolver<'_> {
         }
         // An association is written through its foreign key.
         let model = match (&input, field.kind) {
-            (Input::EntitySelect { .. }, Kind::ManyToOne) if !field.foreign_key.is_empty() => {
+            (Input::EntitySelect { .. } | Input::Media | Input::Custom { .. }, Kind::ManyToOne)
+                if !field.foreign_key.is_empty() =>
+            {
                 field.foreign_key.clone()
             }
             _ => field.name.clone(),
         };
         Some(Field {
             name: field.name.clone(),
+            association: to_many,
             model,
             label: labels(&configured.label, &humanize(&field.name), &self.locales),
             help_text: optional_labels(&configured.help_text, &self.locales),
@@ -572,7 +689,7 @@ impl Resolver<'_> {
                     && card == DEFAULT_CARD
                     && !placed.contains_key(field.name.as_str())
                     && !foreign_keys.contains(field.name.as_str())
-                    && derived_input(field).is_some();
+                    && derived_input(field, self.version).is_some();
                 let enabled = match named {
                     Some(named) => named.enable.unwrap_or(true),
                     None => derived,
@@ -622,7 +739,13 @@ fn valid_key(name: &str) -> bool {
 
 /// Resolves the module `name` against its entity. The module is usable
 /// only without problems.
-pub fn resolve(name: &str, module: &config::Module, entity: &Entity) -> (Module, Vec<Problem>) {
+/// `version` is the one of the description.
+pub fn resolve(
+    name: &str,
+    module: &config::Module,
+    entity: &Entity,
+    version: u32,
+) -> (Module, Vec<Problem>) {
     let mut locales: Vec<String> = module.locales.keys().cloned().collect();
     if locales.is_empty() {
         locales = DEFAULT_LOCALES.map(str::to_owned).to_vec();
@@ -632,6 +755,7 @@ pub fn resolve(name: &str, module: &config::Module, entity: &Entity) -> (Module,
         locales.sort();
     }
     let mut resolver = Resolver {
+        version,
         name,
         module,
         entity,
@@ -666,18 +790,49 @@ pub fn resolve(name: &str, module: &config::Module, entity: &Entity) -> (Module,
         position: module.navigation.position.unwrap_or(100),
     });
     let acl = (module.acl.enable != Some(false)).then(|| {
-        let mut read: Vec<String> = detail
-            .cards
-            .iter()
-            .flat_map(|card| &card.fields)
-            .filter_map(|field| match &field.input {
-                Input::EntitySelect { entity, .. } => Some(entity.clone()),
-                _ => None,
-            })
-            .filter(|target| *target != entity.name)
+        let fields = || detail.cards.iter().flat_map(|card| &card.fields);
+        let mut read: BTreeSet<&str> = BTreeSet::new();
+        let mut write: BTreeSet<String> = BTreeSet::new();
+        for field in fields() {
+            if let Input::EntitySelect { entity, .. } | Input::EntityMultiSelect { entity, .. } =
+                &field.input
+            {
+                read.insert(entity);
+                if entity == PRODUCT {
+                    // A variant is named by its options.
+                    read.extend(["property_group", "property_group_option"]);
+                }
+            }
+            if !field.association {
+                continue;
+            }
+            let Some(association) = entity.field(&field.name) else {
+                continue;
+            };
+            read.insert(&association.target_entity);
+            if !association.mapping_entity.is_empty() {
+                let mapping = &association.mapping_entity;
+                write.insert(format!("{mapping}:create"));
+                write.insert(format!("{mapping}:delete"));
+            }
+            if association.target_entity == TAG {
+                // The select creates the tag it does not find.
+                write.insert(format!("{TAG}:create"));
+            }
+        }
+        for column in &listing.columns {
+            if let Some(field) = entity
+                .field(&column.property)
+                .filter(|_| column.association)
+            {
+                read.insert(&field.target_entity);
+            }
+        }
+        let read: Vec<String> = read
+            .into_iter()
+            .filter(|target| !target.is_empty() && *target != entity.name)
+            .map(str::to_owned)
             .collect();
-        read.sort();
-        read.dedup();
         Acl {
             parent: module.acl.parent.clone().or_else(|| {
                 let parent = navigation.as_ref()?.parent.as_str();
@@ -695,8 +850,25 @@ pub fn resolve(name: &str, module: &config::Module, entity: &Entity) -> (Module,
                 )
             }),
             read,
+            write: write.into_iter().collect(),
+            media: fields().any(|field| field.input == Input::Media),
         }
     });
+    let left_out = entity
+        .fields
+        .iter()
+        .filter(|field| matches!(field.kind, Kind::ManyToMany | Kind::OneToMany))
+        .filter(|field| {
+            module.detail.auto != Some(false)
+                && !module
+                    .detail
+                    .cards
+                    .values()
+                    .any(|card| card.fields.contains_key(&field.name))
+                && derived_input(field, version).is_none()
+        })
+        .map(|field| field.name.clone())
+        .collect();
     let locales = resolver.locales.clone();
     let title = humanize(&entity.name);
     let resolved = Module {
@@ -715,6 +887,7 @@ pub fn resolve(name: &str, module: &config::Module, entity: &Entity) -> (Module,
         acl,
         listing,
         detail,
+        left_out,
         locales,
     };
     (resolved, resolver.problems)

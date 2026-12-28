@@ -86,6 +86,9 @@ pub struct AdminModuleGenerateResponse {
     pub primary_file_uri: String,
     /// The names of every module the plugin describes.
     pub modules: Vec<String>,
+    /// What the pages leave out although the entity has it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

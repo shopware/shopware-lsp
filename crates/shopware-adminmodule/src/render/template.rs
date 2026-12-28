@@ -4,7 +4,11 @@ use serde_json::Value;
 
 use super::{Names, Style, attribute, capitalized, kebab, options_name, snake};
 use crate::config::NumberType;
-use crate::resolve::{Card, Cell, Column, Field, Input};
+use crate::resolve::{Card, Cell, Column, Field, Input, PRODUCT, TAG};
+
+/// The computed properties the product selects of a page share.
+pub(super) const PRODUCT_CONTEXT: &str = "productContext";
+pub(super) const PRODUCT_CRITERIA: &str = "productCriteria";
 
 /// Lines of a template: Twig blocks around Vue markup.
 #[derive(Default)]
@@ -239,7 +243,11 @@ fn column_markup(template: &mut Template, style: Style, block: &str, column: &Co
         &format!("{block}_grid_columns_{}", snake(property)),
         |template| {
             template.open("template", &[format!("#column-{property}=\"{{ item }}\"")]);
-            if column.cell == Cell::Time {
+            if let Cell::Names(name) = &column.cell {
+                template.line(&format!(
+                    "{{{{ ({value} || []).map((entry) => entry.translated?.{name} || entry.{name}).join(', ') }}}}"
+                ));
+            } else if column.cell == Cell::Time {
                 template.element(
                     "sw-time-ago",
                     &[plain("v-if", &value), bound("date", &value)],
@@ -274,6 +282,19 @@ fn passed_prop(name: &str, value: &Value) -> String {
     }
 }
 
+/// What the text editor makes of an empty text.
+const EMPTY_TEXT: &str = "<p></p>";
+
+/// A variant has no name of its own: it inherits the one of its product and
+/// is told apart by its options.
+fn product_attributes() -> [String; 3] {
+    [
+        "display-variants".to_owned(),
+        bound("context", PRODUCT_CONTEXT),
+        bound("criteria", PRODUCT_CRITERIA),
+    ]
+}
+
 fn field_markup(template: &mut Template, names: &Names, class: &str, field: &Field) {
     let style = names.style;
     let snippet = |part: &str| names.snippet(&format!("detail.fields.{}.{part}", field.name));
@@ -305,7 +326,23 @@ fn field_markup(template: &mut Template, names: &Names, class: &str, field: &Fie
                 "sw-text-editor"
             }
             .to_owned(),
-            vec![model(names.model())],
+            if meteor {
+                // The editor takes an empty value for markup it would
+                // change and locks itself. An empty text stays null, so
+                // that it is missing and falls back to the main language.
+                vec![
+                    bound(
+                        "model-value",
+                        &format!("item.{} || '{EMPTY_TEXT}'", field.model),
+                    ),
+                    format!(
+                        "@update:model-value=\"item.{} = $event === '{EMPTY_TEXT}' ? null : $event || null\"",
+                        field.model
+                    ),
+                ]
+            } else {
+                vec![model(names.model())]
+            },
         ),
         Input::Number(kind) => (
             if meteor {
@@ -375,16 +412,50 @@ fn field_markup(template: &mut Template, names: &Names, class: &str, field: &Fie
         Input::EntitySelect {
             entity,
             label_property,
-        } => (
-            "sw-entity-single-select".to_owned(),
-            vec![
+        } => {
+            let mut attributes = vec![
                 model("v-model:value"),
                 plain("entity", entity),
                 plain("label-property", label_property),
                 "show-clearable-button".to_owned(),
-            ],
+            ];
+            if entity == PRODUCT {
+                attributes.extend(product_attributes());
+            }
+            ("sw-entity-single-select".to_owned(), attributes)
+        }
+        Input::EntityMultiSelect {
+            entity,
+            label_property,
+        } => {
+            let mut attributes = vec![
+                model("v-model:entity-collection"),
+                plain("label-property", label_property),
+            ];
+            if entity == PRODUCT {
+                attributes.extend(product_attributes());
+            }
+            (
+                if entity == TAG {
+                    "sw-entity-tag-select"
+                } else {
+                    "sw-entity-multi-select"
+                }
+                .to_owned(),
+                attributes,
+            )
+        }
+        Input::Media => ("sw-media-field".to_owned(), vec![model("v-model:value")]),
+        Input::Custom {
+            name,
+            model: argument,
+        } => (
+            name.clone(),
+            vec![match argument {
+                Some(argument) => model(&format!("v-model:{argument}")),
+                None => model(names.model()),
+            }],
         ),
-        Input::Custom { name } => (name.clone(), vec![model(names.model())]),
     };
     attributes.push(plain(
         "class",
@@ -417,9 +488,12 @@ fn field_markup(template: &mut Template, names: &Names, class: &str, field: &Fie
             &format!("$t('{}')", snippet("helpText")),
         ));
     }
-    attributes.push(bound("error", &error_name(&field.model)));
+    // The media field has no place for an error.
+    if field.input != Input::Media {
+        attributes.push(bound("error", &error_name(&field.model)));
+    }
     attributes.push(bound("disabled", "!allowSave"));
-    if field.required {
+    if field.required && field.input != Input::Media {
         attributes.push("required".to_owned());
     }
     attributes.extend(

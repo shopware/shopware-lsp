@@ -46,7 +46,9 @@ other clients call `shopware/admin/module/describe` (see
 
 Over MCP, `shopware_admin_module` does both steps in one call: it adds the
 entities it is given to the description and writes every file of the modules.
-After an edit of the description, call it again without entities.
+After an edit of the description, call it again without entities. A call
+that names entities also returns the [format](../crates/shopware-adminmodule/format.yaml)
+as a commented example, and `notes` name the associations the pages leave out.
 
 ## What is derived
 
@@ -60,8 +62,10 @@ After an edit of the description, call it again without entities.
 | `BoolField` | switch | yes |
 | `DateField`, `DateTimeField` | date picker | yes |
 | `ManyToOneAssociationField` | entity select, written through its foreign key | no |
+| `ManyToOneAssociationField` to `media` | media field: upload, pick, preview | no |
+| `ManyToManyAssociationField` | select of several records; for `tag` one that also creates tags | no |
 | `createdAt` | none | yes |
-| identifiers, versions, JSON, blobs, to-many associations | none | no |
+| identifiers, versions, JSON, blobs, one-to-many associations | none | no |
 | write protected, runtime and computed fields | none | no |
 
 - A required field is required in the form.
@@ -74,6 +78,13 @@ After an edit of the description, call it again without entities.
   format of the user (`sw-time-ago`). Each of these cells is a block,
   `<name>_list_grid_columns_<field>`. A column with `inlineEdit` keeps the
   cell of the grid.
+- An association named in `columns` shows the name of its record, or the
+  names of its records.
+- The pages load the associations they show, and the roles may read them.
+  An editor may also write the mapping entity of a many-to-many association
+  (`acme_review_tag:create`, `:delete`), create tags, and use the media
+  library, when the form has an input for them.
+- A select of products finds variants, by their options.
 - Labels are derived from the property name: `publishedAt` becomes
   `Published at`.
 - The component set follows the oldest Shopware version the plugin
@@ -88,7 +99,7 @@ An absent key means "as derived", `enable: false` removes something, and
 error. That is what lets the format grow without breaking a description.
 
 ```yaml
-version: 1
+version: 2
 
 modules:
   acme-review:
@@ -142,7 +153,7 @@ modules:
 
 | Key | Meaning |
 |---|---|
-| `version` | The format version, `1`. The rules that derive a module belong to it: the same entity always gives the same module. |
+| `version` | The format version, `2` when absent. The rules that derive a module belong to it: the same entity always gives the same fields. Version `1` derives no input for a many-to-many association and an entity select for media; everything can be named in either version. |
 | `modules.<name>` | The module name and the prefix of its components: lower-case words joined by dashes, with a vendor prefix. |
 | `entity` | The technical name of the entity. |
 | `title`, `description` | Texts per locale; derived from the entity name. |
@@ -166,8 +177,12 @@ attributes written onto the element as they are (`min: 1` becomes
 | `text`, `textarea`, `text-editor`, `switch`, `date`, `datetime` | none |
 | `number` | `numberType`: `int` or `float` |
 | `select` | `options.<value>`: `label`, `position`; the choices of the field when absent |
-| `entity-select` | `entity`, `labelProperty` |
-| `custom` | `name`: a component of the plugin; it gets the value, the label and the error of the field |
+| `entity-select` | `entity`, `labelProperty`; selects one record for a many-to-one association or a foreign key, several for a many-to-many association |
+| `media` | none; for a many-to-one association to `media` or its foreign key. The field shows no help text |
+| `custom` | `name`: a component of the plugin or of Shopware; it gets the value, the label and the error of the field. `model`: the argument of `v-model` when the component needs one, such as `value` or `entity-collection` |
+
+A many-to-one association hands its foreign key to a component, a to-many
+association the collection of its records.
 
 ## Adjusting a generated module
 
@@ -267,7 +282,7 @@ directory and its import; files of your own beside it are kept.
 ## Limits
 
 - The entity must be a class-based definition of the same plugin.
-- To-many associations, media, enum cases and custom fields get no input.
+- One-to-many associations, enum cases and custom fields get no input.
 - Tabs on the detail page are not part of version 1.
 - The generated pages are checked by the parsers of this server and against
   the pages Shopware itself ships. The tests do not run them in a browser.

@@ -148,7 +148,7 @@ document snapshot; no custom request is required.
   ```
   `directoryUri` is a plugin or any directory in it. `entities` may be empty.
 * **Action:** Adds a module for every entity that has none to the description of the plugin, and builds the edit that generates every described module, as the quick fix of `shopware.admin_module.outdated` does. It fails when the description does not fit the entities; the message names the entities the plugin defines. The server writes nothing itself; the client must apply the returned edit.
-* **Returns:** `{ "edit": WorkspaceEdit | null, "primaryFileUri": string, "modules": string[] }`: `null` when every module is up to date, the description, and the names of all described modules.
+* **Returns:** `{ "edit": WorkspaceEdit | null, "primaryFileUri": string, "modules": string[], "notes"?: string[] }`: `null` when every module is up to date, the description, the names of all described modules, and the associations the pages leave out.
 
 ### `shopware/extension-points/get`
 * **Parameters:** `{ "target": string }`: a route name, a route path, a service ID, a class or `Class::method`.

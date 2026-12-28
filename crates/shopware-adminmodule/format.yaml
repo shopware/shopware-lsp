@@ -1,0 +1,58 @@
+# src/Resources/shopware-lsp/admin-modules.yaml, with every key there is.
+# Only `entity` is needed. An absent key means "as derived from the entity";
+# an unknown key is an error. Derived labels are English in every locale:
+# give a label per locale where the plugin needs a translation.
+version: 2
+modules:
+  acme-review:                      # vendor prefix, lower-case words, dashes
+    entity: acme_review             # an entity of this plugin
+    title: { en-GB: Reviews, de-DE: Bewertungen }
+    description: { en-GB: Product reviews }
+    icon: regular-star              # Meteor icon
+    color: "#ff68b4"
+    labelField: title               # names a record: link and page title
+    navigation:
+      enable: true
+      parent: sw-catalogue          # sw-content, sw-order, sw-customer, sw-marketing, sw-settings; default sw-extension
+      position: 50
+    acl: { enable: true, parent: catalogues }
+    locales: { en-GB: {}, de-DE: {} }
+    listing:
+      managed: true                 # false: written once, then yours to edit
+      auto: true                    # false: only the columns named here
+      limit: 25
+      sorting: { field: createdAt, direction: DESC }   # ASC or DESC
+      columns:                      # by property; order by position (derived: 10, 20, …)
+        rating: { position: 5, inlineEdit: true, sortable: true, align: right, label: { de-DE: Sterne } }
+        category: {}                # an association shows the name of its record
+        createdAt: { enable: false }
+    detail:
+      managed: true
+      auto: true                    # false: only the fields named here
+      cards:                        # derived fields go into "general"
+        general:
+          enable: true
+          position: 10
+          title: { en-GB: Basics }
+          fields:                   # by property; a field belongs to one card
+            title:
+              enable: true
+              position: 1
+              required: true
+              label: { en-GB: Title, de-DE: Titel }
+              helpText: { en-GB: Shown in the storefront }
+              placeholder: { en-GB: Write something }
+              component: { type: text, props: { maxLength: 80 } }   # props: attributes of the element
+        inputs:                     # every component type; derived when absent
+          fields:
+            summary: { component: { type: textarea } }
+            content: { component: { type: text-editor } }
+            rating: { component: { type: number, numberType: int, props: { min: 1, max: 5 } } }   # int or float
+            active: { component: { type: switch } }
+            day: { component: { type: date } }
+            publishedAt: { component: { type: datetime } }
+            status: { component: { type: select, options: { open: { position: 1, label: { en-GB: Open } } } } }
+            category: { component: { type: entity-select, entity: acme_category, labelProperty: name } }   # many-to-one
+            tags: { component: { type: entity-select } }     # many-to-many: selects several, loads and saves them
+            cover: { component: { type: media, props: { fileAccept: "image/*" } } }   # many-to-one to media: upload and pick
+            color: { component: { type: custom, name: acme-color, model: value } }    # model: value gives v-model:value

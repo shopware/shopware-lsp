@@ -49,10 +49,41 @@ fn review() -> Entity {
     }
 }
 
+/// The review with associations of every kind.
+fn related() -> Entity {
+    let mut entity = review();
+    let to_one = |name: &str, target: &str, label: &str| EntityField {
+        foreign_key: format!("{name}Id"),
+        target_entity: target.to_owned(),
+        target_label: label.to_owned(),
+        ..field(name, Kind::ManyToOne)
+    };
+    let to_many = |name: &str, target: &str| EntityField {
+        target_entity: target.to_owned(),
+        target_label: "name".to_owned(),
+        mapping_entity: format!("acme_review_{target}"),
+        ..field(name, Kind::ManyToMany)
+    };
+    entity.fields.extend([
+        to_one("category", "acme_category", "name"),
+        to_one("cover", "media", "fileName"),
+        to_many("tags", "tag"),
+        to_many("products", "product"),
+        to_many("categories", "category"),
+        EntityField {
+            target_entity: "acme_comment".to_owned(),
+            ..field("comments", Kind::OneToMany)
+        },
+    ]);
+    entity
+}
+
 fn rendered(source: &str, style: Style) -> Vec<GeneratedFile> {
-    let config = parse(source).unwrap();
-    let (name, module) = config.modules.iter().next().unwrap();
-    let (module, problems) = resolve(name, module, &review());
+    rendered_for(source, &review(), style)
+}
+
+fn rendered_for(source: &str, entity: &Entity, style: Style) -> Vec<GeneratedFile> {
+    let (module, problems) = resolved_for(source, entity);
     assert_eq!(problems, [], "problems");
     render(&module, style)
 }
@@ -113,9 +144,15 @@ fn generated_files_have_no_syntax_errors() {
     std::hint::black_box(parsers);
     let minimal = "modules:\n  acme-review:\n    entity: acme_review\n";
     let unmanaged = "modules:\n  acme-review:\n    entity: acme_review\n    acl: { enable: false }\n    navigation: { enable: false }\n    listing: { managed: false }\n    detail: { managed: false }\n";
-    for source in [minimal, FULL, unmanaged] {
+    for (source, entity) in [
+        (minimal, review()),
+        (minimal, related()),
+        (ASSOCIATIONS, related()),
+        (FULL, review()),
+        (unmanaged, related()),
+    ] {
         for style in [Style::Meteor, Style::Classic] {
-            for file in rendered(source, style) {
+            for file in rendered_for(source, &entity, style) {
                 let parse = swlsp_language::LanguageId::from_path(&file.path)
                     .and_then(|language| language.parse(&file.content))
                     .unwrap_or_else(|| panic!("no parser for {}", file.path));
@@ -142,10 +179,14 @@ fn generated_files_have_no_syntax_errors() {
     }
 }
 
-fn resolved(source: &str) -> (Module, Vec<Problem>) {
+fn resolved_for(source: &str, entity: &Entity) -> (Module, Vec<Problem>) {
     let config = parse(source).unwrap();
     let (name, module) = config.modules.iter().next().unwrap();
-    resolve(name, module, &review())
+    resolve(name, module, entity, config.version)
+}
+
+fn resolved(source: &str) -> (Module, Vec<Problem>) {
+    resolved_for(source, &review())
 }
 
 fn content(files: &[GeneratedFile], path: &str) -> String {
@@ -213,7 +254,12 @@ fn a_module_is_derived_from_its_entity() {
     assert_eq!(card.fields[1].input, Input::TextEditor);
     assert!(card.fields[0].required && card.fields[0].translated);
     let acl = module.acl.unwrap();
-    assert_eq!((acl.parent, acl.read), (None, vec!["product".to_owned()]));
+    assert_eq!(acl.parent, None);
+    // A select of products tells variants apart by their options.
+    assert_eq!(
+        acl.read,
+        ["product", "property_group", "property_group_option"]
+    );
 }
 
 #[test]
@@ -326,10 +372,11 @@ fn what_does_not_fit_the_entity_is_a_problem() {
 fn the_format_refuses_what_it_does_not_know() {
     // A file that does not parse describes nothing, not "no modules".
     assert!(parse("modules: {\"acme-review\":{\"entity\":\"acme_review\"}}\n}").is_err());
-    assert_eq!(parse("").unwrap().version, 1);
+    assert_eq!(parse("").unwrap().version, 2);
+    assert_eq!(parse("version: 1\n").unwrap().version, 1);
     assert_eq!(
-        parse("version: 2\n"),
-        Err(ConfigError::Version { found: 2 })
+        parse("version: 3\n"),
+        Err(ConfigError::Version { found: 3 })
     );
     for source in [
         "modules: { acme-review: { entity: a, unknown: 1 } }",
@@ -338,7 +385,7 @@ fn the_format_refuses_what_it_does_not_know() {
         "modules: { acme-review: { detail: { cards: { c: { fields: { f: { component: { type: text, rows: 2 } } } } } } } }",
     ] {
         assert!(
-            matches!(parse(source), Err(ConfigError::Decode(_))),
+            matches!(parse(source), Err(ConfigError::Decode { .. })),
             "{source}"
         );
     }
@@ -462,4 +509,204 @@ fn cells_show_booleans_and_times_readably() {
         snippets["global"]["entities"]["acme_review"],
         snippets["acme-review"]["general"]["title"]
     );
+}
+
+const ASSOCIATIONS: &str = r#"
+modules:
+  acme-review:
+    entity: acme_review
+    listing:
+      sorting: { field: category }
+      columns: { category: {}, tags: {} }
+    detail:
+      cards:
+        more:
+          fields:
+            category: { component: { type: custom, name: acme-tree, model: value } }
+            comments: { component: { type: custom, name: acme-comments } }
+"#;
+
+#[test]
+fn associations_are_edited_with_an_input_of_their_own() {
+    let minimal = "modules:\n  acme-review:\n    entity: acme_review\n";
+    let (module, problems) = resolved_for(minimal, &related());
+    assert_eq!(problems, []);
+    // A list of comments has no input: the caller is told.
+    assert_eq!(module.left_out, ["comments"]);
+    let files = rendered_for(minimal, &related(), Style::Meteor);
+    let page = content(
+        &files,
+        "generated/page/acme-review-detail/acme-review-detail.html.twig",
+    );
+    for expected in [
+        "<sw-media-field\n                        v-model:value=\"item.coverId\"",
+        "<sw-entity-tag-select\n                        v-model:entity-collection=\"item.tags\"",
+        "<sw-entity-multi-select\n                        v-model:entity-collection=\"item.products\"\n                        label-property=\"name\"\n                        display-variants\n                        :context=\"productContext\"\n                        :criteria=\"productCriteria\"",
+        "<sw-entity-multi-select\n                        v-model:entity-collection=\"item.categories\"",
+    ] {
+        assert!(page.contains(expected), "{expected} in {page}");
+    }
+    let script = content(&files, "generated/page/acme-review-detail/index.js");
+    // What is not loaded would look empty and be saved as such.
+    for expected in [
+        "criteria.addAssociation('tags');",
+        "criteria.addAssociation('products.options.group');",
+        "criteria.addAssociation('categories');",
+        ".get(this.entityId, this.productContext, this.getDetailCriteria())",
+    ] {
+        assert!(script.contains(expected), "{expected} in {script}");
+    }
+    let acl = content(&files, "generated/acl.js");
+    for expected in [
+        "'tag:read',",
+        "'acme_category:read',",
+        "getPrivileges('media.viewer'),",
+        "'acme_review:update',",
+        "'acme_review_tag:create',",
+        "'acme_review_product:delete',",
+        "'tag:create',",
+        "getPrivileges('media.creator'),",
+    ] {
+        assert!(acl.contains(expected), "{expected} in {acl}");
+    }
+}
+
+#[test]
+fn version_1_derives_what_it_always_derived() {
+    let source = "version: 1\nmodules:\n  acme-review:\n    entity: acme_review\n";
+    let (module, _) = resolved_for(source, &related());
+    let inputs: Vec<(&str, &Input)> = module.detail.cards[0]
+        .fields
+        .iter()
+        .map(|field| (field.name.as_str(), &field.input))
+        .collect();
+    assert_eq!(inputs.last().unwrap().0, "cover");
+    assert!(matches!(
+        inputs.last().unwrap().1,
+        Input::EntitySelect { .. }
+    ));
+    assert_eq!(
+        module.left_out,
+        ["tags", "products", "categories", "comments"]
+    );
+}
+
+#[test]
+fn a_list_shows_the_names_of_associated_records() {
+    let files = rendered_for(ASSOCIATIONS, &related(), Style::Meteor);
+    let script = content(&files, "generated/page/acme-review-list/index.js");
+    for expected in [
+        "property: 'category.name'",
+        "sortBy: 'category.name'",
+        "criteria.addAssociation('category');",
+        "criteria.addAssociation('tags');",
+        "label: 'acme-review.list.columns.category'",
+    ] {
+        assert!(script.contains(expected), "{expected} in {script}");
+    }
+    let page = content(
+        &files,
+        "generated/page/acme-review-list/acme-review-list.html.twig",
+    );
+    assert!(page.contains("(item.tags || []).map("), "{page}");
+    // A component of the plugin gets the id of a to-one association, and
+    // the loaded records of a to-many one.
+    let detail = content(
+        &files,
+        "generated/page/acme-review-detail/acme-review-detail.html.twig",
+    );
+    assert!(
+        detail.contains("v-model:value=\"item.categoryId\""),
+        "{detail}"
+    );
+    assert!(detail.contains("v-model=\"item.comments\""), "{detail}");
+    assert!(
+        content(&files, "generated/page/acme-review-detail/index.js")
+            .contains("addAssociation('comments')")
+    );
+}
+
+#[test]
+fn an_input_that_cannot_edit_an_association_is_a_problem() {
+    let (_, problems) = resolved_for(
+        "modules:\n  acme-review:\n    entity: acme_review\n    listing: { columns: { comments: {} } }\n    detail:\n      cards:\n        one:\n          fields:\n            tags: { component: { type: text } }\n            comments: { component: { type: entity-select } }\n            cover: { helpText: { en-GB: Large } }\n",
+        &related(),
+    );
+    let paths: Vec<String> = problems
+        .iter()
+        .map(|problem| problem.path[2..].join("."))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "listing.columns.comments",
+            "detail.cards.one.fields.cover.helpText",
+            "detail.cards.one.fields.tags.component",
+            "detail.cards.one.fields.comments.component",
+        ]
+    );
+}
+
+#[test]
+fn an_empty_text_does_not_lock_the_editor() {
+    let minimal = "modules:\n  acme-review:\n    entity: acme_review\n";
+    let page = content(
+        &rendered(minimal, Style::Meteor),
+        "generated/page/acme-review-detail/acme-review-detail.html.twig",
+    );
+    assert!(
+        page.contains(":model-value=\"item.text || '<p></p>'\"")
+            && page.contains(
+                "@update:model-value=\"item.text = $event === '<p></p>' ? null : $event || null\""
+            ),
+        "{page}"
+    );
+}
+
+#[test]
+fn errors_say_where_they_are() {
+    let message = |source: &str| parse(source).unwrap_err().to_string();
+    assert_eq!(
+        message(
+            "modules:\n  acme-review:\n    listing:\n      columns:\n        title: { inlineEdit: maybe }\n"
+        ),
+        "modules.acme-review.listing.columns.title.inlineEdit: invalid type: string \"maybe\", expected a boolean"
+    );
+    assert!(message("modules:\n  a-b: {\n").contains("in line"));
+}
+
+/// The example names every key and every component type of the schema, and
+/// the crate reads it.
+#[test]
+fn the_format_example_is_complete() {
+    let config = parse(crate::FORMAT).unwrap();
+    assert_eq!(config.modules.len(), 1);
+    fn keys<'a>(node: &'a serde_json::Value, found: &mut Vec<&'a str>) {
+        match node {
+            serde_json::Value::Object(map) => {
+                if let Some(properties) = map.get("properties").and_then(|node| node.as_object()) {
+                    found.extend(properties.keys().map(String::as_str));
+                }
+                found.extend(map.get("const").and_then(|value| value.as_str()));
+                map.values().for_each(|value| keys(value, found));
+            }
+            serde_json::Value::Array(values) => values.iter().for_each(|value| keys(value, found)),
+            _ => {}
+        }
+    }
+    let schema: serde_json::Value = serde_json::from_str(crate::SCHEMA).unwrap();
+    let mut found = Vec::new();
+    keys(&schema, &mut found);
+    assert!(found.len() > 40, "{found:?}");
+    for key in found {
+        let named = [
+            format!("{key}:"),
+            format!("type: {key} "),
+            format!("type: {key},"),
+        ];
+        assert!(
+            named.iter().any(|named| crate::FORMAT.contains(named)),
+            "{key}"
+        );
+    }
 }

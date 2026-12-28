@@ -688,7 +688,7 @@ impl SpecValidator {
                 < implementation.minimum_additional_arguments
         {
             let message = format!(
-                "This specialized field requires at least {} additional constructor argument(s)",
+                "This specialized field requires at least {} additional constructor argument(s) in implementation.additionalArguments",
                 implementation.minimum_additional_arguments
             );
             self.add(

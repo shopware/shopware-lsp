@@ -363,7 +363,7 @@ fn a_description_that_does_not_fit_is_reported_where_it_is_wrong() {
     {|shopware.admin_module.invalid:bogus|}: 1
 ",
     );
-    plugin.check("{|shopware.admin_module.invalid:|}version: 2\n");
+    plugin.check("{|shopware.admin_module.invalid:version|}: 3\n");
     // Another file of that name is none of the inspection's.
     check_diagnostics(
         plugin.inspection.as_ref(),
