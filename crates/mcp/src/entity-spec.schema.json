@@ -1,0 +1,1660 @@
+{
+  "type": "object",
+  "description": "The spec of shopware_entity_schema_preview and shopware_entity_schema_apply. tools.json advertises the common part of it; arguments are validated against this.",
+  "required": [
+    "pluginRootUri"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "mode": {
+      "type": "string"
+    },
+    "definitionKind": {
+      "type": "string",
+      "description": "entity generates an EntityDefinition; mapping generates a MappingEntityDefinition; extension generates an EntityExtension; bulk-extension generates a multi-target BulkEntityExtension"
+    },
+    "pluginRootUri": {
+      "type": "string"
+    },
+    "directoryUri": {
+      "type": "string"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "className": {
+      "type": "string"
+    },
+    "entityName": {
+      "type": "string"
+    },
+    "extendedDefinitionClass": {
+      "type": "string"
+    },
+    "extendedFields": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "propertyName": {
+            "type": "string"
+          },
+          "storageName": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "propertyName",
+          "storageName"
+        ],
+        "additionalProperties": false
+      },
+      "description": "indexed physical fields of the EntityExtension target; presentation metadata revalidated by the server"
+    },
+    "inheritanceAware": {
+      "type": "boolean",
+      "description": "render isInheritanceAware true; requires one native hierarchy bundle on entity definitions"
+    },
+    "definitionBehavior": {
+      "$ref": "#/$defs/definitionBehavior"
+    },
+    "definitionMetadata": {
+      "$ref": "#/$defs/definitionMetadata"
+    },
+    "readProtected": {
+      "type": "boolean"
+    },
+    "readProtectionScopes": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "writeProtected": {
+      "type": "boolean"
+    },
+    "writeProtectionScopes": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "preservedProtections": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "protectionMethodRaw": {
+      "type": "string",
+      "description": "lossless non-editable defineProtections method imported when its body is not a literal collection"
+    },
+    "fieldModifications": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "propertyName": {
+            "type": "string"
+          },
+          "addFlags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "apiSources": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "searchRanking": {
+                  "type": "number"
+                },
+                "searchTokenize": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
+                "runtimeDependencies": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "runtimeDependenciesExpression": {
+                  "type": "string"
+                },
+                "inheritedForeignKey": {
+                  "type": "string"
+                },
+                "reverseProperty": {
+                  "type": "string"
+                },
+                "writeScopes": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "allowHtmlSanitized": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
+                "cloneRelevant": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
+                "enforcedByConstraint": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
+                "since": {
+                  "type": "string"
+                },
+                "deprecated": {
+                  "type": [
+                    "null",
+                    "object"
+                  ],
+                  "properties": {
+                    "deprecatedSince": {
+                      "type": "string"
+                    },
+                    "willBeRemovedIn": {
+                      "type": "string"
+                    },
+                    "replacedBy": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deprecatedSince",
+                    "willBeRemovedIn"
+                  ],
+                  "additionalProperties": false
+                },
+                "ruleAreas": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "choice": {
+                  "type": [
+                    "null",
+                    "object"
+                  ],
+                  "properties": {
+                    "values": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "literal PHP scalar or constant expressions imported from the Choice array"
+                    },
+                    "strict": {
+                      "type": [
+                        "null",
+                        "boolean"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "values"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "removeFlags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "propertyName"
+        ],
+        "additionalProperties": false
+      },
+      "description": "typed flag changes applied to existing target fields by EntityExtension.modifyFields"
+    },
+    "modifyFieldsMethodRaw": {
+      "type": "string",
+      "description": "lossless non-editable modifyFields method when its body is not a literal supported flag mutation"
+    },
+    "collectMethodRaw": {
+      "type": "string",
+      "description": "lossless non-editable BulkEntityExtension collect method when its targets cannot be represented as literal yields"
+    },
+    "bulkExtensions": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "entityName": {
+            "type": "string"
+          },
+          "extendedDefinitionClass": {
+            "type": "string"
+          },
+          "extendedFields": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "propertyName": {
+                  "type": "string"
+                },
+                "storageName": {
+                  "type": "string"
+                },
+                "primary": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "propertyName",
+                "storageName"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "fields": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/$defs/field"
+            }
+          },
+          "indexes": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/$defs/index"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entityName",
+          "fields"
+        ],
+        "additionalProperties": false
+      },
+      "description": "targets and fields yielded by a BulkEntityExtension collect method"
+    },
+    "shopwareVersion": {
+      "type": "string"
+    },
+    "definitionClass": {
+      "type": "string"
+    },
+    "entityClass": {
+      "type": "string"
+    },
+    "collectionClass": {
+      "type": "string"
+    },
+    "definitionUri": {
+      "type": "string"
+    },
+    "entityUri": {
+      "type": "string"
+    },
+    "collectionUri": {
+      "type": "string"
+    },
+    "fields": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "indexes": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "$ref": "#/$defs/index"
+      }
+    },
+    "translation": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "entityName": {
+          "type": "string"
+        },
+        "definitionClass": {
+          "type": "string"
+        },
+        "entityClass": {
+          "type": "string"
+        },
+        "collectionClass": {
+          "type": "string"
+        },
+        "definitionUri": {
+          "type": "string"
+        },
+        "entityUri": {
+          "type": "string"
+        },
+        "collectionUri": {
+          "type": "string"
+        },
+        "parentDefinitionClass": {
+          "type": "string"
+        },
+        "parentStorageName": {
+          "type": "string"
+        },
+        "parentPropertyName": {
+          "type": "string"
+        },
+        "associationProperty": {
+          "type": "string"
+        },
+        "associationLocalField": {
+          "type": "string"
+        },
+        "associationRequired": {
+          "type": "boolean"
+        },
+        "associationApiAware": {
+          "type": "boolean"
+        },
+        "associationApiAwareSources": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationBehavior": {
+          "$ref": "#/$defs/behavior"
+        },
+        "associationMetadata": {
+          "$ref": "#/$defs/metadata"
+        },
+        "associationWriteProtected": {
+          "type": "boolean"
+        },
+        "associationWriteProtectedScopes": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationInherited": {
+          "type": "boolean"
+        },
+        "associationInheritedForeignKey": {
+          "type": "string"
+        },
+        "reverseInheritedProperty": {
+          "type": "string"
+        },
+        "associationFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationModifiersBeforeFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationModifiersAfterFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "definitionBehavior": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "parentDefinitionClass": {
+              "type": "string",
+              "description": "optional aggregate parent EntityDefinition class"
+            },
+            "versionAware": {
+              "type": [
+                "null",
+                "boolean"
+              ],
+              "description": "explicit isVersionAware return; omitted uses the framework field-derived behavior"
+            },
+            "overrideDefaultFields": {
+              "type": "boolean",
+              "description": "override EntityDefinition.defaultFields; an empty defaultFields list disables implicit timestamps"
+            },
+            "defaultFields": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "$ref": "#/$defs/field"
+              },
+              "description": "literal fields returned by an overridden defaultFields method"
+            },
+            "overrideBaseFields": {
+              "type": "boolean",
+              "description": "override EntityDefinition.getBaseFields; an empty baseFields list disables inherited base fields"
+            },
+            "baseFields": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "$ref": "#/$defs/field"
+              },
+              "description": "literal fields returned by an overridden getBaseFields method"
+            },
+            "restrictDeleteMetaProperties": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "properties retained as metadata when this entity participates in restricted deletes"
+            },
+            "parentDefinitionMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom getParentDefinitionClass method"
+            },
+            "versionAwareMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom isVersionAware method"
+            },
+            "inheritanceAwareMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom isInheritanceAware method"
+            },
+            "defaultFieldsMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom defaultFields method"
+            },
+            "baseFieldsMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom getBaseFields method"
+            },
+            "restrictDeleteMetaMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom getRestrictDeleteMetaFields method"
+            }
+          },
+          "description": "translation-definition explicit awareness and default-field behavior",
+          "additionalProperties": false
+        },
+        "definitionMetadata": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "since": {
+              "type": "string",
+              "description": "Shopware version in which this definition became available"
+            },
+            "defaults": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "propertyName": {
+                    "type": "string",
+                    "description": "DAL property name receiving the default"
+                  },
+                  "valueExpression": {
+                    "type": "string",
+                    "description": "PHP expression returned for the default value"
+                  }
+                },
+                "required": [
+                  "propertyName",
+                  "valueExpression"
+                ],
+                "additionalProperties": false
+              },
+              "description": "literal getDefaults property-to-PHP-expression entries"
+            },
+            "childDefaults": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "propertyName": {
+                    "type": "string",
+                    "description": "DAL property name receiving the default"
+                  },
+                  "valueExpression": {
+                    "type": "string",
+                    "description": "PHP expression returned for the default value"
+                  }
+                },
+                "required": [
+                  "propertyName",
+                  "valueExpression"
+                ],
+                "additionalProperties": false
+              },
+              "description": "literal getChildDefaults entries for inheritance-aware child records"
+            },
+            "hydratorClass": {
+              "type": "string",
+              "description": "optional custom EntityHydrator subclass"
+            },
+            "sinceMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom since method"
+            },
+            "defaultsMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom getDefaults method"
+            },
+            "childDefaultsMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom getChildDefaults method"
+            },
+            "hydratorMethodRaw": {
+              "type": "string",
+              "description": "lossless non-editable custom getHydratorClass method"
+            }
+          },
+          "description": "translation-definition availability and literal write defaults",
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "serviceUri": {
+      "type": "string"
+    },
+    "createMigration": {
+      "type": "boolean"
+    },
+    "migrationName": {
+      "type": "string"
+    },
+    "migrationTimestamp": {
+      "type": "integer"
+    },
+    "baseSnapshotIds": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "behavior": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "runtime": {
+          "type": "boolean"
+        },
+        "runtimeDependencies": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "runtimeDependenciesExpression": {
+          "type": "string",
+          "description": "opaque PHP expression used only when imported Runtime dependencies are not a literal string list"
+        },
+        "computed": {
+          "type": "boolean"
+        },
+        "noConstraint": {
+          "type": "boolean",
+          "description": "the FkField has no physical database constraint; valid only for stored foreign keys"
+        }
+      },
+      "additionalProperties": false
+    },
+    "conditionalAssociation": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "conditionExpression": {
+          "type": "string",
+          "description": "safe inline PHP condition choosing the primary association shape"
+        },
+        "alternativeKind": {
+          "type": "string",
+          "description": "many-to-one or one-to-one"
+        },
+        "alternativeAutoload": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "conditionExpression",
+        "alternativeKind"
+      ],
+      "additionalProperties": false
+    },
+    "definitionBehavior": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "parentDefinitionClass": {
+          "type": "string",
+          "description": "optional aggregate parent EntityDefinition class"
+        },
+        "versionAware": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "explicit isVersionAware return; omitted uses the framework field-derived behavior"
+        },
+        "overrideDefaultFields": {
+          "type": "boolean",
+          "description": "override EntityDefinition.defaultFields; an empty defaultFields list disables implicit timestamps"
+        },
+        "defaultFields": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/$defs/field"
+          },
+          "description": "literal fields returned by an overridden defaultFields method"
+        },
+        "overrideBaseFields": {
+          "type": "boolean",
+          "description": "override EntityDefinition.getBaseFields; an empty baseFields list disables inherited base fields"
+        },
+        "baseFields": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/$defs/field"
+          },
+          "description": "literal fields returned by an overridden getBaseFields method"
+        },
+        "restrictDeleteMetaProperties": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "properties retained as metadata when this entity participates in restricted deletes"
+        },
+        "parentDefinitionMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom getParentDefinitionClass method"
+        },
+        "versionAwareMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom isVersionAware method"
+        },
+        "inheritanceAwareMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom isInheritanceAware method"
+        },
+        "defaultFieldsMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom defaultFields method"
+        },
+        "baseFieldsMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom getBaseFields method"
+        },
+        "restrictDeleteMetaMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom getRestrictDeleteMetaFields method"
+        }
+      },
+      "description": "aggregate parent, explicit awareness, default fields, and restrict-delete metadata behavior",
+      "additionalProperties": false
+    },
+    "definitionMetadata": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "since": {
+          "type": "string",
+          "description": "Shopware version in which this definition became available"
+        },
+        "defaults": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "propertyName": {
+                "type": "string",
+                "description": "DAL property name receiving the default"
+              },
+              "valueExpression": {
+                "type": "string",
+                "description": "PHP expression returned for the default value"
+              }
+            },
+            "required": [
+              "propertyName",
+              "valueExpression"
+            ],
+            "additionalProperties": false
+          },
+          "description": "literal getDefaults property-to-PHP-expression entries"
+        },
+        "childDefaults": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "propertyName": {
+                "type": "string",
+                "description": "DAL property name receiving the default"
+              },
+              "valueExpression": {
+                "type": "string",
+                "description": "PHP expression returned for the default value"
+              }
+            },
+            "required": [
+              "propertyName",
+              "valueExpression"
+            ],
+            "additionalProperties": false
+          },
+          "description": "literal getChildDefaults entries for inheritance-aware child records"
+        },
+        "hydratorClass": {
+          "type": "string",
+          "description": "optional custom EntityHydrator subclass"
+        },
+        "sinceMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom since method"
+        },
+        "defaultsMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom getDefaults method"
+        },
+        "childDefaultsMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom getChildDefaults method"
+        },
+        "hydratorMethodRaw": {
+          "type": "string",
+          "description": "lossless non-editable custom getHydratorClass method"
+        }
+      },
+      "description": "class-based definition availability, defaults, child defaults, and custom hydrator",
+      "additionalProperties": false
+    },
+    "field": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "propertyName": {
+          "type": "string"
+        },
+        "foreignKeyPropertyName": {
+          "type": "string"
+        },
+        "storageName": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "apiAware": {
+          "type": "boolean"
+        },
+        "apiAwareSources": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "optional fully-qualified API source classes; empty permits both Admin and Store API"
+        },
+        "searchRanking": {
+          "type": "number"
+        },
+        "searchRankingTokenize": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "behavior": {
+          "$ref": "#/$defs/behavior"
+        },
+        "implementation": {
+          "$ref": "#/$defs/implementation"
+        },
+        "metadata": {
+          "$ref": "#/$defs/metadata"
+        },
+        "writeProtected": {
+          "type": "boolean"
+        },
+        "writeProtectedScopes": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "optional literal DAL write scopes such as system, user, or crud"
+        },
+        "inherited": {
+          "type": "boolean",
+          "description": "whether the stored DAL field carries the Inherited flag"
+        },
+        "inheritedForeignKey": {
+          "type": "string",
+          "description": "optional foreign-key override passed to the stored field Inherited flag"
+        },
+        "preservedFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "modifiersBeforeFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "modifiersAfterFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationModifiersBeforeFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationModifiersAfterFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationApiAware": {
+          "type": "boolean"
+        },
+        "associationApiAwareSources": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationSearchRanking": {
+          "type": "number"
+        },
+        "associationSearchRankingTokenize": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "associationBehavior": {
+          "$ref": "#/$defs/behavior"
+        },
+        "associationMetadata": {
+          "$ref": "#/$defs/metadata"
+        },
+        "associationAutoload": {
+          "type": "boolean",
+          "description": "whether a many-to-one or one-to-one association is autoloaded by Shopware DAL"
+        },
+        "conditionalAssociation": {
+          "$ref": "#/$defs/conditionalAssociation"
+        },
+        "associationWriteProtected": {
+          "type": "boolean"
+        },
+        "associationWriteProtectedScopes": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "associationInherited": {
+          "type": "boolean",
+          "description": "whether the association field carries the Inherited flag"
+        },
+        "associationInheritedForeignKey": {
+          "type": "string",
+          "description": "optional foreign-key override passed to the association Inherited flag"
+        },
+        "reverseInheritedProperty": {
+          "type": "string",
+          "description": "property on the target inheritance-aware entity passed to ReverseInherited"
+        },
+        "hierarchyParentProperty": {
+          "type": "string"
+        },
+        "hierarchyChildrenFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyChildrenModifiersBeforeFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyChildrenModifiersAfterFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyChildrenApiAware": {
+          "type": "boolean"
+        },
+        "hierarchyChildrenApiAwareSources": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyChildrenSearchRanking": {
+          "type": "number"
+        },
+        "hierarchyChildrenSearchRankingTokenize": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "hierarchyChildrenBehavior": {
+          "$ref": "#/$defs/behavior"
+        },
+        "hierarchyChildrenMetadata": {
+          "$ref": "#/$defs/metadata"
+        },
+        "hierarchyChildrenWriteProtected": {
+          "type": "boolean"
+        },
+        "hierarchyChildrenWriteProtectedScopes": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyChildrenInherited": {
+          "type": "boolean"
+        },
+        "hierarchyChildrenInheritedForeignKey": {
+          "type": "string"
+        },
+        "hierarchyChildrenReverseInheritedProperty": {
+          "type": "string"
+        },
+        "hierarchyVersionAware": {
+          "type": "boolean"
+        },
+        "hierarchyVersionApiAware": {
+          "type": "boolean"
+        },
+        "hierarchyVersionApiAwareSources": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyVersionWriteProtected": {
+          "type": "boolean"
+        },
+        "hierarchyVersionWriteProtectedScopes": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyVersionInherited": {
+          "type": "boolean"
+        },
+        "hierarchyVersionInheritedForeignKey": {
+          "type": "string"
+        },
+        "hierarchyVersionFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyVersionBehavior": {
+          "$ref": "#/$defs/behavior"
+        },
+        "hierarchyVersionMetadata": {
+          "$ref": "#/$defs/metadata"
+        },
+        "hierarchyVersionModifiersBeforeFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hierarchyVersionModifiersAfterFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "maxLength": {
+          "type": "integer"
+        },
+        "min": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "max": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "elementTypeClass": {
+          "type": "string"
+        },
+        "jsonPropertyMappingExpression": {
+          "type": "string",
+          "description": "safe inline PHP array expression passed as JsonField property mapping"
+        },
+        "jsonDefaultExpression": {
+          "type": "string",
+          "description": "safe inline PHP array or null expression passed as JsonField default"
+        },
+        "enumClass": {
+          "type": "string",
+          "description": "fully-qualified backed enum class stored by EnumField"
+        },
+        "enumCase": {
+          "type": "string",
+          "description": "enum case name passed to the EnumField constructor"
+        },
+        "enumBackingType": {
+          "type": "string",
+          "description": "database backing type: string or int"
+        },
+        "targetDefinitionClass": {
+          "type": "string"
+        },
+        "targetEntityClass": {
+          "type": "string"
+        },
+        "targetCollectionClass": {
+          "type": "string"
+        },
+        "targetEntityName": {
+          "type": "string"
+        },
+        "referenceField": {
+          "type": "string"
+        },
+        "referenceStorageName": {
+          "type": "string"
+        },
+        "mappingDefinitionClass": {
+          "type": "string"
+        },
+        "mappingLocalColumn": {
+          "type": "string"
+        },
+        "mappingReferenceColumn": {
+          "type": "string"
+        },
+        "sourceColumn": {
+          "type": "string"
+        },
+        "usesExistingColumn": {
+          "type": "boolean"
+        },
+        "deleteBehavior": {
+          "type": "string"
+        },
+        "deleteCloneRelevant": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "CascadeDelete clone relevance; omitted means the Shopware default true"
+        },
+        "deleteEnforcedByConstraint": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "SetNullOnDelete database-constraint enforcement; omitted means the Shopware default true"
+        },
+        "migrationDefault": {
+          "type": "string"
+        },
+        "translated": {
+          "type": "boolean"
+        },
+        "translationDefinitionOnly": {
+          "type": "boolean"
+        },
+        "translationUseForSorting": {
+          "type": "boolean"
+        },
+        "translationApiAware": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "translationApiAwareSources": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "translationSearchRanking": {
+          "type": [
+            "null",
+            "number"
+          ]
+        },
+        "translationSearchRankingTokenize": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "translationBehavior": {
+          "$ref": "#/$defs/behavior"
+        },
+        "translationMetadata": {
+          "$ref": "#/$defs/metadata"
+        },
+        "translationWriteProtected": {
+          "type": "boolean"
+        },
+        "translationWriteProtectedScopes": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "translationInherited": {
+          "type": "boolean",
+          "description": "whether the parent TranslatedField facade carries the Inherited flag"
+        },
+        "translationInheritedForeignKey": {
+          "type": "string",
+          "description": "optional foreign-key override passed to the translated facade Inherited flag"
+        },
+        "translationFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "translationModifiersBeforeFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "translationModifiersAfterFlags": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "raw": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "implementation": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "class": {
+          "type": "string",
+          "description": "fully-qualified DAL Field subclass"
+        },
+        "constructorMode": {
+          "type": "string",
+          "description": "storage-property or fixed"
+        },
+        "additionalArguments": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "losslessly imported PHP constructor expressions after storage and property"
+        },
+        "fixedArguments": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "losslessly imported constructor expressions for a field with fixed storage and property names"
+        },
+        "fixedStorageName": {
+          "type": "string"
+        },
+        "fixedPropertyName": {
+          "type": "string"
+        },
+        "entityType": {
+          "type": "string",
+          "description": "fully-qualified PHP entity value type or a builtin scalar"
+        },
+        "entityBooleanGetter": {
+          "type": "boolean"
+        },
+        "entityTrait": {
+          "type": "string",
+          "description": "fully-qualified trait that owns the entity property and accessors"
+        },
+        "manageEntity": {
+          "type": "boolean",
+          "description": "whether entity property and accessors can be generated safely"
+        },
+        "implicitComputed": {
+          "type": "boolean"
+        },
+        "maxLengthArgument": {
+          "type": "boolean"
+        },
+        "minimumAdditionalArguments": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "class",
+        "constructorMode"
+      ],
+      "additionalProperties": false
+    },
+    "index": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "columns": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "translation": {
+          "type": "boolean",
+          "description": "index belongs to the generated translation table rather than the parent table"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "columns"
+      ],
+      "additionalProperties": false
+    },
+    "metadata": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "allowHtmlSanitized": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "presence adds AllowHtml; the value controls sanitization"
+        },
+        "allowEmptyString": {
+          "type": "boolean"
+        },
+        "asArray": {
+          "type": "boolean"
+        },
+        "immutable": {
+          "type": "boolean"
+        },
+        "since": {
+          "type": "string"
+        },
+        "deprecated": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "deprecatedSince": {
+              "type": "string"
+            },
+            "willBeRemovedIn": {
+              "type": "string"
+            },
+            "replacedBy": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deprecatedSince",
+            "willBeRemovedIn"
+          ],
+          "additionalProperties": false
+        },
+        "ignoreInOpenapiSchema": {
+          "type": "boolean"
+        },
+        "ignoreInUnusedMediaSearch": {
+          "type": "boolean"
+        },
+        "apiCriteriaAware": {
+          "type": "boolean"
+        },
+        "ruleAreas": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "choice": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "values": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "literal PHP scalar or constant expressions imported from the Choice array"
+            },
+            "strict": {
+              "type": [
+                "null",
+                "boolean"
+              ]
+            }
+          },
+          "required": [
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        "doNotUseContext": {
+          "type": "boolean"
+        },
+        "extension": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

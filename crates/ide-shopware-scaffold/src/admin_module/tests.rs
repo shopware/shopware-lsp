@@ -142,7 +142,13 @@ impl Plugin {
         self.apply(&plan)
     }
 
-    fn apply(&self, plan: &WorkspacePlan) -> (Vec<String>, Vec<String>, Vec<String>) {
+    pub(super) fn write(&self, relative: &str, source: &str) {
+        let path = self.path(relative);
+        std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+
+    pub(super) fn apply(&self, plan: &WorkspacePlan) -> (Vec<String>, Vec<String>, Vec<String>) {
         let relative = |uri: &str| {
             let path = swlsp_uriutil::path(uri).unwrap();
             filepath::to_slash(&filepath::rel_within(&self.path(""), &path).unwrap())
@@ -167,7 +173,7 @@ impl Plugin {
         result
     }
 
-    fn read(&self, relative: &str) -> String {
+    pub(super) fn read(&self, relative: &str) -> String {
         std::fs::read_to_string(self.path(relative)).unwrap()
     }
 }

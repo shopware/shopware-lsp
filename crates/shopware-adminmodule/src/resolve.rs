@@ -79,6 +79,17 @@ pub struct Column {
     pub inline_edit: Option<&'static str>,
     /// The column that links to the detail page.
     pub primary: bool,
+    pub cell: Cell,
+}
+
+/// How a cell shows its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cell {
+    Text,
+    /// A check mark or a cross.
+    Bool,
+    /// The time in the format of the user.
+    Time,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -330,6 +341,13 @@ impl Resolver<'_> {
                     }),
                     inline_edit,
                     primary: false,
+                    cell: match field.kind {
+                        // The grid brings its own input for such a cell.
+                        _ if editable => Cell::Text,
+                        Kind::Bool => Cell::Bool,
+                        Kind::DateTime | Kind::Timestamp => Cell::Time,
+                        _ => Cell::Text,
+                    },
                 },
             ));
         }
@@ -689,7 +707,7 @@ pub fn resolve(name: &str, module: &config::Module, entity: &Entity) -> (Module,
         icon: module
             .icon
             .clone()
-            .unwrap_or_else(|| "regular-cube".to_owned()),
+            .unwrap_or_else(|| "regular-database".to_owned()),
         color: module.color.clone().unwrap_or_else(|| "#189EFF".to_owned()),
         label_field,
         translated: entity.translated(),

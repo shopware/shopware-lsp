@@ -398,3 +398,74 @@ fn appends_import_to_existing_main_js() {
         .expect("main.js update");
     assert_eq!(main.edits[0].new_text, "\nimport './module/acme-module';\n");
 }
+
+/// The paths `kind` writes when it is created in `directory` of a plugin.
+fn targets(kind: &str, directory: &str) -> Vec<String> {
+    let root = TempDir::new().unwrap();
+    let plugin = root.path().join("custom/plugins/AcmeBlog");
+    fs::create_dir_all(plugin.join("src")).unwrap();
+    fs::create_dir_all(plugin.join(directory)).unwrap();
+    fs::write(
+        plugin.join("composer.json"),
+        r#"{"name": "acme/blog", "type": "shopware-platform-plugin",
+            "autoload": {"psr-4": {"Acme\\Blog\\": "src/"}}}"#,
+    )
+    .unwrap();
+    let response = create(
+        &provider(root.path()),
+        kind,
+        &plugin.join(directory),
+        "acme-example",
+        json!({"timestamp": "1700000000"}),
+    )
+    .unwrap_or_else(|error| panic!("{kind}: {error}"));
+    let prefix = file_uri(&path_string(&plugin)) + "/";
+    let mut result: Vec<String> = response
+        .edit
+        .unwrap()
+        .document_changes
+        .iter()
+        .filter(|change| change.kind == "create")
+        .map(|change| change.uri.strip_prefix(&prefix).unwrap().to_owned())
+        .collect();
+    result.sort();
+    result
+}
+
+#[test]
+fn artifacts_of_a_plugin_go_where_shopware_finds_them() {
+    const ADMIN: &str = "src/Resources/app/administration/src";
+    for directory in ["", "src"] {
+        assert_eq!(
+            targets("migration", directory),
+            ["src/Migration/Migration1700000000AcmeExample.php"]
+        );
+        assert_eq!(
+            targets("system-config", directory),
+            ["src/Resources/config/config.xml"]
+        );
+        for (kind, index) in [
+            ("admin-component", "component/acme-example/index.js"),
+            ("admin-module", "module/acme-example/index.js"),
+            ("cms-block", "module/sw-cms/blocks/acme-example/index.js"),
+            (
+                "cms-element",
+                "module/sw-cms/elements/acme-example/index.js",
+            ),
+        ] {
+            let written = targets(kind, directory);
+            assert!(written.contains(&format!("{ADMIN}/main.js")), "{written:?}");
+            assert!(written.contains(&format!("{ADMIN}/{index}")), "{written:?}");
+        }
+    }
+    // Naming the directory the kind creates does not nest it.
+    assert_eq!(
+        targets("migration", "src/Migration"),
+        ["src/Migration/Migration1700000000AcmeExample.php"]
+    );
+    // Any other directory is the choice of the caller.
+    assert_eq!(
+        targets("system-config", "src/Custom"),
+        ["src/Custom/Resources/config/config.xml"]
+    );
+}

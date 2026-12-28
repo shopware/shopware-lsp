@@ -207,6 +207,39 @@ fn rewrite_entity_preserves_custom_members() {
     assert_eq!(php_errors(&result), 0);
 }
 
+/// The collection of the translations belongs to the entity class like its
+/// fields: declaring it twice is a fatal error in PHP.
+#[test]
+fn rewrite_entity_keeps_one_translations_property() {
+    let mut before = example_spec();
+    before.fields.push(FieldSpec {
+        id: s("label"),
+        kind: s(FIELD_STRING),
+        property_name: s("label"),
+        storage_name: s("label"),
+        translated: true,
+        editable: true,
+        ..FieldSpec::default()
+    });
+    let before = complete_spec(before);
+    let mut after = before.clone();
+    after.fields.push(FieldSpec {
+        id: s("visible"),
+        kind: s(FIELD_BOOL),
+        property_name: s("visible"),
+        storage_name: s("visible"),
+        editable: true,
+        ..FieldSpec::default()
+    });
+    let original = render_entity(&before).unwrap();
+    let result = rewrite_entity(&original, &before, &after).unwrap();
+    assert_eq!(result.matches("$translations = null;").count(), 1);
+    assert_eq!(result.matches("function getTranslations(").count(), 1);
+    assert!(result.contains("$visible"));
+    // Rewriting formats like creating does.
+    assert_eq!(result, render_entity(&after).unwrap());
+}
+
 fn parent_short_class(kind: &str) -> &'static str {
     match kind {
         DEFINITION_BULK_EXTENSION => "BulkEntityExtension",

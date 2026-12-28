@@ -44,6 +44,10 @@ It needs a client that runs `shopware.addAdminModule` (VS Code does);
 other clients call `shopware/admin/module/describe` (see
 [custom commands](custom-commands.md)).
 
+Over MCP, `shopware_admin_module` does both steps in one call: it adds the
+entities it is given to the description and writes every file of the modules.
+After an edit of the description, call it again without entities.
+
 ## What is derived
 
 | Field of the entity | Input in the form | Column in the list |
@@ -66,6 +70,10 @@ other clients call `shopware/admin/module/describe` (see
 - The field named `name`, `title`, `label` or `technicalName` (else the
   first string field) names a record: it links to the detail page and is
   the title there.
+- The list shows a `BoolField` as a check mark or a cross and a time in the
+  format of the user (`sw-time-ago`). Each of these cells is a block,
+  `<name>_list_grid_columns_<field>`. A column with `inlineEdit` keeps the
+  cell of the grid.
 - Labels are derived from the property name: `publishedAt` becomes
   `Published at`.
 - The component set follows the oldest Shopware version the plugin
@@ -262,4 +270,4 @@ directory and its import; files of your own beside it are kept.
 - To-many associations, media, enum cases and custom fields get no input.
 - Tabs on the detail page are not part of version 1.
 - The generated pages are checked by the parsers of this server and against
-  the pages Shopware itself ships. They are not run in a browser.
+  the pages Shopware itself ships. The tests do not run them in a browser.

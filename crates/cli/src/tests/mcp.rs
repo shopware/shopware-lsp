@@ -39,6 +39,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         "shopware_entity_schema_preview and shopware_entity_schema_apply",
         "always use shopware_scaffold",
         "always use shopware_admin_api_service",
+        "call shopware_admin_module",
     ] {
         assert!(
             instructions.contains(needle),
@@ -46,7 +47,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         );
     }
     let leading: String = instructions.chars().take(512).collect();
-    assert!(leading.contains("never handwrite entity PHP"));
+    assert!(leading.contains("Never handwrite entity PHP"));
     assert!(leading.contains(r#"kind="plugin""#));
 
     let tools = client.list_tools();
@@ -87,6 +88,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         "shopware_scaffold_catalog",
         "shopware_scaffold",
         "shopware_admin_api_service",
+        "shopware_admin_module",
         "shopware_entity_schema_bootstrap",
         "shopware_entity_schema_field_types",
         "shopware_entity_schema_search",
@@ -119,6 +121,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         ("shopware_scaffold_catalog", "scaffolds"),
         ("shopware_scaffold", "diff"),
         ("shopware_admin_api_service", "methods"),
+        ("shopware_admin_module", "modules"),
         ("shopware_entity_schema_bootstrap", "spec"),
         ("shopware_entity_schema_field_types", "fieldTypes"),
         ("shopware_entity_schema_preview", "revision"),
@@ -138,7 +141,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
     assert!(text("shopware_scaffold", "description").contains("Always use"));
     assert!(text("shopware_scaffold", "description").contains("kind=plugin"));
     for needle in [
-        "Always call this first",
+        "Call this first to edit",
         "MappingEntityDefinition",
         "EntityExtension",
         "BulkEntityExtension",
@@ -158,40 +161,12 @@ fn mcp_server_advertises_analysis_and_write_tools() {
     );
     assert!(
         text("shopware_entity_schema_preview", "description")
-            .contains("Required after bootstrap/load")
+            .contains("Start here for a new DAL entity")
     );
     assert!(
         text("shopware_entity_schema_apply", "description").contains("never reproduce the preview")
     );
     assert!(text("shopware_entity_schema_apply", "description").contains("without refreshing"));
-    let preview_input = by_name("shopware_entity_schema_preview")["inputSchema"].to_string();
-    for key in [
-        "inheritanceAware",
-        "associationInherited",
-        "associationAutoload",
-        "writeProtected",
-        "writeProtectedScopes",
-        "associationWriteProtected",
-        "translationWriteProtected",
-        "translationInherited",
-        "reverseInheritedProperty",
-        "jsonPropertyMappingExpression",
-        "apiAwareSources",
-        "conditionalAssociation",
-        "minimumAdditionalArguments",
-        "bulkExtensions",
-        "definitionBehavior",
-        "definitionMetadata",
-        "parentDefinitionClass",
-        "overrideDefaultFields",
-        "overrideBaseFields",
-        "hydratorClass",
-    ] {
-        assert!(
-            preview_input.contains(&format!("\"{key}\"")),
-            "preview schema lacks {key}"
-        );
-    }
     assert!(
         by_name("shopware_entity_schema_load")["inputSchema"]
             .to_string()
@@ -691,6 +666,89 @@ fn mcp_entity_schema_bootstrap_preview_and_apply() {
     assert!(!directory.join("ExampleCollection.php").exists());
     let definition = std::fs::read_to_string(directory.join("ExampleDefinition.php")).unwrap();
     assert!(definition.contains("extends MappingEntityDefinition"));
+}
+
+/// A plugin, an entity and its Administration module, each described in a
+/// few words and without reading anything first.
+#[test]
+fn mcp_builds_an_entity_with_its_administration_module() {
+    let root = temp_dir();
+    write(
+        &path(root.path(), "vendor/framework.php"),
+        r"<?php
+namespace Shopware\Core\Framework;
+abstract class Bundle {}
+abstract class Plugin extends Bundle {}
+namespace Shopware\Core\Framework\DataAbstractionLayer;
+abstract class EntityDefinition {}
+",
+    );
+    std::fs::create_dir_all(root.path().join("custom/plugins")).unwrap();
+    let mut client = McpClient::connect(root.path());
+    client.call_ok(
+        "shopware_scaffold",
+        json!({"family": "shopware", "kind": "plugin", "directory": "custom/plugins", "name": "AcmeBlog", "write": true}),
+    );
+    let plugin = "custom/plugins/AcmeBlog";
+    let spec = json!({
+        "pluginRootUri": plugin,
+        "className": "BlogPost",
+        "entityName": "acme_blog_post",
+        "fields": [
+            {"kind": "string", "propertyName": "title", "required": true, "translated": true},
+            {"kind": "bool", "propertyName": "active"},
+        ],
+    });
+    let preview = client.call_ok("shopware_entity_schema_preview", json!({"spec": spec}));
+    assert_eq!(preview["status"], "ready", "{preview}");
+    let applied = client.call_ok(
+        "shopware_entity_schema_apply",
+        json!({"spec": spec, "revision": preview["revision"]}),
+    );
+    let files = applied["files"].to_string();
+    assert!(files.contains("AcmeBlog/src/Content/BlogPost/BlogPostDefinition.php"));
+    assert!(files.contains("/Migration/"));
+    let diff = applied["diff"].as_str().unwrap();
+    assert!(diff.contains("BlogPostDefinition.php"));
+    assert!(!diff.contains(".json"), "snapshots are not shown: {diff}");
+
+    // A wrong name says which one is right, and nothing is written.
+    let unknown = client.call_tool(
+        "shopware_admin_module",
+        json!({"directory": plugin, "entities": ["acme_post"], "write": true}),
+    );
+    assert!(unknown.is_error);
+    assert!(
+        unknown.text.contains("the plugin defines acme_blog_post"),
+        "{}",
+        unknown.text
+    );
+    let description = "custom/plugins/AcmeBlog/src/Resources/shopware-lsp/admin-modules.yaml";
+    let mut arguments = json!({"directory": plugin, "entities": ["acme_blog_post"]});
+    let preview = client.call_ok("shopware_admin_module", arguments.clone());
+    assert_eq!(preview["applied"], false);
+    assert!(!root.path().join(description).exists());
+
+    arguments["write"] = json!(true);
+    let created = client.call_ok("shopware_admin_module", arguments.clone());
+    assert_eq!(created["applied"], true);
+    assert_eq!(created["description"], description);
+    assert_eq!(created["modules"], json!(["acme-blog-post"]));
+    assert!(created["files"].as_array().unwrap().len() > 5);
+    // New files are listed, only the description is shown.
+    let diff = created["diff"].as_str().unwrap();
+    assert!(diff.contains("entity: acme_blog_post"));
+    assert!(!diff.contains("Component.register"), "{diff}");
+    assert!(
+        root.path()
+            .join(plugin)
+            .join("src/Resources/app/administration/src/main.js")
+            .exists()
+    );
+
+    let again = client.call_ok("shopware_admin_module", arguments);
+    assert_eq!(again["applied"], false);
+    assert_eq!(again["files"], json!([]));
 }
 
 #[test]

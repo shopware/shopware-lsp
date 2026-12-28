@@ -17,8 +17,10 @@ use swlsp_shopware_dal::Index as DalIndex;
 use swlsp_shopware_entityschema::IndexedCatalog;
 
 mod entity_schema;
+mod entity_spec_completion;
 mod extension_point;
 pub(crate) mod paths;
+mod placement;
 mod shopware;
 mod symfony;
 

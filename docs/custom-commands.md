@@ -141,6 +141,15 @@ document snapshot; no custom request is required.
 * **Action:** Builds the edit that adds the entity to the Administration module description of its plugin (`src/Resources/shopware-lsp/admin-modules.yaml`, see [generated Administration modules](admin-modules.md)). It creates the description when the plugin has none, and otherwise adds the module below `modules` with the indentation the file uses. The module is named after the entity (`acme_review` gives `acme-review`). It fails when the file declares no entity of a plugin, the entity name has no prefix, the entity has a module already, or the description cannot be decoded. The edit uses the unsaved content of an open description. The server writes nothing itself; the client must apply the returned edit.
 * **Returns:** `{ "edit": WorkspaceEdit, "primaryFileUri": string, "created": boolean, "module": string }`: the description, whether it is new, and the name of the module.
 
+### `shopware/admin/module/generate`
+* **Parameters:**
+  ```json
+  { "directoryUri": string, "entities": string[] }
+  ```
+  `directoryUri` is a plugin or any directory in it. `entities` may be empty.
+* **Action:** Adds a module for every entity that has none to the description of the plugin, and builds the edit that generates every described module, as the quick fix of `shopware.admin_module.outdated` does. It fails when the description does not fit the entities; the message names the entities the plugin defines. The server writes nothing itself; the client must apply the returned edit.
+* **Returns:** `{ "edit": WorkspaceEdit | null, "primaryFileUri": string, "modules": string[] }`: `null` when every module is up to date, the description, and the names of all described modules.
+
 ### `shopware/extension-points/get`
 * **Parameters:** `{ "target": string }`: a route name, a route path, a service ID, a class or `Class::method`.
 * **Action:** Finds the ways to change what the target does: the extensions and events its code publishes, and the type a decorator implements. Only registered when the `symfony.services` domain is enabled.

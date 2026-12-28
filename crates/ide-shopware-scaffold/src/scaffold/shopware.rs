@@ -11,6 +11,7 @@ use swlsp_shopware_entityschema::canonical_json;
 use swlsp_uriutil::file_uri;
 
 use crate::scaffold::paths::{self, FileError, Stat};
+use crate::scaffold::placement::is_admin_kind;
 use crate::scaffold::symfony::{ensure_scaffold_target_available, namespace_for_directory};
 use crate::scaffold::{Provider, Result, Sorted, errorf, pascal_name};
 
@@ -58,6 +59,7 @@ impl Provider {
             .map_err(|error| errorf!("resolve scaffold directory: {error}"))?;
         let directory = self.validated_directory(&directory)?;
         request.kind = request.kind.trim().to_lowercase();
+        let directory = self.artifact_directory(directory, &request.kind);
         request.name = request.name.trim().to_owned();
         if !valid_scaffold_name(&request.name) {
             return Err(errorf!("invalid Shopware scaffold name {:?}", request.name));
@@ -83,7 +85,7 @@ impl Provider {
                 content: file.content,
             });
         }
-        if request.kind == "admin-component" || request.kind == "admin-module" {
+        if is_admin_kind(&request.kind) {
             let main_path = paths::join(&[&directory, "main.js"]);
             match paths::stat(&main_path) {
                 Stat::Missing => {
@@ -626,7 +628,7 @@ fn admin_component_twig(name: &str) -> String {
 fn admin_module_js(name: &str, options: &Map<String, Value>) -> String {
     let type_name = option_string(options, "type", "plugin");
     let color = option_string(options, "color", "#189EFF");
-    let icon = option_string(options, "icon", "regular-cube");
+    let icon = option_string(options, "icon", "regular-database");
     let prefix = name.replace('-', ".");
     format!(
         "const {{ Module }} = Shopware;\n\nModule.register('{name}', {{\n    type: '{type_name}',\n    title: '{name}.general.title',\n    description: '{name}.general.description',\n    color: '{color}',\n    icon: '{icon}',\n    routes: {{\n        index: {{ component: '{name}-index', path: 'index' }},\n    }},\n}});\n\n// Route name: {prefix}.index\n"

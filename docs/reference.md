@@ -319,12 +319,44 @@ first, with priorities, origin and where each is registered. See
 The server also exposes the production
 Shopware/Symfony scaffold generators through `shopware_scaffold_catalog` and
 `shopware_scaffold`. A scaffold call previews a unified diff by default; pass
-`write: true` to create its validated files. `shopware_admin_api_service`
+`write: true` to create its validated files. For an artifact of a plugin the
+plugin directory is enough: a migration goes to `src/Migration`, an
+Administration component below `src/Resources/app/administration/src`. Any
+other directory is used as it is. `shopware_admin_api_service`
 takes the path of a PHP controller and generates its typed Administration API
 service, or adds the actions an existing service lacks (`method` selects
-one); it previews and writes the same way. The typed DAL entity workflow is
+one); it previews and writes the same way. `shopware_admin_module` takes a
+plugin directory and the names of its entities, adds them to
+`admin-modules.yaml` and [generates their Administration
+modules](admin-modules.md) in one call. Without entities it regenerates what
+the file describes. The typed DAL entity workflow is
 available through `shopware_entity_schema_bootstrap`, `_field_types`,
-`_search`, `_load`, `_preview`, `_apply`, and `_reconcile`. Bootstrap keeps its
+`_search`, `_load`, `_preview`, `_apply`, and `_reconcile`.
+
+A new entity needs no other call than preview and apply. The spec names the
+plugin, the class, the entity and its fields, and a relation names its target
+entity:
+
+```json
+{
+  "pluginRootUri": "custom/plugins/AcmeBlog",
+  "className": "BlogPost",
+  "entityName": "acme_blog_post",
+  "fields": [
+    { "kind": "string", "propertyName": "title", "translated": true, "required": true },
+    { "kind": "many-to-one", "propertyName": "cover", "targetEntityName": "media" },
+    { "kind": "many-to-many", "propertyName": "products", "targetEntityName": "product" }
+  ]
+}
+```
+
+The server derives the rest: the directory (`src/Content/<className>`), the
+`id` field, columns, target classes, the version field of a relation to a
+versioned entity, and the migration. It never changes a value the spec sets or
+a field loaded from a definition. When a many-to-many field needs a mapping
+definition that does not exist, the preview returns its spec in `nextSpecs`.
+
+Bootstrap keeps its
 result inline by returning compact field summaries and omitting relation rows.
 Call `_field_types` without an ID to filter or list available kinds, or with an
 exact returned ID to obtain one copyable template; agents must not inspect
@@ -336,7 +368,8 @@ and defaults, and version-gated to-one association shapes rather than
 flattening them into raw PHP.
 
 Indexing is lazy on the first analysis or scaffold call and the resulting
-workspace session is reused. Tool paths may be absolute or workspace-relative;
+workspace session is reused. Files a tool writes are indexed before it
+answers, so the next call sees them. Tool paths may be absolute or workspace-relative;
 positions and returned ranges are one-based. Every returned workspace edit is
 validated against the workspace root. Read and preview tools never modify the
 workspace. The MCP tools scope diagnostic fixes to the requested cursor or
@@ -653,7 +686,8 @@ exact public names shown by MCP `tools/list`; unknown names are rejected.
   module <name> for <entity>` adds the entity to the description of its
   plugin and creates the file when it is missing. It runs the client command
   `shopware.addAdminModule`; other clients call
-  `shopware/admin/module/describe`
+  `shopware/admin/module/describe`. An agent describes and generates in one
+  call with the MCP tool `shopware_admin_module`
 - Completion in the description: the entities of the plugin after
   `entity:`, the properties of the entity below `columns` and `fields`, the
   locales, and the icons of the installed Meteor icon kit after `icon:`, in

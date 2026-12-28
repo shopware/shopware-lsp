@@ -12,6 +12,8 @@ use swlsp_lsp_protocol as protocol;
 pub const GENERATE_API_SERVICE_ACTION: &str = "shopware.generateAdminApiService";
 /// The server command that builds an admin API service edit.
 pub const GENERATE_API_SERVICE_COMMAND: &str = "shopware/admin/api-service/generate";
+/// Describes and generates Administration modules of a plugin.
+pub const GENERATE_ADMIN_MODULE_COMMAND: &str = "shopware/admin/module/generate";
 
 /// The server command that discovers extension points for a target.
 pub const GET_EXTENSION_POINTS_COMMAND: &str = "shopware/extension-points/get";
@@ -62,6 +64,28 @@ pub struct ApiServiceResponse {
     pub created: bool,
     /// The service methods the edit adds.
     pub methods: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdminModuleGenerateRequest {
+    /// The plugin, or any directory in it.
+    #[serde(rename = "directoryUri")]
+    pub directory_uri: String,
+    /// The entities that get a module when they have none.
+    pub entities: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdminModuleGenerateResponse {
+    /// `None` when every module is up to date.
+    pub edit: Option<protocol::WorkspaceEdit>,
+    /// The description of the modules.
+    #[serde(rename = "primaryFileUri")]
+    pub primary_file_uri: String,
+    /// The names of every module the plugin describes.
+    pub modules: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,7 +267,7 @@ pub struct EntitySchemaFilePreview {
     pub after: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EntitySchemaPreviewResponse {
     pub revision: String,
@@ -262,6 +286,10 @@ pub struct EntitySchemaPreviewResponse {
     pub primary_file_uri: String,
     #[serde(skip_serializing_if = "is_zero")]
     pub migration_timestamp: i64,
+    /// Definitions the previewed one refers to and nobody has written yet,
+    /// each ready to preview once this one is applied.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next_specs: Vec<EntitySpec>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

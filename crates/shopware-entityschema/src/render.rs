@@ -633,7 +633,7 @@ pub fn render_entity(spec: &EntitySpec) -> Result<String> {
         let collection = imports.reference(&translation.collection_class);
         let property = &translation.association_property;
         properties.push(format!("protected ?{collection} ${property} = null;"));
-        methods.extend(accessors(property, &format!("?{collection}"), false));
+        methods.extend(collection_accessors(property, &collection, None));
     }
     let mut builder = String::new();
     builder.push_str("<?php declare(strict_types=1);\n\nnamespace ");
@@ -1480,8 +1480,13 @@ pub(crate) fn render_api_aware(imports: &ImportTable, sources: &[String]) -> Str
     format!("new ApiAware({})", arguments.join(", "))
 }
 
+/// The delete flag of an association. A cascading many-to-one gets none: the
+/// flag belongs to the to-many side, where deleting the parent deletes the
+/// children, and Shopware's `dal:validate` rejects it here. The foreign key
+/// of the table still cascades.
 fn render_delete_flag(field: &FieldSpec) -> String {
     match field.delete_behavior.as_str() {
+        DELETE_CASCADE if field.kind == FIELD_MANY_TO_ONE => String::new(),
         DELETE_CASCADE => match field.delete_clone_relevant {
             Some(value) => format!("new CascadeDelete({value})"),
             None => "new CascadeDelete()".to_owned(),
@@ -1769,10 +1774,9 @@ pub(crate) fn render_entity_field(
                 "protected ?{target} ${} = null;",
                 field.property_name
             )],
-            behavior_accessors(
+            collection_accessors(
                 &field.property_name,
-                &format!("?{target}"),
-                false,
+                &target,
                 field.association_behavior.as_ref(),
             ),
         ));
@@ -1795,10 +1799,9 @@ pub(crate) fn render_entity_field(
             false,
             field.association_behavior.as_ref(),
         ));
-        methods.extend(behavior_accessors(
+        methods.extend(collection_accessors(
             &field.property_name,
-            &format!("?{collection}"),
-            false,
+            &collection,
             field.hierarchy_children_behavior.as_ref(),
         ));
         return Ok((properties, methods));
@@ -1886,6 +1889,20 @@ fn accessors(property: &str, php_type: &str, boolean: bool) -> Vec<String> {
             "public function set{name}({php_type} ${property}): void\n{{\n    $this->{property} = ${property};\n}}"
         ),
     ]
+}
+
+/// Accessors of a to-many association. The getter is nullable because the
+/// association may not be loaded; the setter never takes `null`.
+fn collection_accessors(
+    property: &str,
+    collection: &str,
+    behavior: Option<&FieldBehavior>,
+) -> Vec<String> {
+    let mut result = behavior_accessors(property, &format!("?{collection}"), false, behavior);
+    if let Some(setter) = result.get_mut(1) {
+        *setter = setter.replacen(&format!("(?{collection} "), &format!("({collection} "), 1);
+    }
+    result
 }
 
 fn entity_php_type(kind: &str) -> Result<(String, bool)> {
@@ -2135,7 +2152,7 @@ fn collect_relation_imports(need: &mut BTreeSet<String>, field: &FieldSpec) {
     ) {
         need.insert(field.target_definition_class.clone());
         match field.delete_behavior.as_str() {
-            DELETE_CASCADE => need_flag(need, "CascadeDelete"),
+            DELETE_CASCADE if kind != FIELD_MANY_TO_ONE => need_flag(need, "CascadeDelete"),
             DELETE_SET_NULL => need_flag(need, "SetNullOnDelete"),
             DELETE_RESTRICT => need_flag(need, "RestrictDelete"),
             _ => {}
