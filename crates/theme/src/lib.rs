@@ -8,5 +8,7 @@ mod types;
 
 pub use icon_provider::{ExtensionPaths, IconProvider};
 pub use indexer::{ThemeConfigIndexer, is_theme_file};
-pub use parser::{ThemeConfigError, parse_theme_config, parse_theme_config_tree, scss_field_at};
+pub use parser::{
+    ThemeConfigError, parse_theme_config, parse_theme_config_tree, scss_field_at, style_aliases,
+};
 pub use types::ThemeConfigField;

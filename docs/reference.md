@@ -2028,6 +2028,15 @@ Some things are not known without a running shop:
   with a global one of the same name. Administration and Storefront styles are
   kept apart, and a `@use` namespace limits a variable to its module.
 
+### SCSS Imports
+- Go-to-definition from the path of an `@import`, `@use`, `@forward` or
+  `meta.load-css` to the stylesheet, in `.scss` files and the style sections of
+  `.vue` files
+- Partials, omitted extensions and index files are found as Sass does. `~scss/`
+  leads to the Administration's shared styles, other `~` aliases are read from
+  the `resolve` entries in the `theme.json` of the extension and the
+  Storefront, and packages are found in `node_modules`.
+
 ### SCSS Mixins
 - Mixin name completion after `@include`, which inserts the required arguments
   as placeholders
