@@ -2123,7 +2123,10 @@ Some things are not known without a running shop:
   fields included, also when it gets the color through other variables. The
   declaration closest to the stylesheet counts: its own, then one in the same
   theme, then those of the project without the themes it does not build on.
-  There is no swatch when these disagree, for a parameter, and for a color only Sass can compute (`darken($color, 5%)`).
+  There is no swatch when these disagree or for a parameter. Colors computed
+  with Bootstrap's `tint-color()`, `shade-color()` and `shift-color()` or with
+  Sass's `rgba()`, `mix()`, `lighten()`, `darken()` and similar functions are
+  calculated, unless the project defines a function of that name itself.
   The picker leaves a variable as it is; it edits the color where it is written.
 - Go-to-definition from a variable to its declaration, and find-references from
   either of them, in `.scss` files and the style sections of `.vue` files.

@@ -225,7 +225,7 @@ fn variable_swatches(path: &str, source: &str) -> Vec<String> {
     for (path, source) in [
         (
             format!("{STOREFRONT}/src/scss/_variables.scss"),
-            "$primary: $brand !default;\n$text: $primary;\n$size: 1rem;\n$loop: $loop;\n$shade: darken($brand, 5%);",
+            "$primary: $brand !default;\n$text: $primary;\n$size: 1rem;\n$loop: $loop;\n$shade: scale-color($brand, $lightness: 5%);",
         ),
         (
             format!("{STOREFRONT}/vendor/bootstrap/scss/_variables.scss"),
@@ -294,7 +294,7 @@ fn variables_show_the_color_they_hold() {
         ),
         ["$primary=#0042a0", "$x=#111111"]
     );
-    // No color, a computed one, none of these stylesheets.
+    // No color, one that takes more of Sass, none of these stylesheets.
     assert_eq!(
         swatches("a { a: $size; b: $loop; c: $shade; d: $admin; e: $unknown; }"),
         [""; 0]
@@ -450,4 +450,100 @@ fn a_theme_ignores_the_themes_it_does_not_build_on() {
     // that is no theme is compiled into all of them.
     assert_eq!(swatches("custom/Child"), [""; 0]);
     assert_eq!(swatches("custom/Plugin"), [""; 0]);
+}
+
+#[test]
+fn computed_colors_are_calculated() {
+    let color = |value: &str| {
+        let source = format!("$amount: 20%;\n$x: {value};\na {{ b: $x; }}");
+        variable_swatches(&format!("{THEME}/src/scss/base.scss"), &source)
+            .pop()
+            .filter(|swatch| swatch.starts_with("$x="))
+            .map(|swatch| swatch["$x=".len()..].to_owned())
+    };
+    // The values of Dart Sass.
+    for (value, expected) in [
+        ("tint-color(#198754, 80%)", "#d1e7dd"),
+        ("shade-color(#198754, $amount)", "#146c43"),
+        ("shift-color(#198754, 20%)", "#146c43"),
+        ("shift-color(#198754, -80%)", "#d1e7dd"),
+        ("tint-color(shade-color($brand, 20%), 50%)", "#809ac0"),
+        ("mix(#f00, #00f)", "#800080"),
+        ("mix(#f00, #00f, 25%)", "#4000bf"),
+        ("mix(rgba(#f00, .5), #00f)", "#4000bfbf"),
+        ("color.mix(#f00, #00f, 25%)", "#4000bf"),
+        ("lighten(#0042a0, 10%)", "#0057d3"),
+        ("darken(#0042a0, 10%)", "#002d6d"),
+        ("desaturate(#0042a0, 50%)", "#284978"),
+        ("saturate(#284878, 50%)", "#0040a0"),
+        ("grayscale(#0042a0)", "#505050"),
+        ("complement(#0042a0)", "#a05e00"),
+        ("invert(#0042a0)", "#ffbd5f"),
+        ("rgba($brand, .5)", "#0042a080"),
+        ("rgba(rgb(0, 66, 160), 50%)", "#0042a080"),
+        ("transparentize(#0042a0, .5)", "#0042a080"),
+    ] {
+        assert_eq!(color(value).as_deref(), Some(expected), "{value}");
+    }
+    for value in [
+        "",
+        "20%",
+        "var(--x)",
+        "mix(#f00, 20%)",
+        "mix(#f00, #00f, $weight: 20%)",
+        "lighten(#f00, 200%)",
+        "tint-color(#f00, 20px)",
+        "tint-color(#f00, 20%",
+        "tint-color(#f00, $unknown)",
+        "1px solid #f00",
+        "(a: #f00)",
+        "#f00 + #0f0",
+    ] {
+        assert_eq!(color(value), None, "{value}");
+    }
+}
+
+#[test]
+fn computed_colors_use_local_variables_in_order() {
+    let path = format!("{THEME}/src/scss/base.scss");
+    assert_eq!(
+        variable_swatches(
+            &path,
+            "a { $x: #f00; $y: #00f; $m: mix($x, $y, 25%); b: $m; }"
+        ),
+        ["$x=#ff0000", "$y=#0000ff", "$m=#4000bf"]
+    );
+}
+
+#[test]
+fn functions_of_the_project_are_not_calculated() {
+    let path = format!("{THEME}/src/scss/base.scss");
+    let source = "$x: tint-color(#198754, 80%); a { b: $x; }";
+    let swatches = |function_file: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(Index::new(dir.path(), None).unwrap());
+        index
+            .index(&ParsedFile::new(
+                function_file.to_owned(),
+                b"@function tint-color($color, $weight) { @return $color; }".to_vec(),
+            ))
+            .unwrap();
+        let document = Arc::new(TextDocument::new(format!("file://{path}"), source, 1));
+        let mut params = protocol::DocumentColorParams::default();
+        params.text_document.uri = document.uri.clone();
+        let request = DocumentColorRequest { params, document };
+        AdminScssColorProvider::new(Some(index))
+            .get_document_colors(&Context::background(), &request)
+            .unwrap()
+            .iter()
+            .filter(|information| text_at(&request.document, information.range) == "$x")
+            .count()
+    };
+    assert_eq!(
+        swatches(&format!(
+            "{STOREFRONT}/vendor/bootstrap/scss/_functions.scss"
+        )),
+        1
+    );
+    assert_eq!(swatches(&format!("{THEME}/src/scss/_functions.scss")), 0);
 }

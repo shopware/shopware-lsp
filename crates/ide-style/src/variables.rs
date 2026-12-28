@@ -3,9 +3,9 @@
 
 use swlsp_store::Result;
 use swlsp_style::{
-    Index, ResolvedVariable, StyleArea, VariableOccurrence, VariableOccurrenceKind,
-    VariableResolution, VariableTarget, is_module_file, normalize_variable_name, resolve_variables,
-    shares_style_area,
+    Callable, CallableKind, Index, ResolvedVariable, StyleArea, VariableOccurrence,
+    VariableOccurrenceKind, VariableResolution, VariableTarget, is_module_file,
+    normalize_variable_name, resolve_variables, shares_style_area,
 };
 use swlsp_syntax::SyntaxNode;
 
@@ -87,6 +87,15 @@ impl<'a> DocumentVariables<'a> {
                         && shares_style_area(&usage.file, self.path)
                 }),
         );
+        Ok(result)
+    }
+
+    /// The functions called `name` in stylesheets compiled with this one.
+    pub fn functions(&self, name: &str) -> Result<Vec<Callable>> {
+        let mut result = self
+            .index
+            .callable_definitions(CallableKind::Function, name)?;
+        result.retain(|function| shares_style_area(&function.file, self.path));
         Ok(result)
     }
 
