@@ -1,9 +1,9 @@
 //! Completion providers.
 
-mod mixin;
+mod callable;
 mod variable;
 
-pub use mixin::MixinCompletionProvider;
+pub use callable::CallableCompletionProvider;
 pub use variable::VariableCompletionProvider;
 // What the completion providers of all domains share.
 #[allow(unused_imports)]

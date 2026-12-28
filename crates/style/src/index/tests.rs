@@ -1,4 +1,5 @@
 use super::*;
+use crate::callables::CallableKind;
 
 fn file(path: &str, source: &str) -> ParsedFile {
     ParsedFile::new(path, source.as_bytes().to_vec())
@@ -149,20 +150,64 @@ fn index_tracks_mixin_definitions_and_usages() {
         ))
         .unwrap();
 
-    let definitions = index.mixin_definitions("sw-button").unwrap();
+    let definitions = index
+        .callable_definitions(CallableKind::Mixin, "sw-button")
+        .unwrap();
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].file, "/project/_mixins.scss");
     assert_eq!(definitions[0].start.character, 7);
     assert_eq!(definitions[0].parameters.len(), 2);
-    let usages = index.mixin_usages("sw_button").unwrap();
+    let usages = index
+        .callable_usages(CallableKind::Mixin, "sw_button")
+        .unwrap();
     assert_eq!(usages.len(), 1);
     assert_eq!((usages[0].start.line, usages[0].start.character), (1, 11));
 
     index
         .removed_files(&["/project/base.scss".to_owned()])
         .unwrap();
-    assert!(index.mixin_usages("sw-button").unwrap().is_empty());
-    assert_eq!(index.mixin_definitions("sw-button").unwrap().len(), 1);
+    assert!(
+        index
+            .callable_usages(CallableKind::Mixin, "sw-button")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        index
+            .callable_definitions(CallableKind::Mixin, "sw-button")
+            .unwrap()
+            .len(),
+        1
+    );
+    index.close().unwrap();
+}
+
+#[test]
+fn index_keeps_functions_and_mixins_apart() {
+    let cache = tempfile::tempdir().unwrap();
+    let index = Index::new(cache.path(), None).unwrap();
+    let source = "@function sw_size($a) { @return $a; }\n@mixin sw-size {}\n.a { @include sw-size; b: sw-size(1); c: sw_size(2) var(--d); }";
+    index.index(&file("/project/a.scss", source)).unwrap();
+
+    let functions = index
+        .callable_definitions(CallableKind::Function, "sw-size")
+        .unwrap();
+    assert_eq!(functions.len(), 1);
+    assert_eq!(functions[0].start.character, 10);
+    assert_eq!(
+        index
+            .all_callable_definitions(CallableKind::Mixin)
+            .unwrap()
+            .len(),
+        1
+    );
+    let usages = |kind| index.callable_usages(kind, "sw-size").unwrap().len();
+    assert_eq!(usages(CallableKind::Function), 2);
+    assert_eq!(usages(CallableKind::Mixin), 1);
+    let css = index
+        .callable_usages(CallableKind::Function, "var")
+        .unwrap();
+    assert!(css.is_empty());
     index.close().unwrap();
 }
 

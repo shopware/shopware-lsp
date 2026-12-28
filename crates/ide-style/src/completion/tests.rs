@@ -6,7 +6,7 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_style::Index;
 
 use super::test_support::request_with_cursor;
-use super::{MixinCompletionProvider, VariableCompletionProvider};
+use super::{CallableCompletionProvider, VariableCompletionProvider};
 
 const STOREFRONT: &str = "/project/src/Resources/app/storefront/src/scss";
 
@@ -17,7 +17,7 @@ fn complete(source: &str) -> Vec<protocol::CompletionItem> {
     for (path, source) in [
         (
             format!("{STOREFRONT}/_mixins.scss"),
-            "@mixin badge($color, $border, $size: 1rem) {} @mixin plain {}",
+            "@mixin badge($color, $border, $size: 1rem) {} @mixin plain {} @function divide($a, $b, $c: 1) {} @function none() {}",
         ),
         (
             format!("{STOREFRONT}/_theme.scss"),
@@ -26,14 +26,14 @@ fn complete(source: &str) -> Vec<protocol::CompletionItem> {
         (format!("{STOREFRONT}/base.scss"), "@mixin stale {}"),
         (
             "/project/src/Resources/app/administration/src/a.scss".to_owned(),
-            "@mixin admin-only {}",
+            "@mixin admin-only {} @function admin-size() {}",
         ),
     ] {
         index
             .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
             .unwrap();
     }
-    MixinCompletionProvider::new(Some(index)).get_completions(
+    CallableCompletionProvider::new(Some(index)).get_completions(
         &Context::background(),
         &request_with_cursor(&format!("file://{STOREFRONT}/base.scss"), source),
     )
@@ -72,10 +72,9 @@ fn mixins_of_the_application_are_offered_after_include() {
 fn other_positions_offer_nothing() {
     for source in [
         ".a { @include| }",
-        ".a { @include badge(|); }",
         ".a { @include badge |; }",
         ".a { @include /* ba| */; }",
-        ".a { color: ba|; }",
+        ".a { @include divide |; }",
         "@mixin ba|",
         "@use \"sass:meta\"; .a { @include meta.| }",
         ".a { @include undeclared.| }",
@@ -114,6 +113,60 @@ fn required_arguments_are_inserted_unless_present() {
 
     let items = complete(".a { @include ba|x(red, blue); }");
     assert_eq!(inserted(&items[0]), ("badge", 14, 17));
+}
+
+#[test]
+fn functions_of_the_application_are_offered_in_values() {
+    for source in [
+        ".a { b: | }",
+        ".a { b: di|; }",
+        ".a { b: 1px di|",
+        ".a { b: 1px+di|; }",
+        ".a { b: calc(1px + #{|}); }",
+        ".a-#{di|} { b: c; }",
+        "$a: |;",
+        "$a: (b: di|);",
+        "$a: divide(1, |);",
+        "@if | { }",
+        "@if not di| { }",
+        "@each $a in | { }",
+        "@mixin f($a: di|) { }",
+        "@include badge(|);",
+        "@include badge($color: di|);",
+        "@media (min-width: |) { }",
+    ] {
+        assert_eq!(labels(source), ["divide", "none"], "{source}");
+    }
+    assert_eq!(
+        labels("@function f($a) { @return | }"),
+        ["divide", "f", "none"]
+    );
+    for source in [
+        "di|",
+        ".a { di| }",
+        ".a { b: c; di| }",
+        ".a:di| { b: c; }",
+        ".a { b: c !di|; }",
+        ".a { b: #di|; }",
+        ".a { b: \"di|\"; }",
+        ".a { b: c // di|\n }",
+        "@function di|",
+        "@function f(|) { }",
+        "@use \"theme\" as di|;",
+        "@use \"sass:math\"; .a { b: math.| }",
+    ] {
+        assert!(labels(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn functions_are_inserted_with_parentheses() {
+    let items = complete(".a { b: di|; }");
+    assert_eq!(inserted(&items[0]), ("divide(${1:\\$a}, ${2:\\$b})", 8, 10));
+    assert_eq!(items[0].detail, "divide($a, $b, $c: …)");
+    assert_eq!(inserted(&items[1]), ("none($0)", 8, 10));
+    let items = complete(".a { b: di|(1, 2); }");
+    assert_eq!(inserted(&items[0]), ("divide", 8, 10));
 }
 
 /// Completes a variable at `|` in the Storefront's `base.scss`.

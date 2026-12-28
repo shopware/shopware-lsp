@@ -179,6 +179,27 @@ Languages: scss. Domain: `scss`.
 - Fix: Read the custom property: var(--name). The Administration emits one for every variable of its variables.scss, and it follows runtime changes such as themes. A quick fix replaces the variable.
 - Exceptions: Only a variable of the Administration's variables.scss standing on its own in a declaration value is reported, from Shopware 6.5 on. A variable that is computed with, interpolated, passed to a function or mixin, used in a query or bound in the file itself is left alone: Sass needs its value at build time.
 
+## `scss.function`
+
+Reports SCSS function calls whose @function does not accept the passed arguments.
+
+Languages: scss. Domain: `scss`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `scss.function.invalid-argument` | error | yes |
+| `scss.function.missing-argument` | error | yes |
+
+**`scss.function.invalid-argument`**
+
+- Fix: Remove the argument, or correct its name to a parameter of the function. The problem links to the function's definition.
+- Exceptions: A function that collects its remaining arguments ($args...) accepts any. A function named like one of CSS or Sass (scale, color) is only checked in the file defining it. Where several stylesheets define the function, one that accepts the call is enough.
+
+**`scss.function.missing-argument`**
+
+- Fix: Pass a value for each parameter the message names. In a function of your own you can give the parameter a default value instead.
+- Exceptions: A call that spreads a list or map (name($values...)) is not reported, nor is a function no indexed stylesheet defines: Sass writes such a call to the CSS. A function named like one of CSS or Sass (scale, color) is only checked in the file defining it. Where several stylesheets define the function, one that accepts the call is enough. Administration and Storefront styles are kept apart.
+
 ## `scss.import`
 
 Administration SCSS importing a shared `~scss` resource with its file extension.

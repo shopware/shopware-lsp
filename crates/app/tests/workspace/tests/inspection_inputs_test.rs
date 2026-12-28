@@ -63,7 +63,7 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
-const CHANGES: [(&str, Option<&str>, &str); 17] = [
+const CHANGES: [(&str, Option<&str>, &str); 18] = [
     (
         "src/composer.json",
         None,
@@ -143,6 +143,11 @@ const CHANGES: [(&str, Option<&str>, &str); 17] = [
         "src/Resources/app/storefront/src/scss/mixins.scss",
         Some("@mixin acme-badge($color) {}\n"),
         "@mixin acme-badge($color: red) {}\n",
+    ),
+    (
+        "src/Resources/app/storefront/src/scss/functions.scss",
+        Some("@function acme-gap($size) { @return $size; }\n"),
+        "@function acme-gap($size: 1px) { @return $size; }\n",
     ),
     // The Administration index: a replaced component is reported once its
     // registration carries a deprecation note.
@@ -263,7 +268,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     write_file(
         root,
         "src/Resources/app/storefront/src/scss/base.scss",
-        ".acme { color: $acme-color; @include acme-badge; }\n",
+        ".acme { color: $acme-color; @include acme-badge; gap: acme-gap(); }\n",
     );
     write_file(root, "src/Resources/views/storefront/page.html.twig", PAGE);
     write_file(
@@ -385,6 +390,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "shopware.store_composer",
         "shopware.migration_step.timestamps",
         "scss.mixin",
+        "scss.function",
     ] {
         assert!(
             changed_inspections.contains(id),

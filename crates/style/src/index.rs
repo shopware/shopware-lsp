@@ -8,11 +8,11 @@ use swlsp_store::{
 use swlsp_syntax::{LineIndex, SyntaxNode};
 use swlsp_uriutil::filepath;
 
-use crate::classes::{class_declarations, class_usages};
-use crate::mixins::{
-    MixinDefinition, MixinDefinitionCatalog, MixinUsage, MixinUsageCatalog, analyze_mixins,
+use crate::callables::{
+    CallCatalog, CallUsage, Callable, CallableCatalog, CallableKind, analyze_callables,
     module_namespaces,
 };
+use crate::classes::{class_declarations, class_usages};
 use crate::model::{ByteRange, ClassCatalog, ClassOccurrence, SourcePosition};
 use crate::variable_scopes::{VariableTarget, resolve_variables};
 use crate::variables::{
@@ -21,15 +21,15 @@ use crate::variables::{
 };
 
 /// Static CSS class declarations and usages, global SCSS variables (with those
-/// of the theme configuration) and their usages, and SCSS mixin definitions
-/// and includes, keyed by name.
+/// of the theme configuration) and their usages, and the definitions and calls
+/// of SCSS mixins and functions, keyed by name.
 pub struct Index {
     declarations: DataIndexer<ClassCatalog>,
     usages: DataIndexer<ClassCatalog>,
     variables: DataIndexer<VariableCatalog>,
     variable_usages: DataIndexer<VariableCatalog>,
-    mixin_definitions: DataIndexer<MixinDefinitionCatalog>,
-    mixin_usages: DataIndexer<MixinUsageCatalog>,
+    callables: DataIndexer<CallableCatalog>,
+    callable_usages: DataIndexer<CallCatalog>,
 }
 
 #[derive(Default)]
@@ -38,8 +38,8 @@ struct PreparedStyles {
     usages: Vec<ClassOccurrence>,
     variable_declarations: Vec<VariableOccurrence>,
     variable_usages: Vec<VariableOccurrence>,
-    mixin_definitions: Vec<MixinDefinition>,
-    mixin_usages: Vec<MixinUsage>,
+    callables: Vec<Callable>,
+    callable_usages: Vec<CallUsage>,
     selected: bool,
 }
 
@@ -113,8 +113,7 @@ impl Index {
                 return Err(error);
             }
         };
-        let mixin_definitions = match DataIndexer::repository(&db, "style.mixin_definitions", store)
-        {
+        let callables = match DataIndexer::repository(&db, "style.callable_definitions", store) {
             Ok(definitions) => definitions,
             Err(error) => {
                 let _ = declarations.close();
@@ -124,14 +123,14 @@ impl Index {
                 return Err(error);
             }
         };
-        let mixin_usages = match DataIndexer::repository(&db, "style.mixin_usages", store) {
+        let callable_usages = match DataIndexer::repository(&db, "style.callable_usages", store) {
             Ok(usages) => usages,
             Err(error) => {
                 let _ = declarations.close();
                 let _ = usages.close();
                 let _ = variables.close();
                 let _ = variable_usages.close();
-                let _ = mixin_definitions.close();
+                let _ = callables.close();
                 return Err(error);
             }
         };
@@ -140,8 +139,8 @@ impl Index {
             usages,
             variables,
             variable_usages,
-            mixin_definitions,
-            mixin_usages,
+            callables,
+            callable_usages,
         })
     }
 
@@ -165,17 +164,13 @@ impl Index {
             for occurrence in &mut prepared.declarations {
                 (occurrence.start, occurrence.end) = source_positions(lines, occurrence.range);
             }
-            let mixins = analyze_mixins(file.path(), &root);
-            prepared.mixin_definitions = mixins.definitions;
-            for definition in &mut prepared.mixin_definitions {
+            let analysis = analyze_callables(file.path(), &root);
+            prepared.callables = analysis.definitions;
+            for definition in &mut prepared.callables {
                 (definition.start, definition.end) = source_positions(lines, definition.range);
             }
-            prepared.mixin_usages = mixins
-                .includes
-                .into_iter()
-                .map(|include| include.usage)
-                .collect();
-            for usage in &mut prepared.mixin_usages {
+            prepared.callable_usages = analysis.calls.into_iter().map(|call| call.usage).collect();
+            for usage in &mut prepared.callable_usages {
                 (usage.start, usage.end) = source_positions(lines, usage.range);
             }
             (prepared.variable_declarations, prepared.variable_usages) =
@@ -257,49 +252,40 @@ impl Index {
             .any(|catalog| excluded == "." || filepath::clean(&catalog.file) != excluded))
     }
 
-    /// Definitions of mixin `name` (Sass-normalized), sorted by file and
-    /// offset.
-    pub fn mixin_definitions(&self, name: &str) -> Result<Vec<MixinDefinition>> {
+    /// Definitions of the mixin or function `name` (Sass-normalized), sorted
+    /// by file and offset.
+    pub fn callable_definitions(&self, kind: CallableKind, name: &str) -> Result<Vec<Callable>> {
         if name.is_empty() {
             return Ok(Vec::new());
         }
         let catalogs = self
-            .mixin_definitions
+            .callables
             .get_values_view(&normalize_variable_name(name))?;
-        let mut result: Vec<MixinDefinition> = catalogs
-            .iter()
-            .flat_map(|catalog| catalog.definitions.iter().cloned())
-            .collect();
-        result.sort_by(|left, right| {
-            (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
-        });
-        Ok(result)
+        Ok(flatten_callables(kind, &catalogs))
     }
 
-    /// Every mixin definition, sorted by file and offset.
-    pub fn all_mixin_definitions(&self) -> Result<Vec<MixinDefinition>> {
-        let catalogs = self.mixin_definitions.get_all_values_view()?;
-        let mut result: Vec<MixinDefinition> = catalogs
-            .iter()
-            .flat_map(|catalog| catalog.definitions.iter().cloned())
-            .collect();
-        result.sort_by(|left, right| {
-            (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
-        });
-        Ok(result)
+    /// Every definition of `kind`, sorted by file and offset.
+    pub fn all_callable_definitions(&self, kind: CallableKind) -> Result<Vec<Callable>> {
+        Ok(flatten_callables(
+            kind,
+            &self.callables.get_all_values_view()?,
+        ))
     }
 
-    /// Includes of mixin `name` (Sass-normalized), sorted by file and offset.
-    pub fn mixin_usages(&self, name: &str) -> Result<Vec<MixinUsage>> {
+    /// Includes of the mixin or calls of the function `name`
+    /// (Sass-normalized), sorted by file and offset.
+    pub fn callable_usages(&self, kind: CallableKind, name: &str) -> Result<Vec<CallUsage>> {
         if name.is_empty() {
             return Ok(Vec::new());
         }
         let catalogs = self
-            .mixin_usages
+            .callable_usages
             .get_values_view(&normalize_variable_name(name))?;
-        let mut result: Vec<MixinUsage> = catalogs
+        let mut result: Vec<CallUsage> = catalogs
             .iter()
-            .flat_map(|catalog| catalog.usages.iter().cloned())
+            .flat_map(|catalog| &catalog.usages)
+            .filter(|usage| usage.kind == kind)
+            .cloned()
             .collect();
         result.sort_by(|left, right| {
             (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
@@ -331,9 +317,9 @@ impl Index {
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.variable_usages
                 .batch_delete_by_file_paths_in(mutation, paths),
-            self.mixin_definitions
+            self.callables
                 .batch_delete_by_file_paths_in(mutation, paths),
-            self.mixin_usages
+            self.callable_usages
                 .batch_delete_by_file_paths_in(mutation, paths),
         ])
     }
@@ -344,8 +330,8 @@ impl Index {
             self.usages.clear_in(mutation),
             self.variables.clear_in(mutation),
             self.variable_usages.clear_in(mutation),
-            self.mixin_definitions.clear_in(mutation),
-            self.mixin_usages.clear_in(mutation),
+            self.callables.clear_in(mutation),
+            self.callable_usages.clear_in(mutation),
         ])
     }
 }
@@ -392,17 +378,14 @@ fn variable_catalogs(
     catalogs
 }
 
-/// Groups mixin definitions by normalized name in source order.
-fn mixin_definition_catalogs(
-    path: &str,
-    definitions: &[MixinDefinition],
-) -> BTreeMap<String, MixinDefinitionCatalog> {
-    let mut catalogs: BTreeMap<String, MixinDefinitionCatalog> = BTreeMap::new();
+/// Groups mixin and function definitions by normalized name in source order.
+fn callable_catalogs(path: &str, definitions: &[Callable]) -> BTreeMap<String, CallableCatalog> {
+    let mut catalogs: BTreeMap<String, CallableCatalog> = BTreeMap::new();
     for definition in definitions {
         let name = normalize_variable_name(&definition.name);
         let catalog = catalogs
             .entry(name.clone())
-            .or_insert_with(|| MixinDefinitionCatalog {
+            .or_insert_with(|| CallableCatalog {
                 name,
                 file: path.to_owned(),
                 definitions: Vec::new(),
@@ -412,21 +395,32 @@ fn mixin_definition_catalogs(
     catalogs
 }
 
-/// Groups mixin includes by normalized name in source order.
-fn mixin_usage_catalogs(path: &str, usages: &[MixinUsage]) -> BTreeMap<String, MixinUsageCatalog> {
-    let mut catalogs: BTreeMap<String, MixinUsageCatalog> = BTreeMap::new();
+/// Groups includes and function calls by normalized name in source order.
+fn call_catalogs(path: &str, usages: &[CallUsage]) -> BTreeMap<String, CallCatalog> {
+    let mut catalogs: BTreeMap<String, CallCatalog> = BTreeMap::new();
     for usage in usages {
         let name = normalize_variable_name(&usage.name);
-        let catalog = catalogs
-            .entry(name.clone())
-            .or_insert_with(|| MixinUsageCatalog {
-                name,
-                file: path.to_owned(),
-                usages: Vec::new(),
-            });
+        let catalog = catalogs.entry(name.clone()).or_insert_with(|| CallCatalog {
+            name,
+            file: path.to_owned(),
+            usages: Vec::new(),
+        });
         catalog.usages.push(usage.clone());
     }
     catalogs
+}
+
+fn flatten_callables(kind: CallableKind, catalogs: &[CallableCatalog]) -> Vec<Callable> {
+    let mut result: Vec<Callable> = catalogs
+        .iter()
+        .flat_map(|catalog| &catalog.definitions)
+        .filter(|definition| definition.kind == kind)
+        .cloned()
+        .collect();
+    result.sort_by(|left, right| {
+        (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
+    });
+    result
 }
 
 fn flatten_catalogs(catalogs: &[ClassCatalog]) -> Vec<ClassOccurrence> {
@@ -471,8 +465,8 @@ impl Indexer for Index {
             self.usages.close(),
             self.variables.close(),
             self.variable_usages.close(),
-            self.mixin_definitions.close(),
-            self.mixin_usages.close(),
+            self.callables.close(),
+            self.callable_usages.close(),
         ])
     }
 
@@ -525,16 +519,13 @@ impl PreparingIndexer for Index {
             mutation,
             [(path, &variable_catalogs(path, &prepared.variable_usages))],
         )?;
-        self.mixin_definitions.batch_save_items_in(
+        self.callables.batch_save_items_in(
             mutation,
-            [(
-                path,
-                &mixin_definition_catalogs(path, &prepared.mixin_definitions),
-            )],
+            [(path, &callable_catalogs(path, &prepared.callables))],
         )?;
-        self.mixin_usages.batch_save_items_in(
+        self.callable_usages.batch_save_items_in(
             mutation,
-            [(path, &mixin_usage_catalogs(path, &prepared.mixin_usages))],
+            [(path, &call_catalogs(path, &prepared.callable_usages))],
         )
     }
 }
@@ -552,15 +543,15 @@ impl TransactionalClearer for Index {
 }
 
 /// Advanced by every committed change to the indexed class declarations,
-/// usages, variables and mixins.
+/// usages, variables, mixins and functions.
 impl swlsp_store::Revisioned for Index {
     fn revision(&self) -> u64 {
         self.declarations.revision()
             + self.usages.revision()
             + self.variables.revision()
             + self.variable_usages.revision()
-            + self.mixin_definitions.revision()
-            + self.mixin_usages.revision()
+            + self.callables.revision()
+            + self.callable_usages.revision()
     }
 }
 

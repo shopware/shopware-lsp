@@ -1,10 +1,12 @@
 //! Go-to-definition providers.
 
-mod mixin;
+mod callable;
+mod import;
 mod style_class;
 mod variable;
 
-pub use mixin::MixinDefinitionProvider;
+pub use callable::CallableDefinitionProvider;
+pub use import::ImportDefinitionProvider;
 pub use style_class::*;
 pub use variable::VariableDefinitionProvider;
 // What the definition providers of all domains share.

@@ -138,7 +138,7 @@ fn mixin_references_connect_definition_and_includes() {
     ] {
         self::index(index.as_ref(), path, source);
     }
-    let provider = MixinReferenceProvider::new(Some(index));
+    let provider = CallableReferenceProvider::new(Some(index));
 
     let definition = document(&mixins, mixins_source, 1);
     let offset = mixins_source.find("sw-badge").unwrap();
@@ -154,6 +154,34 @@ fn mixin_references_connect_definition_and_includes() {
     );
     let locations = references(&provider, &request(&include, offset, false));
     assert_eq!(locations.len(), 3);
+}
+
+#[test]
+fn function_references_connect_definition_and_calls() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let storefront = root.path().join("src/Resources/app/storefront/src/scss");
+    let functions = storefront.join("_functions.scss");
+    let base = storefront.join("base.scss");
+    let functions_source = "@function sw-gap($a) { @return $a; } @mixin sw-gap() {}";
+    let base_source = "$a: sw_gap(1);\n.b { c: sw-gap(sw-gap(2)); @include sw-gap; }";
+    let index = Arc::new(swlsp_style::Index::new(cache.path(), None).unwrap());
+    self::index(index.as_ref(), &functions, functions_source);
+    self::index(index.as_ref(), &base, base_source);
+    let provider = CallableReferenceProvider::new(Some(index));
+
+    let definition = document(&functions, functions_source, 1);
+    let offset = functions_source.find("sw-gap").unwrap();
+    let locations = references(&provider, &request(&definition, offset, false));
+    assert_uris_match(&locations, &[&base; 3].map(|path| file_uri(&p(path))));
+
+    let call = document(&base, base_source, 2);
+    let offset = base_source.find("sw-gap(2)").unwrap();
+    let locations = references(&provider, &request(&call, offset, true));
+    assert_uris_match(
+        &locations,
+        &[&base, &base, &base, &functions].map(|path| file_uri(&p(path))),
+    );
 }
 
 #[test]
