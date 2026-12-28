@@ -3,8 +3,10 @@
 //! Providers holding a PHP index derive the request's memoized PHP semantic
 //! state with [`php_context`] for PHP documents.
 
+mod mixin;
 mod style;
 
+pub use mixin::MixinReferenceProvider;
 pub use style::StyleClassReferenceProvider;
 // What the reference providers of all domains share.
 #[allow(unused_imports)]

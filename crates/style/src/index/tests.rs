@@ -130,3 +130,37 @@ fn index_restores_scss_variables() {
     assert!(restored.has_variable_declaration("persisted", "").unwrap());
     restored.close().unwrap();
 }
+
+#[test]
+fn index_tracks_mixin_definitions_and_usages() {
+    let cache = tempfile::tempdir().unwrap();
+    let index = Index::new(cache.path(), None).unwrap();
+    index
+        .index(&file(
+            "/project/_mixins.scss",
+            "@mixin sw_button($color, $size: 1rem) {}",
+        ))
+        .unwrap();
+    index
+        .index(&file(
+            "/project/base.scss",
+            ".a {\n  @include sw-button(red);\n}",
+        ))
+        .unwrap();
+
+    let definitions = index.mixin_definitions("sw-button").unwrap();
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].file, "/project/_mixins.scss");
+    assert_eq!(definitions[0].start.character, 7);
+    assert_eq!(definitions[0].parameters.len(), 2);
+    let usages = index.mixin_usages("sw_button").unwrap();
+    assert_eq!(usages.len(), 1);
+    assert_eq!((usages[0].start.line, usages[0].start.character), (1, 11));
+
+    index
+        .removed_files(&["/project/base.scss".to_owned()])
+        .unwrap();
+    assert!(index.mixin_usages("sw-button").unwrap().is_empty());
+    assert_eq!(index.mixin_definitions("sw-button").unwrap().len(), 1);
+    index.close().unwrap();
+}

@@ -236,7 +236,7 @@ They are registered as `swlsp_indexer::Indexer` implementations in
 | `twigcomponent` | Twig component catalog |
 | `admin`, `admin-model` | Shopware Administration component index and stateless JS/Twig/Vue/TypeScript CST models and parsers |
 | `snippet`, `translation` | Storefront/admin snippets and Symfony translations |
-| `theme`, `style`, `asset` | Theme config and icons, SCSS classes, public assets and Encore entries |
+| `theme`, `style`, `asset` | Theme config and icons, SCSS classes, variables and mixins, public assets and Encore entries |
 | `feature`, `systemconfig`, `extension` | Feature flags, system config, extension metadata |
 | `console`, `event`, `messenger`, `serializer`, `environment`, `symfonyconfig`, `httpclient`, `validation` | Symfony subsystems |
 | `shopware`, `shopware-dal`, `entityschema-model`, `shopware-entityschema`, `appscript` | Shopware version resolution, DAL, parser-free entity schema model, entity schema analysis/rewrites, app scripts |

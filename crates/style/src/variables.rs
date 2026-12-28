@@ -191,7 +191,7 @@ fn before_at_rule_block(variable: &SyntaxNode, at_rule: &SyntaxNode) -> bool {
     }
 }
 
-fn at_rule_name(at_rule: &SyntaxNode) -> String {
+pub(crate) fn at_rule_name(at_rule: &SyntaxNode) -> String {
     tokens(at_rule)
         .find(|token| token.kind() == TK_AT_KEYWORD)
         .map(|token| {

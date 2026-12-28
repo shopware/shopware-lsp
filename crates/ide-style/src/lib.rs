@@ -1,9 +1,10 @@
-//! The SCSS domain: style classes and variables.
+//! The SCSS domain: style classes, variables and mixins.
 
 pub mod color;
 pub mod definition;
 pub mod diagnostics;
 pub mod inspections;
+mod mixins;
 pub mod reference;
 
 use std::sync::Arc;
@@ -51,6 +52,37 @@ fn register(server: &Registrar<'_>, s: &Services) {
                 opt_out: "",
             },
             swlsp_lsp::RuleHelp {
+                code: "scss.mixin.missing-argument",
+                fix: "Pass a value for each parameter the message names. In a mixin of your own \
+                  you can give the parameter a default value instead.",
+                exceptions: "An include that spreads a list or map (@include name($values...)) is \
+                             not reported. Where several stylesheets define the mixin, one that \
+                             accepts the include is enough. Administration and Storefront \
+                             styles are kept apart.",
+                opt_out: "",
+            },
+            swlsp_lsp::RuleHelp {
+                code: "scss.mixin.invalid-argument",
+                fix: "Remove the argument, or correct its name to a parameter of the mixin. The \
+                  problem links to the mixin's definition.",
+                exceptions: "A mixin that collects its remaining arguments ($args...) accepts \
+                             any. Where several stylesheets define the mixin, one that accepts \
+                             the include is enough.",
+                opt_out: "",
+            },
+            swlsp_lsp::RuleHelp {
+                code: "scss.mixin.unknown",
+                fix: "Define the mixin, or correct its name to one the workspace, Shopware or \
+                  Bootstrap provides.",
+                exceptions: "Only Administration and Storefront styles are checked, and only when \
+                             Shopware's own styles (in the Storefront, its copy of Bootstrap) \
+                             are part of the workspace. An include from a module \
+                             (theme.button) or in a file with @use ... as * is not reported. A \
+                             mixin of a package in node_modules is not indexed: mark its \
+                             include with a @noinspection comment.",
+                opt_out: "",
+            },
+            swlsp_lsp::RuleHelp {
                 code: "scss.import.extension",
                 fix: "Import the resource without .scss: @import \"~scss/variables\". A quick fix \
                   removes the extension.",
@@ -71,15 +103,25 @@ fn register(server: &Registrar<'_>, s: &Services) {
         styles.clone(),
         Some(s.symbols.clone()),
     ));
+    server.inspection(inspections::new_scss_mixin(
+        styles.clone(),
+        Some(s.symbols.clone()),
+    ));
     if !server.domain_enabled("scss") {
         return;
     }
     server.definition(Arc::new(
         crate::definition::StyleClassDefinitionProvider::new(styles.clone()),
     ));
+    server.definition(Arc::new(crate::definition::MixinDefinitionProvider::new(
+        styles.clone(),
+    )));
     server.references(Arc::new(
-        crate::reference::StyleClassReferenceProvider::new(styles),
+        crate::reference::StyleClassReferenceProvider::new(styles.clone()),
     ));
+    server.references(Arc::new(crate::reference::MixinReferenceProvider::new(
+        styles,
+    )));
     if !server.framework_presentation() {
         server.document_color(Arc::new(crate::color::AdminScssColorProvider::new()));
     }
