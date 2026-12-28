@@ -20,18 +20,22 @@ group = properties("pluginGroup").get()
 version = properties("pluginVersion").get()
 
 val nativeTargets = listOf("mac-arm64", "mac-x86_64", "linux-arm64", "linux-x86_64", "windows-x86_64")
-val projectDirectory = layout.projectDirectory
-val shopwareLspDownloadDir = providers.gradleProperty("shopwareLspDownloadDir")
 
 val bundleShopwareLsp = tasks.register<BundleShopwareLsp>("bundleShopwareLsp") {
-    manifest = providers.gradleProperty("shopwareLspManifest")
-        .map { projectDirectory.file(it) }
-        .orElse(projectDirectory.file("gradle/shopware-lsp.properties"))
+    val manifestOverride = providers.gradleProperty("shopwareLspManifest").orNull
+    val downloadDirOverride = providers.gradleProperty("shopwareLspDownloadDir").orNull
+    manifest = if (manifestOverride != null) {
+        layout.projectDirectory.file(manifestOverride)
+    } else {
+        layout.projectDirectory.file("gradle/shopware-lsp.properties")
+    }
     outputDirectory = layout.buildDirectory.dir("shopware-lsp")
-    downloadDirectory = shopwareLspDownloadDir
-        .map { projectDirectory.dir(it) }
-        .orElse(layout.buildDirectory.dir("downloads/shopware-lsp"))
-    allowDownload = shopwareLspDownloadDir.map { false }.orElse(true)
+    if (downloadDirOverride != null) {
+        downloadDirectory = layout.projectDirectory.dir(downloadDirOverride)
+    } else {
+        downloadDirectory = layout.buildDirectory.dir("downloads/shopware-lsp")
+    }
+    allowDownload = (downloadDirOverride == null)
 }
 
 val buildNativePlugins = tasks.register<NativePluginDistributions>("buildNativePlugins") {
@@ -40,45 +44,37 @@ val buildNativePlugins = tasks.register<NativePluginDistributions>("buildNativeP
     outputDirectory = layout.buildDirectory.dir("native-distributions")
 }
 
-val nativeTarget = providers.gradleProperty("nativeTarget")
-val nativeArchive = providers.gradleProperty("nativeArchive")
-require(!nativeArchive.isPresent || nativeTarget.isPresent) {
+val nativeTarget = providers.gradleProperty("nativeTarget").orNull
+val nativeArchive = providers.gradleProperty("nativeArchive").orNull
+require(nativeArchive == null || nativeTarget != null) {
     "nativeArchive requires nativeTarget"
 }
-if (nativeTarget.isPresent) {
-    val target = nativeTarget.get()
-    require(target in nativeTargets) {
-        "Unsupported nativeTarget: $target"
+if (nativeTarget != null) {
+    require(nativeTarget in nativeTargets) {
+        "Unsupported nativeTarget: $nativeTarget"
     }
-    val inputArchive = if (nativeArchive.isPresent) {
-        nativeArchive.map { path ->
-            val file = projectDirectory.file(path)
-            require(file.asFile.name.endsWith("-$target.zip")) {
-                "nativeArchive ${file.asFile.name} does not match nativeTarget $target"
-            }
-            file
+    if (nativeArchive != null) {
+        val archive = layout.projectDirectory.file(nativeArchive)
+        require(archive.asFile.name.endsWith("-$nativeTarget.zip")) {
+            "nativeArchive ${archive.asFile.name} does not match nativeTarget $nativeTarget"
+        }
+        val signedName = "${archive.asFile.name.removeSuffix(".zip")}-signed.zip"
+        tasks.signPlugin {
+            archiveFile = archive
+            signedArchiveFile = layout.buildDirectory.file("signed-native-distributions/$signedName")
         }
     } else {
+        val targetSuffix = nativeTarget
         val nativeArchiveName = tasks.buildPlugin.flatMap { it.archiveFile }
-            .map { it.asFile.name.removeSuffix(".zip") }
-            .zip(nativeTarget) { name, resolvedTarget -> "$name-$resolvedTarget.zip" }
-        buildNativePlugins.flatMap { it.outputDirectory }
-            .zip(nativeArchiveName) { directory, name -> directory.file(name) }
-    }
-    val signedArchiveName = if (nativeArchive.isPresent) {
-        inputArchive.map { "${it.asFile.name.removeSuffix(".zip")}-signed.zip" }
-    } else {
-        tasks.buildPlugin.flatMap { it.archiveFile }
-            .map { "${it.asFile.name.removeSuffix(".zip")}-$target-signed.zip" }
-    }
-    tasks.signPlugin {
-        if (!nativeArchive.isPresent) {
+            .map { "${it.asFile.name.removeSuffix(".zip")}-$targetSuffix.zip" }
+        val nativeDirectory = buildNativePlugins.flatMap { it.outputDirectory }
+        tasks.signPlugin {
             dependsOn(buildNativePlugins)
+            archiveFile = nativeDirectory.zip(nativeArchiveName) { directory, name -> directory.file(name) }
+            signedArchiveFile = layout.buildDirectory.file(nativeArchiveName.map {
+                "signed-native-distributions/${it.removeSuffix(".zip")}-signed.zip"
+            })
         }
-        archiveFile = inputArchive
-        signedArchiveFile = layout.buildDirectory.file(signedArchiveName.map {
-            "signed-native-distributions/$it"
-        })
     }
     tasks.publishPlugin {
         // Never upload an unsigned or universal archive when publishing a platform variant.
