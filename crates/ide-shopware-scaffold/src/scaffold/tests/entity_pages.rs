@@ -25,8 +25,9 @@ const COMPOSER: &str = r#"{
 const POST_FIELDS: &str = "\
 (new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required(), new ApiAware()),
 (new StringField('title', 'title'))->addFlags(new ApiAware()),
-(new LongTextField('teaser', 'teaser')),
-(new LongTextField('content', 'content'))->addFlags(new AllowHtml()),
+(new LongTextField('teaser', 'teaser'))->addFlags(new ApiAware()),
+(new LongTextField('content', 'content'))->addFlags(new ApiAware(), new AllowHtml()),
+(new LongTextField('internal_note', 'internalNote')),
 (new BoolField('active', 'active'))->addFlags(new ApiAware()),
 (new DateTimeField('published_at', 'publishedAt')),
 (new FkField('cover_id', 'coverId', MediaDefinition::class)),
@@ -45,6 +46,7 @@ struct Plugin {
 fn definition(class: &str, entity: &str, fields: &str) -> String {
     let imports: String = [
         "BoolField",
+        "DateField",
         "DateTimeField",
         "FkField",
         "IdField",
@@ -221,7 +223,7 @@ fn a_page_brings_the_routes_it_reads_from() {
             "$criteria->addFilter(new EqualsFilter('active', true));",
             "use Shopware\\Core\\Defaults;",
             "new EqualsFilter('publishedAt', null),",
-            "RangeFilter::LTE => (new \\DateTimeImmutable())->format(Defaults::STORAGE_DATE_TIME_FORMAT),",
+            "new RangeFilter('publishedAt', [RangeFilter::LTE => $now]),",
         ],
     );
     assert_contains(
@@ -263,8 +265,10 @@ fn a_page_brings_the_routes_it_reads_from() {
     assert_eq!(
         response.notes,
         [
-            "The Store API leaves out fields without the ApiAware flag: teaser, content, publishedAt, cover. Set apiAware, or associationApiAware for an association, on those that customers may read.",
-            "Only records are returned where active = true and publishedAt is empty or in the past.",
+            "The Store API leaves out fields without the ApiAware flag: internalNote, publishedAt, cover. Set apiAware, or associationApiAware for an association, on those that customers may read.",
+            "The routes return a record only if active is true and publishedAt is empty or in the past.",
+            "The pages do not print internalNote: they are not ApiAware. For those that customers may read, set apiAware and print them in the templates.",
+            "The title and the field labels of the pages are English in the de-DE snippet file too; translate them.",
         ]
     );
 }
@@ -291,7 +295,62 @@ fn a_second_entity_needs_no_new_configuration() {
     assert!(!texts["src/Content/BlogTag/SalesChannel/BlogTagListRoute.php"].contains("'active'"));
     assert_eq!(
         response.notes,
-        ["acme_blog_tag has no active field, so every record is public."]
+        [
+            "Every acme_blog_tag is public: no field like active, publishedAt or validUntil says otherwise."
+        ]
+    );
+}
+
+/// Nothing depends on an entity being an article: other names decide what
+/// customers see, and its short fields are all there is to print.
+#[test]
+fn an_entity_without_texts_shows_its_fields() {
+    let fields = "\
+(new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required()),
+(new StringField('street', 'street'))->addFlags(new ApiAware()),
+(new StringField('opening_hours', 'openingHours'))->addFlags(new ApiAware()),
+(new StringField('manager_phone', 'managerPhone')),
+(new BoolField('enabled', 'enabled')),
+(new BoolField('parking', 'parking'))->addFlags(new ApiAware()),
+(new DateTimeField('valid_from', 'validFrom')),
+(new DateField('valid_until', 'validUntil'))->addFlags(new ApiAware()),
+(new DateTimeField('starts_at', 'startsAt')),";
+    let plugin = plugin_with(POST_FIELDS, &[("Branch", "acme_branch", fields)]);
+    let response = plugin.create("storefront-page", "acme_branch").unwrap();
+    let texts = plugin.texts(&response);
+    let route = &texts["src/Content/Branch/SalesChannel/BranchListRoute.php"];
+    assert_contains(
+        route,
+        &[
+            "$now = (new \\DateTimeImmutable())->format(Defaults::STORAGE_DATE_TIME_FORMAT);",
+            "$today = (new \\DateTimeImmutable())->format(Defaults::STORAGE_DATE_FORMAT);",
+            "$criteria->addFilter(new EqualsFilter('enabled', true));",
+            "new RangeFilter('validFrom', [RangeFilter::LTE => $now]),",
+            "new RangeFilter('validUntil', [RangeFilter::GTE => $today]),",
+        ],
+    );
+    assert!(!route.contains("startsAt"));
+    let detail = &texts["src/Resources/views/storefront/page/branch/detail.html.twig"];
+    assert_contains(
+        detail,
+        &[
+            "{{ branch.openingHours }}",
+            "{% if branch.parking is not null %}",
+            "{{ branch.validUntil|format_date('medium', locale=app.request.locale) }}",
+        ],
+    );
+    assert!(!detail.contains("managerPhone") && !detail.contains("enabled"));
+    assert_contains(
+        &texts["src/Resources/snippet/acme-blog-branch.en-GB.json"],
+        &["\"openingHours\": \"Opening hours\"", "\"yes\": \"Yes\""],
+    );
+    assert_contains(
+        &response.notes.join("\n"),
+        &[
+            "only if enabled is true, validFrom is empty or in the past and validUntil is empty or in the future.",
+            "The routes do not look at parking, startsAt.",
+            "The pages do not print managerPhone, validFrom, startsAt: they",
+        ],
     );
 }
 
@@ -323,7 +382,7 @@ fn what_a_merchant_releases_is_filtered_in_associations() {
     assert_contains(
         &notes,
         &[
-            "The routes return comments only with approved = true.",
+            "The routes return comments only if approved is true.",
             "The pages do not show comments.",
         ],
     );

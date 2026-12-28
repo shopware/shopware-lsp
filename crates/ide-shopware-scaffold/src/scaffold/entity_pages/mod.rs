@@ -1,6 +1,7 @@
 //! Shows an entity of a plugin to customers: its Store API routes and its
 //! storefront pages, built the way Shopware builds its own.
 
+mod release;
 mod routing;
 mod store_api;
 mod storefront;
@@ -12,11 +13,12 @@ use swlsp_rewrite::{Builder, DocumentPlan};
 use swlsp_shopware_adminmodule::{Entity, EntityField, Kind};
 use swlsp_shopware_entityschema::{self as entityschema, find_plugin_context};
 use swlsp_shopware_entityschema::{
-    DEFINITION_ENTITY, EntitySpec, FIELD_BOOL, FIELD_ONE_TO_MANY, FieldSpec, PluginContext,
+    DEFINITION_ENTITY, EntitySpec, FIELD_MANY_TO_MANY, FIELD_ONE_TO_MANY, FieldSpec, PluginContext,
 };
 use swlsp_textutil::lowercase_char;
 use swlsp_uriutil::{file_uri, filepath};
 
+use self::release::{Condition, Rule};
 use super::shopware::{GeneratedFile, Scaffold};
 use super::{Provider, Result, errorf, paths};
 
@@ -31,9 +33,10 @@ struct Target {
     /// The directory and namespace of the definition.
     directory: String,
     namespace: String,
-    /// The one-to-many associations whose records a merchant releases, such
-    /// as comments, with the field that says so.
-    guarded: Vec<(String, &'static str)>,
+    /// What decides whether customers see a record.
+    conditions: Vec<Condition>,
+    /// The to-many associations whose records have such conditions too.
+    guarded: Vec<(String, Vec<Condition>)>,
 }
 
 impl Target {
@@ -56,11 +59,6 @@ impl Target {
         self.entity.fields.iter().find(|field| accept(field))
     }
 
-    fn has_active(&self) -> bool {
-        self.field(|field| field.name == "active" && field.kind == Kind::Bool)
-            .is_some()
-    }
-
     /// The property that names a record.
     fn label(&self) -> Option<&EntityField> {
         ["name", "title", "label"]
@@ -74,17 +72,55 @@ impl Target {
         self.field(|field| field.kind == Kind::ManyToOne && field.target_entity == "media")
     }
 
-    /// The day a record belongs to.
+    /// The day customers know a record by.
     fn date(&self) -> Option<&EntityField> {
         let is_date = |field: &EntityField| matches!(field.kind, Kind::Date | Kind::DateTime);
-        self.field(|field| field.name == "publishedAt" && is_date(field))
+        self.field(|field| is_date(field) && release::is_publication(&field.name))
+    }
+
+    /// Whether customers may read a field.
+    fn is_public(&self, field: &EntityField) -> bool {
+        self.spec
+            .fields
+            .iter()
+            .any(|spec| spec.property_name == field.name && api_aware(spec))
     }
 
     fn texts(&self) -> impl Iterator<Item = &EntityField> {
         self.entity
             .fields
             .iter()
-            .filter(|field| field.kind == Kind::LongText)
+            .filter(|field| field.kind == Kind::LongText && self.is_public(field))
+    }
+
+    /// The other fields with a value to print, apart from those the pages
+    /// show elsewhere.
+    fn values(&self) -> impl Iterator<Item = &EntityField> {
+        let shown = [self.label(), self.date()].map(|field| field.map(|field| &field.name));
+        self.entity.fields.iter().filter(move |field| {
+            matches!(
+                field.kind,
+                Kind::String
+                    | Kind::Int
+                    | Kind::Float
+                    | Kind::Bool
+                    | Kind::Date
+                    | Kind::DateTime
+                    | Kind::Enum
+            ) && !shown.contains(&Some(&field.name))
+                && !self.is_flag(field)
+        })
+    }
+
+    /// Whether a field is true for every record customers see.
+    fn is_flag(&self, field: &EntityField) -> bool {
+        self.conditions
+            .iter()
+            .any(|condition| condition.rule == Rule::Flag && condition.field == field.name)
+    }
+
+    fn facts(&self) -> impl Iterator<Item = &EntityField> {
+        self.values().filter(|field| self.is_public(field))
     }
 
     /// The placeholders every template knows.
@@ -203,18 +239,9 @@ impl Provider {
                 target.plugin.base_namespace.trim_matches('\\')
             ));
         }
-        let date = target
-            .date()
-            .map(|date| format!("{} is empty or in the past", date.name));
-        let conditions: Vec<String> = target
-            .has_active()
-            .then(|| "active = true".to_owned())
-            .into_iter()
-            .chain(date)
-            .collect();
-        if conditions.is_empty() {
+        if target.conditions.is_empty() {
             notes.push(format!(
-                "{} has no active field, so every record is public.",
+                "Every {} is public: no field like active, publishedAt or validUntil says otherwise.",
                 target.spec.entity_name
             ));
         } else {
@@ -224,19 +251,32 @@ impl Provider {
                 .iter()
                 .any(|file| api_paths.contains(&file.path))
             {
-                "Only records are returned where"
+                "The routes return a record only if"
             } else {
-                "The existing routes were kept; they should only return records where"
+                "The existing routes were kept; they should return a record only if"
             };
-            notes.push(format!("{routes} {}.", conditions.join(" and ")));
-        }
-        for (association, flag) in &target.guarded {
             notes.push(format!(
-                "The routes return {association} only with {flag} = true. Through other entities customers can read all of them once the association is ApiAware."
+                "{routes} {}.",
+                release::sentence(&target.conditions)
+            ));
+        }
+        let undecided = release::undecided(&target.spec);
+        if !undecided.is_empty() {
+            notes.push(format!(
+                "The routes do not look at {}. If one of them decides what customers may see, add a filter to both routes.",
+                undecided.join(", ")
+            ));
+        }
+        for (association, conditions) in &target.guarded {
+            notes.push(format!(
+                "The routes return {association} only if {}. Through other entities customers can read all of them once the association is ApiAware.",
+                release::sentence(conditions)
             ));
         }
         if kind == STOREFRONT_PAGE {
+            notes.extend(private(&target));
             notes.extend(not_shown(&target));
+            notes.push("The title and the field labels of the pages are English in the de-DE snippet file too; translate them.".to_owned());
         }
         scaffold.notes = notes;
         Ok(scaffold)
@@ -286,29 +326,22 @@ impl Provider {
                 || spec.namespace.clone(),
                 |(namespace, _)| namespace.to_owned(),
             );
-        // The field of the target that has to be true before customers see it.
-        let release = |field: &FieldSpec| {
+        let conditions_of = |field: &FieldSpec| {
             let class = field.target_definition_class.trim_start_matches('\\');
-            let target = &definitions
+            definitions
                 .iter()
-                .find(|definition| {
-                    definition.spec.definition_class.trim_start_matches('\\') == class
-                })?
-                .spec;
-            ["approved", "active"].into_iter().find(|name| {
-                target
-                    .fields
-                    .iter()
-                    .any(|field| field.property_name == *name && field.kind == FIELD_BOOL)
-            })
+                .find(|target| target.spec.definition_class.trim_start_matches('\\') == class)
+                .map(|target| release::conditions(&target.spec))
+                .filter(|conditions| !conditions.is_empty())
         };
         let guarded = spec
             .fields
             .iter()
-            .filter(|field| field.kind == FIELD_ONE_TO_MANY)
-            .filter_map(|field| Some((field.property_name.clone(), release(field)?)))
+            .filter(|field| [FIELD_ONE_TO_MANY, FIELD_MANY_TO_MANY].contains(&field.kind.as_str()))
+            .filter_map(|field| Some((field.property_name.clone(), conditions_of(field)?)))
             .collect();
         Ok(Target {
+            conditions: release::conditions(&spec),
             guarded,
             entity: Entity::from_spec(&spec, &()),
             directory: paths::dir(&definition.path),
@@ -382,6 +415,25 @@ fn storefront_requirement(plugin: &PluginContext) -> Result<Requirement> {
     ))))
 }
 
+/// The fields the pages do not print because customers may not read them.
+fn private(target: &Target) -> Option<String> {
+    let names: Vec<&str> = target
+        .entity
+        .fields
+        .iter()
+        .filter(|field| field.kind == Kind::LongText)
+        .chain(target.values())
+        .filter(|field| !target.is_public(field))
+        .map(|field| field.name.as_str())
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "The pages do not print {}: they are not ApiAware. For those that customers may read, set apiAware and print them in the templates.",
+            names.join(", ")
+        )
+    })
+}
+
 /// The associations the pages do not show.
 fn not_shown(target: &Target) -> Option<String> {
     let picture = target.picture().map(|field| field.name.as_str());
@@ -406,19 +458,21 @@ fn not_shown(target: &Target) -> Option<String> {
     })
 }
 
+fn api_aware(field: &FieldSpec) -> bool {
+    let own = match field.translation_api_aware {
+        Some(facade) if field.translated => facade,
+        _ => field.api_aware,
+    };
+    own || field.association_api_aware
+}
+
 /// The Store API leaves out every field without the `ApiAware` flag.
 fn hidden_fields(target: &Target) -> Option<String> {
     let hidden: Vec<&str> = target
         .spec
         .fields
         .iter()
-        .filter(|field| {
-            let api_aware = match field.translation_api_aware {
-                Some(facade) if field.translated => facade,
-                _ => field.api_aware,
-            };
-            !api_aware && !field.association_api_aware
-        })
+        .filter(|field| !api_aware(field))
         .map(|field| field.property_name.as_str())
         .filter(|name| !name.is_empty() && *name != "translations")
         .collect();

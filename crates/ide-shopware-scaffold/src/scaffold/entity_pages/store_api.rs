@@ -1,6 +1,9 @@
 //! The Store API routes of an entity: one that lists its records and one
 //! that returns a single record.
 
+use std::collections::BTreeSet;
+
+use super::release::Condition;
 use super::{Target, fill};
 use crate::scaffold::paths;
 use crate::scaffold::shopware::{GeneratedFile, generated};
@@ -184,50 +187,50 @@ class %Class%DetailRouteResponse extends StoreApiResponse
 /// What keeps records from customers that are not meant for them yet: the
 /// imports and the statements.
 fn filters(target: &Target) -> (String, String) {
-    let mut classes: Vec<&str> = Vec::new();
-    let mut statements = String::new();
-    if target.has_active() {
-        classes.push("DataAbstractionLayer\\Search\\Filter\\EqualsFilter");
-        statements.push_str("\n        $criteria->addFilter(new EqualsFilter('active', true));");
-    }
-    if let Some(date) = target.date() {
-        classes.extend([
-            "DataAbstractionLayer\\Search\\Filter\\EqualsFilter",
-            "DataAbstractionLayer\\Search\\Filter\\MultiFilter",
-            "DataAbstractionLayer\\Search\\Filter\\RangeFilter",
-        ]);
-        let date = &date.name;
-        statements.push_str(&format!(
-            "
-        $criteria->addFilter(new MultiFilter(MultiFilter::CONNECTION_OR, [
-            new EqualsFilter('{date}', null),
-            new RangeFilter('{date}', [
-                RangeFilter::LTE => (new \\DateTimeImmutable())->format(Defaults::STORAGE_DATE_TIME_FORMAT),
-            ]),
-        ]));"
-        ));
-    }
-    // A caller of the Store API may ask for the association as well.
-    for (association, flag) in &target.guarded {
-        classes.push("DataAbstractionLayer\\Search\\Filter\\EqualsFilter");
-        statements.push_str(&format!(
-            "
-        if ($criteria->hasAssociation('{association}')) {{
-            $criteria->getAssociation('{association}')->addFilter(new EqualsFilter('{flag}', true));
-        }}"
-        ));
-    }
-    if statements.is_empty() {
+    let used: Vec<&Condition> = target
+        .conditions
+        .iter()
+        .chain(target.guarded.iter().flat_map(|(_, conditions)| conditions))
+        .collect();
+    if used.is_empty() {
         return (String::new(), String::new());
     }
-    classes.sort_unstable();
-    classes.dedup();
-    let mut imports: String = classes
-        .iter()
-        .map(|class| format!("\nuse Shopware\\Core\\Framework\\{class};"))
-        .collect();
-    if target.date().is_some() {
-        imports.push_str("\nuse Shopware\\Core\\Defaults;");
+    let mut imports =
+        "\nuse Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\EqualsFilter;"
+            .to_owned();
+    let mut statements = String::new();
+    let moments: BTreeSet<&str> = used.iter().filter_map(|used| used.moment()).collect();
+    if !moments.is_empty() {
+        imports.push_str(
+            "
+use Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\MultiFilter;
+use Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\RangeFilter;
+use Shopware\\Core\\Defaults;",
+        );
+    }
+    for moment in moments {
+        let format = if moment == "$today" {
+            "STORAGE_DATE_FORMAT"
+        } else {
+            "STORAGE_DATE_TIME_FORMAT"
+        };
+        statements.push_str(&format!(
+            "\n        {moment} = (new \\DateTimeImmutable())->format(Defaults::{format});"
+        ));
+    }
+    for condition in &target.conditions {
+        statements.push_str(&condition.filter("$criteria", "        "));
+    }
+    // A caller of the Store API may ask for the association as well.
+    for (association, conditions) in &target.guarded {
+        statements.push_str(&format!(
+            "\n        if ($criteria->hasAssociation('{association}')) {{"
+        ));
+        let criteria = format!("$criteria->getAssociation('{association}')");
+        for condition in conditions {
+            statements.push_str(&condition.filter(&criteria, "            "));
+        }
+        statements.push_str("\n        }");
     }
     (imports, statements + "\n")
 }
