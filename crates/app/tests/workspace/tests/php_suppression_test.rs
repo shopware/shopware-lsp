@@ -33,6 +33,8 @@ fn php_suppression_comments_hide_framework_diagnostics() {
         $_GET['reported'];\n\
         // @phpstan-ignore-next-line shopware.php.superglobal\n\
         $_GET['by code'];\n\
+        // @phpstan-ignore shopware.noSuperGlobals (phpstan-shopware alias)\n\
+        $_GET['by phpstan id'];\n\
         /** @phpstan-ignore-next-line */\n\
         $_GET['wildcard'];\n\
         // @phpstan-ignore-next-line php.unusedImport\n\
@@ -41,7 +43,37 @@ fn php_suppression_comments_hide_framework_diagnostics() {
     let publication = client.wait_diagnostics(&[&uri]).remove(&uri).unwrap();
     assert_eq!(
         codes(&publication, "shopware.php.superglobal"),
-        [1, 7],
+        [1, 9],
+        "{publication}"
+    );
+}
+
+#[test]
+fn phpstan_shopware_ignore_above_attributes_hides_internal_extension_diagnostic() {
+    let cache = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "vendor/shopware/core/InternalBase.php",
+        "<?php\nnamespace Shopware\\Core;\n/** @internal */\nclass InternalBase {}\n",
+    );
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    let uri = file_uri(&root.join("src/Child.php"));
+    let source = "<?php\n\
+        use Shopware\\Core\\InternalBase;\n\
+        // @phpstan-ignore shopware.internalClassExtends (intentional)\n\
+        #[\\Attribute]\n\
+        class SuppressedChild extends InternalBase {}\n\
+        class ReportedChild extends InternalBase {}\n";
+    client.open(&uri, 1, source);
+    let publication = client.wait_diagnostics(&[&uri]).remove(&uri).unwrap();
+    assert_eq!(
+        codes(&publication, "shopware.php.internal.class_extension"),
+        [5],
         "{publication}"
     );
 }
