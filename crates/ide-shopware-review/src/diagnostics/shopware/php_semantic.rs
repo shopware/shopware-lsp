@@ -373,6 +373,7 @@ impl Run<'_> {
         let snapshot = Some(self.snapshot);
         if php_type_is_subtype(&receiver_type, snapshot, ENTITY_REPOSITORY_CLASS)
             && inside_php_loop(call)
+            && !is_chunked_batch_write(call, &method_name)
         {
             self.add(
                 SHOPWARE_PHP_REPOSITORY_IN_LOOP_CODE,
@@ -793,6 +794,170 @@ fn inside_php_loop(node: &SyntaxNode) -> bool {
         }
         current = parent.parent();
         child = parent;
+    }
+    false
+}
+
+/// Whether `call` is a chunked repository batch write rather than an N+1
+/// per-iteration write: either flushed in an `if (count($batch) >= N)` block
+/// that resets `$batch = []`, or iterating over `array_chunk(..., N)`.
+fn is_chunked_batch_write(call: &SyntaxNode, method_name: &str) -> bool {
+    if !matches!(
+        lowercase(method_name).as_str(),
+        "create" | "update" | "upsert" | "delete"
+    ) {
+        return false;
+    }
+    let Some(first_arg) = phpquery::argument_expression(call, 0) else {
+        return false;
+    };
+    if first_arg.kind() != PHP_VARIABLE {
+        return false;
+    }
+    let batch_var = phpquery::variable_key(&first_arg);
+    if batch_var.is_empty() {
+        return false;
+    }
+    is_count_threshold_batch_flush(call, &batch_var)
+        || is_array_chunk_foreach_write(call, &batch_var)
+}
+
+fn is_count_threshold_batch_flush(call: &SyntaxNode, batch_var: &str) -> bool {
+    let mut current = call.parent();
+    while let Some(node) = current {
+        match node.kind() {
+            PHP_CLOSURE
+            | PHP_ARROW_FUNCTION
+            | PHP_METHOD_DECLARATION
+            | PHP_FUNCTION_DECLARATION => return false,
+            PHP_IF_STATEMENT => {
+                let mut children = node.children();
+                let condition = children
+                    .next()
+                    .filter(|child| child.kind() == PHP_PARENTHESIZED);
+                let then_block = children.next().filter(|child| child.kind() == PHP_BLOCK);
+                if let (Some(condition), Some(then_block)) = (condition, then_block)
+                    && then_block.text_range().contains_range(call.text_range())
+                    && condition_checks_batch_threshold(&condition, batch_var)
+                    && block_resets_batch_to_empty_array(&then_block, batch_var)
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        current = node.parent();
+    }
+    false
+}
+
+fn condition_checks_batch_threshold(condition: &SyntaxNode, batch_var: &str) -> bool {
+    for comparison in phpquery::nodes(condition, &[PHP_BINARY_EXPRESSION]) {
+        let Some(op) = comparison
+            .children_with_tokens()
+            .filter_map(|item| item.into_token())
+            .find(|token| token.kind() == TK_OPERATOR)
+        else {
+            continue;
+        };
+        let op = op.text().trim();
+        let mut children = comparison.children();
+        let (Some(lhs), Some(rhs)) = (children.next(), children.last()) else {
+            continue;
+        };
+        let threshold =
+            if is_count_of_var(&lhs, batch_var) && matches!(op, ">=" | ">" | "==" | "===") {
+                Some((rhs, op == ">"))
+            } else if is_count_of_var(&rhs, batch_var) && matches!(op, "<=" | "<" | "==" | "===") {
+                Some((lhs, op == "<"))
+            } else {
+                None
+            };
+        if let Some((threshold, strict_gt)) = threshold {
+            if let Some(value) = super::php_local::php_integer_literal(Some(&threshold)) {
+                let minimum = if strict_gt { 1 } else { 2 };
+                if value >= minimum {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_count_of_var(node: &SyntaxNode, batch_var: &str) -> bool {
+    let node = crate::diagnostics::common::unwrap_php_parentheses(node);
+    if node.kind() != PHP_FUNCTION_CALL {
+        return false;
+    }
+    if super::php_local::normalized_local_function_name(&node) != "count" {
+        return false;
+    }
+    phpquery::argument_expression(&node, 0)
+        .is_some_and(|arg| arg.kind() == PHP_VARIABLE && phpquery::variable_key(&arg) == batch_var)
+}
+
+fn block_resets_batch_to_empty_array(block: &SyntaxNode, batch_var: &str) -> bool {
+    for assignment in phpquery::nodes(block, &[PHP_ASSIGNMENT_EXPRESSION]) {
+        let mut children = assignment.children();
+        let (Some(lhs), Some(rhs)) = (children.next(), children.last()) else {
+            continue;
+        };
+        if lhs.kind() != PHP_VARIABLE || phpquery::variable_key(&lhs) != batch_var {
+            continue;
+        }
+        let is_plain_equals = assignment
+            .children_with_tokens()
+            .filter_map(|item| item.into_token())
+            .any(|token| token.kind() == TK_EQUALS && token.text().trim() == "=");
+        if is_plain_equals && rhs.kind() == PHP_ARRAY && phpquery::array_items(&rhs).is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_array_chunk_foreach_write(call: &SyntaxNode, batch_var: &str) -> bool {
+    let mut child = call.clone();
+    let mut current = call.parent();
+    while let Some(parent) = current {
+        match parent.kind() {
+            PHP_FOREACH_STATEMENT => {
+                if !contains_php_node(&phpquery::extraction_loop_parts(&parent).condition, &child) {
+                    if inside_php_loop(&parent) {
+                        return false;
+                    }
+                    let iterable = parent.children().next();
+                    let is_chunk_call = iterable.is_some_and(|expr| {
+                        let expr = crate::diagnostics::common::unwrap_php_parentheses(&expr);
+                        expr.kind() == PHP_FUNCTION_CALL
+                            && super::php_local::normalized_local_function_name(&expr)
+                                == "array_chunk"
+                    });
+                    if !is_chunk_call {
+                        return false;
+                    }
+                    let loop_vars: Vec<String> = parent
+                        .children()
+                        .skip(1)
+                        .take_while(|c| c.kind() != PHP_BLOCK)
+                        .filter(|c| c.kind() == PHP_VARIABLE)
+                        .map(|c| phpquery::variable_key(&c))
+                        .collect();
+                    return loop_vars.last().is_some_and(|value| value == batch_var);
+                }
+            }
+            PHP_FOR_STATEMENT | PHP_WHILE_STATEMENT | PHP_DO_WHILE_STATEMENT => return false,
+            PHP_CLOSURE
+            | PHP_ARROW_FUNCTION
+            | PHP_METHOD_DECLARATION
+            | PHP_FUNCTION_DECLARATION => return false,
+            _ => {}
+        }
+        child = parent.clone();
+        current = parent.parent();
     }
     false
 }
