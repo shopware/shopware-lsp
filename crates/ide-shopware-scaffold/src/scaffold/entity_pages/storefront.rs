@@ -2,7 +2,7 @@
 //! its page class, loader and event, and a controller for both.
 
 use serde_json::json;
-use swlsp_shopware_adminmodule::{EntityField, humanize};
+use swlsp_shopware_adminmodule::{EntityField, Kind, humanize};
 use swlsp_textutil::case::plural;
 
 use super::{Target, camel_case, fill};
@@ -295,7 +295,7 @@ const DETAIL_TWIG: &str = r#"
 
     {% block page_%block%_detail %}
         <article>
-            <h1>{{ %label% }}</h1>%detail_date%%detail_picture%%detail_texts%
+            <h1>{{ %label% }}</h1>%detail_date%%detail_picture%%detail_texts%%detail_facts%
         </article>
 
         {% block page_%block%_detail_back %}
@@ -317,7 +317,7 @@ pub(super) fn files(target: &Target, route_attribute: &str) -> (Vec<GeneratedFil
         camel_case(&placeholders["Bundle"]),
         target.property()
     );
-    placeholders.extend(expressions(target));
+    placeholders.extend(expressions(target, &snippet));
     placeholders.extend([
         ("RouteAttribute", route_attribute.to_owned()),
         ("path", path.clone()),
@@ -377,7 +377,7 @@ pub(super) fn files(target: &Target, route_attribute: &str) -> (Vec<GeneratedFil
 }
 
 /// The parts that depend on the fields of the entity.
-fn expressions(target: &Target) -> [(&'static str, String); 10] {
+fn expressions(target: &Target, snippet: &str) -> [(&'static str, String); 11] {
     let property = target.property();
     let value = |field: &EntityField| {
         if field.translated {
@@ -484,7 +484,56 @@ fn expressions(target: &Target) -> [(&'static str, String); 10] {
         ),
         ("list_text", teaser),
         ("detail_texts", texts),
+        ("detail_facts", facts(target, snippet, value)),
     ]
+}
+
+/// The numbers, dates and short texts of a record, each with its label.
+fn facts(target: &Target, snippet: &str, value: impl Fn(&EntityField) -> String) -> String {
+    let rows: String = target
+        .facts()
+        .map(|field| {
+            let value = value(field);
+            let (condition, output) = match field.kind {
+                Kind::Bool => (
+                    "is not null",
+                    format!("({value} ? '{snippet}.yes' : '{snippet}.no')|trans|sw_sanitize"),
+                ),
+                Kind::Float => (
+                    "is not null",
+                    format!("{value}|format_number(locale=app.request.locale)"),
+                ),
+                Kind::Date => (
+                    "is not null",
+                    format!("{value}|format_date('medium', locale=app.request.locale)"),
+                ),
+                Kind::DateTime => (
+                    "is not null",
+                    format!(
+                        "{value}|format_datetime('medium', 'short', locale=app.request.locale)"
+                    ),
+                ),
+                Kind::Enum => ("is not null", format!("{value}.value ?? {value}")),
+                Kind::Int => ("is not null", value.clone()),
+                _ => ("is not empty", value.clone()),
+            };
+            let name = &field.name;
+            format!(
+                "
+                    {{% if {value} {condition} %}}
+                        <dt class=\"col-sm-4\">{{{{ '{snippet}.fields.{name}'|trans|sw_sanitize }}}}</dt>
+                        <dd class=\"col-sm-8\">{{{{ {output} }}}}</dd>
+                    {{% endif %}}"
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        return rows;
+    }
+    let entity = &target.spec.entity_name;
+    format!(
+        "\n\n            {{% block page_{entity}_detail_facts %}}\n                <dl class=\"row\">{rows}\n                </dl>\n            {{% endblock %}}"
+    )
 }
 
 fn snippets(
@@ -495,6 +544,11 @@ fn snippets(
 ) -> impl Iterator<Item = GeneratedFile> {
     let title = plural(&humanize(target.class()));
     let (plugin, property) = key.split_once('.').unwrap_or((key, ""));
+    let labels: serde_json::Map<String, serde_json::Value> = target
+        .facts()
+        .map(|field| (field.name.clone(), json!(humanize(&field.name))))
+        .collect();
+    let has_flag = target.facts().any(|field| field.kind == Kind::Bool);
     let name = format!("{}-{path}", snake_case(plugin).replace('_', "-"));
     [
         (
@@ -504,6 +558,8 @@ fn snippets(
                 "There is nothing to see here yet.",
                 "Next page",
                 "Previous page",
+                "Yes",
+                "No",
             ],
         ),
         (
@@ -513,17 +569,27 @@ fn snippets(
                 "Hier gibt es noch nichts zu sehen.",
                 "Nächste Seite",
                 "Vorherige Seite",
+                "Ja",
+                "Nein",
             ],
         ),
     ]
-    .map(|(locale, [back, empty, next, previous])| {
-        let content = json!({plugin: {property: {
+    .map(|(locale, [back, empty, next, previous, yes, no])| {
+        let mut texts = json!({
             "title": title,
             "back": back,
             "empty": empty,
             "next": next,
             "previous": previous,
-        }}});
+        });
+        if !labels.is_empty() {
+            texts["fields"] = labels.clone().into();
+        }
+        if has_flag {
+            texts["yes"] = yes.into();
+            texts["no"] = no.into();
+        }
+        let content = json!({plugin: {property: texts}});
         generated(
             paths::join(&[
                 source,

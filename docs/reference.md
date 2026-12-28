@@ -336,9 +336,14 @@ and a detail route with their abstract classes and responses, and imports them
 in `routes.yaml` when no route configuration covers them. `storefront-page`
 adds a controller, page loaders, events, templates and snippets for a list and
 a detail page, writes the routes too when the entity has none, and requires
-`shopware/storefront` in the `composer.json`. Records with an `active` field
-are only returned while it is true. `notes` in the answer say what is left to
-do, such as fields the Store API leaves out for want of the `ApiAware` flag.
+`shopware/storefront` in the `composer.json`. The routes return a record only
+while its flags (`active`, `approved`, `enabled`, `published`, `status`,
+`visible`) are true and today lies in its period (`publishedAt`, `validFrom`,
+`validUntil`, `activeFrom`, `expiresAt` and the like, empty means open). Records
+of its to-many associations are filtered by the same rules. The pages print the
+fields with the `ApiAware` flag. `notes` in the answer say what is left to do or
+to decide: other flags, dates and enums that may matter, fields without the
+flag, and associations the pages do not show.
 The typed DAL entity workflow is
 available through `shopware_entity_schema_write`, `_field_types` and
 `_reconcile`.

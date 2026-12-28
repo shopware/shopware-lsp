@@ -165,6 +165,7 @@ impl Generator {
             version if version.known && !version.at_least(6, 7, 0) => Style::Classic,
             _ => Style::Meteor,
         };
+        let mut untranslated: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (name, module) in &config.modules {
             let Some(spec) = definitions
                 .iter()
@@ -188,6 +189,12 @@ impl Generator {
                 generation.problems.extend(problems);
                 continue;
             }
+            for locale in &resolved.untranslated {
+                untranslated
+                    .entry(locale.clone())
+                    .or_default()
+                    .push(name.clone());
+            }
             if !resolved.left_out.is_empty() {
                 generation.notes.push(format!(
                     "The detail page of {name} has no input for the to-many associations {}. Give a one-to-many entity a module of its own; name a many-to-many association in a card.",
@@ -204,6 +211,12 @@ impl Generator {
                 })
                 .collect();
             generation.modules.insert(name.clone(), targets);
+        }
+        for (locale, modules) in untranslated {
+            generation.notes.push(format!(
+                "Texts of {} are English in {locale}. Give the title of the module and of each card, and the label of each column and field, a text for {locale} in {CONFIG_RELATIVE_PATH}, for example listing: {{ columns: {{ name: {{ label: {{ {locale}: … }} }} }} }}, then call this again.",
+                modules.join(", ")
+            ));
         }
         Ok(generation)
     }

@@ -108,7 +108,11 @@ impl Resolver {
         if self.identity {
             return name.to_owned();
         }
-        let name = trim_backslash(name.trim());
+        let name = name.trim();
+        // A fully qualified name is not relative to the namespace.
+        if let Some(absolute) = name.strip_prefix('\\') {
+            return absolute.to_owned();
+        }
         if name.is_empty() {
             return String::new();
         }

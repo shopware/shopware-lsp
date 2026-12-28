@@ -51,6 +51,8 @@ pub struct Module {
     pub detail: Detail,
     /// The to-many associations no card names and none is derived for.
     pub left_out: Vec<String>,
+    /// The locales with a text copied from the main one.
+    pub untranslated: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -729,6 +731,32 @@ impl Resolver<'_> {
     }
 }
 
+/// Whether the description has the title and every label of what is shown in
+/// `locale`.
+fn translated_to(
+    locale: &str,
+    module: &config::Module,
+    listing: &Listing,
+    detail: &Detail,
+) -> bool {
+    let has = |labels: Option<&Labels>| labels.is_some_and(|labels| labels.contains_key(locale));
+    has(Some(&module.title))
+        && listing.columns.iter().all(|column| {
+            let columns = &module.listing.columns;
+            has(columns.get(&column.property).map(|column| &column.label))
+        })
+        && detail.cards.iter().all(|card| {
+            let configured = module.detail.cards.get(&card.name);
+            has(configured.map(|card| &card.title))
+                && card.fields.iter().all(|field| {
+                    let fields = configured.map(|card| &card.fields);
+                    has(fields
+                        .and_then(|fields| fields.get(&field.name))
+                        .map(|field| &field.label))
+                })
+        })
+}
+
 /// Keys that become the name of a Twig block, a snippet or a CSS class.
 fn valid_key(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_alphabetic())
@@ -870,6 +898,13 @@ pub fn resolve(
         .map(|field| field.name.clone())
         .collect();
     let locales = resolver.locales.clone();
+    let untranslated = locales
+        .iter()
+        .filter(|locale| {
+            *locale != MAIN_LOCALE && !translated_to(locale, module, &listing, &detail)
+        })
+        .cloned()
+        .collect();
     let title = humanize(&entity.name);
     let resolved = Module {
         name: name.to_owned(),
@@ -888,6 +923,7 @@ pub fn resolve(
         listing,
         detail,
         left_out,
+        untranslated,
         locales,
     };
     (resolved, resolver.problems)

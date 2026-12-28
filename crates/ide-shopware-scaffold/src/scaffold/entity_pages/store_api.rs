@@ -1,6 +1,9 @@
 //! The Store API routes of an entity: one that lists its records and one
 //! that returns a single record.
 
+use std::collections::BTreeSet;
+
+use super::release::Condition;
 use super::{Target, fill};
 use crate::scaffold::paths;
 use crate::scaffold::shopware::{GeneratedFile, generated};
@@ -181,20 +184,64 @@ class %Class%DetailRouteResponse extends StoreApiResponse
 }
 ";
 
+/// What keeps records from customers that are not meant for them yet: the
+/// imports and the statements.
+fn filters(target: &Target) -> (String, String) {
+    let used: Vec<&Condition> = target
+        .conditions
+        .iter()
+        .chain(target.guarded.iter().flat_map(|(_, conditions)| conditions))
+        .collect();
+    if used.is_empty() {
+        return (String::new(), String::new());
+    }
+    let mut imports =
+        "\nuse Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\EqualsFilter;"
+            .to_owned();
+    let mut statements = String::new();
+    let moments: BTreeSet<&str> = used.iter().filter_map(|used| used.moment()).collect();
+    if !moments.is_empty() {
+        imports.push_str(
+            "
+use Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\MultiFilter;
+use Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\RangeFilter;
+use Shopware\\Core\\Defaults;",
+        );
+    }
+    for moment in moments {
+        let format = if moment == "$today" {
+            "STORAGE_DATE_FORMAT"
+        } else {
+            "STORAGE_DATE_TIME_FORMAT"
+        };
+        statements.push_str(&format!(
+            "\n        {moment} = (new \\DateTimeImmutable())->format(Defaults::{format});"
+        ));
+    }
+    for condition in &target.conditions {
+        statements.push_str(&condition.filter("$criteria", "        "));
+    }
+    // A caller of the Store API may ask for the association as well.
+    for (association, conditions) in &target.guarded {
+        statements.push_str(&format!(
+            "\n        if ($criteria->hasAssociation('{association}')) {{"
+        ));
+        let criteria = format!("$criteria->getAssociation('{association}')");
+        for condition in conditions {
+            statements.push_str(&condition.filter(&criteria, "            "));
+        }
+        statements.push_str("\n        }");
+    }
+    (imports, statements + "\n")
+}
+
 /// The files of both routes, the list route first.
 pub(super) fn files(target: &Target, route_attribute: &str) -> Vec<GeneratedFile> {
     let mut placeholders = target.placeholders();
     placeholders.insert("RouteAttribute", route_attribute.to_owned());
-    let (import, filter) = if target.has_active() {
-        (
-            "\nuse Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\EqualsFilter;",
-            "\n        $criteria->addFilter(new EqualsFilter('active', true));\n",
-        )
-    } else {
-        ("", "")
-    };
-    placeholders.insert("filter_import", import.to_owned());
-    placeholders.insert("filter", filter.to_owned());
+    let (import, filter) = filters(target);
+    placeholders.insert("filter_import", import);
+    placeholders.insert("filter", filter);
     let class = target.class();
     [
         (format!("{class}ListRoute"), LIST),
