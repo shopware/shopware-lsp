@@ -113,6 +113,20 @@ fn a_check_before_the_statement_makes_it_safe() {
         } catch (\Throwable) {
         }
     }",
+        // addColumn() returns false when the column already exists: checking its result guards follow-up DDL.
+        r"    public function update(Connection $connection): void
+    {
+        if ($this->addColumn($connection, 'product', 'swag_a', 'BINARY(16)')) {
+            $connection->executeStatement('ALTER TABLE `product` ADD CONSTRAINT `fk.product.swag_a` FOREIGN KEY (`swag_a`) REFERENCES `other` (`id`)');
+        }
+    }",
+        r"    public function update(Connection $connection): void
+    {
+        if (!$this->addColumn($connection, 'product', 'swag_a', 'BINARY(16)')) {
+            return;
+        }
+        $connection->executeStatement('ALTER TABLE `product` ADD CONSTRAINT `fk.product.swag_a` FOREIGN KEY (`swag_a`) REFERENCES `other` (`id`)');
+    }",
     ] {
         check_diagnostics(inspection.as_ref(), URI, &migration(body));
     }
@@ -125,6 +139,18 @@ fn a_check_before_the_statement_makes_it_safe() {
     {
         $connection->executeStatement('ALTER TABLE `product` {|shopware.migration_step.add_unguarded:ADD COLUMN `swag_a` INT NULL|}');
         $this->columnExists($connection, 'product', 'swag_a');
+    }",
+        ),
+    );
+    // An unchecked addColumn() call does not guard later raw ALTER TABLE statements.
+    check_diagnostics(
+        inspection.as_ref(),
+        URI,
+        &migration(
+            r"    public function update(Connection $connection): void
+    {
+        $this->addColumn($connection, 'product', 'swag_a', 'BINARY(16)');
+        $connection->executeStatement('ALTER TABLE `product` {|shopware.migration_step.add_unguarded:ADD COLUMN `swag_b` INT NULL|}');
     }",
         ),
     );
