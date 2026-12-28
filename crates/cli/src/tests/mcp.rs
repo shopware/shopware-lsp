@@ -23,21 +23,14 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         .unwrap()
         .to_owned();
     for needle in [
-        "always run shopware_entity_schema_bootstrap",
-        r#"spec.definitionKind="mapping""#,
-        r#"spec.definitionKind="extension""#,
-        r#"spec.definitionKind="bulk-extension""#,
-        "one bulkExtensions entry per indexed target",
-        "bootstrap.definitionKinds",
-        "collectMethodRaw",
-        "spec.definitionBehavior",
-        "spec.definitionMetadata",
-        "*MethodRaw",
+        "always call shopware_entity_schema_write once",
+        "only what differs",
+        "definitionBehavior",
+        "definitionMetadata",
         r#"kind="hierarchy""#,
-        "spec.inheritanceAware=true",
+        "inheritanceAware=true",
         "reverseInheritedProperty",
-        "call shopware_entity_schema_create once",
-        "shopware_entity_schema_preview and shopware_entity_schema_apply",
+        "allowDestructive=true",
         "always use shopware_scaffold",
         "always use shopware_admin_api_service",
         "call shopware_admin_module",
@@ -90,13 +83,8 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         "shopware_scaffold",
         "shopware_admin_api_service",
         "shopware_admin_module",
-        "shopware_entity_schema_bootstrap",
         "shopware_entity_schema_field_types",
-        "shopware_entity_schema_search",
-        "shopware_entity_schema_load",
-        "shopware_entity_schema_create",
-        "shopware_entity_schema_preview",
-        "shopware_entity_schema_apply",
+        "shopware_entity_schema_write",
         "shopware_entity_schema_reconcile",
     ] {
         assert!(
@@ -124,56 +112,25 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         ("shopware_scaffold", "diff"),
         ("shopware_admin_api_service", "methods"),
         ("shopware_admin_module", "modules"),
-        ("shopware_entity_schema_bootstrap", "spec"),
         ("shopware_entity_schema_field_types", "fieldTypes"),
-        ("shopware_entity_schema_preview", "revision"),
-        ("shopware_entity_schema_apply", "diff"),
+        ("shopware_entity_schema_write", "diff"),
     ] {
         assert!(
             output_schema_properties(&by_name(tool)).contains(&property.to_owned()),
             "{tool} lacks {property}"
         );
     }
-    assert!(
-        !output_schema_properties(&by_name("shopware_entity_schema_bootstrap"))
-            .contains(&"existing".to_owned())
-    );
     let text = |name: &str, field: &str| by_name(name)[field].as_str().unwrap().to_owned();
     assert!(text("shopware_scaffold", "title").contains("plugin"));
     assert!(text("shopware_scaffold", "description").contains("Always use"));
     assert!(text("shopware_scaffold", "description").contains("kind=plugin"));
     for needle in [
-        "Call this first to edit",
-        "MappingEntityDefinition",
-        "EntityExtension",
-        "BulkEntityExtension",
-        "kind=hierarchy",
-        "inheritanceAware=true",
+        "Always use this for DAL entities",
+        "renameTo",
+        "removeFields",
     ] {
-        assert!(text("shopware_entity_schema_bootstrap", "description").contains(needle));
+        assert!(text("shopware_entity_schema_write", "description").contains(needle));
     }
-    assert!(text("shopware_entity_schema_bootstrap", "title").contains("creating or editing"));
-    assert!(text("shopware_entity_schema_field_types", "description").contains("content.json"));
-    assert!(
-        text("shopware_entity_schema_search", "description")
-            .contains("Use after entity-schema bootstrap")
-    );
-    assert!(
-        text("shopware_entity_schema_load", "description").contains("edit an existing DAL entity")
-    );
-    assert!(
-        text("shopware_entity_schema_create", "description")
-            .contains("Always use this to create new DAL entities")
-    );
-    assert!(
-        text("shopware_entity_schema_apply", "description").contains("never reproduce the preview")
-    );
-    assert!(text("shopware_entity_schema_apply", "description").contains("without refreshing"));
-    assert!(
-        by_name("shopware_entity_schema_load")["inputSchema"]
-            .to_string()
-            .contains("\"definitionKind\"")
-    );
     assert_eq!(
         by_name("shopware_diagnostics")["annotations"]["readOnlyHint"],
         true
@@ -445,26 +402,42 @@ fn write_plugin_composer(plugin: &std::path::Path, name: &str, namespace: &str, 
     );
 }
 
-/// Round-trips a field through the typed `FieldSpec`, so every member that is
-/// always serialized is present in the expectation.
-fn field(value: Value) -> Value {
-    let mut field = value;
-    field["editable"] = json!(true);
-    let typed: swlsp_shopware_entityschema::FieldSpec = serde_json::from_value(field).unwrap();
-    serde_json::to_value(typed).unwrap()
+/// The entities of `custom/plugins/{plugin}` as described.
+fn write_entities(client: &mut McpClient, plugin: &str, entities: Value) -> Value {
+    client.call_ok(
+        "shopware_entity_schema_write",
+        json!({"directory": format!("custom/plugins/{plugin}"), "entities": entities}),
+    )
 }
 
-fn typed_spec(spec: Value) -> Value {
-    let typed: swlsp_shopware_entityschema::EntitySpec = serde_json::from_value(spec).unwrap();
-    serde_json::to_value(typed).unwrap()
+/// Why a write is refused.
+fn refused(client: &mut McpClient, arguments: Value) -> String {
+    let answer = client.call_tool("shopware_entity_schema_write", arguments);
+    assert!(answer.is_error, "{}", answer.text);
+    answer.text
+}
+
+/// The action per entity of an answer, as `name action`.
+fn actions(answer: &Value) -> Vec<String> {
+    answer["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entity| {
+            format!(
+                "{} {}",
+                entity["entityName"].as_str().unwrap(),
+                entity["action"].as_str().unwrap()
+            )
+        })
+        .collect()
 }
 
 #[test]
-fn mcp_entity_schema_bootstrap_preview_and_apply() {
+fn mcp_lists_entity_field_types() {
     let root = temp_dir();
     let plugin = root.path().join("custom/plugins/Example");
-    let directory = plugin.join("src/Content/Example");
-    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::create_dir_all(plugin.join("src")).unwrap();
     write_plugin_composer(
         &plugin,
         "acme/example",
@@ -472,31 +445,7 @@ fn mcp_entity_schema_bootstrap_preview_and_apply() {
         "Acme\\\\Example\\\\Example",
     );
     let mut client = McpClient::connect(root.path());
-    let dir = "custom/plugins/Example/src/Content/Example";
-
-    let bootstrap = client.call_ok(
-        "shopware_entity_schema_bootstrap",
-        json!({"directory": dir}),
-    );
-    assert_eq!(bootstrap["plugin"]["rootUri"], "custom/plugins/Example");
-    assert_eq!(bootstrap["spec"]["directoryUri"], dir);
-    let field_types = bootstrap["fieldTypes"].as_array().unwrap();
-    assert!(!field_types.is_empty());
-    assert!(field_types.iter().any(|item| item["kind"] == "enum"));
-    assert!(
-        bootstrap["nextAction"]
-            .as_str()
-            .unwrap()
-            .contains("Do not inspect content.json")
-    );
-    let bootstrap_json = bootstrap.to_string();
-    assert!(
-        bootstrap_json.len() < 12_000,
-        "bootstrap is {} bytes",
-        bootstrap_json.len()
-    );
-    assert!(!bootstrap_json.contains("\"existing\""));
-    assert!(!bootstrap_json.contains("\"template\""));
+    let dir = "custom/plugins/Example";
 
     let list = client.call_ok(
         "shopware_entity_schema_field_types",
@@ -524,7 +473,7 @@ fn mcp_entity_schema_bootstrap_preview_and_apply() {
         detail["nextAction"]
             .as_str()
             .unwrap()
-            .contains("Copy template")
+            .contains("shopware_entity_schema_write")
     );
 
     let scalar = client.call_ok(
@@ -555,56 +504,56 @@ fn mcp_entity_schema_bootstrap_preview_and_apply() {
         "{}",
         unknown.text
     );
+}
 
-    let mut spec = bootstrap["spec"].clone();
-    spec["fields"] = json!([
-        field(json!({"id": "id", "kind": "id"})),
-        field(json!({"id": "version", "kind": "version"})),
-        field(json!({"id": "hierarchy", "kind": "hierarchy", "propertyName": "children"})),
-        field(
-            json!({"id": "name", "kind": "string", "propertyName": "name", "storageName": "name", "inherited": true})
-        ),
-    ]);
-    spec["inheritanceAware"] = json!(true);
-    spec["definitionBehavior"] = json!({
-        "parentDefinitionClass": "Shopware\\Core\\Content\\Product\\ProductDefinition",
-        "versionAware": true,
-        "restrictDeleteMetaProperties": ["id"],
-    });
-    spec["definitionMetadata"] = json!({
-        "since": "6.7.1.0",
-        "defaults": [{"propertyName": "name", "valueExpression": "'default'"}],
-        "childDefaults": [{"propertyName": "name", "valueExpression": "'child'"}],
-    });
-
-    let preview = client.call_ok("shopware_entity_schema_preview", json!({"spec": spec}));
-    let revision = preview["revision"].as_str().unwrap().to_owned();
-    assert!(!revision.is_empty());
-    assert!(preview.get("issues").is_none(), "{preview}");
-    assert!(!preview["files"].as_array().unwrap().is_empty());
-    assert!(preview["migrationTimestamp"].as_i64().unwrap() != 0);
-    assert!(revision.contains(':'));
-    assert_eq!(preview["status"], "ready");
-    assert_eq!(preview["readyToApply"], true);
-    assert!(
-        preview["nextAction"]
-            .as_str()
-            .unwrap()
-            .contains("Do not preview again")
+/// What a definition says beyond its fields survives a change of one field.
+#[test]
+fn mcp_changes_keep_the_behavior_of_a_definition() {
+    let root = temp_dir();
+    let plugin = root.path().join("custom/plugins/Example");
+    std::fs::create_dir_all(plugin.join("src")).unwrap();
+    write_plugin_composer(
+        &plugin,
+        "acme/example",
+        "Acme\\\\Example",
+        "Acme\\\\Example\\\\Example",
     );
-    let preview_json = preview.to_string();
-    assert!(preview_json.len() < 8_000);
-    assert!(!preview_json.contains("\"after\""));
-
-    let applied = client.call_ok(
-        "shopware_entity_schema_apply",
-        json!({"spec": spec, "revision": revision}),
+    let mut client = McpClient::connect(root.path());
+    write_entities(
+        &mut client,
+        "Example",
+        json!([{
+            "className": "Example",
+            "entityName": "example",
+            "inheritanceAware": true,
+            "fields": [
+                {"kind": "version"},
+                {"kind": "hierarchy", "propertyName": "children"},
+                {"kind": "string", "propertyName": "name", "inherited": true},
+            ],
+            "definitionBehavior": {
+                "parentDefinitionClass": "Shopware\\Core\\Content\\Product\\ProductDefinition",
+                "versionAware": true,
+                "restrictDeleteMetaProperties": ["id"],
+            },
+            "definitionMetadata": {
+                "since": "6.7.1.0",
+                "defaults": [{"propertyName": "name", "valueExpression": "'default'"}],
+                "childDefaults": [{"propertyName": "name", "valueExpression": "'child'"}],
+            },
+        }]),
     );
-    assert_eq!(applied["applied"], true);
-    assert!(!applied["snapshotId"].as_str().unwrap().is_empty());
-    assert!(applied["files"].as_array().unwrap().contains(&json!(
-        "custom/plugins/Example/src/Content/Example/ExampleDefinition.php"
-    )));
+    let changed = write_entities(
+        &mut client,
+        "Example",
+        json!([{
+            "entityName": "example",
+            "definitionMetadata": {"since": "6.7.2.0"},
+            "fields": [{"kind": "int", "propertyName": "position"}],
+        }]),
+    );
+    assert_eq!(actions(&changed), ["example updated"]);
+    let directory = plugin.join("src/Content/Example");
     let definition = std::fs::read_to_string(directory.join("ExampleDefinition.php")).unwrap();
     for needle in [
         "new ParentFkField(ExampleDefinition::class)",
@@ -614,60 +563,15 @@ fn mcp_entity_schema_bootstrap_preview_and_apply() {
         "public function isInheritanceAware(): bool",
         "protected function getParentDefinitionClass(): ?string",
         "public function isVersionAware(): bool",
-        "public function since(): ?string",
+        "return '6.7.2.0'",
         "public function getDefaults(): array",
         "public function getChildDefaults(): array",
         "public function getRestrictDeleteMetaFields(): FieldCollection",
         "new StringField('name', 'name'))->addFlags(new Inherited())",
+        "new IntField('position', 'position')",
     ] {
         assert!(definition.contains(needle), "definition lacks {needle}");
     }
-
-    let mut loaded = client.call_ok(
-        "shopware_entity_schema_load",
-        json!({"path": "custom/plugins/Example/src/Content/Example/ExampleDefinition.php"}),
-    );
-    assert_eq!(loaded["mode"], "edit");
-    assert_eq!(
-        loaded["definitionBehavior"]["parentDefinitionClass"],
-        spec["definitionBehavior"]["parentDefinitionClass"]
-    );
-    assert_eq!(
-        loaded["definitionMetadata"]["since"],
-        spec["definitionMetadata"]["since"]
-    );
-    assert_eq!(
-        loaded["definitionMetadata"]["defaults"],
-        spec["definitionMetadata"]["defaults"]
-    );
-    assert_eq!(
-        loaded["definitionMetadata"]["childDefaults"],
-        spec["definitionMetadata"]["childDefaults"]
-    );
-
-    let round_trip = client.call_ok("shopware_entity_schema_preview", json!({"spec": loaded}));
-    assert_eq!(round_trip["drift"], false, "{}", round_trip["driftMessage"]);
-    assert!(round_trip.get("issues").is_none(), "{round_trip}");
-
-    loaded["definitionKind"] = json!("mapping");
-    loaded.as_object_mut().unwrap().remove("translation");
-    loaded["inheritanceAware"] = json!(false);
-    loaded["fields"] = json!([field(json!({
-        "id": "id", "kind": "binary-id", "propertyName": "id", "storageName": "id",
-        "required": true, "primary": true,
-    }))]);
-    let transition = client.call_ok("shopware_entity_schema_preview", json!({"spec": loaded}));
-    assert!(transition.get("issues").is_none(), "{transition}");
-    assert_eq!(transition["status"], "requires-destructive-confirmation");
-    assert_eq!(transition["destructive"], true);
-    client.call_ok(
-        "shopware_entity_schema_apply",
-        json!({"spec": loaded, "revision": transition["revision"], "allowDestructive": true}),
-    );
-    assert!(!directory.join("ExampleEntity.php").exists());
-    assert!(!directory.join("ExampleCollection.php").exists());
-    let definition = std::fs::read_to_string(directory.join("ExampleDefinition.php")).unwrap();
-    assert!(definition.contains("extends MappingEntityDefinition"));
 }
 
 /// A plugin, an entity and its Administration module, each described in a
@@ -692,27 +596,22 @@ abstract class EntityDefinition {}
         json!({"family": "shopware", "kind": "plugin", "directory": "custom/plugins", "name": "AcmeBlog", "write": true}),
     );
     let plugin = "custom/plugins/AcmeBlog";
-    let spec = json!({
-        "pluginRootUri": plugin,
-        "className": "BlogPost",
-        "entityName": "acme_blog_post",
-        "fields": [
-            {"kind": "string", "propertyName": "title", "required": true, "translated": true},
-            {"kind": "bool", "propertyName": "active"},
-        ],
-    });
-    let preview = client.call_ok("shopware_entity_schema_preview", json!({"spec": spec}));
-    assert_eq!(preview["status"], "ready", "{preview}");
-    let applied = client.call_ok(
-        "shopware_entity_schema_apply",
-        json!({"spec": spec, "revision": preview["revision"]}),
+    let written = write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([{
+            "className": "BlogPost",
+            "entityName": "acme_blog_post",
+            "fields": [
+                {"kind": "string", "propertyName": "title", "required": true, "translated": true},
+                {"kind": "bool", "propertyName": "active"},
+            ],
+        }]),
     );
-    let files = applied["files"].to_string();
+    let files = written["files"].to_string();
     assert!(files.contains("AcmeBlog/src/Content/BlogPost/BlogPostDefinition.php"));
     assert!(files.contains("/Migration/"));
-    let diff = applied["diff"].as_str().unwrap();
-    assert!(diff.contains("BlogPostDefinition.php"));
-    assert!(!diff.contains(".json"), "snapshots are not shown: {diff}");
+    assert!(written.get("diff").is_none(), "new files are only listed");
 
     // A wrong name says which one is right, and nothing is written.
     let unknown = client.call_tool(
@@ -817,12 +716,12 @@ fn mcp_creates_related_entities_in_one_call() {
     let mut wrong = tag.clone();
     wrong["fields"][1]["targetEntityName"] = json!("acme_blog_pots");
     let refused = client.call_tool(
-        "shopware_entity_schema_create",
+        "shopware_entity_schema_write",
         json!({"directory": "custom/plugins/AcmeBlog", "entities": [comment, post, wrong]}),
     );
     assert!(refused.is_error);
     assert!(
-        refused.text.contains("acme_blog_tag: field posts: The entity acme_blog_pots does not exist; did you mean acme_blog_post?"),
+        refused.text.contains("acme_blog_tag: field posts: The entity acme_blog_pots does not exist; did you mean acme_blog_post"),
         "{}",
         refused.text
     );
@@ -834,7 +733,7 @@ fn mcp_creates_related_entities_in_one_call() {
     assert_eq!(file_contents(&plugin), before);
 
     let created = client.call_ok(
-        "shopware_entity_schema_create",
+        "shopware_entity_schema_write",
         json!({"directory": "custom/plugins/AcmeBlog", "entities": [comment, post, tag]}),
     );
     let names: Vec<&str> = created["entities"]
@@ -929,7 +828,7 @@ fn mcp_new_entities_extend_the_entities_they_refer_to() {
         };
         let create = |client: &mut McpClient, spec: Value| {
             client.call_ok(
-                "shopware_entity_schema_create",
+                "shopware_entity_schema_write",
                 json!({"directory": "custom/plugins/AcmeBlog", "entities": [spec]}),
             )
         };
@@ -993,28 +892,20 @@ fn mcp_entity_schema_creates_mapping_definition() {
         "Acme\\\\Example\\\\Example",
     );
     let mut client = McpClient::connect(root.path());
-    let bootstrap = client.call_ok(
-        "shopware_entity_schema_bootstrap",
-        json!({"directory": "custom/plugins/Example/src/Content/ProductTag"}),
+    let written = write_entities(
+        &mut client,
+        "Example",
+        json!([{
+            "className": "ProductTag",
+            "entityName": "product_tag",
+            "definitionKind": "mapping",
+            "fields": [
+                {"kind": "foreign-key", "propertyName": "productId", "targetDefinitionClass": "Shopware\\Core\\Content\\Product\\ProductDefinition", "targetEntityName": "product", "required": true, "primary": true},
+                {"kind": "foreign-key", "propertyName": "tagId", "targetDefinitionClass": "Shopware\\Core\\System\\Tag\\TagDefinition", "targetEntityName": "tag", "required": true, "primary": true},
+            ],
+        }]),
     );
-    let mut spec = bootstrap["spec"].clone();
-    spec["definitionKind"] = json!("mapping");
-    spec["fields"] = json!([
-        field(
-            json!({"id": "product", "kind": "foreign-key", "propertyName": "productId", "storageName": "product_id", "targetDefinitionClass": "Shopware\\Core\\Content\\Product\\ProductDefinition", "targetEntityName": "product", "required": true, "primary": true})
-        ),
-        field(
-            json!({"id": "tag", "kind": "foreign-key", "propertyName": "tagId", "storageName": "tag_id", "targetDefinitionClass": "Shopware\\Core\\System\\Tag\\TagDefinition", "targetEntityName": "tag", "required": true, "primary": true})
-        ),
-    ]);
-    let preview = client.call_ok("shopware_entity_schema_preview", json!({"spec": spec}));
-    assert_eq!(preview["status"], "ready", "{preview}");
-    assert!(preview.get("issues").is_none());
-    assert_eq!(preview["files"].as_array().unwrap().len(), 5);
-    client.call_ok(
-        "shopware_entity_schema_apply",
-        json!({"spec": spec, "revision": preview["revision"]}),
-    );
+    assert_eq!(actions(&written), ["product_tag created"]);
     let content = std::fs::read_to_string(directory.join("ProductTagDefinition.php")).unwrap();
     assert!(content.contains("extends MappingEntityDefinition"));
     assert!(!content.contains("getEntityClass"));
@@ -1031,169 +922,332 @@ fn write_definition(directory: &std::path::Path, namespace: &str, class: &str, e
     );
 }
 
-#[test]
-fn mcp_entity_schema_creates_entity_extension() {
-    let root = temp_dir();
-    let plugin = root.path().join("custom/plugins/Example");
-    let extension_directory = plugin.join("src/Extension/Product");
-    std::fs::create_dir_all(&extension_directory).unwrap();
-    write_plugin_composer(
-        &plugin,
-        "acme/example",
-        "Acme\\\\Example",
-        "Acme\\\\Example\\\\Example",
-    );
-    write_definition(
-        &plugin.join("src/Content/Product"),
-        "Acme\\Example\\Content\\Product",
-        "ProductDefinition",
-        "acme_product",
-    );
-    let mut client = McpClient::connect(root.path());
-    let bootstrap = client.call_ok(
-        "shopware_entity_schema_bootstrap",
-        json!({"directory": "custom/plugins/Example/src/Extension/Product"}),
-    );
-    let mut spec = bootstrap["spec"].clone();
-    spec["definitionKind"] = json!("extension");
-    spec["className"] = json!("ProductCustom");
-    spec["definitionClass"] = json!("");
-    spec["entityName"] = json!("acme_product");
-    spec["extendedDefinitionClass"] = json!("Acme\\Example\\Content\\Product\\ProductDefinition");
-    spec["fields"] = json!([field(json!({
-        "id": "parent", "kind": "many-to-one", "propertyName": "parent", "foreignKeyPropertyName": "parentId",
-        "storageName": "acme_parent_id", "targetDefinitionClass": "Acme\\Example\\Content\\Product\\ProductDefinition",
-        "targetEntityClass": "Acme\\Example\\Content\\Product\\ProductEntity", "targetCollectionClass": "Acme\\Example\\Content\\Product\\ProductCollection",
-        "targetEntityName": "acme_product", "referenceField": "id", "referenceStorageName": "id", "deleteBehavior": "set-null",
-    }))]);
-    spec["indexes"] = json!([{"name": "uniq.acme_product.acme_parent_id_id", "kind": "unique", "columns": ["acme_parent_id", "id"]}]);
-    let preview = client.call_ok("shopware_entity_schema_preview", json!({"spec": spec}));
-    assert_eq!(preview["status"], "ready", "{preview}");
-    assert!(preview.get("issues").is_none());
-    client.call_ok(
-        "shopware_entity_schema_apply",
-        json!({"spec": spec, "revision": preview["revision"]}),
-    );
-    let source =
-        std::fs::read_to_string(extension_directory.join("ProductCustomExtension.php")).unwrap();
-    assert!(source.contains("extends EntityExtension"));
-    assert!(source.contains("return ProductDefinition::ENTITY_NAME"));
-    let migrations: Vec<_> = std::fs::read_dir(plugin.join("src/Migration"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry
-                .path()
-                .extension()
-                .is_some_and(|extension| extension == "php")
+/// A plugin beside the Shopware entities `product` and `media`.
+fn shop_with_plugin(root: &std::path::Path, constraint: &str) -> std::path::PathBuf {
+    for (directory, class, entity) in [
+        ("Content\\Product", "ProductDefinition", "product"),
+        ("Content\\Media", "MediaDefinition", "media"),
+    ] {
+        write_definition(
+            &root
+                .join("vendor/shopware/core")
+                .join(directory.replace('\\', "/")),
+            &format!("Shopware\\Core\\{directory}"),
+            class,
+            entity,
+        );
+    }
+    let plugin = root.join("custom/plugins/AcmeBlog");
+    std::fs::create_dir_all(plugin.join("src")).unwrap();
+    write(
+        plugin.join("composer.json").to_str().unwrap(),
+        &json!({
+            "name": "acme/blog",
+            "type": "shopware-platform-plugin",
+            "require": {"shopware/core": constraint},
+            "autoload": {"psr-4": {"Acme\\Blog\\": "src/"}},
+            "extra": {"shopware-plugin-class": "Acme\\Blog\\AcmeBlog"},
         })
-        .collect();
-    assert_eq!(migrations.len(), 1);
-    let migration = std::fs::read_to_string(migrations[0].path()).unwrap();
-    assert!(migration.contains(
-        "ADD UNIQUE INDEX `uniq.acme_product.acme_parent_id_id` (`acme_parent_id`, `id`)"
-    ));
-    assert!(!extension_directory.join("ProductCustomEntity.php").exists());
-    assert!(
-        !extension_directory
-            .join("ProductCustomCollection.php")
-            .exists()
+        .to_string(),
+    );
+    plugin
+}
+
+/// A call names what differs: the rest of the entity, its data and whatever
+/// refers to it stay in step.
+#[test]
+fn mcp_changes_entities_by_what_differs() {
+    let root = temp_dir();
+    let plugin = shop_with_plugin(root.path(), "~6.7.0");
+    let mut client = McpClient::connect(root.path());
+    write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([
+            {"className": "BlogPost", "entityName": "acme_blog_post", "fields": [
+                {"kind": "string", "propertyName": "title", "translated": true, "required": true},
+                {"kind": "string", "propertyName": "code"},
+                {"kind": "int", "propertyName": "position"},
+                {"kind": "many-to-one", "propertyName": "cover", "targetEntityName": "media"},
+                {"kind": "many-to-one", "propertyName": "category", "targetEntityName": "acme_blog_category"},
+            ], "indexes": [{"name": "idx.position", "kind": "index", "columns": ["position"]}]},
+            {"className": "BlogCategory", "entityName": "acme_blog_category", "fields": [
+                {"kind": "string", "propertyName": "name"},
+                {"kind": "one-to-many", "propertyName": "posts", "targetEntityName": "acme_blog_post", "referenceStorageName": "category_id"},
+            ]},
+        ]),
+    );
+    let before = file_contents(&plugin);
+    let arguments =
+        |entity: Value| json!({"directory": "custom/plugins/AcmeBlog", "entities": [entity]});
+
+    // Everything that needs an answer says what to do, and nothing is written.
+    for (change, expected) in [
+        (
+            json!({"fields": [{"propertyName": "positon", "required": true}]}),
+            "there is no field \"positon\" to change; did you mean position?",
+        ),
+        (
+            json!({"fields": [{"propertyName": "coverId", "required": true}]}),
+            "coverId is the foreign key of cover; change cover instead",
+        ),
+        (
+            json!({"fields": [{"propertyName": "position", "required": true}]}),
+            "give the field a migrationDefault",
+        ),
+        (
+            json!({"fields": [{"propertyName": "code", "maxLength": 20}]}),
+            "acme_blog_post.code changes from VARCHAR(255) to VARCHAR(20)",
+        ),
+        (
+            json!({"removeFields": ["cover"]}),
+            "the column acme_blog_post.cover_id is dropped",
+        ),
+        (
+            json!({"className": "Post"}),
+            "already defined by Acme\\Blog\\Content\\BlogPost\\BlogPostDefinition",
+        ),
+    ] {
+        let mut entity = change;
+        entity["entityName"] = json!("acme_blog_post");
+        let error = refused(&mut client, arguments(entity));
+        assert!(error.contains(expected), "{expected}\n{error}");
+    }
+    let error = refused(
+        &mut client,
+        arguments(json!({"entityName": "acme_blog_pots", "fields": []})),
+    );
+    assert!(error.contains("did you mean acme_blog_post"), "{error}");
+    let same = write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([{"entityName": "acme_blog_post", "fields": [{"kind": "int", "propertyName": "position"}]}]),
+    );
+    assert_eq!(same["applied"], false);
+    assert_eq!(actions(&same), ["acme_blog_post unchanged"]);
+    assert_eq!(file_contents(&plugin), before);
+
+    let changed = write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([
+            {"entityName": "acme_blog_post", "fields": [
+                {"propertyName": "code", "maxLength": 500},
+                {"propertyName": "position", "renameTo": "sortOrder", "required": true, "migrationDefault": "0"},
+                {"propertyName": "cover", "renameTo": "image"},
+                {"propertyName": "category", "renameTo": "section"},
+                {"kind": "int", "propertyName": "readingTime"},
+                {"kind": "one-to-many", "propertyName": "ratings", "targetEntityName": "acme_blog_rating"},
+            ]},
+            {"className": "BlogRating", "entityName": "acme_blog_rating", "fields": [
+                {"kind": "int", "propertyName": "stars"},
+                {"kind": "many-to-one", "propertyName": "post", "targetEntityName": "acme_blog_post", "required": true},
+            ]},
+        ]),
+    );
+    assert_eq!(
+        actions(&changed),
+        [
+            "acme_blog_rating created",
+            "acme_blog_post updated",
+            "media updated",
+            "acme_blog_category updated"
+        ],
+    );
+    let diff = changed["diff"].as_str().unwrap();
+    for needle in [
+        "CHANGE COLUMN `position` `sort_order` INT NULL",
+        "UPDATE `acme_blog_post` SET `sort_order` = 0 WHERE `sort_order` IS NULL",
+        "CHANGE COLUMN `cover_id` `image_id` BINARY(16) NULL",
+        "MODIFY COLUMN `code` VARCHAR(500) NULL",
+        "ADD COLUMN `reading_time` INT NULL",
+        "ADD INDEX `idx.position` (`sort_order`)",
+        "OneToManyAssociationField('ratings', BlogRatingDefinition::class, 'post_id')",
+        "OneToManyAssociationField('posts', BlogPostDefinition::class, 'section_id')",
+        "OneToManyAssociationField('acmeBlogPosts', BlogPostDefinition::class, 'image_id')",
+        "protected int $sortOrder",
+    ] {
+        assert!(diff.contains(needle), "{needle}\n{diff}");
+    }
+    assert!(!diff.contains("DROP COLUMN"), "{diff}");
+    assert!(!diff.contains(".json"), "snapshots are not shown: {diff}");
+
+    let mut removal = arguments(json!({"entityName": "acme_blog_post", "removeFields": ["image"]}));
+    removal["allowDestructive"] = json!(true);
+    let removed = client.call_ok("shopware_entity_schema_write", removal);
+    let diff = removed["diff"].as_str().unwrap();
+    assert!(diff.contains("DROP COLUMN `image_id`"), "{diff}");
+    let extension =
+        std::fs::read_to_string(plugin.join("src/Extension/AcmeBlogBulkEntityExtension.php"))
+            .unwrap();
+    assert!(!extension.contains("image_id"), "{extension}");
+    let again = write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([{"entityName": "acme_blog_post", "fields": [{"kind": "many-to-one", "propertyName": "cover", "targetEntityName": "media"}]}]),
+    );
+    assert_eq!(
+        actions(&again),
+        ["acme_blog_post updated", "media updated"],
+        "the way back goes into the same class"
     );
 }
 
+/// A many-to-many field takes the mapping the other side already has.
 #[test]
-fn mcp_entity_schema_creates_bulk_entity_extension() {
+fn mcp_new_side_of_an_association_shares_its_mapping() {
     let root = temp_dir();
-    let plugin = root.path().join("custom/plugins/BulkExample");
-    let extension_directory = plugin.join("src/Extension/Catalog");
-    std::fs::create_dir_all(&extension_directory).unwrap();
-    write_plugin_composer(
-        &plugin,
-        "acme/bulk-example",
-        "Acme\\\\BulkExample",
-        "Acme\\\\BulkExample\\\\BulkExample",
-    );
-    write_definition(
-        &plugin.join("src/Content/Product"),
-        "Acme\\BulkExample\\Content\\Product",
-        "ProductDefinition",
-        "acme_product",
-    );
-    write_definition(
-        &plugin.join("src/Content/Category"),
-        "Acme\\BulkExample\\Content\\Category",
-        "CategoryDefinition",
-        "acme_category",
-    );
+    let plugin = shop_with_plugin(root.path(), "~6.7.0");
     let mut client = McpClient::connect(root.path());
-    let bootstrap = client.call_ok(
-        "shopware_entity_schema_bootstrap",
-        json!({"directory": "custom/plugins/BulkExample/src/Extension/Catalog"}),
+    let first = write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([
+            {"className": "BlogPost", "entityName": "acme_blog_post", "fields": [{"kind": "int", "propertyName": "position"}]},
+            {"className": "BlogTag", "entityName": "acme_blog_tag", "fields": [
+                {"kind": "many-to-many", "propertyName": "posts", "targetEntityName": "acme_blog_post"},
+            ]},
+        ]),
     );
-    let product = "Acme\\BulkExample\\Content\\Product\\ProductDefinition";
-    let category = "Acme\\BulkExample\\Content\\Category\\CategoryDefinition";
-    let to_one = |id: &str, property: &str, storage: &str, target: &str, entity: &str| {
-        let base = target.trim_end_matches("Definition");
-        field(json!({
-            "id": id, "kind": "many-to-one", "propertyName": property,
-            "foreignKeyPropertyName": format!("{property}Id"), "storageName": storage,
-            "targetDefinitionClass": target, "targetEntityClass": format!("{base}Entity"),
-            "targetCollectionClass": format!("{base}Collection"), "targetEntityName": entity,
-            "referenceField": "id", "referenceStorageName": "id", "deleteBehavior": "set-null",
-        }))
-    };
-    let mut spec = bootstrap["spec"].clone();
-    spec["definitionKind"] = json!("bulk-extension");
-    spec["className"] = json!("Catalog");
-    spec["definitionClass"] = json!("");
-    spec["entityName"] = json!("");
-    spec["fields"] = json!([]);
-    spec["indexes"] = json!([]);
-    spec["bulkExtensions"] = json!([
-        {"id": "product", "entityName": "acme_product", "extendedDefinitionClass": product,
-         "fields": [to_one("category", "category", "acme_category_id", category, "acme_category")]},
-        {"id": "category", "entityName": "acme_category", "extendedDefinitionClass": category,
-         "fields": [to_one("product", "product", "acme_product_id", product, "acme_product")]},
-    ]);
-    let spec = typed_spec(spec);
-    let preview = client.call_ok("shopware_entity_schema_preview", json!({"spec": spec}));
-    assert_eq!(preview["status"], "ready", "{preview}");
-    assert!(preview.get("issues").is_none());
-    let mut added: Vec<String> = preview["diff"]["addedColumns"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|column| column.as_str().unwrap().to_owned())
-        .collect();
-    added.sort();
-    assert_eq!(
-        added,
-        vec![
-            "acme_category.acme_product_id",
-            "acme_product.acme_category_id"
-        ]
+    let note = first["notes"][0].as_str().unwrap();
+    assert!(
+        note.starts_with("acme_blog_post has no many-to-many back to acme_blog_tag.posts"),
+        "{note}"
     );
-    client.call_ok(
-        "shopware_entity_schema_apply",
-        json!({"spec": spec, "revision": preview["revision"]}),
+    let second = write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([{"entityName": "acme_blog_post", "fields": [
+            {"kind": "many-to-many", "propertyName": "tags", "targetEntityName": "acme_blog_tag"},
+        ]}]),
     );
-    let source =
-        std::fs::read_to_string(extension_directory.join("CatalogBulkEntityExtension.php"))
+    assert_eq!(actions(&second), ["acme_blog_post updated"]);
+    assert!(second.get("notes").is_none(), "{second}");
+    let definition =
+        std::fs::read_to_string(plugin.join("src/Content/BlogPost/BlogPostDefinition.php"))
             .unwrap();
-    assert!(source.contains("extends BulkEntityExtension"));
-    assert!(source.contains("yield ProductDefinition::ENTITY_NAME"));
-    assert!(source.contains("yield CategoryDefinition::ENTITY_NAME"));
-    let service =
-        std::fs::read_to_string(plugin.join("src/Resources/config/services.yaml")).unwrap();
-    assert!(service.contains("shopware.bulk.entity.extension"));
-    assert!(!extension_directory.join("CatalogEntity.php").exists());
-    assert!(!extension_directory.join("CatalogCollection.php").exists());
-    let loaded = client.call_ok(
-        "shopware_entity_schema_load",
-        json!({"path": "custom/plugins/BulkExample/src/Extension/Catalog/CatalogBulkEntityExtension.php"}),
+    assert!(
+        definition
+            .contains("BlogTagBlogPostDefinition::class, 'acme_blog_post_id', 'acme_blog_tag_id'")
     );
-    assert_eq!(loaded["definitionKind"], "bulk-extension");
-    assert_eq!(loaded["bulkExtensions"].as_array().unwrap().len(), 2);
+}
+
+/// Fields for an entity of Shopware go into the extension class the supported
+/// versions have, and are changed there by the name of the entity.
+#[test]
+fn mcp_extends_an_entity_of_shopware() {
+    for (constraint, file) in [
+        ("~6.7.0", "AcmeBlogBulkEntityExtension.php"),
+        ("~6.5.0 || ~6.6.0", "ProductExtension.php"),
+    ] {
+        let root = temp_dir();
+        let plugin = shop_with_plugin(root.path(), constraint);
+        let mut client = McpClient::connect(root.path());
+        let written = write_entities(
+            &mut client,
+            "AcmeBlog",
+            json!([
+                {"entityName": "product", "fields": [
+                    {"kind": "many-to-one", "propertyName": "acmeGuide", "targetEntityName": "acme_guide"},
+                ], "indexes": [{"name": "uniq.product.acme_guide", "kind": "unique", "columns": ["acme_guide_id", "id"]}]},
+                {"className": "Guide", "entityName": "acme_guide", "fields": [{"kind": "string", "propertyName": "name"}]},
+            ]),
+        );
+        assert_eq!(actions(&written), ["acme_guide created", "product created"]);
+        let path = plugin.join("src/Extension").join(file);
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            source.contains("ManyToOneAssociationField('acmeGuide', 'acme_guide_id'"),
+            "{source}"
+        );
+
+        let changed = write_entities(
+            &mut client,
+            "AcmeBlog",
+            json!([{"entityName": "product", "fields": [{"propertyName": "acmeGuide", "renameTo": "acmeManual"}]}]),
+        );
+        assert_eq!(actions(&changed), ["product updated"]);
+        let diff = changed["diff"].as_str().unwrap();
+        for needle in [
+            "ALTER TABLE `product` CHANGE COLUMN `acme_guide_id` `acme_manual_id`",
+            "ADD UNIQUE INDEX `uniq.product.acme_guide` (`acme_manual_id`, `id`)",
+        ] {
+            assert!(diff.contains(needle), "{needle}\n{diff}");
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            source.contains("'acmeManual', 'acme_manual_id'"),
+            "{source}"
+        );
+    }
+}
+
+/// Definitions changed by hand get their migration once the call says so.
+#[test]
+fn mcp_writes_the_migration_of_a_hand_edit() {
+    let root = temp_dir();
+    let plugin = shop_with_plugin(root.path(), "~6.7.0");
+    let mut client = McpClient::connect(root.path());
+    write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([{"className": "Guide", "entityName": "acme_guide", "fields": [{"kind": "string", "propertyName": "name"}]}]),
+    );
+    let path = plugin.join("src/Content/Guide/GuideDefinition.php");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source.replace("'name', 'name'", "'label', 'label'")).unwrap();
+
+    let mut arguments = json!({
+        "directory": "custom/plugins/AcmeBlog",
+        "entities": [{"entityName": "acme_guide", "fields": [{"kind": "int", "propertyName": "pages"}]}],
+    });
+    let error = refused(&mut client, arguments.clone());
+    assert!(
+        error.contains("new column acme_guide.label, removed column acme_guide.name"),
+        "{error}"
+    );
+    arguments["driftDecision"] = json!("migrate");
+    let error = refused(&mut client, arguments.clone());
+    assert!(
+        error.contains("is the column acme_guide.label the renamed acme_guide.name?"),
+        "{error}"
+    );
+    arguments["renamed"] = json!([{"entity": "acme_guide", "from": "name", "to": "label"}]);
+    let written = client.call_ok("shopware_entity_schema_write", arguments);
+    let diff = written["diff"].as_str().unwrap();
+    assert!(diff.contains("CHANGE COLUMN `name` `label`"), "{diff}");
+    assert!(diff.contains("ADD COLUMN `pages`"), "{diff}");
+
+    // The table as well.
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source.replace("'acme_guide'", "'acme_manual'")).unwrap();
+    // The file watcher reports it with a delay.
+    let known = |client: &mut McpClient| {
+        let found = client.call_ok("shopware_dal_entities", json!({"search": "acme_manual"}));
+        found.to_string().contains("GuideDefinition")
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !known(&mut client) {
+        assert!(std::time::Instant::now() < deadline, "not reindexed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let mut arguments = json!({
+        "directory": "custom/plugins/AcmeBlog",
+        "entities": [{"entityName": "acme_manual"}],
+        "driftDecision": "migrate",
+    });
+    let error = refused(&mut client, arguments.clone());
+    assert!(
+        error.contains("is the table acme_manual the renamed acme_guide?"),
+        "{error}"
+    );
+    arguments["renamed"] = json!([{"from": "acme_guide", "to": "acme_manual"}]);
+    let written = client.call_ok("shopware_entity_schema_write", arguments);
+    let diff = written["diff"].as_str().unwrap();
+    assert!(
+        diff.contains("RENAME TABLE `acme_guide` TO `acme_manual`"),
+        "{diff}"
+    );
 }
 
 #[test]
@@ -1509,23 +1563,6 @@ fn mcp_rejects_unsafe_workspace_edits() {
             .contains("unsupported workspace resource operation"),
         "{error}"
     );
-}
-
-#[test]
-fn compact_entity_schema_diff_keeps_table_rename_questions() {
-    use swlsp_shopware_entityschema::{EntityRenameQuestion, RenameCandidate, SchemaDiff};
-    let questions = vec![EntityRenameQuestion {
-        added: "acme_new".into(),
-        candidates: vec![RenameCandidate {
-            from: "acme_old".into(),
-            score: 100,
-        }],
-    }];
-    let summary = crate::mcp::scaffold::compact_diff(&SchemaDiff {
-        entity_rename_questions: questions.clone(),
-        ..SchemaDiff::default()
-    });
-    assert_eq!(summary.entity_rename_questions, questions);
 }
 
 #[test]

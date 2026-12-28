@@ -1,42 +1,66 @@
-//! `shopware_entity_schema_create`: several new entities in one call.
+//! `shopware_entity_schema_write`: DAL entities as they should be.
 //!
-//! Every entity goes through the same preview and apply commands as a single
-//! one. This adds what a caller otherwise does by hand: the order the foreign
-//! keys ask for, the associations whose target does not exist yet, the mapping
-//! definitions, and taking everything back when one entity is refused.
+//! An entity the plugin does not have is created, one it has is changed by
+//! what the call names, and one of another extension or of Shopware gets the
+//! fields through an extension class. Every write goes through the preview
+//! and apply commands the editors use. This adds what a caller otherwise does
+//! by hand: the order the foreign keys ask for, the associations whose target
+//! does not exist yet, the mapping definitions, whatever refers to a renamed
+//! column, and taking everything back when one entity is refused.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use swlsp_cli_core::CliError;
 use swlsp_cli_core::session::CliSession;
-use swlsp_entityschema_model::{self as es, EntitySpec, FieldSpec};
-use swlsp_lsp_protocol::WorkspaceEdit;
+use swlsp_entityschema_model::{self as es, Decision, EntitySpec, FieldSpec, SchemaDiff};
 use swlsp_scaffold_protocol::{
-    self as scaffold, EntitySchemaApplyRequest, EntitySchemaApplyResponse, EntitySchemaLoadRequest,
-    EntitySchemaPreviewResponse,
+    self as scaffold, EntitySchemaApplyRequest, EntitySchemaApplyResponse,
+    EntitySchemaBootstrapRequest, EntitySchemaBootstrapResponse, EntitySchemaEditableTarget,
+    EntitySchemaLoadRequest, EntitySchemaPreviewResponse,
 };
 
-use super::scaffold::{call_command, edit_uris, write_edit};
+use super::scaffold::{call_command, write_edit};
 use super::{McpRuntime, ToolCall};
+use change::{Change, text};
+use plan::{check_circles, plan};
+use undo::Undo;
 
+mod change;
+mod extend;
+mod loss;
+mod plan;
 mod reverse;
+mod undo;
 
 #[derive(Deserialize, Default)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct Input {
     directory: String,
-    entities: Vec<EntitySpec>,
+    entities: Vec<Map<String, Value>>,
+    drift_decision: String,
+    renamed: Option<Vec<Renamed>>,
+    allow_destructive: bool,
+}
+
+/// A column of `entity`, or a table, that was renamed in PHP before the call.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Renamed {
+    entity: String,
+    from: String,
+    to: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Output {
     applied: bool,
-    entities: Vec<CreatedEntity>,
+    entities: Vec<WrittenEntity>,
     files: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    diff: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
     next_action: String,
@@ -44,189 +68,231 @@ pub(crate) struct Output {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CreatedEntity {
+struct WrittenEntity {
     entity_name: String,
     definition_kind: String,
     definition: String,
+    action: Action,
 }
 
-/// An entity that does not say so creates its migration.
-pub(crate) fn with_migrations(mut arguments: Value) -> Value {
-    for entity in arguments
-        .get_mut("entities")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_object_mut)
-    {
-        entity.entry("createMigration").or_insert(Value::Bool(true));
-    }
-    arguments
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Created,
+    Updated,
+    Unchanged,
 }
 
-pub(crate) fn create(runtime: &ToolCall<'_>, input: Input) -> Result<Output, CliError> {
+pub(crate) fn write(runtime: &ToolCall<'_>, input: Input) -> Result<Output, CliError> {
     let directory_uri = swlsp_uriutil::file_uri(&runtime.resolve_path(&input.directory)?);
-    check(&input.entities)?;
-    let mut specs = input.entities;
-    for spec in &mut specs {
-        spec.plugin_root_uri = input.directory.clone();
+    if input.entities.is_empty() {
+        return Err(CliError::fail("entities is required"));
     }
-    let steps = plan(specs);
-    check_circles(&steps)?;
+    if !matches!(input.drift_decision.as_str(), "" | "adopt" | "migrate") {
+        return Err(CliError::fail("driftDecision is adopt or migrate"));
+    }
     runtime.with_session(|session| {
+        let plugin: EntitySchemaBootstrapResponse = call_command(
+            session,
+            scaffold::ENTITY_SCHEMA_BOOTSTRAP_COMMAND,
+            &EntitySchemaBootstrapRequest {
+                directory_uri: directory_uri.clone(),
+            },
+        )?;
         let mut batch = Batch {
             runtime,
             session,
+            input: &input,
+            plugin,
             undo: Undo::default(),
             files: BTreeSet::new(),
-            created: Vec::new(),
+            diff: String::new(),
+            written: Vec::new(),
+            added: BTreeMap::new(),
             notes: Vec::new(),
         };
         if let Err(error) = batch
-            .run(steps)
+            .steps()
+            .and_then(|steps| batch.run(steps))
             .and_then(|()| batch.reverse(directory_uri))
         {
             return Err(batch.take_back(error));
         }
+        let next_action = if batch.files.is_empty() {
+            "The entities already are as described; nothing was written."
+        } else if batch.written.iter().any(|entity| entity.action == Action::Created) {
+            "Everything is written, migrations included. Call shopware_admin_module for list and detail pages in the Administration, or shopware_scaffold with kind=storefront-page to show an entity to customers. To change an entity later call this tool with only what differs."
+        } else {
+            "Everything is written, migrations included. If the entity has an Administration module, call shopware_admin_module again to bring it up to date."
+        };
         Ok(Output {
-            applied: true,
-            entities: batch.created,
+            applied: !batch.files.is_empty(),
+            entities: batch.written,
             files: batch.files.into_iter().collect(),
+            diff: batch.diff,
             notes: batch.notes,
-            next_action: "The entities, their migrations and mapping definitions are written; do not preview or apply them again. Call shopware_admin_module for list and detail pages in the Administration, or shopware_scaffold with kind=storefront-page to show an entity to customers. To change an entity later use shopware_entity_schema_load, _preview and _apply.".into(),
+            next_action: next_action.into(),
         })
     })
 }
 
-fn check(specs: &[EntitySpec]) -> Result<(), CliError> {
-    if specs.is_empty() {
-        return Err(CliError::fail("entities is required"));
+type Patch = Map<String, Value>;
+
+/// A new entity: a spec that does not say so creates its migration.
+fn new_entity(directory: &str, mut patch: Patch) -> Result<EntitySpec, CliError> {
+    let name = text(&patch, "entityName").to_owned();
+    let refuse = |reason: &str| Err(CliError::fail(format!("{name}: {reason}")));
+    if !matches!(
+        text(&patch, "definitionKind"),
+        "" | es::DEFINITION_ENTITY | es::DEFINITION_MAPPING
+    ) {
+        return refuse(
+            "an extension is written by naming the entity to extend, for example product, and its new fields; leave out className and definitionKind",
+        );
     }
-    let mut names = BTreeSet::new();
-    for spec in specs {
-        let name = spec.entity_name.as_str();
-        if !(spec.mode.is_empty() || spec.mode == "new")
-            || !(spec.definition_kind.is_empty() || spec.definition_kind == es::DEFINITION_ENTITY)
-        {
-            return Err(CliError::fail(format!(
-                "{name}: only new entities are created here; edit an entity, or write an extension, with shopware_entity_schema_preview and shopware_entity_schema_apply"
-            )));
-        }
-        if !names.insert(name) {
-            return Err(CliError::fail(format!("{name} is given twice")));
-        }
+    if patch.contains_key("removeFields")
+        || patch.contains_key("removeIndexes")
+        || change::objects(&patch, "fields").any(|field| field.contains_key("renameTo"))
+    {
+        return refuse("the entity is new, so there is nothing to remove or rename");
     }
-    Ok(())
+    if change::objects(&patch, "fields").any(|field| text(field, "kind").is_empty()) {
+        return refuse("every field of a new entity needs a kind");
+    }
+    patch.remove("mode");
+    patch.insert("pluginRootUri".into(), directory.into());
+    patch.entry("createMigration").or_insert(Value::Bool(true));
+    from_json(Value::Object(patch))
 }
 
-/// An entity to create, or associations to add to one created before.
+fn from_json<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, CliError> {
+    serde_json::from_value(value).map_err(|error| CliError::fail(format!("decode spec: {error}")))
+}
+
+/// A spec as the object a change applies to.
+fn to_json(spec: &EntitySpec) -> Patch {
+    match super::output(spec) {
+        Ok(Value::Object(object)) => object,
+        _ => Map::new(),
+    }
+}
+
+/// What to write, in order.
 #[derive(Debug)]
 enum Step {
     Create(Box<EntitySpec>),
+    /// Change an entity of the plugin.
+    Change {
+        definition: EntitySchemaEditableTarget,
+        patch: Patch,
+    },
+    /// Add to or change what the plugin adds to an entity of another one.
+    Extend {
+        definition_class: String,
+        patch: Patch,
+    },
+    /// Associations whose target did not exist before.
     Associate {
         entity_name: String,
         fields: Vec<FieldSpec>,
     },
 }
 
-fn holds_foreign_key(field: &FieldSpec) -> bool {
-    matches!(
-        field.kind.as_str(),
-        es::FIELD_MANY_TO_ONE | es::FIELD_ONE_TO_ONE | es::FIELD_FOREIGN_KEY
-    )
-}
-
-fn targets(field: &FieldSpec, spec: &EntitySpec) -> bool {
-    if field.target_entity_name.is_empty() {
-        !spec.class_name.is_empty()
-            && field.target_definition_class.rsplit('\\').next()
-                == Some(format!("{}Definition", spec.class_name).as_str())
-    } else {
-        field.target_entity_name == spec.entity_name
-    }
-}
-
-/// Orders the entities so that a foreign key follows the table it points to.
-/// Fields whose target is created later are added afterwards.
-fn plan(mut waiting: Vec<EntitySpec>) -> Vec<Step> {
-    let mut steps = Vec::new();
-    let mut associations = Vec::new();
-    while !waiting.is_empty() {
-        let blocks = |index: usize, field: &FieldSpec| {
-            holds_foreign_key(field)
-                && waiting
-                    .iter()
-                    .enumerate()
-                    .any(|(other, spec)| other != index && targets(field, spec))
-        };
-        // Foreign keys that form a circle: start where the key is optional.
-        let next = (0..waiting.len())
-            .min_by_key(|&index| {
-                waiting[index]
-                    .fields
-                    .iter()
-                    .filter(|field| blocks(index, field))
-                    .map(|field| if field.required { 2 } else { 1 })
-                    .max()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
-        let mut spec = waiting.remove(next);
-        let (later, now) = std::mem::take(&mut spec.fields)
-            .into_iter()
-            .partition::<Vec<_>, _>(|field| waiting.iter().any(|other| targets(field, other)));
-        spec.fields = now;
-        if !later.is_empty() {
-            associations.push(Step::Associate {
-                entity_name: spec.entity_name.clone(),
-                fields: later,
-            });
-        }
-        steps.push(Step::Create(Box::new(spec)));
-    }
-    steps.extend(associations);
-    steps
-}
-
-/// A foreign key added to an existing table cannot be required.
-fn check_circles(steps: &[Step]) -> Result<(), CliError> {
-    for step in steps {
-        if let Step::Associate {
-            entity_name,
-            fields,
-        } = step
-            && let Some(field) = fields
-                .iter()
-                .find(|field| field.required && holds_foreign_key(field))
-        {
-            return Err(CliError::fail(format!(
-                "{entity_name} and {} require each other, so neither can be written first; make {entity_name}.{} or the field that leads back optional",
-                field.target_entity_name, field.property_name
-            )));
-        }
-    }
-    Ok(())
-}
-
 struct Batch<'a> {
     runtime: &'a McpRuntime,
     session: &'a CliSession,
+    input: &'a Input,
+    /// The plugin as the call found it.
+    plugin: EntitySchemaBootstrapResponse,
     undo: Undo,
     files: BTreeSet<String>,
-    created: Vec<CreatedEntity>,
+    diff: String,
+    written: Vec<WrittenEntity>,
+    /// The new properties of the changed entities.
+    added: BTreeMap<String, BTreeSet<String>>,
     notes: Vec<String>,
 }
 
 impl Batch<'_> {
+    /// Decides what each entity of the call asks for.
+    fn steps(&self) -> Result<Vec<Step>, CliError> {
+        let mut new = Vec::new();
+        let mut changes = Vec::new();
+        let mut extensions = Vec::new();
+        let mut names = BTreeSet::new();
+        let mut changed = BTreeSet::new();
+        for patch in &self.input.entities {
+            let name = text(patch, "entityName");
+            if !names.insert(name) {
+                return Err(CliError::fail(format!("{name} is given twice")));
+            }
+            let own = self.plugin.editable.iter().find(|target| {
+                target.entity_name == name
+                    && matches!(
+                        target.definition_kind.as_str(),
+                        es::DEFINITION_ENTITY | es::DEFINITION_MAPPING
+                    )
+            });
+            let class_name = text(patch, "className");
+            if let Some(definition) = own {
+                let class = class_base(&definition.definition_class);
+                if !class_name.is_empty() && class_name != class {
+                    return Err(CliError::fail(format!(
+                        "{name} is already defined by {}; choose another entityName for a new entity, or className={class:?} to change this one",
+                        definition.definition_class
+                    )));
+                }
+                changed.insert(name.to_owned());
+                changes.push(Step::Change {
+                    definition: definition.clone(),
+                    patch: patch.clone(),
+                });
+            } else if !class_name.is_empty() {
+                new.push(new_entity(&self.input.directory, patch.clone())?);
+            } else {
+                extensions.push(Step::Extend {
+                    definition_class: self.outside_definition(name)?,
+                    patch: patch.clone(),
+                });
+            }
+        }
+        let (mut steps, associations) = plan(new, &changed);
+        check_circles(&associations)?;
+        steps.extend(changes);
+        steps.extend(extensions);
+        steps.extend(associations);
+        Ok(steps)
+    }
+
     fn run(&mut self, steps: Vec<Step>) -> Result<(), CliError> {
+        let called: BTreeSet<String> = self
+            .input
+            .entities
+            .iter()
+            .map(|patch| text(patch, "entityName").to_owned())
+            .collect();
+        let mut later = Vec::new();
         for step in steps {
             match step {
                 Step::Create(spec) => self.create(*spec)?,
+                Step::Change { definition, patch } => {
+                    let fields = self.change(&definition, &patch, &called)?;
+                    if !fields.is_empty() {
+                        later.push((definition.entity_name, fields));
+                    }
+                }
+                Step::Extend {
+                    definition_class,
+                    patch,
+                } => self.extend(definition_class, &patch)?,
                 Step::Associate {
                     entity_name,
                     fields,
-                } => self.associate(&entity_name, fields)?,
+                } => later.push((entity_name, fields)),
             }
+        }
+        for (entity_name, fields) in later {
+            self.associate(&entity_name, fields)?;
         }
         Ok(())
     }
@@ -241,127 +307,412 @@ impl Batch<'_> {
             } else {
                 spec.definition_kind.clone()
             };
-            let (definition, mappings) = self.write(spec)?;
-            self.created.push(CreatedEntity {
-                entity_name,
-                definition_kind,
-                definition,
-            });
+            let (definition, mappings) = self.write(spec, &Change::default(), false)?;
+            self.record(entity_name, definition_kind, definition, Action::Created);
             open.extend(mappings);
         }
         Ok(())
     }
 
+    /// Changes an entity of the plugin. Returns the associations to add once
+    /// the other entities of the call are written.
+    fn change(
+        &mut self,
+        definition: &EntitySchemaEditableTarget,
+        patch: &Patch,
+        called: &BTreeSet<String>,
+    ) -> Result<Vec<FieldSpec>, CliError> {
+        let name = &definition.entity_name;
+        let refuse = |error: CliError| CliError::fail(format!("{name}: {}", error.message));
+        let before = self.load_target(definition)?;
+        let mut object = to_json(&before);
+        let change = change::change(&mut object, patch, |field| {
+            let target = text(field, "targetEntityName");
+            let foreign_key = matches!(
+                text(field, "kind"),
+                es::FIELD_MANY_TO_ONE | es::FIELD_ONE_TO_ONE | es::FIELD_FOREIGN_KEY
+            );
+            !foreign_key && target != name && called.contains(target)
+        })
+        .map_err(refuse)?;
+        let later = change
+            .later
+            .iter()
+            .cloned()
+            .map(from_json)
+            .collect::<Result<Vec<FieldSpec>, _>>()
+            .map_err(refuse)?;
+        let spec: EntitySpec = from_json(Value::Object(object)).map_err(refuse)?;
+        self.added.insert(name.clone(), change.added.clone());
+        let kind = spec.definition_kind.clone();
+        if spec == before && self.input.drift_decision.is_empty() {
+            let path = self.runtime.output_uri(&definition.file_uri);
+            self.record(name.clone(), kind, path, Action::Unchanged);
+            return Ok(later);
+        }
+        let mapping_kept = before
+            .fields
+            .iter()
+            .filter(|field| field.kind == es::FIELD_MANY_TO_MANY)
+            .filter(|field| {
+                !spec
+                    .fields
+                    .iter()
+                    .any(|other| other.mapping_definition_class == field.mapping_definition_class)
+            });
+        for field in mapping_kept {
+            self.notes.push(format!(
+                "{name}.{} is removed; {}, its table and the other side of the association stay. Remove them too unless something uses them.",
+                field.property_name, field.mapping_definition_class
+            ));
+        }
+        let (path, mappings) = self.write(spec, &change, true)?;
+        self.record(name.clone(), kind, path, Action::Updated);
+        for mapping in mappings {
+            self.create(mapping)?;
+        }
+        self.follow(&definition.definition_class, &change)?;
+        Ok(later)
+    }
+
+    /// Changes the associations of other classes that point to a column that
+    /// has another name or is gone.
+    fn follow(&mut self, definition_class: &str, change: &Change) -> Result<(), CliError> {
+        if change.renamed.is_empty() && change.removed.is_empty() {
+            return Ok(());
+        }
+        let short = definition_class
+            .rsplit('\\')
+            .next()
+            .unwrap_or(definition_class);
+        for target in self.plugin.editable.clone() {
+            if target.definition_class == definition_class
+                || !std::fs::read_to_string(
+                    swlsp_uriutil::path(&target.file_uri).unwrap_or_default(),
+                )
+                .is_ok_and(|source| source.contains(short))
+            {
+                continue;
+            }
+            let mut object = to_json(&self.load_target(&target)?);
+            let mut changed = Vec::new();
+            if follow_fields(&mut object, definition_class, change) {
+                changed.push(target.entity_name.clone());
+            }
+            let mut extended = change::take_objects(&mut object, "bulkExtensions");
+            for entity in &mut extended {
+                if follow_fields(entity, definition_class, change) {
+                    changed.push(text(entity, "entityName").to_owned());
+                }
+            }
+            change::drop_empty(&mut extended);
+            if !extended.is_empty() {
+                change::put(&mut object, "bulkExtensions", extended);
+            }
+            if !changed.is_empty() {
+                let spec = from_json(Value::Object(object))?;
+                let (path, _) = self.write(spec, &Change::default(), true)?;
+                self.record(
+                    changed.join(", "),
+                    target.definition_kind,
+                    path,
+                    Action::Updated,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn record(
+        &mut self,
+        entity_name: String,
+        definition_kind: String,
+        definition: String,
+        action: Action,
+    ) {
+        if let Some(known) = self
+            .written
+            .iter_mut()
+            .find(|entity| entity.definition == definition)
+        {
+            if known.action == Action::Unchanged {
+                known.action = action;
+            }
+            // A bulk extension is written once for each part of the call.
+            for name in entity_name.split(", ") {
+                if !known.entity_name.split(", ").any(|known| known == name) {
+                    known.entity_name.push_str(&format!(", {name}"));
+                }
+            }
+            return;
+        }
+        self.written.push(WrittenEntity {
+            entity_name,
+            definition_kind,
+            definition,
+            action,
+        });
+    }
+
     fn associate(&mut self, entity_name: &str, fields: Vec<FieldSpec>) -> Result<(), CliError> {
         let mut spec = self.load(entity_name)?;
-        for mut field in fields {
-            if field.kind == es::FIELD_MANY_TO_MANY && field.mapping_definition_class.is_empty() {
-                self.share_mapping(&mut field, entity_name)?;
-            }
-            spec.fields.push(field);
-        }
-        spec.create_migration = true;
-        let (_, mappings) = self.write(spec)?;
+        spec.fields.extend(fields);
+        let changed = self
+            .written
+            .iter()
+            .find(|entity| entity.entity_name == entity_name)
+            .is_some_and(|entity| entity.action != Action::Created);
+        let kind = spec.definition_kind.clone();
+        let (path, mappings) = self.write(spec, &Change::default(), changed)?;
+        self.record(entity_name.to_owned(), kind, path, Action::Updated);
         for mapping in mappings {
             self.create(mapping)?;
         }
         Ok(())
     }
 
-    /// Both sides of a many-to-many association use one mapping definition.
-    fn share_mapping(&self, field: &mut FieldSpec, owner: &str) -> Result<(), CliError> {
-        let Some(target) = self
-            .created
-            .iter()
-            .find(|entity| entity.entity_name == field.target_entity_name)
-        else {
-            return Ok(());
-        };
-        let target = self.load(&target.entity_name)?;
-        let reverse = target.fields.into_iter().find(|other| {
-            other.kind == es::FIELD_MANY_TO_MANY
-                && other.target_entity_name == owner
-                && !other.mapping_definition_class.is_empty()
-        });
-        if let Some(reverse) = reverse {
-            field.mapping_definition_class = reverse.mapping_definition_class;
-            field.mapping_local_column = reverse.mapping_reference_column;
-            field.mapping_reference_column = reverse.mapping_local_column;
+    /// Both sides of a many-to-many association use one mapping definition: a
+    /// new field takes the one its target already has for the way back.
+    fn share_mappings(&self, spec: &mut EntitySpec) -> Result<(), CliError> {
+        for index in 0..spec.fields.len() {
+            let field = &spec.fields[index];
+            if field.kind != es::FIELD_MANY_TO_MANY
+                || !field.mapping_definition_class.is_empty()
+                || field.target_entity_name == spec.entity_name
+            {
+                continue;
+            }
+            let Some(target) = self.find(&field.target_entity_name)? else {
+                continue;
+            };
+            let reverse = target.fields.into_iter().find(|other| {
+                other.kind == es::FIELD_MANY_TO_MANY
+                    && other.target_entity_name == spec.entity_name
+                    && !other.mapping_definition_class.is_empty()
+                    && !spec.fields.iter().any(|known| {
+                        known.mapping_definition_class == other.mapping_definition_class
+                    })
+            });
+            if let Some(reverse) = reverse {
+                let field = &mut spec.fields[index];
+                field.mapping_definition_class = reverse.mapping_definition_class;
+                field.mapping_local_column = reverse.mapping_reference_column;
+                field.mapping_reference_column = reverse.mapping_local_column;
+            }
         }
         Ok(())
     }
 
+    /// Loads an entity of the plugin, written by this call or before.
+    fn find(&self, entity_name: &str) -> Result<Option<EntitySpec>, CliError> {
+        if self
+            .written
+            .iter()
+            .any(|entity| entity.entity_name == entity_name)
+        {
+            return self.load(entity_name).map(Some);
+        }
+        self.plugin
+            .editable
+            .iter()
+            .find(|target| {
+                target.entity_name == entity_name && target.definition_kind == es::DEFINITION_ENTITY
+            })
+            .map(|target| self.load_target(target))
+            .transpose()
+    }
+
+    /// Loads an entity this call has written.
     fn load(&self, entity_name: &str) -> Result<EntitySpec, CliError> {
         let path = self
-            .created
+            .written
             .iter()
             .find(|entity| entity.entity_name == entity_name)
             .map(|entity| self.runtime.resolve_path(&entity.definition))
             .transpose()?
-            .ok_or_else(|| CliError::fail(format!("{entity_name} was not created")))?;
+            .ok_or_else(|| CliError::fail(format!("{entity_name} was not written")))?;
         self.load_uri(&swlsp_uriutil::file_uri(&path))
     }
 
     fn load_uri(&self, uri: &str) -> Result<EntitySpec, CliError> {
-        call_command(
-            self.session,
-            scaffold::ENTITY_SCHEMA_LOAD_COMMAND,
-            &EntitySchemaLoadRequest {
-                file_uri: uri.to_owned(),
-                ..EntitySchemaLoadRequest::default()
-            },
-        )
+        self.load_request(&EntitySchemaLoadRequest {
+            file_uri: uri.to_owned(),
+            ..EntitySchemaLoadRequest::default()
+        })
+    }
+
+    /// The class and its kind find a definition with a base class of its own.
+    fn load_target(&self, target: &EntitySchemaEditableTarget) -> Result<EntitySpec, CliError> {
+        self.load_request(&EntitySchemaLoadRequest {
+            file_uri: target.file_uri.clone(),
+            definition_class: target.definition_class.clone(),
+            definition_kind: target.definition_kind.clone(),
+            ..EntitySchemaLoadRequest::default()
+        })
+    }
+
+    fn load_request(&self, request: &EntitySchemaLoadRequest) -> Result<EntitySpec, CliError> {
+        let mut spec: EntitySpec =
+            call_command(self.session, scaffold::ENTITY_SCHEMA_LOAD_COMMAND, request)?;
+        spec.create_migration = true;
+        Ok(spec)
     }
 
     /// Previews and applies `spec`. Returns the path of its definition and
-    /// the mapping definitions it lacks.
-    fn write(&mut self, spec: EntitySpec) -> Result<(String, Vec<EntitySpec>), CliError> {
+    /// the mapping definitions it lacks. `shown` adds it to the diff.
+    fn write(
+        &mut self,
+        mut spec: EntitySpec,
+        change: &Change,
+        shown: bool,
+    ) -> Result<(String, Vec<EntitySpec>), CliError> {
+        self.share_mappings(&mut spec)?;
         let name = spec.entity_name.clone();
-        let refuse = |reason: String| CliError::fail(format!("{name}: {reason}"));
-        let request = self
+        let refuse = |error: CliError| {
+            let separator = if name.is_empty() { "" } else { ": " };
+            CliError::fail(format!("{name}{separator}{}", error.message))
+        };
+        let mut request = self
             .runtime
-            .preview_request(spec, Vec::new(), String::new())
-            .map_err(|error| refuse(error.message))?;
-        let preview: EntitySchemaPreviewResponse = call_command(
-            self.session,
-            scaffold::ENTITY_SCHEMA_PREVIEW_COMMAND,
-            &request,
-        )
-        .map_err(|error| refuse(error.message))?;
-        if let Some(reason) = refusal(&preview) {
-            return Err(refuse(reason));
+            .preview_request(spec, self.input.drift_decision.clone())
+            .map_err(refuse)?;
+        let mut preview = self.preview(&request).map_err(refuse)?;
+        let settled = !preview.drift || !self.input.drift_decision.is_empty();
+        if settled
+            && !(preview.diff.rename_questions.is_empty()
+                && preview.diff.entity_rename_questions.is_empty())
+        {
+            request.decisions = self.decisions(&preview.diff, change).map_err(refuse)?;
+            preview = self.preview(&request).map_err(refuse)?;
         }
+        self.refusal(&request, &preview)
+            .map_or(Ok(()), |reason| Err(refuse(CliError::fail(reason))))?;
         let response: EntitySchemaApplyResponse = call_command(
             self.session,
             scaffold::ENTITY_SCHEMA_APPLY_COMMAND,
             &EntitySchemaApplyRequest {
                 preview: request,
                 revision: preview.revision,
-                allow_destructive: false,
+                // `refusal` has asked about every change that loses data.
+                allow_destructive: true,
             },
         )
-        .map_err(|error| refuse(error.message))?;
+        .map_err(refuse)?;
         let Some(edit) = &response.edit else {
-            return Err(refuse("command returned no workspace edit".into()));
+            return Err(refuse(CliError::fail("command returned no workspace edit")));
         };
-        self.runtime
-            .validate_workspace_edit(edit)
-            .map_err(|error| refuse(error.message))?;
-        self.undo
-            .remember(edit)
-            .map_err(|error| refuse(error.message))?;
-        let (files, _) = write_edit(self.runtime, self.session, edit, true, |_| false)
-            .map_err(|error| refuse(error.message))?;
+        self.runtime.validate_workspace_edit(edit).map_err(refuse)?;
+        self.undo.remember(edit).map_err(refuse)?;
+        // Snapshots are for the server; their JSON tells a caller nothing.
+        let (files, diff) = write_edit(self.runtime, self.session, edit, true, |uri| {
+            shown && !uri.ends_with(".json")
+        })
+        .map_err(refuse)?;
         self.files.extend(files);
+        self.diff.push_str(&diff);
         Ok((
             self.runtime.output_uri(&response.primary_file_uri),
             preview.next_specs,
         ))
     }
 
+    fn preview(
+        &self,
+        request: &scaffold::EntitySchemaPreviewRequest,
+    ) -> Result<EntitySchemaPreviewResponse, CliError> {
+        call_command(
+            self.session,
+            scaffold::ENTITY_SCHEMA_PREVIEW_COMMAND,
+            request,
+        )
+    }
+
+    /// Whether a new column is a renamed one is known from the call, unless
+    /// the definition was changed by hand before.
+    fn decisions(&self, diff: &SchemaDiff, change: &Change) -> Result<Vec<Decision>, CliError> {
+        let ask = self.input.drift_decision == "migrate" && self.input.renamed.is_none();
+        let renamed = |entity: &str, from: &str, to: &str| {
+            self.input
+                .renamed
+                .iter()
+                .flatten()
+                .any(|known| known.entity == entity && known.from == from && known.to == to)
+        };
+        let mut decisions = Vec::new();
+        for question in &diff.rename_questions {
+            let (entity, added) = (&question.entity, &question.added);
+            let mut candidates = question.candidates.iter().map(|candidate| &candidate.from);
+            let from = candidates.clone().find(|from| {
+                change.renamed.get(*from) == Some(added) || renamed(entity, from, added)
+            });
+            if ask
+                && from.is_none()
+                && let Some(from) = candidates.find(|from| !change.removed.contains(*from))
+            {
+                return Err(CliError::fail(format!(
+                    "is the column {entity}.{added} the renamed {entity}.{from}? Repeat the call with renamed=[{}], or [] when it is a new one",
+                    json!({"entity": entity, "from": from, "to": added})
+                )));
+            }
+            decisions.push(decision("column", entity, from, added));
+        }
+        for question in &diff.entity_rename_questions {
+            let added = &question.added;
+            let mut candidates = question.candidates.iter().map(|candidate| &candidate.from);
+            let from = candidates.clone().find(|from| renamed("", from, added));
+            if ask
+                && from.is_none()
+                && let Some(from) = candidates.next()
+            {
+                return Err(CliError::fail(format!(
+                    "is the table {added} the renamed {from}? Repeat the call with renamed=[{}], or [] when it is a new one",
+                    json!({"from": from, "to": added})
+                )));
+            }
+            decisions.push(decision("entity", added, from, added));
+        }
+        Ok(decisions)
+    }
+
+    /// Why a preview cannot be applied without asking.
+    fn refusal(
+        &self,
+        request: &scaffold::EntitySchemaPreviewRequest,
+        preview: &EntitySchemaPreviewResponse,
+    ) -> Option<String> {
+        if preview.drift && self.input.drift_decision.is_empty() {
+            return Some(format!(
+                "the PHP definitions differ from the last schema snapshot ({}). Repeat the call with driftDecision=\"migrate\" to put this into the migration too, or driftDecision=\"adopt\" when the database already has it",
+                loss::describe(&preview.diff).join(", ")
+            ));
+        }
+        if !preview.issues.is_empty() {
+            let issues: Vec<String> = preview
+                .issues
+                .iter()
+                .map(|issue| explain(&request.spec, issue))
+                .collect();
+            return Some(issues.join("; "));
+        }
+        let losses = loss::losses(&preview.diff, &request.decisions);
+        if !losses.is_empty() && !self.input.allow_destructive {
+            return Some(format!(
+                "the migration would lose data: {}. Ask the user, then repeat the call with allowDestructive=true",
+                losses.join(", ")
+            ));
+        }
+        preview
+            .revision
+            .is_empty()
+            .then(|| "the preview has no revision".into())
+    }
+
     /// Restores every file, so that the corrected call starts from the state
     /// this one found.
     fn take_back(&self, error: CliError) -> CliError {
+        if self.undo.is_empty() {
+            return CliError::fail(format!("{}\nNothing was written.", error.message));
+        }
         let left = self.undo.restore();
         if let Err(index_error) = self
             .session
@@ -371,7 +722,7 @@ impl Batch<'_> {
             log::warn!("index files taken back: {}", index_error.message);
         }
         let outcome = if left.is_empty() {
-            "No entity was created and every file is as before. Correct this and call shopware_entity_schema_create again with all entities.".to_owned()
+            "Nothing was written and every file is as before. Correct this and repeat the call with all entities.".to_owned()
         } else {
             format!("These files could not be restored: {}.", left.join(", "))
         };
@@ -379,229 +730,50 @@ impl Batch<'_> {
     }
 }
 
-/// Why a preview cannot be applied without asking.
-fn refusal(preview: &EntitySchemaPreviewResponse) -> Option<String> {
-    if !preview.issues.is_empty() {
-        let issues: Vec<String> = preview
-            .issues
+/// That `to` is the renamed `from`, or that it is new.
+fn decision(kind: &str, entity: &str, from: Option<&String>, to: &str) -> Decision {
+    let answer = if from.is_some() { "Rename" } else { "Create" };
+    Decision {
+        kind: format!("{kind}{answer}"),
+        entity: entity.to_owned(),
+        from: from.cloned().unwrap_or_default(),
+        to: to.to_owned(),
+        ..Decision::default()
+    }
+}
+
+fn follow_fields(entity: &mut Patch, definition_class: &str, change: &Change) -> bool {
+    let mut fields = change::take_objects(entity, "fields");
+    let changed = change::follow(&mut fields, definition_class, change);
+    change::put(entity, "fields", fields);
+    changed
+}
+
+/// An issue with the field as the caller knows it.
+fn explain(spec: &EntitySpec, issue: &es::ValidationIssue) -> String {
+    let mut message = issue.message.clone();
+    if issue.code == "entity.migration.backfill.required" {
+        message.push_str(
+            "; give the field a migrationDefault, for example '0', \"''\" or another column",
+        );
+    }
+    if issue.field_id.is_empty() {
+        return message;
+    }
+    let fields = spec.fields.iter().chain(
+        spec.bulk_extensions
             .iter()
-            .map(|issue| {
-                if issue.field_id.is_empty() {
-                    issue.message.clone()
-                } else {
-                    format!("field {}: {}", issue.field_id, issue.message)
-                }
-            })
-            .collect();
-        return Some(issues.join("; "));
-    }
-    if preview.drift {
-        return Some(format!(
-            "{} Settle this with shopware_entity_schema_preview first.",
-            preview.drift_message
-        ));
-    }
-    if preview.destructive {
-        return Some("the migration would remove data; use shopware_entity_schema_preview".into());
-    }
-    preview
-        .revision
-        .is_empty()
-        .then(|| "the preview has no revision".into())
+            .flat_map(|target| &target.fields),
+    );
+    let name = fields
+        .into_iter()
+        .find(|field| field.id == issue.field_id && !field.property_name.is_empty())
+        .map_or(&issue.field_id, |field| &field.property_name);
+    format!("field {name}: {message}")
 }
 
-/// What the touched files held before the first write.
-#[derive(Default)]
-struct Undo {
-    /// The content by path; `None` for a file that did not exist.
-    files: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    directories: BTreeSet<PathBuf>,
-}
-
-impl Undo {
-    fn remember(&mut self, edit: &WorkspaceEdit) -> Result<(), CliError> {
-        for uri in edit_uris(edit) {
-            let path = swlsp_uriutil::path(uri)
-                .map_err(|error| CliError::fail(format!("resolve {uri:?}: {error}")))?;
-            let path = PathBuf::from(path);
-            if self.files.contains_key(&path) {
-                continue;
-            }
-            let content = match std::fs::read(&path) {
-                Ok(content) => Some(content),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => {
-                    return Err(CliError::fail(format!("read {}: {error}", path.display())));
-                }
-            };
-            self.directories.extend(
-                path.ancestors()
-                    .skip(1)
-                    .take_while(|directory| !directory.exists())
-                    .map(Path::to_path_buf),
-            );
-            self.files.insert(path, content);
-        }
-        Ok(())
-    }
-
-    /// Returns the files that could not be restored.
-    fn restore(&self) -> Vec<String> {
-        let mut left = Vec::new();
-        for (path, content) in &self.files {
-            let restored = match content {
-                Some(content) => std::fs::write(path, content),
-                None => match std::fs::remove_file(path) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                    result => result,
-                },
-            };
-            if let Err(error) = restored {
-                left.push(format!("{} ({error})", path.display()));
-            }
-        }
-        // Children sort after their parents. A directory that holds something
-        // else by now stays.
-        for directory in self.directories.iter().rev() {
-            let _ = std::fs::remove_dir(directory);
-        }
-        left
-    }
-
-    fn uris(&self) -> Vec<String> {
-        self.files
-            .keys()
-            .map(|path| swlsp_uriutil::file_uri(&path.to_string_lossy()))
-            .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entity(name: &str, fields: &[(&str, &str, bool)]) -> EntitySpec {
-        EntitySpec {
-            entity_name: name.into(),
-            fields: fields
-                .iter()
-                .map(|(kind, target, required)| FieldSpec {
-                    kind: (*kind).into(),
-                    target_entity_name: (*target).into(),
-                    required: *required,
-                    ..FieldSpec::default()
-                })
-                .collect(),
-            ..EntitySpec::default()
-        }
-    }
-
-    /// The steps as `entity(kind target, …)`; `+` adds to an entity.
-    fn describe(entities: Vec<EntitySpec>) -> Vec<String> {
-        let list = |fields: &[FieldSpec]| {
-            fields
-                .iter()
-                .map(|field| format!("{} {}", field.kind, field.target_entity_name))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        plan(entities)
-            .iter()
-            .map(|step| match step {
-                Step::Create(spec) => format!("{}({})", spec.entity_name, list(&spec.fields)),
-                Step::Associate {
-                    entity_name,
-                    fields,
-                } => format!("+{entity_name}({})", list(fields)),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn tables_precede_the_foreign_keys_to_them() {
-        assert_eq!(
-            describe(vec![
-                entity("comment", &[("many-to-one", "post", true)]),
-                entity(
-                    "post",
-                    &[
-                        ("one-to-many", "comment", false),
-                        ("many-to-one", "author", true),
-                        ("many-to-many", "product", false),
-                    ],
-                ),
-                entity("author", &[("many-to-one", "media", false)]),
-            ]),
-            [
-                "author(many-to-one media)",
-                "post(many-to-one author, many-to-many product)",
-                "comment(many-to-one post)",
-                "+post(one-to-many comment)",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_circle_of_foreign_keys_opens_at_the_optional_one() {
-        assert_eq!(
-            describe(vec![
-                entity("post", &[("many-to-one", "revision", true)]),
-                entity(
-                    "revision",
-                    &[
-                        ("many-to-one", "post", false),
-                        ("many-to-one", "revision", false)
-                    ],
-                ),
-            ]),
-            [
-                "revision(many-to-one revision)",
-                "post(many-to-one revision)",
-                "+revision(many-to-one post)",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_circle_of_required_foreign_keys_is_refused() {
-        let steps = plan(vec![
-            entity("post", &[("many-to-one", "revision", true)]),
-            entity("revision", &[("many-to-one", "post", true)]),
-        ]);
-        let error = check_circles(&steps).unwrap_err().message;
-        assert!(
-            error.contains("post and revision require each other"),
-            "{error}"
-        );
-        assert!(
-            check_circles(&plan(vec![entity(
-                "post",
-                &[("many-to-one", "post", true)]
-            )]))
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn restores_files_and_directories() {
-        let root = tempfile::tempdir().unwrap();
-        let changed = root.path().join("services.yaml");
-        let created = root.path().join("src/Content/Post/Post.php");
-        std::fs::write(&changed, "before").unwrap();
-        let uri = |path: &Path| swlsp_uriutil::file_uri(&path.to_string_lossy());
-        let edit = WorkspaceEdit {
-            changes: [(uri(&changed), Vec::new()), (uri(&created), Vec::new())].into(),
-            ..WorkspaceEdit::default()
-        };
-        let mut undo = Undo::default();
-        undo.remember(&edit).unwrap();
-        std::fs::create_dir_all(created.parent().unwrap()).unwrap();
-        std::fs::write(&created, "new").unwrap();
-        std::fs::write(&changed, "after").unwrap();
-        // The first content counts, not the one of a later write.
-        undo.remember(&edit).unwrap();
-        assert!(undo.restore().is_empty());
-        assert_eq!(std::fs::read_to_string(&changed).unwrap(), "before");
-        assert!(!root.path().join("src").exists());
-    }
+/// `Product` of `…\ProductDefinition`.
+fn class_base(class: &str) -> &str {
+    let short = class.rsplit('\\').next().unwrap_or(class);
+    short.strip_suffix("Definition").unwrap_or(short)
 }

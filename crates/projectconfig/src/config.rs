@@ -575,23 +575,31 @@ pub static MCP_TOOL_CATALOG: &[CatalogEntry] = &[
     ),
     entry("shopware_admin_module", "Generate Administration Modules"),
     entry(
-        "shopware_entity_schema_bootstrap",
-        "Entity Schema Bootstrap",
-    ),
-    entry(
         "shopware_entity_schema_field_types",
         "Entity Schema Field Types",
     ),
-    entry("shopware_entity_schema_search", "Entity Schema Search"),
-    entry("shopware_entity_schema_load", "Entity Schema Load"),
-    entry("shopware_entity_schema_create", "Entity Schema Create"),
-    entry("shopware_entity_schema_preview", "Entity Schema Preview"),
-    entry("shopware_entity_schema_apply", "Entity Schema Apply"),
+    entry("shopware_entity_schema_write", "Entity Schema Write"),
     entry(
         "shopware_entity_schema_reconcile",
         "Entity Schema Reconcile",
     ),
 ];
+
+/// Tools of released versions that no longer exist. A configuration may still
+/// name them, so that one file serves a team on several versions.
+pub(crate) const RETIRED_MCP_TOOLS: &[&str] = &[
+    "shopware_entity_schema_apply",
+    "shopware_entity_schema_bootstrap",
+    "shopware_entity_schema_load",
+    "shopware_entity_schema_preview",
+    "shopware_entity_schema_search",
+];
+
+/// The tool that writes entities, and the one that did before.
+const ENTITY_WRITE_TOOLS: (&str, &str) = (
+    "shopware_entity_schema_write",
+    "shopware_entity_schema_apply",
+);
 
 /// Deliberately public and stable: these IDs are persisted in project
 /// configuration and returned by the configuration catalog request.
@@ -869,10 +877,9 @@ pub fn validate(value: &Partial) -> Result<(), ConfigError> {
         return Err(ConfigError::UnknownFeature(id.clone()));
     }
     if let Some(mcp) = &value.mcp
-        && let Some(id) = mcp
-            .tools
-            .keys()
-            .find(|id| !catalog_contains(MCP_TOOL_CATALOG, id))
+        && let Some(id) = mcp.tools.keys().find(|id| {
+            !catalog_contains(MCP_TOOL_CATALOG, id) && !RETIRED_MCP_TOOLS.contains(&id.as_str())
+        })
     {
         return Err(ConfigError::UnknownMcpTool(id.clone()));
     }
@@ -1054,8 +1061,17 @@ fn apply(target: &mut Effective, value: &Partial, source: &str) {
         }
     }
     if let Some(mcp) = &value.mcp {
+        let (write, retired_write) = ENTITY_WRITE_TOOLS;
         for (id, enabled) in &mcp.tools {
-            target.mcp.tools.insert(id.clone(), *enabled);
+            // Whoever does not let an agent write entities still does not.
+            let id = if id == retired_write && !mcp.tools.contains_key(write) {
+                write
+            } else if RETIRED_MCP_TOOLS.contains(&id.as_str()) {
+                continue;
+            } else {
+                id
+            };
+            target.mcp.tools.insert(id.to_owned(), *enabled);
             origin(target, format!("mcp.tools.{id}"));
         }
     }

@@ -1199,7 +1199,7 @@ Languages: json. Domain: `shopware.entitySchema`.
 
 **`shopware.entity_snapshot.invalid`**
 
-- Fix: Do not edit snapshot files by hand: restore the file from version control, or recreate it with the entity schema tools (shopware_entity_schema_preview and shopware_entity_schema_apply).
+- Fix: Do not edit snapshot files by hand: restore the file from version control, or recreate it with the MCP tool shopware_entity_schema_write.
 
 **`shopware.entity_snapshot.migration_changed`**
 
@@ -1219,7 +1219,7 @@ Languages: json. Domain: `shopware.entitySchema`.
 
 **`shopware.entity_snapshot.schema_drift`**
 
-- Fix: The entity definitions were changed without a snapshot and migration. Apply the change through the entity schema tools (shopware_entity_schema_load, _preview, _apply), which write both.
+- Fix: The entity definitions were changed without a snapshot and migration. Call the MCP tool shopware_entity_schema_write with driftDecision=migrate, which writes both.
 
 ## `shopware.javascript.debug_output`
 

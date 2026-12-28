@@ -4,21 +4,16 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use swlsp_entityschema_model::{
-    self as es, Decision, EntityRenameQuestion, EntitySpec, FieldSpec, PluginContext,
-    RenameQuestion, ValidationIssue,
-};
+use swlsp_entityschema_model::{self as es, EntitySpec, FieldSpec};
 use swlsp_lsp_protocol::{
     CREATE_FILE_OPERATION, DocumentChange, OptionalVersionedTextDocumentIdentifier, Range,
     TextEdit, WorkspaceEdit,
 };
 use swlsp_scaffold_protocol::{
     self as scaffold, AdminModuleGenerateRequest, AdminModuleGenerateResponse, ApiServiceRequest,
-    ApiServiceResponse, EntitySchemaApplyRequest, EntitySchemaApplyResponse,
-    EntitySchemaBootstrapRequest, EntitySchemaBootstrapResponse, EntitySchemaEditableTarget,
-    EntitySchemaFieldType, EntitySchemaGraph, EntitySchemaLoadRequest, EntitySchemaPreviewRequest,
-    EntitySchemaPreviewResponse, EntitySchemaReconcileRequest, EntitySchemaRelationTarget,
-    EntitySchemaSearchRequest, GENERATE_ADMIN_MODULE_COMMAND, GENERATE_API_SERVICE_COMMAND,
+    ApiServiceResponse, EntitySchemaApplyResponse, EntitySchemaBootstrapRequest,
+    EntitySchemaBootstrapResponse, EntitySchemaFieldType, EntitySchemaPreviewRequest,
+    EntitySchemaReconcileRequest, GENERATE_ADMIN_MODULE_COMMAND, GENERATE_API_SERVICE_COMMAND,
 };
 
 use super::tools::{bounded_limit, decode};
@@ -41,35 +36,13 @@ pub(crate) fn dispatch(
         "shopware_scaffold" => output(&scaffold_tool(runtime, decode(arguments)?)?),
         "shopware_admin_api_service" => output(&api_service(runtime, decode(arguments)?)?),
         "shopware_admin_module" => output(&admin_module(runtime, decode(arguments)?)?),
-        "shopware_entity_schema_bootstrap" => {
-            let input: BootstrapInput = decode(arguments)?;
-            let response = bootstrap_response(runtime, &input.directory)?;
-            output(&compact_bootstrap(response))
-        }
         "shopware_entity_schema_field_types" => output(&field_types(runtime, decode(arguments)?)?),
-        "shopware_entity_schema_search" => output(&search(runtime, decode(arguments)?)?),
-        "shopware_entity_schema_load" => output(&load(runtime, decode(arguments)?)?),
-        "shopware_entity_schema_create" => output(&entity_batch::create(
-            runtime,
-            decode(entity_batch::with_migrations(arguments))?,
-        )?),
-        "shopware_entity_schema_preview" => {
-            output(&preview(runtime, decode(with_migration(arguments))?)?)
-        }
-        "shopware_entity_schema_apply" => {
-            output(&apply(runtime, decode(with_migration(arguments))?)?)
+        "shopware_entity_schema_write" => {
+            output(&entity_batch::write(runtime, decode(arguments)?)?)
         }
         "shopware_entity_schema_reconcile" => output(&reconcile(runtime, decode(arguments)?)?),
         _ => Err(CliError::fail(format!("unknown tool {name}"))),
     }
-}
-
-/// A spec that does not say so creates its migration.
-fn with_migration(mut arguments: Value) -> Value {
-    if let Some(spec) = arguments.get_mut("spec").and_then(Value::as_object_mut) {
-        spec.entry("createMigration").or_insert(Value::Bool(true));
-    }
-    arguments
 }
 
 #[derive(Serialize)]
@@ -145,12 +118,6 @@ struct AdminModuleOutput {
     next_action: String,
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct BootstrapInput {
-    directory: String,
-}
-
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct FieldTypeSummary {
@@ -166,19 +133,6 @@ struct FieldTypeSummary {
 
 fn is_false(value: &bool) -> bool {
     !*value
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BootstrapOutput {
-    plugin: PluginContext,
-    spec: EntitySpec,
-    definition_kinds: Option<Vec<String>>,
-    field_types: Vec<FieldTypeSummary>,
-    graph: EntitySchemaGraph,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    editable: Vec<EntitySchemaEditableTarget>,
-    next_action: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -209,116 +163,6 @@ struct FieldTypeDetail {
 struct FieldTypesOutput {
     field_types: Option<Vec<FieldTypeDetail>>,
     next_action: String,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct SearchInput {
-    query: String,
-    limit: i64,
-}
-
-#[derive(Serialize)]
-struct SearchOutput {
-    results: Option<Vec<EntitySchemaRelationTarget>>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
-struct LoadInput {
-    definition_class: String,
-    definition_kind: String,
-    entity_name: String,
-    path: String,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
-struct PreviewInput {
-    spec: EntitySpec,
-    decisions: Vec<Decision>,
-    drift_decision: String,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
-struct ApplyInput {
-    spec: EntitySpec,
-    decisions: Vec<Decision>,
-    drift_decision: String,
-    revision: String,
-    allow_destructive: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PreviewFile {
-    path: String,
-    action: String,
-    language: String,
-    size_bytes: usize,
-}
-
-#[derive(Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct DiffSummary {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    created_entities: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed_entities: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    added_columns: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed_columns: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    changed_columns: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    rename_questions: Vec<RenameQuestion>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub entity_rename_questions: Vec<EntityRenameQuestion>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    added_indexes: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed_indexes: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    added_foreign_keys: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed_foreign_keys: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    changed_primary_keys: Vec<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PreviewOutput {
-    status: String,
-    ready_to_apply: bool,
-    next_action: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    revision: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    files: Vec<PreviewFile>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    issues: Vec<ValidationIssue>,
-    diff: DiffSummary,
-    destructive: bool,
-    requires_destructive_confirmation: bool,
-    drift: bool,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    drift_message: String,
-    #[serde(rename = "snapshotId", skip_serializing_if = "String::is_empty")]
-    snapshot_id: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    primary_file: String,
-    #[serde(skip_serializing_if = "is_zero")]
-    migration_timestamp: i64,
-    /// The mapping definitions to preview after this spec is applied.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    next_specs: Vec<EntitySpec>,
-}
-
-fn is_zero(value: &i64) -> bool {
-    *value == 0
 }
 
 #[derive(Deserialize, Default)]
@@ -619,15 +463,13 @@ fn bootstrap_response(
     directory: &str,
 ) -> Result<EntitySchemaBootstrapResponse, CliError> {
     let directory_uri = runtime.input_uri(directory, true)?;
-    let mut response: EntitySchemaBootstrapResponse = runtime.with_session(|session| {
+    runtime.with_session(|session| {
         call_command(
             session,
             scaffold::ENTITY_SCHEMA_BOOTSTRAP_COMMAND,
             &EntitySchemaBootstrapRequest { directory_uri },
         )
-    })?;
-    runtime.normalize_bootstrap(&mut response);
-    Ok(response)
+    })
 }
 
 fn field_type_id(field_type: &EntitySchemaFieldType) -> String {
@@ -646,18 +488,6 @@ fn summarize(field_type: &EntitySchemaFieldType) -> FieldTypeSummary {
         stored: field_type.stored,
         specialized: field_type.template.is_some(),
         requires_default_fields_override: field_type.requires_default_fields_override,
-    }
-}
-
-fn compact_bootstrap(input: EntitySchemaBootstrapResponse) -> BootstrapOutput {
-    BootstrapOutput {
-        field_types: input.field_types.iter().map(summarize).collect(),
-        plugin: input.plugin,
-        spec: input.spec,
-        definition_kinds: Some(input.definition_kinds).filter(|kinds| !kinds.is_empty()),
-        graph: input.graph,
-        editable: input.editable,
-        next_action: "Modify this spec. A scalar field is {kind, propertyName}, a relation adds targetEntityName; names, columns and classes are derived. Add translated:true for translated storage. Call shopware_entity_schema_field_types with an exact id for a copyable template, or shopware_entity_schema_search for relation targets. Then preview the complete spec. Do not inspect content.json or temporary payload files.".into(),
     }
 }
 
@@ -722,9 +552,9 @@ fn field_types(
         )));
     }
     let next_action = if exact_id.is_empty() {
-        "Call shopware_entity_schema_field_types again with one exact id to receive its copyable template; do not inspect content.json or temporary payload files."
+        "Call shopware_entity_schema_field_types again with one exact id to receive its copyable template."
     } else {
-        "Copy template into the bootstrapped spec.fields, replace the example identifiers and requested options, then call shopware_entity_schema_preview with the complete spec."
+        "Replace the example identifiers and set the options of template, then give it as a field to shopware_entity_schema_write."
     };
     Ok(FieldTypesOutput {
         field_types: result,
@@ -855,7 +685,7 @@ fn field_type_usage(field_type: &EntitySchemaFieldType) -> &'static str {
         | es::FIELD_MANY_TO_MANY
         | es::FIELD_FOREIGN_KEY
         | es::FIELD_REFERENCE_VERSION => {
-            "{kind, propertyName, targetEntityName} is enough for an indexed target: classes, columns and the version field are derived. To set them yourself, replace every ReplaceMe value with one target of shopware_entity_schema_search."
+            "{kind, propertyName, targetEntityName} is enough for an indexed target: classes, columns and the version field are derived. To set them yourself, replace every ReplaceMe value; shopware_dal_entities describes the target."
         }
         es::FIELD_ENUM => {
             "Replace the example identifiers and set enumClass, enumCase, and enumBackingType to string or int."
@@ -872,85 +702,6 @@ fn field_type_usage(field_type: &EntitySchemaFieldType) -> &'static str {
     }
 }
 
-fn search(runtime: &ToolCall<'_>, input: SearchInput) -> Result<SearchOutput, CliError> {
-    let limit = bounded_limit(input.limit, 50, 200, "limit")?;
-    let mut results: Option<Vec<EntitySchemaRelationTarget>> = runtime.with_session(|session| {
-        let params = crate::output(&EntitySchemaSearchRequest {
-            query: input.query.clone(),
-            limit,
-        })
-        .unwrap_or(Value::Null);
-        session
-            .call::<Option<Vec<EntitySchemaRelationTarget>>>(
-                scaffold::ENTITY_SCHEMA_SEARCH_COMMAND,
-                params,
-            )
-            .map_err(|error| {
-                CliError::fail(format!(
-                    "{}: {}",
-                    scaffold::ENTITY_SCHEMA_SEARCH_COMMAND,
-                    error.message
-                ))
-            })
-    })?;
-    if let Some(results) = results.as_mut() {
-        runtime.normalize_relation_targets(results);
-    }
-    Ok(SearchOutput { results })
-}
-
-fn load(runtime: &ToolCall<'_>, input: LoadInput) -> Result<EntitySpec, CliError> {
-    let file_uri = runtime.input_uri(&input.path, false)?;
-    if input.definition_class.trim().is_empty()
-        && input.entity_name.trim().is_empty()
-        && file_uri.is_empty()
-    {
-        return Err(CliError::fail(
-            "definitionClass, entityName, or path is required",
-        ));
-    }
-    let mut spec: EntitySpec = runtime.with_session(|session| {
-        call_command(
-            session,
-            scaffold::ENTITY_SCHEMA_LOAD_COMMAND,
-            &EntitySchemaLoadRequest {
-                definition_class: input.definition_class.clone(),
-                definition_kind: input.definition_kind.clone(),
-                entity_name: input.entity_name.clone(),
-                file_uri: file_uri.clone(),
-                ..EntitySchemaLoadRequest::default()
-            },
-        )
-    })?;
-    runtime.normalize_spec(&mut spec);
-    Ok(spec)
-}
-
-fn preview(runtime: &ToolCall<'_>, input: PreviewInput) -> Result<PreviewOutput, CliError> {
-    let request = runtime.preview_request(input.spec, input.decisions, input.drift_decision)?;
-    let response: EntitySchemaPreviewResponse = runtime.with_session(|session| {
-        call_command(session, scaffold::ENTITY_SCHEMA_PREVIEW_COMMAND, &request)
-    })?;
-    Ok(runtime.preview_output(response))
-}
-
-fn apply(runtime: &ToolCall<'_>, input: ApplyInput) -> Result<WriteOutput, CliError> {
-    if input.revision.trim().is_empty() {
-        return Err(CliError::fail("revision is required"));
-    }
-    let preview = runtime.preview_request(input.spec, input.decisions, input.drift_decision)?;
-    let request = EntitySchemaApplyRequest {
-        preview,
-        revision: input.revision.clone(),
-        allow_destructive: input.allow_destructive,
-    };
-    runtime.with_session(|session| {
-        let response: EntitySchemaApplyResponse =
-            call_command(session, scaffold::ENTITY_SCHEMA_APPLY_COMMAND, &request)?;
-        runtime.apply_entity_schema_response(session, response)
-    })
-}
-
 fn reconcile(runtime: &ToolCall<'_>, input: ReconcileInput) -> Result<WriteOutput, CliError> {
     let directory_uri = runtime.input_uri(&input.directory, true)?;
     runtime.with_session(|session| {
@@ -964,83 +715,6 @@ fn reconcile(runtime: &ToolCall<'_>, input: ReconcileInput) -> Result<WriteOutpu
         )?;
         runtime.apply_entity_schema_response(session, response)
     })
-}
-
-pub fn compact_diff(diff: &es::SchemaDiff) -> DiffSummary {
-    let mut result = DiffSummary {
-        rename_questions: diff.rename_questions.clone(),
-        entity_rename_questions: diff.entity_rename_questions.clone(),
-        ..DiffSummary::default()
-    };
-    result.created_entities = diff
-        .created_entities
-        .iter()
-        .map(|entity| entity.name.clone())
-        .collect();
-    result.removed_entities = diff
-        .removed_entities
-        .iter()
-        .map(|entity| entity.name.clone())
-        .collect();
-    result.added_columns = diff
-        .added_columns
-        .iter()
-        .filter_map(|change| {
-            change
-                .after
-                .as_ref()
-                .map(|after| format!("{}.{}", change.entity, after.name))
-        })
-        .collect();
-    result.removed_columns = diff
-        .removed_columns
-        .iter()
-        .filter_map(|change| {
-            change
-                .before
-                .as_ref()
-                .map(|before| format!("{}.{}", change.entity, before.name))
-        })
-        .collect();
-    result.changed_columns = diff
-        .changed_columns
-        .iter()
-        .map(|change| {
-            let name = change
-                .after
-                .as_ref()
-                .or(change.before.as_ref())
-                .map(|column| column.name.clone())
-                .unwrap_or_default();
-            format!("{}.{name}", change.entity)
-        })
-        .collect();
-    result.added_indexes = diff
-        .added_indexes
-        .iter()
-        .map(|change| format!("{}.{}", change.entity, change.index.name))
-        .collect();
-    result.removed_indexes = diff
-        .removed_indexes
-        .iter()
-        .map(|change| format!("{}.{}", change.entity, change.index.name))
-        .collect();
-    result.added_foreign_keys = diff
-        .added_foreign_keys
-        .iter()
-        .map(|change| format!("{}.{}", change.entity, change.foreign_key.name))
-        .collect();
-    result.removed_foreign_keys = diff
-        .removed_foreign_keys
-        .iter()
-        .map(|change| format!("{}.{}", change.entity, change.foreign_key.name))
-        .collect();
-    result.changed_primary_keys = diff
-        .changed_primary_keys
-        .iter()
-        .map(|change| change.entity.clone())
-        .collect();
-    result
 }
 
 impl McpRuntime {
@@ -1060,7 +734,6 @@ impl McpRuntime {
     pub(crate) fn preview_request(
         &self,
         mut spec: EntitySpec,
-        decisions: Vec<Decision>,
         drift_decision: String,
     ) -> Result<EntitySchemaPreviewRequest, CliError> {
         for (name, target, required) in [
@@ -1094,7 +767,6 @@ impl McpRuntime {
         }
         Ok(EntitySchemaPreviewRequest {
             spec,
-            decisions,
             drift_decision,
             ..EntitySchemaPreviewRequest::default()
         })
@@ -1117,130 +789,5 @@ impl McpRuntime {
             files,
             diff,
         })
-    }
-
-    fn normalize_bootstrap(&self, output: &mut EntitySchemaBootstrapResponse) {
-        output.plugin.root_uri = self.output_uri(&output.plugin.root_uri);
-        output.plugin.source_root_uri = self.output_uri(&output.plugin.source_root_uri);
-        for uri in &mut output.plugin.service_uris {
-            *uri = self.output_uri(uri);
-        }
-        self.normalize_spec(&mut output.spec);
-        self.normalize_relation_targets(&mut output.existing);
-        for target in &mut output.editable {
-            if !target.file_uri.is_empty() {
-                target.file_uri = self.output_uri(&target.file_uri);
-            }
-        }
-    }
-
-    fn normalize_relation_targets(&self, targets: &mut [EntitySchemaRelationTarget]) {
-        for target in targets {
-            if !target.file_uri.is_empty() {
-                target.file_uri = self.output_uri(&target.file_uri);
-            }
-        }
-    }
-
-    fn normalize_spec(&self, spec: &mut EntitySpec) {
-        for target in [
-            &mut spec.plugin_root_uri,
-            &mut spec.directory_uri,
-            &mut spec.definition_uri,
-            &mut spec.entity_uri,
-            &mut spec.collection_uri,
-            &mut spec.service_uri,
-        ] {
-            if !target.is_empty() {
-                *target = self.output_uri(target);
-            }
-        }
-        if let Some(translation) = spec.translation.as_mut() {
-            for target in [
-                &mut translation.definition_uri,
-                &mut translation.entity_uri,
-                &mut translation.collection_uri,
-            ] {
-                if !target.is_empty() {
-                    *target = self.output_uri(target);
-                }
-            }
-        }
-    }
-
-    fn preview_output(&self, preview: EntitySchemaPreviewResponse) -> PreviewOutput {
-        let mut output = PreviewOutput {
-            status: String::new(),
-            ready_to_apply: false,
-            next_action: String::new(),
-            revision: preview.revision.clone(),
-            files: preview
-                .files
-                .iter()
-                .map(|file| PreviewFile {
-                    path: self.output_uri(&file.uri),
-                    action: file.action.clone(),
-                    language: file.language.clone(),
-                    size_bytes: file.after.len(),
-                })
-                .collect(),
-            issues: preview.issues.clone(),
-            diff: compact_diff(&preview.diff),
-            destructive: preview.destructive,
-            requires_destructive_confirmation: preview.destructive,
-            drift: preview.drift,
-            drift_message: preview.drift_message.clone(),
-            snapshot_id: preview.snapshot_id.clone(),
-            primary_file: if preview.primary_file_uri.is_empty() {
-                String::new()
-            } else {
-                self.output_uri(&preview.primary_file_uri)
-            },
-            migration_timestamp: preview.migration_timestamp,
-            next_specs: preview.next_specs,
-        };
-        for spec in &mut output.next_specs {
-            self.normalize_spec(spec);
-        }
-        let (status, ready, next) = if !preview.issues.is_empty() {
-            (
-                "needs-input",
-                false,
-                "Resolve every reported issue or rename question, then call shopware_entity_schema_preview again. Do not apply this result.",
-            )
-        } else if preview.drift {
-            (
-                "needs-input",
-                false,
-                "Choose driftDecision=adopt or driftDecision=migrate as described, then call shopware_entity_schema_preview again. Do not apply this result.",
-            )
-        } else if preview.revision.is_empty() {
-            (
-                "blocked",
-                false,
-                "The preview did not produce an applicable revision. Resolve the reported state and preview again.",
-            )
-        } else if preview.destructive {
-            (
-                "requires-destructive-confirmation",
-                true,
-                "Obtain explicit user confirmation, then call shopware_entity_schema_apply once with the unchanged spec, this exact revision, and allowDestructive=true. Do not preview again or inspect temporary payload files.",
-            )
-        } else {
-            (
-                "ready",
-                true,
-                "Call shopware_entity_schema_apply once with the unchanged spec and this exact revision. Do not preview again or inspect temporary payload files.",
-            )
-        };
-        output.status = status.into();
-        output.ready_to_apply = ready;
-        output.next_action = next.into();
-        if !output.next_specs.is_empty() {
-            output.next_action.push_str(
-                " Then preview and apply each spec of nextSpecs unchanged: they are the mapping definitions of the many-to-many fields.",
-            );
-        }
-        output
     }
 }

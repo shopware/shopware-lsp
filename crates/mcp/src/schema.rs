@@ -15,14 +15,8 @@ use serde_json::Value;
 
 const TOOLS_JSON: &str = include_str!("tools.json");
 const ENTITY_SPEC_JSON: &str = include_str!("entity-spec.schema.json");
-/// The tools that take an entity spec as `spec`.
-const ENTITY_SPEC_TOOLS: [&str; 2] = [
-    "shopware_entity_schema_preview",
-    "shopware_entity_schema_apply",
-];
-
-/// The tool that takes several as `entities`.
-const ENTITY_CREATE_TOOL: &str = "shopware_entity_schema_create";
+/// The tool that takes entity specs as `entities`.
+const ENTITY_TOOL: &str = "shopware_entity_schema_write";
 
 pub struct ToolDefinition {
     pub name: String,
@@ -74,14 +68,8 @@ pub fn tool_definitions() -> &'static [ToolDefinition] {
             .map(|value| {
                 let name = value["name"].as_str().unwrap_or_default().to_owned();
                 let mut input_schema = value["inputSchema"].clone();
-                if ENTITY_SPEC_TOOLS.contains(&name.as_str()) {
-                    input_schema["properties"]["spec"] = entity_spec_schema();
-                }
-                if name == ENTITY_CREATE_TOOL {
-                    let mut item = entity_spec_schema();
-                    item["required"] =
-                        input_schema["properties"]["entities"]["items"]["required"].take();
-                    input_schema["properties"]["entities"]["items"] = item;
+                if name == ENTITY_TOOL {
+                    input_schema["properties"]["entities"]["items"] = entity_spec_schema();
                 }
                 ToolDefinition {
                     name,
@@ -294,7 +282,7 @@ mod tests {
             .iter()
             .map(|tool| serde_json::to_string(&tool.tool).unwrap().len())
             .sum();
-        assert!(bytes < 70_000, "the tool list is {bytes} bytes");
+        assert!(bytes < 60_000, "the tool list is {bytes} bytes");
     }
 
     fn property_names(schema: &Value) -> Vec<&String> {
@@ -303,38 +291,34 @@ mod tests {
 
     #[test]
     fn the_advertised_spec_is_a_part_of_the_validated_one() {
-        for (name, spec) in [
-            ("shopware_entity_schema_preview", "/properties/spec"),
-            (ENTITY_CREATE_TOOL, "/properties/entities/items"),
+        let spec = "/properties/entities/items";
+        let tool = tool_definitions()
+            .iter()
+            .find(|tool| tool.name == ENTITY_TOOL)
+            .unwrap();
+        let advertised = serde_json::to_value(&tool.tool).unwrap();
+        let advertised = advertised["inputSchema"].pointer(spec).unwrap();
+        let validated = tool.input_schema.pointer(spec).unwrap();
+        for path in [
+            "",
+            "/properties/fields/items",
+            "/properties/fields/items/properties/metadata",
+            "/properties/indexes/items",
         ] {
-            let tool = tool_definitions()
-                .iter()
-                .find(|tool| tool.name == name)
-                .unwrap();
-            let advertised = serde_json::to_value(&tool.tool).unwrap();
-            let advertised = advertised["inputSchema"].pointer(spec).unwrap();
-            let validated = tool.input_schema.pointer(spec).unwrap();
-            for path in [
-                "",
-                "/properties/fields/items",
-                "/properties/fields/items/properties/metadata",
-                "/properties/indexes/items",
-            ] {
-                let advertised = advertised.pointer(path).unwrap();
-                let validated = validated.pointer(path).unwrap();
-                for property in property_names(advertised) {
-                    assert_eq!(
-                        advertised["properties"][property]["type"],
-                        validated["properties"][property]["type"],
-                        "{path} {property}"
-                    );
-                }
-                assert_eq!(advertised["required"], validated["required"], "{path}");
-                // What it leaves out is still accepted.
-                assert!(advertised.get("additionalProperties").is_none(), "{path}");
+            let advertised = advertised.pointer(path).unwrap();
+            let validated = validated.pointer(path).unwrap();
+            for property in property_names(advertised) {
+                assert_eq!(
+                    advertised["properties"][property]["type"],
+                    validated["properties"][property]["type"],
+                    "{path} {property}"
+                );
             }
-            assert!(!validated.to_string().contains("$ref"));
+            assert_eq!(advertised["required"], validated["required"], "{path}");
+            // What it leaves out is still accepted.
+            assert!(advertised.get("additionalProperties").is_none(), "{path}");
         }
+        assert!(!validated.to_string().contains("$ref"));
     }
 
     /// Every key the server writes into a spec is one it reads back.
@@ -355,7 +339,8 @@ mod tests {
             "apiAwareSources",
             "conditionalAssociation",
             "minimumAdditionalArguments",
-            "bulkExtensions",
+            "renameTo",
+            "removeFields",
             "definitionBehavior",
             "definitionMetadata",
             "parentDefinitionClass",
@@ -369,7 +354,7 @@ mod tests {
 
     #[test]
     fn a_short_spec_is_valid_and_a_wrong_key_names_the_right_ones() {
-        let spec = |field: Value| json!({"pluginRootUri": "p", "className": "Post", "entityName": "acme_post", "fields": [field]});
+        let spec = |field: Value| json!({"className": "Post", "entityName": "acme_post", "fields": [field]});
         let schema = entity_spec_schema();
         validate(
             &spec(json!({"kind": "string", "propertyName": "name"})),

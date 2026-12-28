@@ -276,7 +276,7 @@ fn a_wrong_target_and_a_taken_name_are_named() {
     assert_eq!(
         messages(json!({"className": "Product", "entityName": "product", "fields": []})),
         [
-            "product is already defined by Shopware\\Core\\Content\\Product\\ProductDefinition; load that definition to edit it, or choose another name"
+            "product is already defined by Shopware\\Core\\Content\\Product\\ProductDefinition; change that definition, or choose another name"
         ]
     );
 }

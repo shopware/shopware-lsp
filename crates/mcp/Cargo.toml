@@ -20,6 +20,7 @@ swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-parser-yaml = { path = "../parser-yaml" }
 swlsp-projectconfig = { path = "../projectconfig" }
 swlsp-scaffold-protocol = { path = "../scaffold-protocol" }
+swlsp-suggestion = { path = "../suggestion" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
 

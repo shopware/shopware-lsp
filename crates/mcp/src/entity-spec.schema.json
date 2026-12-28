@@ -1,20 +1,14 @@
 {
   "type": "object",
-  "description": "The spec of shopware_entity_schema_preview and shopware_entity_schema_apply. tools.json advertises the common part of it; arguments are validated against this.",
+  "description": "An entity of shopware_entity_schema_write. tools.json advertises the common part of it; arguments are validated against this.",
   "required": [
-    "pluginRootUri"
+    "entityName"
   ],
   "additionalProperties": false,
   "properties": {
-    "mode": {
-      "type": "string"
-    },
     "definitionKind": {
       "type": "string",
       "description": "entity generates an EntityDefinition; mapping generates a MappingEntityDefinition; extension generates an EntityExtension; bulk-extension generates a multi-target BulkEntityExtension"
-    },
-    "pluginRootUri": {
-      "type": "string"
     },
     "directoryUri": {
       "type": "string"
@@ -27,35 +21,6 @@
     },
     "entityName": {
       "type": "string"
-    },
-    "extendedDefinitionClass": {
-      "type": "string"
-    },
-    "extendedFields": {
-      "type": [
-        "null",
-        "array"
-      ],
-      "items": {
-        "type": "object",
-        "properties": {
-          "propertyName": {
-            "type": "string"
-          },
-          "storageName": {
-            "type": "string"
-          },
-          "primary": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "propertyName",
-          "storageName"
-        ],
-        "additionalProperties": false
-      },
-      "description": "indexed physical fields of the EntityExtension target; presentation metadata revalidated by the server"
     },
     "inheritanceAware": {
       "type": "boolean",
@@ -283,99 +248,10 @@
       "type": "string",
       "description": "lossless non-editable modifyFields method when its body is not a literal supported flag mutation"
     },
-    "collectMethodRaw": {
-      "type": "string",
-      "description": "lossless non-editable BulkEntityExtension collect method when its targets cannot be represented as literal yields"
-    },
-    "bulkExtensions": {
-      "type": [
-        "null",
-        "array"
-      ],
-      "items": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "entityName": {
-            "type": "string"
-          },
-          "extendedDefinitionClass": {
-            "type": "string"
-          },
-          "extendedFields": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "object",
-              "properties": {
-                "propertyName": {
-                  "type": "string"
-                },
-                "storageName": {
-                  "type": "string"
-                },
-                "primary": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "propertyName",
-                "storageName"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "fields": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "$ref": "#/$defs/field"
-            }
-          },
-          "indexes": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "$ref": "#/$defs/index"
-            }
-          }
-        },
-        "required": [
-          "id",
-          "entityName",
-          "fields"
-        ],
-        "additionalProperties": false
-      },
-      "description": "targets and fields yielded by a BulkEntityExtension collect method"
-    },
-    "shopwareVersion": {
-      "type": "string"
-    },
-    "definitionClass": {
-      "type": "string"
-    },
     "entityClass": {
       "type": "string"
     },
     "collectionClass": {
-      "type": "string"
-    },
-    "definitionUri": {
-      "type": "string"
-    },
-    "entityUri": {
-      "type": "string"
-    },
-    "collectionUri": {
       "type": "string"
     },
     "fields": {
@@ -387,6 +263,12 @@
         "$ref": "#/$defs/field"
       }
     },
+    "removeFields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "indexes": {
       "type": [
         "null",
@@ -394,6 +276,12 @@
       ],
       "items": {
         "$ref": "#/$defs/index"
+      }
+    },
+    "removeIndexes": {
+      "type": "array",
+      "items": {
+        "type": "string"
       }
     },
     "translation": {
@@ -683,9 +571,6 @@
       ],
       "additionalProperties": false
     },
-    "serviceUri": {
-      "type": "string"
-    },
     "createMigration": {
       "type": "boolean"
     },
@@ -694,15 +579,6 @@
     },
     "migrationTimestamp": {
       "type": "integer"
-    },
-    "baseSnapshotIds": {
-      "type": [
-        "null",
-        "array"
-      ],
-      "items": {
-        "type": "string"
-      }
     }
   },
   "$defs": {
@@ -939,6 +815,9 @@
           "type": "string"
         },
         "propertyName": {
+          "type": "string"
+        },
+        "renameTo": {
           "type": "string"
         },
         "foreignKeyPropertyName": {
@@ -1448,9 +1327,6 @@
           "type": "string"
         }
       },
-      "required": [
-        "kind"
-      ],
       "additionalProperties": false
     },
     "implementation": {
