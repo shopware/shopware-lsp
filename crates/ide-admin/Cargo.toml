@@ -11,6 +11,7 @@ swlsp-ide = { path = "../ide" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-language = { path = "../language" }
 swlsp-admin = { path = "../admin" }
+swlsp-extension = { path = "../extension" }
 swlsp-indexer = { path = "../indexer" }
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-parser-js = { path = "../parser-js" }

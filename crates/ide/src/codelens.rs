@@ -128,6 +128,44 @@ pub fn sort_related_code_lenses(result: &mut [protocol::CodeLens]) {
     result.sort_by(by_position_title);
 }
 
+/// More extensions than this are counted instead of named.
+const NAMED_EXTENSIONS: usize = 3;
+
+/// The title of a lens above a block that other extensions override.
+/// `overrides` are their names and whether they call `parent()`. `own` tells
+/// the same about the block below the lens, `None` when it is the original.
+pub fn block_overrides_title(own: Option<bool>, mut overrides: Vec<(bool, &str)>) -> String {
+    // Overrides without parent() first: they must not end up uncounted.
+    overrides.sort_unstable();
+    let mut seen = HashSet::new();
+    overrides.retain(|(_, name)| seen.insert(*name));
+    let mut named: Vec<String> = overrides
+        .iter()
+        .take(NAMED_EXTENSIONS)
+        .map(|(calls_parent, name)| {
+            if *calls_parent {
+                (*name).to_owned()
+            } else {
+                format!("{name} (without parent())")
+            }
+        })
+        .collect();
+    if overrides.len() > NAMED_EXTENSIONS {
+        named.push(format!("{} more", overrides.len() - NAMED_EXTENSIONS));
+    }
+    let last = named.pop().unwrap_or_default();
+    let list = if named.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", named.join(", "))
+    };
+    match own {
+        None => format!("Overridden by {list}"),
+        Some(true) => format!("Also overridden by {list}"),
+        Some(false) => format!("Also overridden by {list}, no parent() here"),
+    }
+}
+
 pub fn counted_title(
     singular: &str,
     plural_prefix: &str,

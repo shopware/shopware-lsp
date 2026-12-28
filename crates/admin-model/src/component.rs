@@ -765,6 +765,18 @@ pub struct TwigBlock {
     pub scope_members: Vec<TwigBlockScopeMember>,
 }
 
+/// A block an override template replaces in the component. Kept per template
+/// file, so it follows an edit that leaves the registration unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverrideBlock {
+    pub name: String,
+    /// 1-based declaration line.
+    pub line: u32,
+    /// Renders what the component has in this block so far.
+    pub calls_parent: bool,
+}
+
 /// One lexical input available while rendering a Twig extensibility block.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

@@ -9,6 +9,7 @@ use crate::*;
 pub struct TemplateParseResult {
     pub slots: Vec<VueComponentSlot>,
     pub blocks: Vec<TwigBlock>,
+    pub override_blocks: Vec<OverrideBlock>,
 }
 
 /// Slot definitions of a Twig template file.
@@ -177,7 +178,78 @@ pub fn parse_template_tree(
             ..Default::default()
         });
     }
+    result.override_blocks = parse_override_blocks(root, line_index);
     result
+}
+
+/// The blocks Shopware replaces when the template belongs to an override: the
+/// ones outside of any other Twig tag.
+pub fn parse_override_blocks(root: &SyntaxNode, line_index: &LineIndex) -> Vec<OverrideBlock> {
+    let mut seen = HashSet::new();
+    twigquery::iterate_nodes(root, &[twigsyntax::TWIG_BLOCK])
+        .filter(|node| twig_tag_depth(node, root) == 0)
+        .filter_map(|node| {
+            let name = twigast::TwigBlock::cast(node.clone())?.name()?;
+            let (line, _) = line_index.position(u32::from(name.text_range().start()));
+            Some(OverrideBlock {
+                name: name.text().to_owned(),
+                line: line + 1,
+                calls_parent: block_calls_parent(&node),
+            })
+        })
+        .filter(|block| !block.name.is_empty() && seen.insert(block.name.clone()))
+        .collect()
+}
+
+/// How many Twig tags with a body are around `node`, up to `end`. Shopware
+/// sees HTML elements as plain text, so they do not count.
+fn twig_tag_depth(node: &SyntaxNode, end: &SyntaxNode) -> usize {
+    node.ancestors()
+        .skip(1)
+        .take_while(|ancestor| ancestor != end)
+        .filter(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                twigsyntax::TWIG_BLOCK | twigsyntax::TWIG_IF | twigsyntax::TWIG_FOR
+            )
+        })
+        .count()
+}
+
+/// Whether a block has a `{% parent %}` (or `{% parent() %}`) that Shopware
+/// replaces with the previous content of the block. It does so directly in the
+/// block and one Twig tag deeper, even when that tag is another block, and
+/// drops deeper ones. `{{ parent() }}` is not Administration syntax.
+fn block_calls_parent(block: &SyntaxNode) -> bool {
+    let mut previous = None;
+    for token in block
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+    {
+        if token.text().trim().is_empty() {
+            continue;
+        }
+        let opened = previous.is_some_and(|kind| {
+            matches!(
+                kind,
+                twigsyntax::TK_CURLY_PERCENT
+                    | twigsyntax::TK_CURLY_PERCENT_MINUS
+                    | twigsyntax::TK_CURLY_PERCENT_TILDE
+            )
+        });
+        if opened
+            && token.text() == "parent"
+            && token.parent().is_some_and(|parent| {
+                twig_tag_depth(&parent, block) <= 1
+                    && twigquery::closest_node_of_kind(&parent, &[twigsyntax::TWIG_COMMENT])
+                        .is_none()
+            })
+        {
+            return true;
+        }
+        previous = Some(token.kind());
+    }
+    false
 }
 
 /// Lexical inputs of the block at `offset` over template scopes scanned

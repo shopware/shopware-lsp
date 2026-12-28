@@ -109,6 +109,22 @@ pub fn parse_component_registrations_with_objects(
                             parse_inline_definition(Some(root), &object, file_path, line_index)
                                 .map(Box::new);
                         component.definition_path = file_path.to_owned();
+                    } else if jsquery::call_name(&definition).as_deref() == Some("import")
+                        && let Some(import_path) = jsquery::dynamic_import_path(&definition)
+                            .filter(|path| !path.is_empty())
+                    {
+                        // The promise itself instead of a function returning it.
+                        component.definition_path = resolve_import_path(file_path, &import_path);
+                        component.import_path = import_path;
+                    }
+                }
+                jssyntax::JS_IDENTIFIER => {
+                    if let Some(object) = resolve_const_object(root, call, &definition) {
+                        inline_range = Some(object.range_trimmed_trivia());
+                        component.inline_definition =
+                            parse_inline_definition(Some(root), &object, file_path, line_index)
+                                .map(Box::new);
+                        component.definition_path = file_path.to_owned();
                     }
                 }
                 _ => {}
@@ -573,7 +589,16 @@ pub fn resolve_admin_module_config(root: &SyntaxNode, call: &SyntaxNode) -> Opti
     if expression.kind() == jssyntax::JS_OBJECT {
         return Some(expression);
     }
-    let identifier = jsquery::identifier_text(&expression)
+    resolve_const_object(root, call, &expression)
+}
+
+/// The object literal of the `const` an identifier passed to `call` names.
+fn resolve_const_object(
+    root: &SyntaxNode,
+    call: &SyntaxNode,
+    expression: &SyntaxNode,
+) -> Option<SyntaxNode> {
+    let identifier = jsquery::identifier_text(expression)
         .unwrap_or_default()
         .trim()
         .to_owned();
