@@ -3797,6 +3797,7 @@ dependencies = [
  "swlsp-parser-scss",
  "swlsp-parser-vue",
  "swlsp-php",
+ "swlsp-rewrite",
  "swlsp-shopware",
  "swlsp-store",
  "swlsp-style",

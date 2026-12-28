@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use swlsp_store::{
@@ -290,6 +290,21 @@ impl Index {
         result.sort_by(|left, right| {
             (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
         });
+        Ok(result)
+    }
+
+    /// Every file with a global variable, a mixin or a function in it, be it
+    /// a declaration or a usage, sorted.
+    pub fn stylesheets(&self) -> Result<BTreeSet<String>> {
+        let mut result = BTreeSet::new();
+        for variables in [&self.variables, &self.variable_usages] {
+            let catalogs = variables.get_all_values_view()?;
+            result.extend(catalogs.iter().map(|catalog| catalog.file.clone()));
+        }
+        let definitions = self.callables.get_all_values_view()?;
+        result.extend(definitions.iter().map(|catalog| catalog.file.clone()));
+        let usages = self.callable_usages.get_all_values_view()?;
+        result.extend(usages.iter().map(|catalog| catalog.file.clone()));
         Ok(result)
     }
 

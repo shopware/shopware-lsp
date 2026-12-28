@@ -9,6 +9,7 @@ pub mod hover;
 mod imports;
 pub mod inspections;
 mod modules;
+pub mod refactor;
 pub mod reference;
 pub mod signature;
 mod variables;
@@ -193,7 +194,12 @@ fn register(server: &Registrar<'_>, s: &Services) {
         styles.clone(),
     )));
     server.references(Arc::new(crate::reference::VariableReferenceProvider::new(
+        styles.clone(),
+    )));
+    server.rename(Arc::new(crate::refactor::ScssRenameProvider::new(
+        s.root.clone(),
         styles,
+        Some(server.server.downgrade()),
     )));
     if !server.framework_presentation() {
         server.document_color(Arc::new(crate::color::AdminScssColorProvider::new()));

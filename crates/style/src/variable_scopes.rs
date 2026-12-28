@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use swlsp_parser_scss::query;
 use swlsp_parser_scss::syntax::{
     SCSS_ARGUMENT, SCSS_AT_RULE, SCSS_BLOCK, SCSS_STRING, SCSS_STYLESHEET, SCSS_VARIABLE,
-    SCSS_VARIABLE_DECLARATION, TK_COLON, TK_OPERATOR, TK_SEMICOLON,
+    SCSS_VARIABLE_DECLARATION, TK_BLOCK_COMMENT, TK_COLON, TK_OPERATOR, TK_SEMICOLON,
 };
 use swlsp_syntax::rowan::NodeOrToken;
-use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, SyntaxToken};
 use swlsp_uriutil::filepath;
 
 use crate::model::ByteRange;
@@ -76,11 +76,22 @@ pub fn resolve_variables(path: &str, root: &SyntaxNode) -> VariableResolution {
         scopes: Vec::new(),
         result: VariableResolution::default(),
     };
-    for node in root.descendants() {
+    for element in root.descendants_with_tokens() {
+        let node = match element {
+            NodeOrToken::Node(node) => node,
+            NodeOrToken::Token(token) => {
+                if token.kind() == TK_BLOCK_COMMENT {
+                    resolver.interpolations(&token);
+                }
+                continue;
+            }
+        };
         if node.kind() == SCSS_VARIABLE {
             resolver.variable(&node);
         } else if node.kind() == SCSS_STRING {
-            resolver.string(&node);
+            if let Some(token) = query::string_token(&node) {
+                resolver.interpolations(&token);
+            }
         } else if let Some(flow_control) = scope_kind(&node) {
             resolver.enter(&node, flow_control);
         }
@@ -149,12 +160,11 @@ impl Resolver<'_> {
         }
     }
 
-    fn string(&mut self, string: &SyntaxNode) {
-        let Some(token) = query::string_token(string) else {
-            return;
-        };
+    /// The variables in a quoted string or in a block comment, which Sass
+    /// writes to the CSS.
+    fn interpolations(&mut self, token: &SyntaxToken) {
         self.leave(token.text_range().start().into());
-        for range in query::interpolated_variables(&token) {
+        for range in query::interpolated_variables(token) {
             let name = token.text()[range - token.text_range().start()].trim_start_matches('$');
             self.reference(name.to_owned(), range.into());
         }
@@ -522,6 +532,28 @@ b: $a;
                 "1:size=theme.",
                 "1:l=1",
                 "1:x=global",
+            ]
+        );
+    }
+
+    #[test]
+    fn default_values_and_block_comments_use_variables() {
+        assert_eq!(
+            scss(
+                "@mixin m($a: $x, $b: f($a, $c: $y), $d: g($z)) { /*! #{$a} $b */ }
+// #{$a}
+/* #{$x} */"
+            ),
+            [
+                "0:a=0!",
+                "0:x=global",
+                "0:b=0!",
+                "0:a=0",
+                "0:y=global",
+                "0:d=0!",
+                "0:z=global",
+                "0:a=0",
+                "2:x=global",
             ]
         );
     }

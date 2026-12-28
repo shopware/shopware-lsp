@@ -57,10 +57,29 @@ pub fn string_value(node: &SyntaxNode) -> Option<String> {
     Some(trim_quoted(token.text(), quote).to_owned())
 }
 
-/// The variables interpolated into a quoted string token
-/// (`"#{$name}"`), as ranges of the document including the `$`. The tree
-/// keeps such a string as one token.
-pub fn interpolated_variables(string: &SyntaxToken) -> Vec<TextRange> {
+/// The variables interpolated into a quoted string (`"#{$name}"`) or a block
+/// comment, as ranges of the document including the `$`. The tree keeps both
+/// as one token.
+pub fn interpolated_variables(token: &SyntaxToken) -> Vec<TextRange> {
+    interpolated_tokens(token)
+        .into_iter()
+        .filter(|(kind, _)| *kind == TK_VARIABLE)
+        .map(|(_, range)| range)
+        .collect()
+}
+
+/// The names of the functions called in interpolations of a quoted string
+/// (`"#{name(1)}"`) or a block comment, as ranges of the document.
+pub fn interpolated_function_names(token: &SyntaxToken) -> Vec<TextRange> {
+    interpolated_tokens(token)
+        .windows(2)
+        .filter(|pair| pair[0].0 == TK_IDENTIFIER && pair[1].0 == TK_OPEN_PAREN)
+        .map(|pair| pair[0].1)
+        .collect()
+}
+
+/// The tokens of every interpolation in a quoted string or block comment.
+fn interpolated_tokens(string: &SyntaxToken) -> Vec<(Kind, TextRange)> {
     let text = string.text();
     let start = string.text_range().start();
     let mut result = Vec::new();
@@ -75,15 +94,18 @@ pub fn interpolated_variables(string: &SyntaxToken) -> Vec<TextRange> {
             let token_start = position;
             position += token.text.len();
             match token.kind {
-                TK_VARIABLE => result.push(TextRange::new(
-                    start + TextSize::of(&text[..token_start]),
-                    start + TextSize::of(&text[..position]),
-                )),
                 TK_INTERPOLATION_OPEN => depth += 1,
                 TK_CLOSE_BRACE if depth == 0 => break,
                 TK_CLOSE_BRACE => depth -= 1,
                 _ => {}
             }
+            result.push((
+                token.kind,
+                TextRange::new(
+                    start + TextSize::of(&text[..token_start]),
+                    start + TextSize::of(&text[..position]),
+                ),
+            ));
         }
     }
     result

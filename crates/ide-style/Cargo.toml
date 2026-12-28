@@ -10,6 +10,7 @@ swlsp-ide = { path = "../ide" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-language = { path = "../language" }
 swlsp-parser-scss = { path = "../parser-scss" }
+swlsp-rewrite = { path = "../rewrite" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-syntax.workspace = true
 swlsp-store = { path = "../store" }
