@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use swlsp_syntax::LineIndex;
 
+use crate::compiled_plugins::{CompiledPlugin, parse_xml_plugins_tree};
 use crate::model::{ContainerTwigComponent, ContainerTwigGlobal, Parameter, Service};
 use crate::twig_components::parse_xml_twig_components_tree;
 use crate::twig_globals::parse_xml_twig_globals_tree;
@@ -20,6 +21,7 @@ pub(crate) struct ContainerState {
     pub(crate) parameters: HashMap<String, Parameter>,
     pub(crate) twig_globals: Vec<ContainerTwigGlobal>,
     pub(crate) twig_components: Vec<ContainerTwigComponent>,
+    pub(crate) plugins: Vec<CompiledPlugin>,
     pub(crate) revision: u64,
     pub(crate) last_updated: Option<SystemTime>,
     pub(crate) container_exists: bool,
@@ -67,6 +69,7 @@ impl ContainerCatalog {
                 state.parameters.clear();
                 state.twig_globals.clear();
                 state.twig_components.clear();
+                state.plugins.clear();
                 state.revision += 1;
                 Err(error)
             }
@@ -118,7 +121,9 @@ impl ContainerCatalog {
         let (services, parameters) = parse_xml_services_tree(path, Some(&parse.tree), &line_index);
         let globals = parse_xml_twig_globals_tree(path, Some(&parse.tree));
         let components = parse_xml_twig_components_tree(path, Some(&parse.tree));
+        let plugins = parse_xml_plugins_tree(Some(&parse.tree));
         let mut state = self.write();
+        state.plugins = plugins;
         state.services = services
             .into_iter()
             .map(|service| (service.id.clone(), service))
@@ -177,6 +182,12 @@ impl ContainerCatalog {
 
     pub fn get_twig_globals(&self) -> Vec<ContainerTwigGlobal> {
         self.read().twig_globals.clone()
+    }
+
+    /// The plugins the shop knew when the container was compiled. Empty when
+    /// the container says nothing about the plugins of the shop.
+    pub fn plugins(&self) -> Vec<CompiledPlugin> {
+        self.read().plugins.clone()
     }
 
     pub fn container_exists(&self) -> bool {

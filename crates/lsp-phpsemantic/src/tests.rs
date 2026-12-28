@@ -1527,6 +1527,17 @@ namespace Other { class Beta {} }
             "<?php\nnamespace A;\nuse X\\Y;\nnew Al|;\nnamespace B;\nuse X\\Z;",
             "<?php\nnamespace A;\nuse X\\Y;\nuse Vendor\\Package\\Alpha;\nnew Alpha;\nnamespace B;\nuse X\\Z;",
         ),
+        // Declared types.
+        (
+            alpha,
+            "<?php\nnamespace App;\nclass A { private Al| $a; }",
+            "<?php\nnamespace App;\n\nuse Vendor\\Package\\Alpha;\nclass A { private Alpha $a; }",
+        ),
+        (
+            alpha,
+            "<?php\nnamespace App;\nclass A { function f(): ?Al| {} }",
+            "<?php\nnamespace App;\n\nuse Vendor\\Package\\Alpha;\nclass A { function f(): ?Alpha {} }",
+        ),
         // A bare global class would be looked up in the namespace.
         (
             "GlobalThing",
@@ -1736,6 +1747,191 @@ class MyPlugin extends Plugin {{
     assert_eq!(labels, ["null", "string"]);
     let (labels, _) = first("public function unrelated(|) {}", 1);
     assert_eq!(labels, ["Aardvark"]);
+    index.close().unwrap();
+}
+
+#[test]
+fn php_return_and_property_type_completion_offers_only_types() {
+    let root = tempdir();
+    let (_cache, index) = open_index();
+    let declarations = "<?php
+namespace { function abs(int $num): int { return $num; } }
+namespace Vendor\\Package {
+    class Alpha {}
+    interface Contract {}
+    enum Status {}
+    trait Helper {}
+    function helper(): void {}
+}
+";
+    index_file(&index, &root.path().join("Declarations.php"), declarations);
+    let class =
+        |member: &str| format!("<?php\nnamespace App;\nclass Consumer {{\n    {member}\n}}\n");
+
+    // The builtin types that depend on the position: `callable`, `self`,
+    // `static` and `void`.
+    let check = |source: &str, special: [bool; 4]| {
+        let labels = labels(&completions_at_marker(&index, root.path(), source));
+        let has = |name: &str| labels.contains(&name.to_owned());
+        for expected in ["Alpha", "Contract", "Status", "string", "array"] {
+            assert!(has(expected), "{expected}: {source}");
+        }
+        for unexpected in ["abs", "Vendor\\Package\\helper", "Helper", "$name"] {
+            assert!(!has(unexpected), "{unexpected}: {source}");
+        }
+        assert_eq!(
+            ["callable", "self", "static", "void"].map(has),
+            special,
+            "{source}"
+        );
+        assert_eq!(has("never"), has("void"), "{source}");
+    };
+
+    for member in [
+        "public function run(): |",
+        "public function run():|",
+        "public function run(): Al|",
+        "public function run(): | {}",
+        "public function run(): Al|pha {}",
+        "public function run(int $name): /* type */ | {}",
+        "public function run(): |\n\n    public function other(): void {}",
+        "abstract protected function run(): |;",
+    ] {
+        check(&class(member), [true; 4]);
+    }
+    for member in [
+        "public function run(): ?|",
+        "public function run(): ?Al| {}",
+        "public function run(): int|Al§ {}",
+        "public function run(): Contract&| {}",
+        "public function run(): (Contract&Al|)|null {}",
+    ] {
+        check(&class(member), [true, true, true, false]);
+    }
+    for source in [
+        "<?php function run(): |",
+        "<?php function run(): Al| {}",
+        "<?php $run = function () use ($name): | {};",
+        "<?php $run = fn (int $name): Al| => 1;",
+        "<?php strlen(function (): |);",
+    ] {
+        check(source, [true, false, false, true]);
+    }
+    for member in [
+        "private |",
+        "private Al|",
+        "private | $name;",
+        "private Al|pha $name;",
+        "private ?|",
+        "private ?Al|",
+        "private ?Al| $name;",
+        "private int|Al§",
+        "private int|Al§ $name;",
+        "private \\Vendor\\Package\\Contract&Al| $name;",
+        "private (Contract&Al|",
+        "private (Contract&Al|)|null $name;",
+        "protected readonly |",
+        "public static |",
+        "static |",
+        "var | $name;",
+        "public private(set) |",
+        "public private(set) Al| $name;",
+        "#[Marker] private |",
+        "#[Marker(1)]\n    private /* type */ | $name;",
+        "private int $name;\n    private |",
+        "public function run() {}\n    private |",
+        "private |\n\n    public function run() {}",
+        "private ?|\n\n    public function run() {}",
+        "private Al|\n    private int $name;",
+    ] {
+        check(&class(member), [false, true, false, false]);
+    }
+
+    // Other positions of a declaration keep their completions.
+    for source in [
+        class("public function run(): int { a| }"),
+        class("public function run(): int { return 1 ? abs(1) : a|; }"),
+        class("public function run(): int { static a| }"),
+        class("public function run($a): int { switch ($a) { case abs(1): a| } }"),
+        class("private int $name = a|;"),
+        class("private int $name = A | a§;"),
+        class("private $name = static a|;"),
+        class("use Helper { run as private a|; }"),
+        class("public int $name { get => a|; }"),
+        class("#[Marker(a|)] private int $name;"),
+        class("public const NAME = A | a§;"),
+        "<?php $a = 1 ? abs(1) : a|;".to_owned(),
+        "<?php static a|".to_owned(),
+    ] {
+        let labels = labels(&completions_at_marker(&index, root.path(), &source));
+        assert!(labels.contains(&"abs".to_owned()), "{source}");
+        assert!(!labels.contains(&"string".to_owned()), "{source}");
+    }
+    // The name of a property is not a type.
+    for member in ["private int $|", "private int $na|"] {
+        let labels = labels(&completions_at_marker(&index, root.path(), &class(member)));
+        assert!(!labels.contains(&"string".to_owned()), "{member}");
+    }
+    index.close().unwrap();
+}
+
+#[test]
+fn php_return_type_completion_ranks_overridden_types_first() {
+    let root = tempdir();
+    let (_cache, index) = open_index();
+    let declarations = "<?php
+namespace Framework\\Response;
+class StoreResponse {}
+namespace Framework;
+use Framework\\Response\\StoreResponse;
+interface Route {
+    public function load(): StoreResponse;
+    public function find(): ?StoreResponse;
+    public function clear(): void;
+    /** @return StoreResponse */
+    public function untyped();
+}
+";
+    index_file(&index, &root.path().join("Route.php"), declarations);
+    let first = |member: &str, count: usize| {
+        let source = format!(
+            "<?php
+namespace App;
+use Framework\\Route;
+class Aardvark {{}}
+class MyRoute implements Route {{
+    {member}
+}}
+"
+        );
+        let items = completions_at_marker(&index, root.path(), &source);
+        let mut first = labels(&items);
+        first.truncate(count);
+        (first, items)
+    };
+    for member in [
+        "public function load(): |",
+        "public function load(): | {}",
+        "public function load(): |\n\n    public function other(): void {}",
+    ] {
+        let (labels, items) = first(member, 1);
+        assert_eq!(labels, ["StoreResponse"], "{member}");
+        assert_eq!(
+            additional_edits(&items[0])[0].new_text,
+            "\nuse Framework\\Response\\StoreResponse;"
+        );
+    }
+    let (labels, _) = first("public function find(): | {}", 2);
+    assert_eq!(labels, ["StoreResponse", "null"]);
+    let (labels, _) = first("public function clear(): | {}", 1);
+    assert_eq!(labels, ["void"]);
+    for member in [
+        "public function untyped(): | {}",
+        "public function unrelated(): | {}",
+    ] {
+        let (labels, _) = first(member, 1);
+        assert_eq!(labels, ["Aardvark"], "{member}");
+    }
     index.close().unwrap();
 }
 

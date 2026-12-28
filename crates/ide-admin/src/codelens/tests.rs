@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use swlsp_admin::AdminComponentIndexer;
+use swlsp_extension::ExtensionIndexer;
 use swlsp_ide::codelens::testing::*;
 use swlsp_indexer::Indexer;
 
@@ -57,5 +58,234 @@ fn admin_component_code_lenses_link_definitions_templates_and_extensions() {
     assert_eq!(
         targets(by_title(&template, "Open sw-card component definition")),
         vec![target(&base_path, 3)]
+    );
+}
+
+// -- block collisions --
+
+const ADMIN: &str = "Resources/app/administration/src";
+const CARD: &str = "{% block outer %}<div>{% block buy %}core{% endblock %}</div>{% endblock %}\n{% block other %}{% endblock %}\n";
+
+fn overriding(body: &str) -> String {
+    format!("\n{{% block buy %}}{body}{{% endblock %}}\n")
+}
+
+/// Indexes one `sw-card` registration with a template per source root and
+/// returns the collision lenses of the first template.
+fn card_lenses(
+    root: &std::path::Path,
+    registrations: &[(&str, &str, String)],
+) -> Vec<swlsp_lsp_protocol::CodeLens> {
+    let components = Arc::new(AdminComponentIndexer::new(&p(&root.join("cache")), None).unwrap());
+    let extensions = Arc::new(ExtensionIndexer::new(root.join("cache"), None).unwrap());
+    for (package, call, template) in registrations {
+        let directory = root.join(package).join(ADMIN).join("sw-card");
+        write(&directory.join("sw-card.html.twig"), template);
+        components
+            .index(&parsed(&directory.join("sw-card.html.twig"), template))
+            .unwrap();
+        let script = format!(
+            "import template from './sw-card.html.twig';\nShopware.Component.{call}, {{ template }});"
+        );
+        components
+            .index(&parsed(&directory.join("index.js"), &script))
+            .unwrap();
+    }
+    // The class names the extension, not its directory.
+    let class = "<?php\nnamespace Beta;\nclass BetaPayment extends \\Shopware\\Core\\Framework\\Plugin {}\n";
+    extensions
+        .index(&parsed(
+            &root.join("custom/plugins/Beta/src/BetaPayment.php"),
+            class,
+        ))
+        .unwrap();
+    let (package, _, template) = &registrations[0];
+    lenses_for(
+        &AdminBlockCollisionCodeLensProvider::new(components, Some(extensions)),
+        &template_path(root, package),
+        template,
+    )
+}
+
+fn template_path(root: &std::path::Path, package: &str) -> std::path::PathBuf {
+    root.join(package)
+        .join(ADMIN)
+        .join("sw-card/sw-card.html.twig")
+}
+
+const CORE: &str = "src/Administration";
+const MINE: &str = "custom/plugins/Mine/src";
+const ALPHA: &str = "custom/plugins/Alpha/src";
+const BETA: &str = "custom/plugins/Beta/src";
+const REGISTER: &str = "register('sw-card'";
+const OVERRIDE: &str = "override('sw-card'";
+
+#[test]
+fn block_lens_names_the_other_extensions_overriding_it() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let lenses = card_lenses(
+        root,
+        &[
+            (MINE, OVERRIDE, overriding("{% parent %}mine")),
+            (CORE, REGISTER, CARD.to_owned()),
+            (ALPHA, OVERRIDE, overriding("<p>{% parent() %}</p>")),
+            (BETA, OVERRIDE, overriding("beta")),
+        ],
+    );
+    assert_eq!(
+        titles(&lenses),
+        ["Also overridden by BetaPayment (without parent()) and Alpha"]
+    );
+    assert_eq!(lenses[0].range.start.line, 1);
+    assert_eq!(lenses[0].range.start.character, 9);
+    assert_eq!(
+        targets(&lenses[0]),
+        [
+            target(&template_path(root, ALPHA), 2),
+            target(&template_path(root, BETA), 2),
+        ]
+    );
+}
+
+#[test]
+fn block_lens_names_the_overrides_of_the_original() {
+    let root = tempfile::tempdir().unwrap();
+    let lenses = card_lenses(
+        root.path(),
+        &[
+            (CORE, REGISTER, CARD.to_owned()),
+            (ALPHA, OVERRIDE, overriding("{% parent %}")),
+        ],
+    );
+    assert_eq!(titles(&lenses), ["Overridden by Alpha"]);
+}
+
+#[test]
+fn block_lens_tells_when_the_own_override_has_no_parent_call() {
+    let root = tempfile::tempdir().unwrap();
+    let lenses = card_lenses(
+        root.path(),
+        &[
+            // Shopware ignores this Storefront syntax.
+            (MINE, OVERRIDE, overriding("{{ parent() }}")),
+            (CORE, REGISTER, CARD.to_owned()),
+            (ALPHA, OVERRIDE, overriding("{% parent %}")),
+        ],
+    );
+    assert_eq!(
+        titles(&lenses),
+        ["Also overridden by Alpha, no parent() here"]
+    );
+}
+
+#[test]
+fn block_lens_needs_an_override_of_the_same_block() {
+    let root = tempfile::tempdir().unwrap();
+    let lenses = card_lenses(
+        root.path(),
+        &[
+            (MINE, OVERRIDE, overriding("mine")),
+            // The original is no collision.
+            (CORE, REGISTER, CARD.to_owned()),
+            // A new block inside another one replaces nothing.
+            (
+                ALPHA,
+                OVERRIDE,
+                "{% block other %}{% block buy %}{% endblock %}{% endblock %}".to_owned(),
+            ),
+            // Another component with the block of the one it extends.
+            (BETA, "extend('beta-card', 'sw-card'", overriding("beta")),
+        ],
+    );
+    assert_eq!(titles(&lenses), Vec::<String>::new());
+}
+
+#[test]
+fn block_lens_follows_the_configuration_of_an_override() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let index = Arc::new(AdminComponentIndexer::new(&p(&root.join("cache")), None).unwrap());
+    let import = "import template from './sw-card.html.twig';\n";
+    for (package, file, script) in [
+        (
+            CORE,
+            "index.js",
+            format!("{import}Shopware.Component.register('sw-card', {{ template }});"),
+        ),
+        (
+            ALPHA,
+            "index.ts",
+            format!(
+                "{import}const config: ThisType<Card> = {{ template }};\nShopware.Component.override('sw-card', config);"
+            ),
+        ),
+        (
+            BETA,
+            "index.js",
+            format!(
+                "{import}export default Shopware.Component.wrapComponentConfig({{ template }});"
+            ),
+        ),
+        (
+            BETA,
+            "main.js",
+            "Shopware.Component.override('sw-card', import('./index'));".to_owned(),
+        ),
+        // Its blocks are not known, and those of the others are not its own.
+        (
+            MINE,
+            "index.js",
+            "import config from 'elsewhere';\nShopware.Component.override('sw-card', config);"
+                .to_owned(),
+        ),
+    ] {
+        let directory = root.join(package).join(ADMIN).join("sw-card");
+        let template = if package == CORE {
+            CARD.to_owned()
+        } else {
+            overriding("{% parent %}")
+        };
+        write(&directory.join("sw-card.html.twig"), &template);
+        index
+            .index(&parsed(&directory.join("sw-card.html.twig"), &template))
+            .unwrap();
+        write(&directory.join(file), &script);
+        index
+            .index(&parsed(&directory.join(file), &script))
+            .unwrap();
+    }
+    let provider = AdminBlockCollisionCodeLensProvider::new(index.clone(), None);
+    let lenses = lenses_for(&provider, &template_path(root, CORE), CARD);
+    assert_eq!(titles(&lenses), ["Overridden by Alpha and Beta"]);
+    assert_eq!(
+        targets(&lenses[0]),
+        [
+            target(&template_path(root, ALPHA), 2),
+            target(&template_path(root, BETA), 2),
+        ]
+    );
+
+    // An edited template counts without its registration being indexed again.
+    let alpha = template_path(root, ALPHA);
+    index.index(&parsed(&alpha, &overriding("alpha"))).unwrap();
+    assert_eq!(
+        titles(&lenses_for(&provider, &template_path(root, CORE), CARD)),
+        ["Overridden by Alpha (without parent()) and Beta"]
+    );
+    // So does one that is open and not saved yet.
+    let document = swlsp_lsp::TextDocument::new(p(&alpha), "{% block other %}{% endblock %}", 1);
+    index.update_live_document(
+        &p(&alpha),
+        document.root().as_ref(),
+        document.source(),
+        Some(document.line_index()),
+    );
+    assert_eq!(
+        titles(&lenses_for(&provider, &template_path(root, CORE), CARD)),
+        [
+            "Overridden by Beta",
+            "Overridden by Alpha (without parent())"
+        ]
     );
 }

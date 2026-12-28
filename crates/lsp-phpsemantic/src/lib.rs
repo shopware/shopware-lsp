@@ -14,12 +14,12 @@
 mod calls;
 mod completion;
 mod completion_imports;
+mod declared_types;
 mod diagnostics;
 mod editor;
 mod helpers;
 mod hierarchy;
 mod navigation;
-mod parameter_types;
 mod targets;
 pub use calls::{callee_name, invocation_targets};
 pub use targets::{Declaration, TypeDefinition};

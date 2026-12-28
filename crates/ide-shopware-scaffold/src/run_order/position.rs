@@ -10,6 +10,8 @@ use super::lookup::{Chain, Entry, RunOrderLookup};
 /// A method listening to more events than this gets one summary.
 const EVENTS_PER_METHOD: usize = 3;
 
+const NEVER: &str = "Never runs: ";
+
 /// One place a class runs at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Position {
@@ -25,7 +27,7 @@ impl RunOrderLookup {
     /// it that never run.
     pub(super) fn positions(&self, ctx: &Context, class: &str) -> Result<Vec<Position>, BoxError> {
         let mut request = self.request(ctx, class)?;
-        let mut result = Vec::new();
+        let mut result: Vec<Position> = Vec::new();
         for chain in request.decorations_of_class() {
             result.extend(decoration(&chain));
         }
@@ -34,6 +36,11 @@ impl RunOrderLookup {
         for chain in &chains {
             result.extend(tagged(chain));
         }
+        // One lens tells that a class never runs.
+        let mut told = BTreeSet::new();
+        result.retain(|position| {
+            !position.title.starts_with(NEVER) || told.insert(position.title.clone())
+        });
         let Some(events) = self.events.clone() else {
             return Ok(result);
         };
@@ -67,12 +74,25 @@ impl RunOrderLookup {
     }
 }
 
+/// Says that the class of the request never runs in `chain`.
+fn never(chain: &Chain) -> Option<Position> {
+    let entry = chain.inactive.iter().find(|entry| entry.target)?;
+    Some(Position {
+        method: String::new(),
+        title: format!("{NEVER}{}", entry.reason.trim_end_matches('.')),
+        target: chain.name.clone(),
+    })
+}
+
 fn decoration(chain: &Chain) -> Option<Position> {
-    let position = chain.entries.iter().position(|entry| entry.target)?;
+    let Some(position) = chain.entries.iter().position(|entry| entry.target) else {
+        return never(chain);
+    };
     let decorators = chain.entries.len() - 1;
     let short = short_name(&chain.name);
     let title = if position == decorators {
         match decorators {
+            0 => return None,
             1 => "Wrapped by 1 decorator".to_owned(),
             count => format!("Wrapped by {count} decorators"),
         }
@@ -94,7 +114,9 @@ fn decoration(chain: &Chain) -> Option<Position> {
 }
 
 fn tagged(chain: &Chain) -> Option<Position> {
-    let position = chain.entries.iter().position(|entry| entry.target)?;
+    let Some(position) = chain.entries.iter().position(|entry| entry.target) else {
+        return never(chain);
+    };
     let place = place(&chain.entries, position)?;
     Some(Position {
         method: String::new(),
@@ -112,7 +134,7 @@ fn listening(chain: &Chain) -> Vec<Position> {
     };
     let mut result = Vec::new();
     for entry in chain.inactive.iter().filter(|entry| entry.target) {
-        let title = format!("Never runs: {}", entry.reason.trim_end_matches('.'));
+        let title = format!("{NEVER}{}", entry.reason.trim_end_matches('.'));
         result.push(position(entry, title));
     }
     let count = chain.entries.len();

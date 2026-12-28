@@ -207,7 +207,12 @@ impl Project {
 impl Project {
     /// The lenses of a file as `line title -> target`.
     fn lenses(&self, path: &str) -> Vec<String> {
-        let source = FILES.iter().find(|(name, _)| *name == path).unwrap().1;
+        let source = FILES
+            .iter()
+            .chain(PLUGINS)
+            .find(|(name, _)| *name == path)
+            .unwrap()
+            .1;
         let uri = file_uri(&self.root.path().join(path));
         self.client.open(&uri, 1, source);
         let lenses = self.client.call(
@@ -231,6 +236,90 @@ impl Project {
             })
             .collect()
     }
+}
+
+/// Three plugins of the same kind.
+const PLUGINS: &[(&str, &str)] = &[
+    (
+        "core/Plugin.php",
+        "<?php namespace Shopware\\Core\\Framework; class Bundle {} class Plugin extends Bundle {}",
+    ),
+    (
+        "core/Contract.php",
+        "<?php namespace Shopware\\Core;
+use Symfony\\Component\\DependencyInjection\\Attribute\\AutoconfigureTag;
+#[AutoconfigureTag(self::TAG)]
+interface Contract { const TAG = 'shop.contract'; const MORE = 'shop.more'; }
+class Contracts {}",
+    ),
+    (
+        "core/services.php",
+        "<?php
+use Shopware\\Core\\Contract;
+use Symfony\\Component\\DependencyInjection\\Loader\\Configurator\\ContainerConfigurator;
+use function Symfony\\Component\\DependencyInjection\\Loader\\Configurator\\tagged_iterator;
+return static function (ContainerConfigurator $container): void {
+    $container->services()->set(Shopware\\Core\\Contracts::class)->args([tagged_iterator(Contract::TAG)]);
+};",
+    ),
+    ("custom/plugins/On/src/On.php", "<?php namespace On; class On extends \\Shopware\\Core\\Framework\\Plugin {}"),
+    ("custom/plugins/Off/src/Off.php", "<?php namespace Off; class Off extends \\Shopware\\Core\\Framework\\Plugin {}"),
+    ("custom/plugins/Fresh/src/Fresh.php", "<?php namespace Fresh; class Fresh extends \\Shopware\\Core\\Framework\\Plugin {}"),
+    ("custom/plugins/On/src/Classes.php", "<?php namespace On; class Part implements \\Shopware\\Core\\Contract {}"),
+    ("custom/plugins/Fresh/src/Classes.php", "<?php namespace Fresh; class Part implements \\Shopware\\Core\\Contract {}"),
+    (
+        "custom/plugins/Off/src/Classes.php",
+        "<?php namespace Off;
+class Part implements \\Shopware\\Core\\Contract {}
+class Wrapper implements \\Shopware\\Core\\StepInterface {}
+class Heard implements \\Symfony\\Component\\EventDispatcher\\EventSubscriberInterface {
+    public static function getSubscribedEvents(): array { return ['run.started' => ['heard', 4]]; }
+    public function heard(): void {}
+}",
+    ),
+    ("custom/plugins/On/src/Resources/config/services.yaml", "services:\n    On\\Part: { autoconfigure: true }\n"),
+    (
+        "custom/plugins/Fresh/src/Resources/config/services.yaml",
+        "services:\n    Fresh\\Part:\n        tags: [{ name: !php/const Shopware\\Core\\Contract::TAG, priority: 3 }]\n",
+    ),
+    (
+        "custom/plugins/Off/src/Resources/config/services.yaml",
+        "services:
+    Off\\Part:
+        tags: [{ name: shop.contract, priority: 8 }]
+    Off\\Wrapper:
+        decorates: Shopware\\Core\\Second
+    Off\\Heard:
+        tags: [kernel.event_subscriber]
+",
+    ),
+];
+
+const CONTAINER: (&str, &str) = (
+    "var/cache/dev_h1/Shopware_Core_KernelDevDebugContainer.xml",
+    r#"<container><parameters>
+    <parameter key="kernel.environment">dev</parameter>
+    <parameter key="kernel.plugin_infos" type="collection">
+      <parameter type="collection">
+        <parameter key="baseClass">On\On</parameter>
+        <parameter key="name">On</parameter>
+        <parameter key="active">true</parameter>
+      </parameter>
+      <parameter type="collection">
+        <parameter key="baseClass">Off\Off</parameter>
+        <parameter key="name">Off</parameter>
+        <parameter key="active">false</parameter>
+      </parameter>
+    </parameter>
+</parameters></container>"#,
+);
+
+fn notes(found: &Value) -> String {
+    let notes = found["notes"].as_array().unwrap().iter();
+    notes
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The entries of a chain as `Class::method priority`.
@@ -409,4 +498,71 @@ fn code_lenses_tell_the_place_of_a_class_and_its_listeners() {
             "4 Runs 3rd of 4 in shop.step -> shop.step",
         ]
     );
+}
+
+#[test]
+fn plugins_the_shop_has_switched_off_do_not_run() {
+    // Without a compiled container every plugin counts.
+    let project = Project::with(PLUGINS);
+    let found = project.get("shop.contract");
+    assert_eq!(
+        entries(&found, "shop.contract"),
+        ["Part 8", "Part 3", "Part 0"],
+        "{found}"
+    );
+    assert!(notes(&found).contains("active or not"), "{found}");
+
+    let project = Project::with(&[PLUGINS, &[CONTAINER]].concat());
+    let found = project.get("shop.contract");
+    let chain = &found["chains"][0];
+    let origins: Vec<_> = chain["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["origin"].as_str().unwrap())
+        .collect();
+    assert_eq!(origins, ["Fresh", "On"], "{found}");
+    assert_eq!(chain["inactive"][0]["origin"], "Off");
+    assert_eq!(chain["inactive"][0]["priority"], 8);
+    assert_eq!(
+        chain["inactive"][0]["reason"],
+        "The plugin Off is not active."
+    );
+    assert!(notes(&found).contains("count as active: Fresh."), "{found}");
+
+    // A decorator of the plugin no longer wraps the service.
+    let found = project.get("Shopware\\Core\\Second");
+    assert_eq!(entries(&found, "Shopware\\Core\\Second"), ["Second"]);
+    assert_eq!(describe(&found["chains"][0]["inactive"]), ["Wrapper 0"]);
+    let steps = ["Outer 20", "Between 15", "Second 10", "Last 0"];
+    assert_eq!(entries(&found, "shop.step"), steps);
+
+    let found = project.get("run.started");
+    assert_eq!(found["chains"][0]["entries"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        describe(&found["chains"][0]["inactive"]),
+        ["Heard::heard 4", "Lost::never 0", "Untagged::silent 0"]
+    );
+
+    let found = project.get("Off\\Part");
+    assert!(notes(&found).contains("The plugin Off is not active."));
+    assert_eq!(
+        project.lenses("custom/plugins/Off/src/Classes.php"),
+        [
+            "2 Never runs: The plugin Off is not active -> shop.contract",
+            "3 Never runs: The plugin Off is not active -> Shopware\\Core\\Second",
+            "6 Never runs: The plugin Off is not active -> run.started",
+        ]
+    );
+}
+
+#[test]
+fn a_tag_can_be_named_by_a_constant() {
+    let project = Project::with(PLUGINS);
+    for target in ["shop.contract", "Shopware\\Core\\Contract::TAG"] {
+        let found = project.get(target);
+        assert_eq!(found["target"]["label"], "shop.contract", "{found}");
+        assert_eq!(found["chains"][0]["entries"].as_array().unwrap().len(), 3);
+        assert!(!notes(&found).contains("No service configuration"));
+    }
 }

@@ -235,7 +235,7 @@ Name an event, a service tag such as `shopware.cart.processor`, a route or a
 service, and the `shopware_run_order` tool shows the whole chain: listeners,
 tagged services and decorators in the order they run, with their priorities.
 Your own classes are marked, and listeners of yours that never run are listed
-with the reason. In VS Code the same list is behind the
+with the reason, as is everything of plugins that are not active. In VS Code the same list is behind the
 **Shopware: What runs for …, in what order?** code action.
 Code lenses above your classes and listeners tell their place, such as
 "Runs 4th of 10 in shopware.cart.processor".
@@ -243,7 +243,7 @@ Code lenses above your classes and listeners tell their place, such as
 
 ### Which extensions change the same block?
 
-A code lens above a Storefront or document block names the other extensions
+A code lens above a Storefront, document or Administration block names the other extensions
 that override it, and says when one of them does not call `parent()` and so can
 drop what the others add. A click opens their overrides.
 

@@ -22,13 +22,13 @@ use swlsp_textutil::lowercase;
 
 use crate::Provider;
 use crate::completion_imports::{GlobalCompletionContext, completion_prefix};
+use crate::declared_types::DeclaredTypePosition;
 use crate::helpers::{
     active_argument, compact_name, completion_kind, completion_label, completion_rank,
     completion_snippet, direct_nodes, first_direct_kind, format_symbol, is_php, markdown,
     member_expression, member_visible, name_context_at, object_creation_at, range_from_text,
     static_receiver_type, type_detail,
 };
-use crate::parameter_types::ParameterTypePosition;
 
 pub(crate) fn request_offset(
     line_index: &LineIndex,
@@ -54,7 +54,7 @@ impl Provider {
             return items;
         }
         if !completion_suppressed(request)
-            && let Some(items) = self.parameter_type_completions(&context, request)
+            && let Some(items) = self.declared_type_completions(&context, request)
         {
             return items;
         }
@@ -182,8 +182,9 @@ impl Provider {
         items
     }
 
-    /// The types a parameter can declare, when the cursor stands at one.
-    fn parameter_type_completions(
+    /// The types a parameter, return value or property can declare, when the
+    /// cursor stands at one.
+    fn declared_type_completions(
         &self,
         context: &PhpContext,
         request: &CompletionRequest,
@@ -192,7 +193,7 @@ impl Provider {
         let offset = request_offset(line_index, request.params.position);
         let (_, name, _) = completion_prefix(request.source().as_bytes(), offset);
         let position =
-            ParameterTypePosition::at(context, request.root.as_ref()?, name.start().into())?;
+            DeclaredTypePosition::at(context, request.root.as_ref()?, name.start().into())?;
         let project = self.index.as_ref().and_then(|index| index.project());
         let completion_context = GlobalCompletionContext::new(
             Some(request),
@@ -213,12 +214,12 @@ impl Provider {
 }
 
 /// Classes and functions of the project, or only the types when completing
-/// the type of a parameter.
+/// the type of a declaration.
 fn global_completions(
     context: &PhpContext,
     completion_context: &GlobalCompletionContext<'_>,
     line_index: &LineIndex,
-    parameter_type: Option<&ParameterTypePosition>,
+    declared_type: Option<&DeclaredTypePosition>,
 ) -> Vec<CompletionItem> {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
@@ -232,7 +233,7 @@ fn global_completions(
                     | SymbolKind::Enum
                     | SymbolKind::Function
             )
-            || parameter_type.is_some_and(|position| !position.accepts(view.kind()))
+            || declared_type.is_some_and(|position| !position.accepts(view.kind()))
         {
             continue;
         }
@@ -262,7 +263,7 @@ fn global_completions(
             label = symbol.name.to_string();
         }
         let mut sort_text = completion_context.sort_text(&symbol, imported);
-        if let Some(position) = parameter_type {
+        if let Some(position) = declared_type {
             sort_text = position.sort_text(&symbol.fully_qualified, sort_text);
         }
         let mut item = CompletionItem {

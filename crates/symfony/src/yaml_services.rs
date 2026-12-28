@@ -7,6 +7,7 @@ use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange, Tree};
 use crate::iterated_tags::{add_priority, yaml_arguments};
 use crate::model::{Parameter, Service, ServiceArgumentReference, ServicePrototype, TagMap};
 use crate::service_argument_reference::yaml_service_constructor_references;
+use crate::tag_name::yaml_constant;
 use crate::util::{
     configured_service_bool, deprecated_config_value, deprecation_message, line_at,
     service_config_path, yaml_scalar_content_range,
@@ -278,15 +279,16 @@ fn parse_yaml_tags(tags: &mut TagMap, priorities: &mut TagMap, value: &SyntaxNod
 
 fn parse_yaml_tag(tags: &mut TagMap, priorities: &mut TagMap, value: &SyntaxNode) {
     let tag = match value.kind() {
-        yamlsyntax::YAML_SCALAR => yamlquery::scalar_value(value),
+        yamlsyntax::YAML_SCALAR => yaml_constant(yamlquery::scalar_value(value)),
         yamlsyntax::YAML_FLOW_MAPPING | yamlsyntax::YAML_MAPPING => {
-            yaml_scalar(yamlquery::property(value, "name").as_ref())
+            yaml_constant(yaml_scalar(yamlquery::property(value, "name").as_ref()))
         }
         _ => String::new(),
     };
     if !tag.is_empty() {
         if yamlquery::is_mapping(value) {
-            let priority = yaml_scalar(yamlquery::property(value, "priority").as_ref());
+            let priority =
+                yaml_constant(yaml_scalar(yamlquery::property(value, "priority").as_ref()));
             add_priority(priorities, &tag, priority);
         }
         tags.insert(tag, String::new());

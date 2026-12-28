@@ -12,6 +12,7 @@ use swlsp_textutil::eq_ignore_case;
 use crate::model::{IteratedTag, TagMap};
 use crate::php_array_services::php_array_option_value;
 use crate::php_services::static_php_value;
+use crate::tag_name::{php_tag_name, yaml_constant};
 use crate::util::xml_attr;
 
 const ITERATOR_ARGUMENT: &str =
@@ -105,7 +106,7 @@ pub(crate) fn php_argument(
                 })
                 .map(|object| phpquery::argument_value_text(object, 0))
         })?;
-    let tag = static_php_value(&tag, resolver, path).filter(|tag| !tag.is_empty())?;
+    let tag = php_tag_name(&tag, resolver, path)?;
     Some(IteratedTag { tag, argument })
 }
 
@@ -159,7 +160,7 @@ fn yaml_argument(argument: String, parent: &SyntaxNode, value: &SyntaxNode) -> O
         if !matches!(kind.as_str(), "!tagged_iterator" | "!tagged") {
             return None;
         }
-        yamlquery::scalar_value(&yamlquery::property(value, "tag")?)
+        yaml_constant(yamlquery::scalar_value(&yamlquery::property(value, "tag")?))
     } else {
         let value = yamlquery::scalar_value(value);
         value
