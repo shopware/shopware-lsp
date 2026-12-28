@@ -770,3 +770,154 @@ fn registered_suppressions_apply_to_every_inspection() {
         );
     }
 }
+
+#[test]
+fn inline_rule_spec_registers_severity_opt_in_and_help() {
+    use crate::inspection::{InspectionSpec, RuleSpec};
+
+    const HINT_RULE: RuleSpec = RuleSpec::hint("test.inline.hint", "Fix the hint.")
+        .exceptions("Ignored in tests.")
+        .opt_out("Use @noinspection.");
+    const OPT_IN_RULE: RuleSpec = RuleSpec::error("test.inline.opt_in", "Fix the error.").opt_in();
+
+    struct InlineRuleInspection;
+
+    impl Inspection for InlineRuleInspection {
+        fn definition(&self) -> InspectionDefinition {
+            InspectionSpec::new(
+                "test.inline",
+                "Inline rule inspection.",
+                "",
+                &[LanguageId::Yaml],
+                "test",
+            )
+            .definition_with_rules(&[HINT_RULE, OPT_IN_RULE])
+        }
+
+        fn inspect(
+            &self,
+            _: &Context,
+            _: &Arc<TextDocument>,
+            _: &mut dyn ProblemReporter,
+        ) -> Result<(), BoxError> {
+            Ok(())
+        }
+
+        fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
+            Vec::new()
+        }
+    }
+
+    let server = Server::new(None, "", "test");
+    server.register_inspection(Arc::new(InlineRuleInspection));
+    assert_eq!(server.unknown_rule_help(), Vec::<&str>::new());
+
+    let catalog = server.configuration_catalog();
+    let inspection = catalog
+        .inspections
+        .iter()
+        .find(|entry| entry.id == "test.inline")
+        .expect("registered inspection");
+    assert_eq!(inspection.rules.len(), 2);
+
+    let hint = &inspection.rules[0];
+    assert_eq!(hint.id, "test.inline.hint");
+    assert_eq!(hint.default_severity, "hint");
+    assert!(hint.default_enabled);
+    let help = hint.help.as_ref().expect("inline help");
+    assert_eq!(help.fix, "Fix the hint.");
+    assert_eq!(help.exceptions, "Ignored in tests.");
+    assert_eq!(help.opt_out, "Use @noinspection.");
+
+    let opt_in = &inspection.rules[1];
+    assert_eq!(opt_in.id, "test.inline.opt_in");
+    assert_eq!(opt_in.default_severity, "error");
+    assert!(!opt_in.default_enabled);
+    assert_eq!(opt_in.help.as_ref().unwrap().fix, "Fix the error.");
+}
+
+#[test]
+#[should_panic(expected = "mismatched help code")]
+fn inline_rule_help_rejects_mismatched_code() {
+    struct BadHelpInspection;
+
+    impl Inspection for BadHelpInspection {
+        fn definition(&self) -> InspectionDefinition {
+            InspectionDefinition {
+                id: "test.bad_help".into(),
+                description: "Bad help.",
+                languages: vec![LanguageId::Yaml],
+                problems: vec![
+                    ProblemDefinition::new(
+                        "test.bad.code",
+                        "test",
+                        protocol::DiagnosticSeverity::WARNING,
+                    )
+                    .with_help(crate::RuleHelp {
+                        code: "test.other.code",
+                        fix: "Fix it.",
+                        exceptions: "",
+                        opt_out: "",
+                    }),
+                ],
+                ..InspectionDefinition::default()
+            }
+        }
+
+        fn inspect(
+            &self,
+            _: &Context,
+            _: &Arc<TextDocument>,
+            _: &mut dyn ProblemReporter,
+        ) -> Result<(), BoxError> {
+            Ok(())
+        }
+
+        fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
+            Vec::new()
+        }
+    }
+
+    let server = Server::new(None, "", "test");
+    server.register_inspection(Arc::new(BadHelpInspection));
+}
+
+#[test]
+#[should_panic(expected = "explained more than once")]
+fn inline_rule_help_rejects_duplicate_external_help() {
+    use crate::inspection::{InspectionSpec, RuleSpec};
+
+    const RULE: RuleSpec = RuleSpec::warning("test.dup.code", "Fix it.");
+    const EXTERNAL: &[crate::RuleHelp] = &[crate::RuleHelp {
+        code: "test.dup.code",
+        fix: "Duplicate.",
+        exceptions: "",
+        opt_out: "",
+    }];
+
+    struct DupInspection;
+
+    impl Inspection for DupInspection {
+        fn definition(&self) -> InspectionDefinition {
+            InspectionSpec::new("test.dup", "Dup.", "", &[LanguageId::Yaml], "test")
+                .definition_with_rules(&[RULE])
+        }
+
+        fn inspect(
+            &self,
+            _: &Context,
+            _: &Arc<TextDocument>,
+            _: &mut dyn ProblemReporter,
+        ) -> Result<(), BoxError> {
+            Ok(())
+        }
+
+        fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
+            Vec::new()
+        }
+    }
+
+    let server = Server::new(None, "", "test");
+    server.register_rule_help(EXTERNAL);
+    server.register_inspection(Arc::new(DupInspection));
+}

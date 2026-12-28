@@ -6,9 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use swlsp_language::LanguageId;
-use swlsp_lsp::{
-    BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument, bind_fix,
-};
+use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
 use swlsp_php::PhpIndex;
 use swlsp_php_types::Type;
 use swlsp_syntax::{SyntaxNode, TextRange};
@@ -21,7 +19,8 @@ use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer, inputs};
 const MISSING: &str = "twig.component.prop.missing";
 const TYPE: &str = "twig.component.prop.type";
 const TYPO: &str = "twig.component.prop.typo";
-pub(crate) const PROP_FIX: &str = "twig.correct-component-prop";
+#[cfg(test)]
+pub(crate) const PROP_FIX: &str = swlsp_ide::inspections::REVALIDATED_EDIT_FIX_ID;
 
 pub(crate) struct ComponentPropAnalyzer {
     pub components: Arc<Index>,
@@ -264,7 +263,7 @@ impl Check<'_> {
             })),
             fixes: edit
                 .into_iter()
-                .map(|edit| bind_fix(PROP_FIX, edit))
+                .map(|edit| edit.into_fix(self.source))
                 .collect(),
             ..Problem::default()
         }

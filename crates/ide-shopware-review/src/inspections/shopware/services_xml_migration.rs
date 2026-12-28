@@ -10,8 +10,8 @@ use crate::diagnostics::{
 };
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
-    BoxError, Context, DiagnosticId, DocumentSnapshot, FixContext, FixId, FixPresentation,
-    FixResolution, Inspection, InspectionDefinition, InspectionScope, ProblemDefinition, QuickFix,
+    BoxError, Context, DocumentSnapshot, FixContext, FixId, FixPresentation, FixResolution,
+    Inspection, InspectionDefinition, InspectionScope, ProblemDefinition, QuickFix,
     RewriteQuickFix, bind_fix,
 };
 use swlsp_lsp_protocol as protocol;
@@ -36,11 +36,8 @@ pub fn new_services_xml_migration() -> Arc<dyn Inspection> {
             languages: vec![LanguageId::Xml, LanguageId::Php],
             problems: [SERVICES_XML_DEPRECATED_CODE, ROUTES_XML_DEPRECATED_CODE]
                 .into_iter()
-                .map(|code| ProblemDefinition {
-                    id: DiagnosticId::from(code),
-                    source: "symfony".to_owned(),
-                    default_severity: protocol::DiagnosticSeverity::WARNING,
-                    disabled_by_default: false,
+                .map(|code| {
+                    ProblemDefinition::new(code, "symfony", protocol::DiagnosticSeverity::WARNING)
                 })
                 .collect(),
         },

@@ -33,12 +33,11 @@ impl Inspection for UselessVariable {
             domain: "php",
             scope: InspectionScope::Language,
             languages: vec![LanguageId::Php],
-            problems: vec![ProblemDefinition {
-                id: DiagnosticId::from(CODE),
-                source: "shopware-php".to_owned(),
-                default_severity: protocol::DiagnosticSeverity::HINT,
-                disabled_by_default: false,
-            }],
+            problems: vec![ProblemDefinition::new(
+                CODE,
+                "shopware-php",
+                protocol::DiagnosticSeverity::HINT,
+            )],
         }
     }
 

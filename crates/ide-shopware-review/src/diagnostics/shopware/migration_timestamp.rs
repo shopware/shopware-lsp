@@ -4,8 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use swlsp_language::LanguageId;
-use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
-use swlsp_lsp_protocol::DiagnosticSeverity;
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::Symbol;
 use swlsp_php_types::Kind;
@@ -15,7 +14,12 @@ use super::php_migration_step::MIGRATION_STEP_CLASS;
 use super::util::equal_php_name;
 use crate::diagnostics::{ProjectAnalysis, SummaryHandle, inputs};
 
-const CODE: &str = "shopware.migration_step.timestamp_sequence";
+const RULE: RuleSpec = RuleSpec::hint(
+    "shopware.migration_step.timestamp_sequence",
+    "Generate new steps with bin/console database:create-migration. Keep the timestamps of released migrations unchanged.",
+)
+.exceptions("Requires a regular sequence of at least three literal timestamps in the same directory. An isolated round number is accepted.")
+.opt_out("Suppress the hint for deliberately sequenced or already shipped migrations.");
 const METHOD: &str = "getCreationTimestamp";
 
 pub(crate) struct MigrationTimestamps(pub Option<PhpIndex>);
@@ -64,15 +68,14 @@ fn timestamp(method: &Symbol) -> Option<i64> {
 
 impl ProjectAnalysis for MigrationTimestamps {
     type Summary = HashMap<String, Directory>;
-    const INSPECTION: InspectionSpec = InspectionSpec {
-        id: "shopware.migration_step.timestamps",
-        description: "Suggests using the migration generator when several nearby migrations have evenly spaced, round timestamps.",
-        domain: "shopware",
-        scope: InspectionScope::Framework,
-        languages: &[LanguageId::Php],
-        source: "shopware-lsp",
-        codes: &[CODE],
-    };
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "shopware.migration_step.timestamps",
+        "Suggests using the migration generator when several nearby migrations have evenly spaced, round timestamps.",
+        "shopware",
+        &[LanguageId::Php],
+        "shopware-lsp",
+    );
+    const RULES: &'static [RuleSpec] = &[RULE];
     fn revision(&self) -> u64 {
         inputs(&self.0)
     }
@@ -140,14 +143,11 @@ impl ProjectAnalysis for MigrationTimestamps {
                 && directory.sequence(value, &live.path)
                 && let [ret] = method.literal_returns()
             {
-                result.push(Problem {
-                    id: CODE.into(),
-                    range: ret.range,
-                    severity: Some(DiagnosticSeverity::HINT),
-                    source: "shopware-lsp".into(),
-                    message: "This timestamp belongs to a regular sequence. Use bin/console database:create-migration for new steps and keep shipped timestamps unchanged".into(),
-                    ..Problem::default()
-                });
+                result.push(Problem::from_rule(
+                    &RULE,
+                    ret.range,
+                    "This timestamp belongs to a regular sequence. Use bin/console database:create-migration for new steps and keep shipped timestamps unchanged",
+                ));
             }
         }
         Ok(result)

@@ -9,10 +9,11 @@ use swlsp_lsp::{
     BoundFix, BoxError, Context, DiagnosticId, FixContext, Inspection, InspectionDefinition,
     InspectionSpec, Problem, ProblemReporter, QuickFix, TextDocument,
 };
-use swlsp_rewrite::HandleError;
 use swlsp_syntax::SyntaxElement;
 
+use crate::inspections::edit::{EditFix, RevalidatedEditFix};
 use crate::inspections::removal::RemoveElement;
+use crate::inspections::rewrite_node::RewriteNodeFix;
 use crate::inspections::suggestion::{SuggestionFix, suggestion_bound_fixes};
 
 /// An analyzer reported a problem its inspection does not declare.
@@ -28,20 +29,51 @@ pub struct UndeclaredProblemError {
 pub type BindProblems =
     Arc<dyn Fn(&DiagnosticId, &Map<String, Value>) -> Vec<BoundFix> + Send + Sync>;
 
-/// The inspection an analyzer declares, offering suggestion and removal fixes.
+/// The inspection an analyzer declares, offering the standard built-in fixes
+/// (suggestions, source edits, revalidated edits, node rewrites, and removals).
 pub fn analyzer_inspection<A: DeclaredAnalyzer + 'static>(analyzer: A) -> Arc<dyn Inspection> {
-    new_analyzer_inspection(A::INSPECTION, vec![Arc::new(analyzer)])
+    new_definition_inspection(A::definition(), vec![Arc::new(analyzer)])
 }
 
-/// An inspection running `analyzers` under `spec`, offering suggestion and removal fixes.
+/// An inspection running `analyzers` under `spec`, offering the standard
+/// built-in fixes.
 pub fn new_analyzer_inspection(
     spec: InspectionSpec,
     analyzers: Vec<Arc<dyn ProblemAnalyzer>>,
 ) -> Arc<dyn Inspection> {
+    new_definition_inspection(spec.definition(), analyzers)
+}
+
+/// An inspection running `analyzers` under `definition`, offering the standard
+/// built-in fixes.
+pub fn new_definition_inspection(
+    definition: InspectionDefinition,
+    analyzers: Vec<Arc<dyn ProblemAnalyzer>>,
+) -> Arc<dyn Inspection> {
     Arc::new(AnalyzerInspection {
-        definition: spec.definition(),
+        definition,
         analyzers,
     })
+}
+
+/// Appends the standard built-in fixes that are not already in `fixes`.
+pub fn extend_with_standard_fixes(
+    fixes: &mut Vec<Arc<dyn QuickFix>>,
+    analyzers: &[Arc<dyn ProblemAnalyzer>],
+) {
+    let builtins: [Arc<dyn QuickFix>; 5] = [
+        Arc::new(SuggestionFix),
+        Arc::new(RewriteNodeFix),
+        Arc::new(EditFix),
+        Arc::new(RevalidatedEditFix(analyzers.to_vec())),
+        Arc::new(RemoveElement(analyzers.to_vec())),
+    ];
+    for fix in builtins {
+        let id = fix.id();
+        if !fixes.iter().any(|existing| existing.id() == id) {
+            fixes.push(fix);
+        }
+    }
 }
 
 pub struct AnalyzerInspection {
@@ -86,10 +118,9 @@ impl Inspection for AnalyzerInspection {
     }
 
     fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
-        vec![
-            Arc::new(SuggestionFix),
-            Arc::new(RemoveElement(self.analyzers.clone())),
-        ]
+        let mut fixes = Vec::new();
+        extend_with_standard_fixes(&mut fixes, &self.analyzers);
+        fixes
     }
 
     fn inspect(
@@ -149,7 +180,7 @@ impl Inspection for BoundInspection {
 
     fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
         let mut fixes = self.fixes.clone();
-        fixes.push(Arc::new(RemoveElement(self.analyzers.clone())));
+        extend_with_standard_fixes(&mut fixes, &self.analyzers);
         fixes
     }
 
@@ -217,14 +248,5 @@ pub fn diagnostic_payload(value: Option<Value>) -> Map<String, Value> {
 
 /// Resolves the fix anchor against the fix document.
 pub fn resolve_anchor(fix: &FixContext) -> Result<SyntaxElement, BoxError> {
-    let document = &fix.document;
-    let Some(language) = document.language else {
-        return Err(Box::new(HandleError::Stale));
-    };
-    let Some(tree) = document.tree() else {
-        return Err(Box::new(HandleError::Missing));
-    };
-    Ok(fix
-        .anchor
-        .resolve(&document.uri, document.version, language, tree)?)
+    fix.resolve_anchor()
 }

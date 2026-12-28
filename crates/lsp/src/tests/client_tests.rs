@@ -116,12 +116,11 @@ impl Inspection for ProfileSuppressedInspection {
             domain: "",
             scope: InspectionScope::Language,
             languages: vec![LanguageId::Yaml],
-            problems: vec![ProblemDefinition {
-                id: "php.parse".into(),
-                source: "test".into(),
-                default_severity: protocol::DiagnosticSeverity::ERROR,
-                disabled_by_default: false,
-            }],
+            problems: vec![ProblemDefinition::new(
+                "php.parse",
+                "test",
+                protocol::DiagnosticSeverity::ERROR,
+            )],
         }
     }
 

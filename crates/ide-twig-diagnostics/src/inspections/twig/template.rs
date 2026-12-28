@@ -45,11 +45,8 @@ pub fn new_template(
             languages: vec![LanguageId::Php, LanguageId::Twig],
             problems: ["twig.template.abstract", "twig.template.missing"]
                 .into_iter()
-                .map(|code| ProblemDefinition {
-                    id: code.into(),
-                    source: "twig".into(),
-                    default_severity: protocol::DiagnosticSeverity::ERROR,
-                    disabled_by_default: false,
+                .map(|code| {
+                    ProblemDefinition::new(code, "twig", protocol::DiagnosticSeverity::ERROR)
                 })
                 .collect(),
         },

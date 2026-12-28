@@ -53,6 +53,7 @@ pub fn test_definition(id: &str, disabled_by_default: bool) -> InspectionDefinit
             source: "test".into(),
             default_severity: protocol::DiagnosticSeverity::WARNING,
             disabled_by_default,
+            help: None,
         }],
         ..InspectionDefinition::default()
     }

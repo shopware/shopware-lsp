@@ -1,26 +1,31 @@
 //! Inspections of the Symfony components domain.
 
 mod event;
-mod event_constant;
 mod help;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 pub use event::{EVENT_METHOD_FIX_ID, new_event};
-pub use event_constant::new_event_constant;
 
 use serde_json::{Map, Value};
 use swlsp_ide::inspections::analyzer_inspection as analyzer;
 use swlsp_ide::{Registrar, Services};
 use swlsp_ide_php_support::ServicesPhpExt as _;
-use swlsp_lsp::{DiagnosticId, ProblemDefinition};
+use swlsp_lsp::{Inspection, ProblemDefinition};
 use swlsp_lsp_protocol::DiagnosticSeverity;
+use swlsp_php::PhpIndex;
 
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::inspections::*;
 pub(crate) use swlsp_ide_php_support::inspections::*;
 
 use crate::diagnostics;
+
+pub fn new_event_constant(php_index: Option<PhpIndex>) -> Arc<dyn Inspection> {
+    php_analyzer_inspection(diagnostics::EventConstantAnalyzer::new(php_index))
+}
 
 pub(crate) fn map_string(values: &Map<String, Value>, key: &str) -> String {
     values
@@ -43,12 +48,7 @@ pub(crate) fn map_strings(values: &Map<String, Value>, key: &str) -> Vec<String>
 }
 
 pub(crate) fn definition(id: &str, severity: DiagnosticSeverity) -> ProblemDefinition {
-    ProblemDefinition {
-        id: DiagnosticId::from(id),
-        source: "symfony".to_owned(),
-        default_severity: severity,
-        disabled_by_default: false,
-    }
+    ProblemDefinition::new(id, "symfony", severity)
 }
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {

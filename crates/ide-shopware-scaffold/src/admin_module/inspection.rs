@@ -29,12 +29,7 @@ pub(crate) const OUTDATED_CODE: &str = "shopware.admin_module.outdated";
 pub const GENERATE_ADMIN_MODULES_FIX_ID: &str = "generate-admin-modules";
 
 pub fn new_admin_module(generator: Generator) -> Arc<dyn Inspection> {
-    let problem = |code: &str, severity| ProblemDefinition {
-        id: DiagnosticId::from(code),
-        source: "shopware-lsp".to_owned(),
-        default_severity: severity,
-        disabled_by_default: false,
-    };
+    let problem = |code: &str, severity| ProblemDefinition::new(code, "shopware-lsp", severity);
     Arc::new(BoundInspection {
         definition: InspectionDefinition {
             id: "shopware.admin_module".to_owned(),

@@ -54,19 +54,6 @@ pub(crate) const SYMFONY: &[RuleHelp] = &[
         "",
     ),
     help(
-        "symfony.console.invoke.return_type",
-        "Declare `: int` on __invoke(); a quick fix adds it.",
-        "Only classes with #[AsCommand] are checked.",
-        "",
-    ),
-    help(
-        "symfony.console.invoke.return_value",
-        "Return an exit code: Command::SUCCESS, Command::FAILURE or Command::INVALID.",
-        "Not reported once __invoke() declares an int return type; the PHP analysis checks \
-         the value then.",
-        "",
-    ),
-    help(
         "symfony.constant.missing",
         "Use an existing constant (Class::NAME) or enum case in !php/const, !php/enum or \
          <argument type=\"constant\">.",

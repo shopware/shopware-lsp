@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use swlsp_extension::AppPrivilege;
 use swlsp_language::LanguageId;
-use swlsp_lsp::{
-    DiagnosticId, Inspection, InspectionDefinition, InspectionScope, ProblemDefinition,
-};
+use swlsp_lsp::{Inspection, InspectionDefinition, InspectionScope, ProblemDefinition};
 use swlsp_lsp_protocol as protocol;
 
 use super::app_permission::{AppPermissionFix, permission_binding};
@@ -14,12 +12,8 @@ use crate::diagnostics::AppScriptAnalyzer;
 use crate::inspections::{BoundInspection, RewriteNodeFix};
 
 pub fn new_app_script(analyzer: AppScriptAnalyzer) -> Arc<dyn Inspection> {
-    let problem = |id: &str| ProblemDefinition {
-        id: DiagnosticId::from(id),
-        source: "shopware-lsp".to_owned(),
-        default_severity: protocol::DiagnosticSeverity::ERROR,
-        disabled_by_default: false,
-    };
+    let problem =
+        |id: &str| ProblemDefinition::new(id, "shopware-lsp", protocol::DiagnosticSeverity::ERROR);
     Arc::new(BoundInspection {
         definition: InspectionDefinition {
             id: "shopware.app_script".to_owned(),

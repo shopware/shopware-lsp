@@ -31,6 +31,7 @@ pub fn new_twig_versioning(versioning: Option<Arc<VersioningService>>) -> Arc<dy
         source: "shopware-lsp".into(),
         default_severity: severity,
         disabled_by_default,
+        help: None,
     };
     use protocol::DiagnosticSeverity as Severity;
     Arc::new(BoundInspection {

@@ -15,7 +15,10 @@ use swlsp_uriutil::filepath;
 use crate::configuration::diagnostic_rule_severity;
 use crate::context::{BoxError, Context};
 use crate::document::{TextDocument, parse_path};
-use crate::fix_all::{FIX_ALL_SCHEMA, FixAllEnvelope};
+use crate::fix_all::{
+    FIX_ALL_SCHEMA, FixAllEnvelope, SOURCE_FIX_ALL_SCHEMA, SOURCE_FIX_ALL_TITLE,
+    SourceFixAllEnvelope,
+};
 use crate::inspection::{
     BoundFixEnvelope, DiagnosticId, DocumentResolver, DocumentSnapshot, FixContext, FixId,
     FixResolution, QuickFix, RegisteredInspection, code_string, decode_diagnostic_envelope,
@@ -217,6 +220,10 @@ fn kind_matches_only(kind: Option<&protocol::CodeActionKind>, only: &[String]) -
     let value = kind.map_or("", |kind| kind.as_str());
     only.iter()
         .any(|requested| value == requested || value.starts_with(&format!("{requested}.")))
+}
+
+fn only_requests_source_fix_all(only: &[String]) -> bool {
+    !only.is_empty() && kind_matches_only(Some(&protocol::CodeActionKind::SOURCE_FIX_ALL), only)
 }
 
 fn provider_matches_only(provider: &dyn ActionProvider, only: &[String]) -> bool {
@@ -641,7 +648,69 @@ impl Server {
                 result.push(action);
             }
         }
+        if only_requests_source_fix_all(&request.params.context.only)
+            && !ctx.is_cancelled()
+            && self.has_source_fix_all_candidate(ctx, &document)
+        {
+            let data = SourceFixAllEnvelope {
+                schema: SOURCE_FIX_ALL_SCHEMA,
+                uri: document.uri.clone(),
+                version: document.version,
+            };
+            let mut action = protocol::CodeAction {
+                title: SOURCE_FIX_ALL_TITLE.to_owned(),
+                kind: Some(protocol::CodeActionKind::SOURCE_FIX_ALL),
+                data: serde_json::to_value(&data).ok(),
+                ..protocol::CodeAction::default()
+            };
+            if resolve_support {
+                result.push(action);
+            } else {
+                action = self.resolve_source_fix_all(ctx, action, data);
+                if action.edit.is_some() {
+                    result.push(action);
+                }
+            }
+        }
         result
+    }
+
+    fn resolve_source_fix_all(
+        &self,
+        ctx: &Context,
+        mut action: protocol::CodeAction,
+        data: SourceFixAllEnvelope,
+    ) -> protocol::CodeAction {
+        if !self.diagnostic_policy(&data.uri).enabled {
+            return disabled_code_action(
+                action,
+                "Diagnostics are disabled by the current configuration",
+            );
+        }
+        let document = match self.documents.get_document(&data.uri) {
+            Some(document) if document.version == data.version => document,
+            _ => {
+                return disabled_code_action(
+                    action,
+                    "The document changed; request code actions again",
+                );
+            }
+        };
+        let plan = match self.source_fix_all_plan(ctx, &document) {
+            Ok(Some(plan)) => plan,
+            _ => return disabled_code_action(action, "The problems could not be fixed"),
+        };
+        if self.validate_workspace_plan(ctx, &plan).is_err() {
+            return disabled_code_action(action, "The generated edit is no longer valid");
+        }
+        match crate::compile_workspace_edit(&plan) {
+            Ok(edit) => {
+                action.disabled = None;
+                action.edit = Some(edit);
+                action
+            }
+            Err(_) => disabled_code_action(action, "The generated edit is invalid"),
+        }
     }
 
     fn resolve_fix_all(
@@ -742,6 +811,12 @@ impl Server {
             && fix_all.schema == FIX_ALL_SCHEMA
         {
             let resolved = self.resolve_fix_all(ctx, action, fix_all);
+            return self.filter_resolved_code_action_for_client(resolved);
+        }
+        if let Ok(source_fix_all) = SourceFixAllEnvelope::deserialize(&data)
+            && source_fix_all.schema == SOURCE_FIX_ALL_SCHEMA
+        {
+            let resolved = self.resolve_source_fix_all(ctx, action, source_fix_all);
             return self.filter_resolved_code_action_for_client(resolved);
         }
         let Ok(data) = CodeActionEnvelope::deserialize(&data) else {
@@ -869,7 +944,7 @@ impl Server {
         }
     }
 
-    fn inspection_action_enabled(
+    pub(crate) fn inspection_action_enabled(
         &self,
         uri: &str,
         inspection: &RegisteredInspection,

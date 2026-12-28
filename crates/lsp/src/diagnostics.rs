@@ -642,6 +642,54 @@ impl Server {
         }
         result
     }
+
+    /// Runs every active inspection on an in-memory snapshot without reading
+    /// or updating the server's per-document diagnostic caches or timings.
+    pub(crate) fn collect_diagnostics_uncached(
+        &self,
+        ctx: &Context,
+        document: &Arc<TextDocument>,
+    ) -> Vec<protocol::Diagnostic> {
+        let mut all = Vec::new();
+        let policy = self.diagnostic_policy(&document.uri);
+        if !policy.enabled {
+            return all;
+        }
+        let registry = self.registry();
+        let suppressions = document
+            .language
+            .and_then(|language| registry.suppressions.get(&language))
+            .map(|read| read(document));
+        for inspection in registry.inspections.for_language(document.language) {
+            if ctx.is_cancelled() {
+                break;
+            }
+            if !self.inspection_active(&inspection.definition, &policy)
+                || !inspection_has_enabled_rule(inspection, &policy)
+            {
+                continue;
+            }
+            let mut reporter = InspectionProblemReporter {
+                document,
+                inspection,
+                policy: &policy,
+                suppressions: suppressions.as_deref(),
+                diagnostics: Vec::new(),
+            };
+            if let Err(error) = inspection.inspection.inspect(ctx, document, &mut reporter) {
+                if ctx.is_cancelled() || is_cancellation(error.as_ref()) {
+                    break;
+                }
+                log::warn!(
+                    "Error getting diagnostics from inspection {}: {error}",
+                    inspection.definition.id
+                );
+                continue;
+            }
+            all.extend(reporter.diagnostics);
+        }
+        normalize_diagnostics(all)
+    }
 }
 
 /// One inspection's uncached result, from [`Server::audit_inspections`].

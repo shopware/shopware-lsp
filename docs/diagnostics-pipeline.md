@@ -2,7 +2,9 @@
 
 This document describes how Shopware Language Server turns a syntax tree into
 published diagnostics, and how a diagnostic carries enough information to
-produce a validated quick fix later.
+produce a validated quick fix later. For a step-by-step authoring cookbook with
+copy-paste recipes (`RuleSpec`, `EditPlan`, `PhpEditPlan`, `PhpRuleSet`,
+`JsEditor`, `TwigEditor`), see [`writing-diagnostics.md`](writing-diagnostics.md).
 
 It assumes familiarity with the syntax layer described in
 [`parser-architecture.md`](parser-architecture.md): every diagnostic range is a
@@ -180,34 +182,43 @@ Analyzers live in the `diagnostics` module of their domain crate
 and `swlsp_ide::inspections`. That split is why a diagnostic can be unit
 tested against a source string without a server.
 
-### Declared analyzers
+### Declared analyzers and `RuleSpec`
 
-An analyzer that forms an inspection on its own, with warnings from one
-source and shared quick fixes, declares that inspection beside its
-implementation:
+An analyzer that forms an inspection on its own declares it beside its
+implementation via `DeclaredAnalyzer` (`ProjectAnalysis` uses the same
+constants). Prefer `RuleSpec` on `DeclaredAnalyzer::RULES` over plain
+`codes` so severity, opt-in status (`opt_in()`), and `RuleHelp` stay in one
+place and register automatically:
 
 ```rust
-// crates/ide-symfony/src/diagnostics/symfony/console.rs
-impl DeclaredAnalyzer for ConsoleAnalyzer {
-    const INSPECTION: InspectionSpec = InspectionSpec {
-        id: "symfony.console",
-        domain: "symfony.console",
-        scope: InspectionScope::Framework,
-        languages: &[LanguageId::Php],
-        source: "symfony",
-        codes: &[
-            MISSING_CONSOLE_ARGUMENT_CODE,
-            MISSING_CONSOLE_COMMAND_CODE,
-            MISSING_CONSOLE_OPTION_CODE,
-        ],
-    };
+const MY_RULE: RuleSpec = RuleSpec::hint(
+    "shopware.javascript.debug_output",
+    "Remove temporary console calls or guard them for development.",
+)
+.exceptions("Conditional branches and test files are skipped.");
+
+impl DeclaredAnalyzer for DebugOutput {
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "shopware.javascript.debug_output",
+        "Unguarded console output in extension sources.",
+        "shopware",
+        &[LanguageId::JavaScript],
+        "shopware-lsp",
+    );
+    const RULES: &'static [RuleSpec] = &[MY_RULE];
 }
 ```
 
+In `analyze`, construct findings with `Problem::from_rule(&MY_RULE, range, message)`
+(or `Problem::new`) and attach built-in fixes directly on the `Problem`.
+
 The composition root only supplies services:
-`analyzer_inspection(ConsoleAnalyzer::new(console, php))`. Inspections with
-their own quick fixes build an `InspectionDefinition` in
-the domain's `inspections` module and state `domain` and `scope` the same way.
+`analyzer_inspection(DebugOutput)` (or `php_analyzer_inspection(...)` in
+`swlsp-ide-php-support` when the analyzer binds `PhpEditPlan` or
+`class_constant_fix`). Legacy analyzers with plain `codes` register their
+`RuleHelp` separately in `help.rs`. Inspections needing custom `QuickFix`
+types build a `BoundInspection` and wrap single-trait rewrites with
+`simple_fix` (`SimpleRewriteFix`).
 
 ### One analyzer behind several inspections
 
@@ -539,26 +550,44 @@ pub trait CommandQuickFix: Send + Sync {
 They are kept separate so a command-backed fix can participate in the same
 exact diagnostic binding without manufacturing an empty edit plan.
 
-### Removing a statement or declaration
+### Built-in fixes (no custom `QuickFix` required)
 
-Analyzers registered with `analyzer_inspection` or `BoundInspection` can
-attach the shared `remove-reported-element` action directly to a problem.
+Every `analyzer_inspection`, `php_analyzer_inspection`, and `BoundInspection`
+registers the shared built-in fixes automatically (deduplicated by `FixId`),
+so most analyzers attach fixes directly on `Problem` without writing a custom
+`QuickFix` or `bind` closure:
 
-```rust
-problem.with_removal(method, "Remove redundant override")
-```
+- **Text & multi-range edits (`EditPlan` / `ProblemEditExt`)**:
+  `problem.with_replace_node(...)`, `problem.with_replace_range(...)`,
+  `problem.with_delete_node_line(...)`, or `problem.with_edit_plan(EditPlan::new(title).replace(...).insert_after(...))`.
+  Add `.revalidate()` when validity depends on other indexed files (e.g. a
+  PHP enum or Twig contract): the shared `apply-revalidated-edits` fix runs
+  lazily and re-runs the analyzer to confirm the fix is still offered.
+- **Suggestions**: `problem.with_suggestion(replacement)` or
+  `problem.with_suggestions(...)`.
+- **Removing a statement or declaration**:
+  `problem.with_removal(method, "Remove redundant override")`.
+  Pass the complete syntax node to remove (the diagnostic range can still
+  point to just the name). Offer this preferred action only when deleting
+  the node preserves behavior, since `check --fix` may apply it
+  automatically. The shared action resolves lazily, re-checks that the
+  analyzer still offers the same removal, and removes adjacent whitespace
+  while preserving neighboring declarations and comments.
+- **PHP structural & import-aware edits (`PhpEditPlan` / `ProblemPhpEditExt`,
+  `swlsp-ide-php-support`)**: with `php_analyzer_inspection(...)`, attach
+  `problem.with_php_edit(PhpEditPlan::new(title)...)` for edits over
+  `swlsp_php_rewrite::Editor` (range replacements, class references and
+  constants via `PhpSnippet::class_const` / `PhpSnippet::type_expr`,
+  extends/implements/attributes, class members, arguments, parameters, native
+  types, and `.clean_imports()` to drop orphaned `use` statements), or
+  `problem.with_fix(class_constant_fix(class, constant))`.
 
-Pass the complete syntax node to remove. The diagnostic range can still point
-to just the name. Offer this preferred action only when deleting the node
-preserves behavior, since `check --fix` may apply it automatically. Check
-for meaningful comments, attributes and other language-specific constraints
-in the analyzer.
-
-The shared action resolves lazily. It validates the document handle and
-checks that the analyzer still offers the same removal for that diagnostic
-and node. This also catches changes in indexed dependencies. The rewrite
-removes adjacent whitespace while preserving neighboring declarations
-and comments.
+For custom fixes that genuinely need bespoke multi-file or AST logic,
+implement `SimpleRewriteFix` (single trait with typed payload) with
+`simple_fix(...)` and the helpers on `FixContext` (`resolve_anchor`,
+`resolve_node`, `resolve_ancestor`, `diagnostic_range`,
+`single_document_plan`, `finish_builder`, and `FixContextPhpExt::php_editor`
+/ `finish_php_editor`).
 
 ### Resolution
 
@@ -572,19 +601,28 @@ if presentation.resolution == FixResolution::Eager || !resolve_support {
 }
 ```
 
-### Fix all in file
+### Fix all in file and `source.fixAll`
 
-When a document has at least two problems of one code offering the same
-rewrite fix, `inspection_code_actions` adds a *Fix all N '<code>' problems in
-this file* action (resolved lazily when the client supports it). Resolving
-it (`fix_all.rs`) applies the fix to one problem at a time on an in-memory
-copy of the document and re-runs the inspection between steps, instead of
-merging independently built edits: fixes share side effects (each occurrence
-of a replaced type adding the same import, or seeing the others keep an old
-import in use) that only sequential application gets right. A step that does
-not reduce the number of matching problems ends the run. Fixes editing other
-documents or creating files are not applied. The result is one validated
-edit of the changed region.
+Two bulk fix actions live in [`crates/lsp/src/fix_all.rs`](../crates/lsp/src/fix_all.rs):
+
+- **Per-code quick fix (`quickfix`)**: when a document has at least two
+  problems of one code offering the same rewrite fix, `inspection_code_actions`
+  adds a *Fix all N '<code>' problems in this file* action (resolved lazily
+  when the client supports it).
+- **Document-wide `source.fixAll`**: when a client requests `source.fixAll` or
+  `source` (such as save-time code actions in VS Code/Zed or
+  `shopware-lsp lsp codeaction --kind source.fixAll`), the server offers *Fix
+  all auto-fixable problems* whenever at least one diagnostic has a single
+  unambiguous `preferred` single-document rewrite quick fix (matching
+  `check --fix`).
+
+Both resolve by applying fixes one at a time on an in-memory copy of the
+document and re-running inspections between steps, instead of merging
+independently built edits: fixes share side effects (each occurrence of a
+replaced type adding the same import, or seeing the others keep an old import
+in use) that only sequential application gets right. Cycle detection,
+parse-error non-regression checks, and single-document boundaries guard every
+step; the result is one validated edit of the changed region.
 
 ### Plan validation
 
@@ -936,30 +974,35 @@ slow.
 
 ## Registering a new inspection
 
-1. **Write the analyzer** in `crates/ide-<domain>/src/diagnostics`, implementing
-   `ProblemAnalyzer::analyze`. Guard on a missing syntax tree, check
-   cancellation in loops, use the language's `query` module, and report
-   trimmed ranges.
-2. **Declare the inspection** with its ID, a description for users,
-   configuration domain, scope, languages and every code it can emit. For a single analyzer with warnings
-   and suggestion fixes, implement `DeclaredAnalyzer` beside it. Otherwise
-   build an `InspectionDefinition` in `crates/ide-<domain>/src/inspections` with a
-   `ProblemDefinition` per code — each with a `source` and a
-   `default_severity`; set `disabled_by_default` for opt-in checks.
-3. **Add quick fixes** implementing `RewriteQuickFix` or `CommandQuickFix`, and
-   wire them in `bind` so each code offers the right fixes with the right
-   payloads.
+For complete copy-paste examples covering `RuleSpec`, built-in edits,
+`PhpRuleSet`, table-driven PHP matchers, `JsEditor`/`TwigEditor`, and
+`ProjectAnalysis`, see [`writing-diagnostics.md`](writing-diagnostics.md).
+
+1. **Declare the rules and inspection** beside the analyzer in
+   `crates/ide-<domain>/src/diagnostics`: define `const` `RuleSpec` entries
+   (code, default severity, `.opt_in()`, and `RuleHelp` fix/exceptions/opt-out
+   text) and implement `DeclaredAnalyzer` with `InspectionSpec::new(...)` and
+   `const RULES: &'static [RuleSpec]`.
+2. **Write the analyzer** implementing `ProblemAnalyzer::analyze`. Guard on a
+   missing syntax tree, check cancellation in loops, use the language's `query`
+   module, report trimmed ranges via `Problem::from_rule(...)`, and attach
+   built-in fixes directly (`with_replace_node`, `with_edit_plan`,
+   `with_removal`, `with_suggestion`, or `with_php_edit` / `class_constant_fix`).
+3. **Add custom quick fixes only when built-in edits are not enough**, using
+   `SimpleRewriteFix` + `simple_fix` (or `CommandQuickFix` for editor-only
+   workflows) in a `BoundInspection`.
 4. **Register it** in its domain crate
    (`crates/ide-<domain>/src/inspections/mod.rs`):
-   `analyzer_inspection(Analyzer::new(…))` or the inspection's constructor. Composition fails on a missing
-   description or a missing or unknown domain. Regenerate
-   [`inspections.md`](inspections.md) with
-   `SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference`;
+   `analyzer_inspection(Analyzer::new(…))` or
+   `php_analyzer_inspection(Analyzer::new(…))`. Inline `RuleSpec` help is
+   registered automatically. Regenerate [`inspections.md`](inspections.md)
+   with `SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference`;
    the test fails while it is out of date.
 5. **Declare its inputs** in `ProblemAnalyzer::input_revision` when the
    analyzer reads only indexes with a revision (see
    [reusing results](#reusing-results-across-index-refreshes)).
-6. **Test it** — see below.
+6. **Test it** — see below (`check_problems`, `check_diagnostics`,
+   `check_only_fix`, `check_fix`).
 
 ## Debugging and testing
 
@@ -1043,6 +1086,8 @@ SHOPWARE_LSP_TRACE_DIAGNOSTICS=1 shopware-lsp
 
 ## Further reading
 
+- [`writing-diagnostics.md`](writing-diagnostics.md) — step-by-step cookbook
+  for writing new rules and autofixers
 - [`architecture.md`](architecture.md) — the system this pipeline sits in
 - [`parser-architecture.md`](parser-architecture.md) — trees, ranges, and the
   query packages every analyzer uses

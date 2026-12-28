@@ -1,8 +1,6 @@
 //! Twig template, versioning, snippet and translation inspections.
 
-mod argument;
 mod snippet;
-mod strict;
 mod template;
 mod translation;
 mod versioning;
@@ -10,11 +8,58 @@ mod versioning;
 #[cfg(test)]
 mod tests;
 
-pub use argument::{new_component_props, new_include};
-pub use strict::{new_twig_dump_type, new_twig_null_access, new_twig_undefined_variable};
+use std::sync::Arc;
+
+use swlsp_lsp::Inspection;
+use swlsp_php::PhpIndex;
+use swlsp_twig::TwigIndexer;
+
 pub use template::new_template;
 pub use translation::new_translation_inspections;
 pub use versioning::new_twig_versioning;
+
+use crate::diagnostics::{
+    ComponentPropAnalyzer, IncludeAnalyzer, TwigDumpTypeAnalyzer, TwigNullAccessAnalyzer,
+    TwigUndefinedVariableAnalyzer,
+};
+use crate::inspections::analyzer_inspection;
+
+pub fn new_include(twig: Arc<TwigIndexer>, php: Option<PhpIndex>) -> Arc<dyn Inspection> {
+    analyzer_inspection(IncludeAnalyzer { twig, php })
+}
+
+pub fn new_component_props(
+    components: Arc<swlsp_twigcomponent::Index>,
+    twig: Arc<TwigIndexer>,
+    php: Option<PhpIndex>,
+) -> Arc<dyn Inspection> {
+    analyzer_inspection(ComponentPropAnalyzer {
+        components,
+        twig,
+        php,
+    })
+}
+
+pub fn new_twig_null_access(
+    twig: Option<Arc<TwigIndexer>>,
+    php: Option<PhpIndex>,
+) -> Arc<dyn Inspection> {
+    analyzer_inspection(TwigNullAccessAnalyzer::new(twig, php))
+}
+
+pub fn new_twig_undefined_variable(
+    twig: Option<Arc<TwigIndexer>>,
+    php: Option<PhpIndex>,
+) -> Arc<dyn Inspection> {
+    analyzer_inspection(TwigUndefinedVariableAnalyzer::new(twig, php))
+}
+
+pub fn new_twig_dump_type(
+    twig: Option<Arc<TwigIndexer>>,
+    php: Option<PhpIndex>,
+) -> Arc<dyn Inspection> {
+    analyzer_inspection(TwigDumpTypeAnalyzer::new(twig, php))
+}
 
 use serde_json::{Map, Value};
 

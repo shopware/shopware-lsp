@@ -100,113 +100,6 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "",
     ),
     help(
-        "shopware.migration_step.create_unguarded",
-        "Write CREATE TABLE IF NOT EXISTS; a quick fix adds it. A migration runs again \
-         after a failed update, on a restored database, or when a plugin is reinstalled \
-         with its data kept.",
-        "A temporary table, and a statement in a method that checks what exists first or \
-         sits in a try block, are not reported. SQL assembled at runtime is not looked at.",
-        "A migration that already ran everywhere can keep its finding suppressed: \
-         // @phpstan-ignore shopware.migration_step.create_unguarded.",
-    ),
-    help(
-        "shopware.migration_step.add_unguarded",
-        "Check first: if (!$this->columnExists($connection, 'table', 'column')) for a \
-         column, indexExists() or a query on information_schema for a key. MySQL has no \
-         ADD COLUMN IF NOT EXISTS.",
-        "Not reported when the method, or every caller of the helper method, calls \
-         something named …exist…, reads the schema (SHOW …, information_schema, the \
-         schema manager) before the statement, or runs it in a try block; and not for a \
-         table the migration creates itself.",
-        "Suppress a migration that already ran everywhere with a comment on the line.",
-    ),
-    help(
-        "shopware.migration_step.destructive_update",
-        "Move the statement to updateDestructive(), which runs once every server has the \
-         new code. For a NOT NULL column, add a default or allow NULL.",
-        "Reported for dropping and renaming tables and columns, and for adding a NOT NULL \
-         column without a default, in update() and its helpers. Dropping an index or a \
-         foreign key is not reported, and neither is anything done to a table the \
-         migration creates itself.",
-        "Suppress it where no rolling deployment has to be supported.",
-    ),
-    help(
-        "shopware.migration_step.insert_unguarded",
-        "Use INSERT IGNORE or ON DUPLICATE KEY UPDATE, or read the row first and insert \
-         only when it is missing.",
-        "Off unless configured. Not reported after a read of rows or a check in the same \
-         method, in a try block, or for a table the migration creates itself.",
-        "",
-    ),
-    help(
-        "shopware.php.route.scope_missing",
-        "Set the scope on the route or once on the controller class: \
-         #[Route(defaults: [PlatformRequest::ATTRIBUTE_ROUTE_SCOPE => [StorefrontRouteScope::ID]])].",
-        "Reported only where Shopware is installed. A scope given on the class counts for \
-         every action.",
-        "",
-    ),
-    help(
-        "shopware.php.route.scope_path",
-        "Start the path with /api/ for the api scope and with /store-api/ for the store-api \
-         scope; the scope refuses a request to any other path.",
-        "A path that is not a known string, a route with several scopes and the other \
-         scopes are not checked.",
-        "",
-    ),
-    help(
-        "shopware.php.route.name_prefix",
-        "Name the route frontend.*, widgets.* or payment.*. The storefront router adds the \
-         sales channel URL only to those names when it generates a link.",
-        "Only a route whose one scope is storefront is checked.",
-        "",
-    ),
-    help(
-        "shopware.php.route.methods_missing",
-        "Name the HTTP methods the action handles: methods: ['GET'] or [Request::METHOD_POST].",
-        "Methods given on the controller class count for every action.",
-        "",
-    ),
-    help(
-        "shopware.php.route.default_ineffective",
-        "Remove the default, or move the route to a scope that acts on it. Privileges \
-         (_acl) are only checked in the api scope; the customer login, the context token \
-         and the HTTP cache only exist in the storefront and store-api scopes; \
-         XmlHttpRequest is only read in the storefront scope.",
-        "Only these defaults are checked, and only where every scope of the route is known.",
-        "",
-    ),
-    help(
-        "shopware.php.route.xml_http_request",
-        "Add 'XmlHttpRequest' => true to the route defaults when the action is requested \
-         with XMLHttpRequest, which Shopware's HttpClient does.",
-        "Reported for a storefront action whose return type is JsonResponse. A request \
-         made with fetch() does not send the header Shopware looks at and is not refused, \
-         so the finding does not apply to an action only called that way.",
-        "",
-    ),
-    help(
-        "shopware.php.route.entity_response",
-        "In a Store API route, return a StoreApiResponse with the entity, collection or a \
-         struct: it is encoded with the fields flagged ApiAware only. In a storefront \
-         action, build the array from the values the page needs.",
-        "Reported for JsonResponse and $this->json() in the store-api and storefront \
-         scopes, when the data is an entity, an entity collection or a search result, an \
-         array literal holding one, or the result of jsonSerialize() or getVars() on one. \
-         Data built in a variable first is checked by its type only.",
-        "",
-    ),
-    help(
-        "shopware.php.route.attribute_literal",
-        "Write the route default with the constant Shopware declares for it, such as \
-         PlatformRequest::ATTRIBUTE_ROUTE_SCOPE and StorefrontRouteScope::ID; a quick fix \
-         replaces the string.",
-        "Only keys starting with an underscore that PlatformRequest has an ATTRIBUTE_ \
-         constant for, and the values of the route scope. The quick fix writes the short \
-         class name where the file imports the class, and the qualified name otherwise.",
-        "",
-    ),
-    help(
         "shopware.php.repository.unbounded_search",
         "Restrict the Criteria: pass IDs, add a filter or setLimit(), or iterate with \
          RepositoryIterator. When only IDs or a count are needed use searchIds() or an aggregation.",
@@ -394,12 +287,6 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "Suppress intentional cleanup when the timing or scope matters.",
     ),
     help(
-        "shopware.javascript.debug_output",
-        "Remove temporary console.log, console.debug or console.trace calls from shipped scripts or guard them for development.",
-        "Checks standalone calls in extension Administration and Storefront sources. Conditional branches, test files and error logging are skipped.",
-        "Suppress intentional console output.",
-    ),
-    help(
         "shopware.php.catch.silent_fallback",
         "Handle or log the failure before returning a fallback, or catch only the expected exception.",
         "Only a broad catch returning just [], null or false is checked.",
@@ -410,12 +297,6 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "Accept the request Context in the route action or use the framework context from its SalesChannelContext.",
         "Checks resolved Context::createCLIContext() calls in HTTP actions. Commands, task handlers and unannotated helpers are left alone.",
         "Suppress the call if an independent CLI context is intentional.",
-    ),
-    help(
-        "shopware.migration_step.timestamp_sequence",
-        "Generate new steps with bin/console database:create-migration. Keep the timestamps of released migrations unchanged.",
-        "Requires a regular sequence of at least three literal timestamps in the same directory. An isolated round number is accepted.",
-        "Suppress the hint for deliberately sequenced or already shipped migrations.",
     ),
     help(
         "shopware.php.catch.empty",
@@ -455,36 +336,6 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
          Name is a type or interface of the same file with members. Only the members the \
          type declares are compared: a key the controller answers and the type leaves \
          out is not reported. A controller with several different answers is not checked.",
-        "",
-    ),
-    help(
-        "storefront.plugin-system.import",
-        "Use window.PluginManager and window.PluginBaseClass; a quick fix replaces the import.",
-        "Reported from Shopware 6.6 on. An import that does not bind a default name is \
-         reported without a quick fix.",
-        "",
-    ),
-    help(
-        "storefront.dom-access.deprecated",
-        "Call the DOM API on the element: querySelector(), getAttribute(), dataset. A quick \
-         fix rewrites the common calls; DomAccess throws for a missing element or \
-         attribute where the DOM API returns null, so check each call. The import can be \
-         removed by a quick fix once nothing uses it.",
-        "Reported from Shopware 6.7 on, for the default import of the helper.",
-        "",
-    ),
-    help(
-        "storefront.http-client.deprecated",
-        "Use fetch(): await the response and read it with text() or json().",
-        "Reported from Shopware 6.7 on, at the import.",
-        "",
-    ),
-    help(
-        "storefront.query-string.deprecated",
-        "Use URLSearchParams. A quick fix rewrites parse() and stringify() with one \
-         argument; repeated keys become the last value and values stay strings, so check \
-         each call.",
-        "Reported from Shopware 6.7 on, for the default import of the package.",
         "",
     ),
     help(

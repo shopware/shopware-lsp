@@ -1,17 +1,34 @@
 //! Shared checks for named Twig inputs at include and component call sites.
 
-use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use swlsp_lsp::BoundFix;
 use swlsp_php_semantic::{Snapshot, SymbolKind};
 use swlsp_php_types::{Kind, Type};
 use swlsp_suggestion::{Case, unique_closest_by};
 use swlsp_syntax::TextRange;
 
-#[derive(Default, Serialize, Deserialize)]
+use crate::diagnostics::EditPlan;
+
 pub(crate) struct ArgumentEdit {
     pub title: String,
     pub range: TextRange,
     pub replacement: String,
+}
+
+impl ArgumentEdit {
+    pub(crate) fn into_fix(self, source: &str) -> BoundFix {
+        let plan = EditPlan::new(self.title).not_preferred().revalidate();
+        if self.range.is_empty() {
+            plan.insert(u32::from(self.range.start()), self.replacement)
+                .into_fix()
+        } else {
+            let expected = source
+                .get(usize::from(self.range.start())..usize::from(self.range.end()))
+                .unwrap_or_default();
+            plan.replace(self.range, expected, self.replacement)
+                .into_fix()
+        }
+    }
 }
 
 /// Only one possible correction at distance one (including transpositions).

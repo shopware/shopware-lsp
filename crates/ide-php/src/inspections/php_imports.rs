@@ -67,12 +67,11 @@ impl Inspection for PhpImportsInspection {
             domain: "php",
             scope: InspectionScope::Language,
             languages: vec![LanguageId::Php],
-            problems: vec![ProblemDefinition {
-                id: DiagnosticId::from("php.unusedImport"),
-                source: "shopware-php".to_owned(),
-                default_severity: protocol::DiagnosticSeverity::HINT,
-                disabled_by_default: false,
-            }],
+            problems: vec![ProblemDefinition::new(
+                "php.unusedImport",
+                "shopware-php",
+                protocol::DiagnosticSeverity::HINT,
+            )],
         }
     }
 

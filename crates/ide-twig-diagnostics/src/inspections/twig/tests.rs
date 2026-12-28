@@ -529,7 +529,7 @@ fn include_argument_fixes_require_a_current_contract_and_safe_values() {
     let live = swlsp_parser_twig::parse("{% types { titel: 'string' } %}");
     twig.set_open_template(target, Some(&live.tree));
     let error = rewrite.build(&Context::background(), &context).unwrap_err();
-    assert!(error.to_string().contains("declaration changed"));
+    assert!(swlsp_lsp::is_stale_error(error.as_ref()), "{error}");
     twig.set_open_template(target, None);
     rewrite.build(&Context::background(), &context).unwrap();
 }
@@ -603,11 +603,6 @@ fn component_prop_fixes_preserve_bindings_quotes_and_reject_stale_declarations()
     assert!(!rewrite.supports_fix_all());
     let context = fix_context(&doc, &problems[0], &problems[0].fixes[0], None);
     index_file(components.as_ref(), target, "{% props lable %}");
-    assert!(
-        rewrite
-            .build(&Context::background(), &context)
-            .unwrap_err()
-            .to_string()
-            .contains("declaration changed")
-    );
+    let error = rewrite.build(&Context::background(), &context).unwrap_err();
+    assert!(swlsp_lsp::is_stale_error(error.as_ref()), "{error}");
 }

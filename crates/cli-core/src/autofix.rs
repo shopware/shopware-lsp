@@ -5,9 +5,11 @@
 //! need a decision (several alternatives), an editor command, or another
 //! file stay with `codeaction`.
 //!
-//! Fixes are applied one at a time, diagnosing the file again after each:
-//! fixes share side effects (two renamed references adding the same
-//! import), which only sequential application gets right.
+//! Fixes are applied one at a time in memory via `textDocument/didChange`,
+//! diagnosing the updated buffer after each step, and written to disk once
+//! when the file converges: fixes share side effects (two renamed references
+//! adding the same import), which only sequential application gets right,
+//! while keeping disk I/O and open/close cycles to one per file.
 
 use std::collections::HashSet;
 
@@ -45,13 +47,6 @@ pub(crate) struct CheckedFile {
     pub fixed: usize,
 }
 
-/// The result of one look at a file.
-enum Round {
-    /// A fix was written; the file has to be checked again.
-    Fixed,
-    Done(Vec<DiagnosticOutput>),
-}
-
 impl CliSession {
     /// Checks one file, keeping findings at or above `cutoff` (lower
     /// numbers are more severe).
@@ -62,12 +57,17 @@ impl CliSession {
         mode: FixMode,
         only: Option<&Selection>,
     ) -> Result<CheckedFile, CliError> {
-        let mut fixed = 0;
-        // Contents the file had: a fix leading back to one of them would
-        // go round in circles.
-        let mut seen = HashSet::new();
-        loop {
-            let round = self.with_document(path, |document| {
+        self.with_document_mut(path, |document| {
+            let initial_source = document.source.clone();
+            // Contents the file had: a fix leading back to one of them would
+            // go round in circles.
+            let mut seen = HashSet::new();
+            let mut fixed = 0;
+            // Also false for a file that is not UTF-8: it was analyzed lossily.
+            let can_write = mode == FixMode::Apply
+                && std::fs::read(&document.path)
+                    .is_ok_and(|content| content == initial_source.as_bytes());
+            loop {
                 let mut diagnostics = self.diagnostics(document, cutoff)?;
                 if let Some(only) = only {
                     // Fixes are looked up for what is left, so the rest of
@@ -79,20 +79,29 @@ impl CliSession {
                             .is_some_and(|code| only.contains(&code_text(code)))
                     });
                 }
-                let fixes = match mode {
-                    FixMode::Ignore => Vec::new(),
-                    FixMode::Report | FixMode::Apply => {
-                        self.automatic_fixes(document, &diagnostics)
-                    }
-                };
-                if mode == FixMode::Apply && fixed < MAX_FIXES {
+                if can_write && fixed < MAX_FIXES {
                     seen.insert(document.source.clone());
-                    for edits in fixes.iter().flatten() {
-                        if write_fix(document, edits, &seen)? {
-                            return Ok(Round::Fixed);
-                        }
+                    if let Some(updated) = self.next_automatic_fix(document, &diagnostics, &seen) {
+                        self.update_document(document, updated)?;
+                        fixed += 1;
+                        continue;
                     }
                 }
+                if fixed > 0 {
+                    let unchanged = std::fs::read(&document.path)
+                        .is_ok_and(|content| content == initial_source.as_bytes());
+                    if unchanged {
+                        std::fs::write(&document.path, &document.source).map_err(|error| {
+                            CliError::fail(format!("write {}: {error}", document.path))
+                        })?;
+                    } else {
+                        fixed = 0;
+                    }
+                }
+                let fixes = match mode {
+                    FixMode::Ignore | FixMode::Apply => Vec::new(),
+                    FixMode::Report => self.automatic_fixes(document, &diagnostics),
+                };
                 let findings = diagnostics
                     .into_iter()
                     .enumerate()
@@ -109,21 +118,17 @@ impl CliSession {
                         diagnostic,
                     })
                     .collect();
-                Ok(Round::Done(findings))
-            })?;
-            match round {
-                Round::Fixed => fixed += 1,
-                Round::Done(findings) => return Ok(CheckedFile { findings, fixed }),
+                return Ok(CheckedFile { findings, fixed });
             }
-        }
+        })
     }
 
-    /// Per diagnostic the edits of its automatic fix, if it has one.
-    fn automatic_fixes(
+    /// Requests quick-fix actions for diagnostics that carry server data.
+    fn quick_fix_actions(
         &self,
         document: &CliDocument,
         diagnostics: &[Diagnostic],
-    ) -> Vec<Option<Vec<TextEdit>>> {
+    ) -> Vec<CodeAction> {
         // Only the server's inspections attach data, and only they bind
         // fixes to a diagnostic.
         let candidates: Vec<&Diagnostic> = diagnostics
@@ -139,26 +144,55 @@ impl CliSession {
             "context": {"diagnostics": candidates, "only": [QUICKFIX]},
         });
         // A file whose fixes cannot be listed is still reported.
-        let actions: Vec<CodeAction> = self
-            .call::<Option<Vec<CodeAction>>>("textDocument/codeAction", params)
+        self.call::<Option<Vec<CodeAction>>>("textDocument/codeAction", params)
             .ok()
             .flatten()
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// Resolves and applies the first unambiguous preferred single-document
+    /// fix in `diagnostics` that advances `document` to an unseen source.
+    fn next_automatic_fix(
+        &self,
+        document: &CliDocument,
+        diagnostics: &[Diagnostic],
+        seen: &HashSet<String>,
+    ) -> Option<String> {
+        let actions = self.quick_fix_actions(document, diagnostics);
+        if actions.is_empty() {
+            return None;
+        }
+        for diagnostic in diagnostics {
+            let Some(action) = sole_preferred_quick_fix(&actions, diagnostic) else {
+                continue;
+            };
+            let Some(edits) = self.own_edits(document, action) else {
+                continue;
+            };
+            let Ok(updated) = apply_protocol_text_edits(&document.source, &edits) else {
+                continue;
+            };
+            if !seen.contains(&updated) {
+                return Some(updated);
+            }
+        }
+        None
+    }
+
+    /// Per diagnostic the edits of its automatic fix, if it has one.
+    fn automatic_fixes(
+        &self,
+        document: &CliDocument,
+        diagnostics: &[Diagnostic],
+    ) -> Vec<Option<Vec<TextEdit>>> {
+        let actions = self.quick_fix_actions(document, diagnostics);
+        if actions.is_empty() {
+            return Vec::new();
+        }
         diagnostics
             .iter()
             .map(|diagnostic| {
-                let mut offered = actions.iter().filter(|action| {
-                    action.is_preferred
-                        && action
-                            .kind
-                            .as_ref()
-                            .is_some_and(|kind| kind.as_str() == QUICKFIX)
-                        && action.diagnostics.as_slice() == std::slice::from_ref(diagnostic)
-                });
-                let action = offered.next()?;
-                if offered.next().is_some() {
-                    return None;
-                }
+                let action = sole_preferred_quick_fix(&actions, diagnostic)?;
                 self.own_edits(document, action)
             })
             .collect()
@@ -184,6 +218,25 @@ impl CliSession {
     }
 }
 
+fn sole_preferred_quick_fix<'a>(
+    actions: &'a [CodeAction],
+    diagnostic: &Diagnostic,
+) -> Option<&'a CodeAction> {
+    let mut offered = actions.iter().filter(|action| {
+        action.is_preferred
+            && action
+                .kind
+                .as_ref()
+                .is_some_and(|kind| kind.as_str() == QUICKFIX)
+            && action.diagnostics.as_slice() == std::slice::from_ref(diagnostic)
+    });
+    let action = offered.next()?;
+    if offered.next().is_some() {
+        return None;
+    }
+    Some(action)
+}
+
 /// The text edits of `edit` when all of them are for `uri`.
 fn document_edits(edit: &WorkspaceEdit, uri: &str) -> Option<Vec<TextEdit>> {
     let mut edits = Vec::new();
@@ -202,31 +255,6 @@ fn document_edits(edit: &WorkspaceEdit, uri: &str) -> Option<Vec<TextEdit>> {
         edits.extend(change.edits.iter().cloned());
     }
     (!edits.is_empty()).then_some(edits)
-}
-
-/// Writes `document` with `edits` applied. `false` when the fix is not
-/// applied: it changes nothing, leads back to a content in `seen`, or the
-/// file is not what the server analyzed.
-fn write_fix(
-    document: &CliDocument,
-    edits: &[TextEdit],
-    seen: &HashSet<String>,
-) -> Result<bool, CliError> {
-    let Ok(updated) = apply_protocol_text_edits(&document.source, edits) else {
-        return Ok(false);
-    };
-    if seen.contains(&updated) {
-        return Ok(false);
-    }
-    // Also false for a file that is not UTF-8: it was analyzed lossily.
-    let unchanged =
-        std::fs::read(&document.path).is_ok_and(|content| content == document.source.as_bytes());
-    if !unchanged {
-        return Ok(false);
-    }
-    std::fs::write(&document.path, updated)
-        .map_err(|error| CliError::fail(format!("write {}: {error}", document.path)))?;
-    Ok(true)
 }
 
 fn covering_range(diagnostics: &[&Diagnostic]) -> Range {

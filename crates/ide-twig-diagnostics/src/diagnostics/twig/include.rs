@@ -7,9 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use super::argument::{ArgumentEdit, incompatible, typo_candidate, unquote_literal};
 use swlsp_language::LanguageId;
-use swlsp_lsp::{
-    BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument, bind_fix,
-};
+use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
 use swlsp_php::PhpIndex;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::FoldAsciiMatcher;
@@ -23,7 +21,8 @@ use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer, inputs};
 const MISSING: &str = "twig.include.missing";
 const TYPO: &str = "twig.include.typo";
 const TYPE: &str = "twig.include.type";
-pub(crate) const INCLUDE_FIX: &str = "twig.correct-include-argument";
+#[cfg(test)]
+pub(crate) const INCLUDE_FIX: &str = swlsp_ide::inspections::REVALIDATED_EDIT_FIX_ID;
 
 static INCLUDE_OR_EMBED: LazyLock<FoldAsciiMatcher> =
     LazyLock::new(|| FoldAsciiMatcher::new(&["include", "embed"]));
@@ -263,7 +262,7 @@ impl CallCheck<'_> {
             ),
             fixes: edit
                 .into_iter()
-                .map(|edit| bind_fix(INCLUDE_FIX, edit))
+                .map(|edit| edit.into_fix(self.source))
                 .collect(),
             ..Problem::default()
         }

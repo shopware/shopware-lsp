@@ -51,16 +51,6 @@ pub(crate) const COMPONENTS: &[RuleHelp] = &[
         "",
     ),
     help(
-        "symfony.event.name_literal",
-        "Name the event by its constant, such as KernelEvents::REQUEST, or by its class \
-         with ::class; a quick fix replaces the string and imports the class.",
-        "Reported in getSubscribedEvents() and #[AsEventListener] for a name that is the \
-         value of a string constant of a class named …Events or …Event, or the name of an \
-         existing class. A name several such classes hold is left alone, unless exactly \
-         one of them is an …Events class.",
-        "",
-    ),
-    help(
         "symfony.doctrine.table.missing",
         "Correct the table name; a quick fix offers the close name.",
         "Reported only for a name close to a table an entity definition declares; other \

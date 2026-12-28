@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use swlsp_js_rewrite::{JsEditor, side_effect_import};
 use swlsp_lsp::{
     BoxError, Context, DocumentSnapshot, FixContext, FixId, FixPresentation, FixResolution,
     Inspection, QuickFix, RewriteQuickFix, bind_fix,
@@ -12,7 +13,7 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_parser_js::query as jsquery;
 use swlsp_parser_js::syntax::{
     JS_EXPRESSION_STATEMENT, JS_FUNCTION, JS_IDENTIFIER, JS_IMPORT_STATEMENT, JS_OBJECT, JS_STRING,
-    JS_TYPE_DECLARATION, JS_VARIABLE_DECLARATION, TK_IDENTIFIER, TK_OPEN_BRACE, TK_OPERATOR,
+    JS_TYPE_DECLARATION, JS_VARIABLE_DECLARATION,
 };
 use swlsp_rewrite::{Builder, DocumentPlan, HandleError, WorkspacePlan, removal_range};
 use swlsp_shopware::SupportedVersions;
@@ -118,7 +119,7 @@ impl RewriteQuickFix for LoadComponentLazilyFix {
             arguments.join(", ")
         );
 
-        let mut component = Builder::new(document.source());
+        let mut component = JsEditor::new(document.source());
         let whole = statement.range_trimmed_trivia();
         let configuration = registration.argument.range_trimmed_trivia();
         component.replace_range(
@@ -126,9 +127,7 @@ impl RewriteQuickFix for LoadComponentLazilyFix {
             "export default ",
         )?;
         component.replace_range(TextRange::new(configuration.end(), whole.end()), ";")?;
-        if let Some(range) = unused_component_binding(document.source(), &root)? {
-            component.replace_range(range, "")?;
-        }
+        remove_unused_component_binding(&mut component, &root)?;
 
         let target = &importer.document;
         Ok(WorkspacePlan {
@@ -173,19 +172,6 @@ fn holds_only(root: &SyntaxNode, registration: &SyntaxNode) -> bool {
                     .is_some_and(|child| child.kind() == JS_FUNCTION)
         }
     })
-}
-
-/// The path of an `import './file'` without bindings.
-fn side_effect_import(import: &SyntaxNode) -> Option<String> {
-    let binds = import
-        .children_with_tokens()
-        .filter_map(|element| element.into_token())
-        .any(|token| [TK_IDENTIFIER, TK_OPEN_BRACE, TK_OPERATOR].contains(&token.kind()));
-    if binds {
-        return None;
-    }
-    let source = import.children().find(|child| child.kind() == JS_STRING)?;
-    Some(jsquery::string_value(&source))
 }
 
 /// The one `import './component'` of `path` in the directories above it, up
@@ -300,14 +286,14 @@ fn register_lazily(source: &str, import: &SyntaxNode, lazy: &str) -> Result<Buil
     Ok(builder)
 }
 
-/// What to delete of `const { Component } = Shopware` when only the
+/// Deletes `Component` from `const { Component } = Shopware` when only the
 /// registration used it.
-fn unused_component_binding(
-    source: &str,
+fn remove_unused_component_binding(
+    editor: &mut JsEditor<'_>,
     root: &SyntaxNode,
-) -> Result<Option<TextRange>, BoxError> {
+) -> Result<(), BoxError> {
     if count_mentions(root, "Component") != 2 {
-        return Ok(None);
+        return Ok(());
     }
     for declaration in root
         .children()
@@ -317,27 +303,13 @@ fn unused_component_binding(
         let (Some(pattern), Some(value)) = (children.next(), children.next()) else {
             continue;
         };
-        if pattern.kind() != JS_OBJECT
-            || value.kind() != JS_IDENTIFIER
-            || source_of(&value) != "Shopware"
+        if pattern.kind() == JS_OBJECT
+            && value.kind() == JS_IDENTIFIER
+            && source_of(&value) == "Shopware"
+            && editor.remove_destructured_binding(&declaration, "Component")?
         {
-            continue;
+            break;
         }
-        let bindings: Vec<SyntaxNode> = pattern.children().collect();
-        let Some(index) = bindings
-            .iter()
-            .position(|binding| source_of(binding) == "Component")
-        else {
-            continue;
-        };
-        let range = |index: usize| bindings[index].range_trimmed_trivia();
-        return Ok(Some(if bindings.len() == 1 {
-            removal_range(source, declaration.range_trimmed_trivia())?
-        } else if index + 1 < bindings.len() {
-            TextRange::new(range(index).start(), range(index + 1).start())
-        } else {
-            TextRange::new(range(index - 1).end(), range(index).end())
-        }));
     }
-    Ok(None)
+    Ok(())
 }

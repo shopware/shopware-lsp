@@ -47,12 +47,11 @@ pub fn new_shopware_criteria() -> Arc<dyn Inspection> {
             domain: "shopware.dal",
             scope: InspectionScope::Framework,
             languages: vec![LanguageId::Php],
-            problems: vec![ProblemDefinition {
-                id: DiagnosticId::from("shopware.criteria.id-filter"),
-                source: "shopware-lsp".to_owned(),
-                default_severity: protocol::DiagnosticSeverity::WARNING,
-                disabled_by_default: false,
-            }],
+            problems: vec![ProblemDefinition::new(
+                "shopware.criteria.id-filter",
+                "shopware-lsp",
+                protocol::DiagnosticSeverity::WARNING,
+            )],
         },
         analyzers: vec![Arc::new(ShopwareCriteriaAnalyzer::new())],
         fixes: vec![Arc::new(CriteriaIdFix)],

@@ -39,11 +39,11 @@ pub use block_override::{
     ADMIN_BLOCK_OVERRIDE_REPEATED_CODE, ADMIN_BLOCK_PARENT_CONDITIONAL_CODE,
     ADMIN_BLOCK_PARENT_REPEATED_CODE, AdminBlockOverrideAnalyzer,
 };
+pub(crate) use code_quality::component_object;
 pub use code_quality::{
     ADMIN_CODE_QUALITY_CODES, ADMIN_INLINE_LIFECYCLE_CODE, ADMIN_LEGACY_HOOK_CODE,
     ADMIN_STATE_DEPRECATED_CODE, ADMIN_UNDECLARED_EMIT_CODE, AdminCodeQualityAnalyzer,
 };
-pub(crate) use code_quality::{component_object, line_indent};
 pub use component_loading::{
     ADMIN_SYNC_REGISTRATION_CODE, AdminComponentLoadingAnalyzer, HEAVY_COMPONENT_BYTES,
 };

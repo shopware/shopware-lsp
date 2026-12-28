@@ -7,16 +7,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use swlsp_admin::{AdminComponentIndexer, camel_to_kebab, twig_dynamic_component_selector};
 use swlsp_admin_twigmigration as twigmigration;
+use swlsp_js_rewrite::JsEditor;
 use swlsp_lsp::{
-    BoxError, CommandQuickFix, Context, FixContext, FixId, FixPresentation, FixResolution,
-    QuickFix, RewriteQuickFix,
+    BoxError, CommandQuickFix, Context, FixContext, FixId, FixPresentation, QuickFix,
+    RewriteQuickFix,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_twig::ast::{AstNode, HtmlTag};
 use swlsp_parser_twig::{query as twigquery, syntax as twigsyntax};
-use swlsp_rewrite::{Builder, DocumentPlan, Edit, HandleError, WorkspacePlan};
-use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt};
+use swlsp_rewrite::{Builder, HandleError, WorkspacePlan};
+use swlsp_syntax::{SyntaxElement, SyntaxNodeExt};
 use swlsp_textutil::lowercase;
+use swlsp_twig_rewrite::TwigEditor;
 
 use crate::inspections::{protocol_text_range, resolve_anchor};
 
@@ -69,37 +71,7 @@ pub(super) struct AdminI18nTcReplacement {
 }
 
 fn quick_fix(title: String) -> FixPresentation {
-    FixPresentation {
-        title,
-        kind: Some(protocol::CodeActionKind::QUICKFIX),
-        preferred: true,
-        resolution: FixResolution::Eager,
-    }
-}
-
-/// One document plan for the fix document.
-fn single_document_plan(fix: &FixContext, edits: Vec<Edit>) -> WorkspacePlan {
-    let document = &fix.document;
-    WorkspacePlan {
-        documents: vec![
-            DocumentPlan::new(
-                document.uri.clone(),
-                Some(document.version),
-                document.source_arc().clone(),
-                edits,
-            )
-            .with_line_index(document.line_index_arc().clone()),
-        ],
-        ..WorkspacePlan::default()
-    }
-}
-
-/// The resolved anchor as a node (a token anchors its parent).
-fn anchor_node(fix: &FixContext) -> Result<Option<SyntaxNode>, BoxError> {
-    Ok(match resolve_anchor(fix)? {
-        SyntaxElement::Node(node) => Some(node),
-        SyntaxElement::Token(token) => token.parent(),
-    })
+    FixPresentation::quick_fix(title)
 }
 
 /// Replaces a misspelled component tag (and its end tag) or a dynamic component
@@ -134,13 +106,13 @@ impl QuickFix for AdminComponentTagFix {
 impl RewriteQuickFix for AdminComponentTagFix {
     fn build(&self, _ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let payload: AdminComponentTagPayload = fix.fix_payload()?;
-        resolve_anchor(fix)?;
+        fix.resolve_anchor()?;
         let document = &fix.document;
         let Some(root) = document.root() else {
             return Err("component template is no longer available".into());
         };
         let target_range = protocol_text_range(document.line_index(), fix.diagnostic.range)?;
-        let mut builder = Builder::new(document.source());
+        let mut editor = TwigEditor::new(document.source());
         let mut replaced = false;
         for start_tag in twigquery::iterate_nodes(&root, &[twigsyntax::HTML_STARTING_TAG]) {
             let Some(selector) = twig_dynamic_component_selector(&start_tag) else {
@@ -149,14 +121,14 @@ impl RewriteQuickFix for AdminComponentTagFix {
             if let Some(candidate) = selector.candidates.iter().find(|candidate| {
                 candidate.name == payload.component && candidate.range == target_range
             }) {
-                builder.replace_range(candidate.range, payload.replacement.clone())?;
+                editor.replace_range(candidate.range, payload.replacement.clone())?;
                 replaced = true;
                 break;
             }
         }
         if !replaced {
             for node in twigquery::iterate_nodes(&root, &[twigsyntax::HTML_TAG]) {
-                let Some(tag) = HtmlTag::cast(node) else {
+                let Some(tag) = HtmlTag::cast(node.clone()) else {
                     continue;
                 };
                 let Some(name) = tag.starting_tag().and_then(|starting| starting.name()) else {
@@ -165,21 +137,15 @@ impl RewriteQuickFix for AdminComponentTagFix {
                 if name.text() != payload.component || name.text_range() != target_range {
                     continue;
                 }
-                builder.replace_range(name.text_range(), payload.replacement.clone())?;
+                editor.rename_html_tag(&node, &payload.replacement)?;
                 replaced = true;
-                if let Some(ending) = tag.ending_tag().and_then(|ending| ending.name())
-                    && ending.text() == payload.component
-                {
-                    builder.replace_range(ending.text_range(), payload.replacement.clone())?;
-                }
                 break;
             }
         }
         if !replaced {
             return Err("component tag is no longer available".into());
         }
-        let edits = builder.finish()?;
-        Ok(single_document_plan(fix, edits))
+        Ok(fix.single_document_plan(editor.finish()?))
     }
 }
 
@@ -214,17 +180,16 @@ impl QuickFix for AdminStaticPropFix {
 impl RewriteQuickFix for AdminStaticPropFix {
     fn build(&self, _ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let payload: AdminStaticPropPayload = fix.fix_payload()?;
-        let node = anchor_node(fix)?;
-        let attribute = node.as_ref().and_then(twigquery::html_attribute_at);
-        let Some(attribute) = attribute.filter(|attribute| {
+        let node = fix.resolve_node()?;
+        let attribute = twigquery::html_attribute_at(&node).filter(|attribute| {
             twigquery::html_attribute_name(attribute).as_deref() == Some(payload.attribute.as_str())
-        }) else {
+        });
+        let Some(attribute) = attribute else {
             return Err("component prop attribute is no longer available".into());
         };
-        let mut builder = Builder::new(fix.document.source());
-        builder.insert(attribute.range_trimmed_trivia().start().into(), ":")?;
-        let edits = builder.finish()?;
-        Ok(single_document_plan(fix, edits))
+        let mut editor = TwigEditor::new(fix.source());
+        editor.prefix_html_attribute(&attribute, ":")?;
+        Ok(fix.single_document_plan(editor.finish()?))
     }
 }
 
@@ -265,8 +230,8 @@ impl CommandQuickFix for AdminPropFix {
         fix: &FixContext,
     ) -> Result<Option<protocol::CommandAction>, BoxError> {
         let payload: AdminPropPayload = fix.fix_payload()?;
-        let node = anchor_node(fix)?;
-        let Some(start_tag) = node.as_ref().and_then(twigquery::starting_html_tag_at) else {
+        let node = fix.resolve_node()?;
+        let Some(start_tag) = twigquery::starting_html_tag_at(&node) else {
             return Err("component start tag is no longer available".into());
         };
         let text = start_tag.text().to_string();
@@ -364,8 +329,7 @@ impl RewriteQuickFix for AdminSlotMigrationFix {
             protocol_text_range(fix.document.line_index(), fix.diagnostic.range)?,
             payload.replacement,
         )?;
-        let edits = builder.finish()?;
-        Ok(single_document_plan(fix, edits))
+        fix.finish_builder(&builder)
     }
 }
 
@@ -411,8 +375,7 @@ impl RewriteQuickFix for AdminI18nTcFix {
         }
         let mut builder = Builder::new(fix.document.source());
         builder.replace(&element, payload.replacement)?;
-        let edits = builder.finish()?;
-        Ok(single_document_plan(fix, edits))
+        fix.finish_builder(&builder)
     }
 }
 
@@ -470,7 +433,7 @@ impl RewriteQuickFix for AdminTwigComponentMigrationFix {
             return Err("administration Twig component tag is unavailable".into());
         };
         let edits = twigmigration::compile(fix.document.source(), &tag, rule)?;
-        Ok(single_document_plan(fix, edits))
+        Ok(fix.single_document_plan(edits))
     }
 }
 
@@ -520,61 +483,26 @@ impl QuickFix for AdminDeclareEmitFix {
 impl RewriteQuickFix for AdminDeclareEmitFix {
     fn build(&self, _ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         use swlsp_parser_js::query as jsquery;
-        use swlsp_parser_js::syntax::{JS_ARRAY, TK_COMMA};
+        use swlsp_parser_js::syntax::JS_ARRAY;
 
         let payload: AdminEmitPayload = fix.fix_payload()?;
         let stale = || -> BoxError { Box::new(HandleError::Stale) };
-        let anchor = anchor_node(fix)?.ok_or_else(stale)?;
+        let anchor = fix.resolve_node()?;
         let (object, _) = crate::diagnostics::component_object(&anchor).ok_or_else(stale)?;
         let literal = format!("'{}'", payload.event);
-        let mut builder = Builder::new(fix.document.source());
+        let mut editor = JsEditor::new(fix.source());
         if let Some(emits) = jsquery::property(&object, "emits") {
             let array = jsquery::property_value(&emits)
                 .filter(|value| value.kind() == JS_ARRAY)
                 .ok_or_else(stale)?;
-            match array.children().last() {
-                Some(last) => builder.insert(
-                    last.range_trimmed_trivia().end().into(),
-                    format!(", {literal}"),
-                )?,
-                // `[]`: before the closing bracket.
-                None => {
-                    builder.insert(u32::from(array.range_trimmed_trivia().end()) - 1, literal)?
-                }
-            }
+            editor.append_array_element(&array, &literal)?;
         } else {
-            let properties = jsquery::properties(&object);
-            let first = properties.first().ok_or_else(stale)?;
-            let indent = crate::diagnostics::line_indent(first);
-            let after = properties.iter().rev().find(|property| {
-                jsquery::property_name(property)
-                    .is_some_and(|name| OPTIONS_BEFORE_EMITS.contains(&name.as_str()))
-            });
-            match after {
-                Some(property) => {
-                    let comma = property
-                        .siblings_with_tokens(swlsp_syntax::rowan::Direction::Next)
-                        .skip(1)
-                        .find(|element| !element.kind().is_trivia())
-                        .filter(|element| element.kind() == TK_COMMA);
-                    match comma {
-                        Some(comma) => builder.insert(
-                            comma.text_range().end().into(),
-                            format!("\n\n{indent}emits: [{literal}],"),
-                        )?,
-                        None => builder.insert(
-                            property.range_trimmed_trivia().end().into(),
-                            format!(",\n\n{indent}emits: [{literal}]"),
-                        )?,
-                    }
-                }
-                None => builder.insert(
-                    first.range_trimmed_trivia().start().into(),
-                    format!("emits: [{literal}],\n\n{indent}"),
-                )?,
-            }
+            editor.insert_object_property(
+                &object,
+                &format!("emits: [{literal}]"),
+                OPTIONS_BEFORE_EMITS,
+            )?;
         }
-        let edits = builder.finish()?;
-        Ok(single_document_plan(fix, edits))
+        Ok(fix.single_document_plan(editor.finish()?))
     }
 }

@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use swlsp_language::LanguageId;
 use swlsp_lsp_protocol as protocol;
-use swlsp_rewrite::{ElementHandle, WorkspacePlan};
-use swlsp_syntax::{SyntaxElement, TextRange, TextSize};
+use swlsp_rewrite::{Builder, DocumentPlan, Edit, ElementHandle, HandleError, WorkspacePlan};
+use swlsp_syntax::{Kind, SyntaxElement, SyntaxNode, TextRange, TextSize};
 
 use crate::context::{BoxError, Context};
 use crate::document::TextDocument;
@@ -72,11 +72,50 @@ pub struct ProblemDefinition {
     pub source: String,
     pub default_severity: protocol::DiagnosticSeverity,
     pub disabled_by_default: bool,
+    /// Inline rule help registered automatically with the inspection; `None`
+    /// when help is registered separately through [`crate::Server::register_rule_help`].
+    pub help: Option<RuleHelp>,
+}
+
+impl ProblemDefinition {
+    pub fn new(
+        id: impl Into<DiagnosticId>,
+        source: impl Into<String>,
+        default_severity: protocol::DiagnosticSeverity,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            source: source.into(),
+            default_severity,
+            disabled_by_default: false,
+            help: None,
+        }
+    }
+
+    pub fn from_rule(rule: &RuleSpec, source: impl Into<String>) -> Self {
+        Self {
+            id: DiagnosticId::from(rule.code),
+            source: source.into(),
+            default_severity: rule.default_severity,
+            disabled_by_default: rule.disabled_by_default,
+            help: Some(rule.help),
+        }
+    }
+
+    pub fn opt_in(mut self) -> Self {
+        self.disabled_by_default = true;
+        self
+    }
+
+    pub fn with_help(mut self, help: RuleHelp) -> Self {
+        self.help = Some(help);
+        self
+    }
 }
 
 /// What to do about one diagnostic code, for people and agents who meet it:
 /// the part of a rule its one-line message cannot carry. Declared next to
-/// the rule and registered with [`crate::Server::register_rule_help`].
+/// the rule via [`RuleSpec`] or registered with [`crate::Server::register_rule_help`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuleHelp {
     pub code: &'static str,
@@ -89,6 +128,73 @@ pub struct RuleHelp {
     /// A way to tell the rule that a finding is intended, beyond switching
     /// the code off or suppressing the line; empty when there is none.
     pub opt_out: &'static str,
+}
+
+/// Complete static declaration of one diagnostic rule: code, default
+/// severity, opt-in flag, and user-facing [`RuleHelp`]. Kept beside the
+/// analyzer that reports it so metadata cannot drift from the rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleSpec {
+    pub code: &'static str,
+    pub default_severity: protocol::DiagnosticSeverity,
+    pub disabled_by_default: bool,
+    pub help: RuleHelp,
+}
+
+impl RuleSpec {
+    pub const fn new(
+        code: &'static str,
+        default_severity: protocol::DiagnosticSeverity,
+        fix: &'static str,
+    ) -> Self {
+        Self {
+            code,
+            default_severity,
+            disabled_by_default: false,
+            help: RuleHelp {
+                code,
+                fix,
+                exceptions: "",
+                opt_out: "",
+            },
+        }
+    }
+
+    pub const fn warning(code: &'static str, fix: &'static str) -> Self {
+        Self::new(code, protocol::DiagnosticSeverity::WARNING, fix)
+    }
+
+    pub const fn error(code: &'static str, fix: &'static str) -> Self {
+        Self::new(code, protocol::DiagnosticSeverity::ERROR, fix)
+    }
+
+    pub const fn info(code: &'static str, fix: &'static str) -> Self {
+        Self::new(code, protocol::DiagnosticSeverity::INFORMATION, fix)
+    }
+
+    pub const fn hint(code: &'static str, fix: &'static str) -> Self {
+        Self::new(code, protocol::DiagnosticSeverity::HINT, fix)
+    }
+
+    /// Marks the rule opt-in (`disabled_by_default = true`).
+    pub const fn opt_in(mut self) -> Self {
+        self.disabled_by_default = true;
+        self
+    }
+
+    pub const fn exceptions(mut self, exceptions: &'static str) -> Self {
+        self.help.exceptions = exceptions;
+        self
+    }
+
+    pub const fn opt_out(mut self, opt_out: &'static str) -> Self {
+        self.help.opt_out = opt_out;
+        self
+    }
+
+    pub fn problem_definition(&self, source: &str) -> ProblemDefinition {
+        ProblemDefinition::from_rule(self, source)
+    }
 }
 
 /// Which clients an inspection is presented to.
@@ -136,23 +242,60 @@ pub struct InspectionSpec {
 }
 
 impl InspectionSpec {
+    /// Starts a framework inspection spec whose rules come from
+    /// `DeclaredAnalyzer::RULES` or [`Self::definition_with_rules`].
+    pub const fn new(
+        id: &'static str,
+        description: &'static str,
+        domain: &'static str,
+        languages: &'static [LanguageId],
+        source: &'static str,
+    ) -> Self {
+        Self {
+            id,
+            description,
+            domain,
+            scope: InspectionScope::Framework,
+            languages,
+            source,
+            codes: &[],
+        }
+    }
+
+    pub const fn scope(mut self, scope: InspectionScope) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    pub const fn codes(mut self, codes: &'static [&'static str]) -> Self {
+        self.codes = codes;
+        self
+    }
+
     pub fn definition(&self) -> InspectionDefinition {
+        self.definition_with_rules(&[])
+    }
+
+    pub fn definition_with_rules(&self, rules: &[RuleSpec]) -> InspectionDefinition {
+        let mut problems: Vec<ProblemDefinition> = self
+            .codes
+            .iter()
+            .map(|code| {
+                ProblemDefinition::new(*code, self.source, protocol::DiagnosticSeverity::WARNING)
+            })
+            .collect();
+        problems.extend(
+            rules
+                .iter()
+                .map(|rule| rule.problem_definition(self.source)),
+        );
         InspectionDefinition {
             id: self.id.to_owned(),
             description: self.description,
             domain: self.domain,
             scope: self.scope,
             languages: self.languages.to_vec(),
-            problems: self
-                .codes
-                .iter()
-                .map(|code| ProblemDefinition {
-                    id: DiagnosticId::from(*code),
-                    source: self.source.to_owned(),
-                    default_severity: protocol::DiagnosticSeverity::WARNING,
-                    disabled_by_default: false,
-                })
-                .collect(),
+            problems,
         }
     }
 }
@@ -193,6 +336,61 @@ pub struct Problem {
 pub const REMOVE_ELEMENT_FIX_ID: &str = "remove-reported-element";
 
 impl Problem {
+    /// Creates a problem for `code` at `range` with `message`; severity and
+    /// source fall back to the inspection's [`ProblemDefinition`].
+    pub fn new(
+        code: impl Into<DiagnosticId>,
+        range: TextRange,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: code.into(),
+            range,
+            message: message.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Creates a problem for a declared [`RuleSpec`].
+    pub fn from_rule(rule: &RuleSpec, range: TextRange, message: impl Into<String>) -> Self {
+        Self::new(rule.code, range, message)
+    }
+
+    pub fn with_element(mut self, element: impl Into<SyntaxElement>) -> Self {
+        self.element = Some(element.into());
+        self
+    }
+
+    pub fn with_severity(mut self, severity: protocol::DiagnosticSeverity) -> Self {
+        self.severity = Some(severity);
+        self
+    }
+
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = source.into();
+        self
+    }
+
+    pub fn with_tag(mut self, tag: protocol::DiagnosticTag) -> Self {
+        self.tags.push(tag);
+        self
+    }
+
+    pub fn with_related(mut self, info: protocol::DiagnosticRelatedInformation) -> Self {
+        self.related_information.push(info);
+        self
+    }
+
+    pub fn with_fix(mut self, fix: BoundFix) -> Self {
+        self.fixes.push(fix);
+        self
+    }
+
+    pub fn with_fixes(mut self, fixes: impl IntoIterator<Item = BoundFix>) -> Self {
+        self.fixes.extend(fixes);
+        self
+    }
+
     /// Offer removal of a complete statement or declaration. The diagnostic
     /// can still highlight a smaller range, such as the declaration's name.
     pub fn with_removal(mut self, node: swlsp_syntax::SyntaxNode, title: &str) -> Self {
@@ -298,6 +496,33 @@ pub struct FixPresentation {
     pub resolution: FixResolution,
 }
 
+impl FixPresentation {
+    /// A preferred, eager quick fix.
+    pub fn quick_fix(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            kind: Some(protocol::CodeActionKind::QUICKFIX),
+            preferred: true,
+            resolution: FixResolution::Eager,
+        }
+    }
+
+    pub fn preferred(mut self, preferred: bool) -> Self {
+        self.preferred = preferred;
+        self
+    }
+
+    pub fn lazy(mut self) -> Self {
+        self.resolution = FixResolution::Lazy;
+        self
+    }
+
+    pub fn resolution(mut self, resolution: FixResolution) -> Self {
+        self.resolution = resolution;
+        self
+    }
+}
+
 /// A quick fix. It is implemented as a structural rewrite
 /// ([`RewriteQuickFix`]) or, when editor interaction is genuinely required,
 /// as a command ([`CommandQuickFix`]).
@@ -373,6 +598,76 @@ impl FixContext {
     /// `T::default()`.
     pub fn fix_payload<T: DeserializeOwned + Default>(&self) -> Result<T, BoxError> {
         decode_fix_value(self.fix_payload.as_ref(), "fix payload")
+    }
+
+    /// The source text of the fix document.
+    pub fn source(&self) -> &str {
+        self.document.source()
+    }
+
+    /// Resolves the fix anchor against the current document snapshot.
+    pub fn resolve_anchor(&self) -> Result<SyntaxElement, BoxError> {
+        let Some(language) = self.document.language else {
+            return Err(Box::new(HandleError::Stale));
+        };
+        let Some(tree) = self.document.tree() else {
+            return Err(Box::new(HandleError::Missing));
+        };
+        Ok(self
+            .anchor
+            .resolve(&self.document.uri, self.document.version, language, tree)?)
+    }
+
+    /// Resolves the fix anchor as a syntax node (a token resolves to its parent).
+    pub fn resolve_node(&self) -> Result<SyntaxNode, BoxError> {
+        match self.resolve_anchor()? {
+            SyntaxElement::Node(node) => Ok(node),
+            SyntaxElement::Token(token) => token
+                .parent()
+                .ok_or_else(|| Box::new(HandleError::Stale) as BoxError),
+        }
+    }
+
+    /// Resolves the anchor or its nearest ancestor of `kind`.
+    pub fn resolve_ancestor(&self, kind: Kind) -> Result<SyntaxNode, BoxError> {
+        self.resolve_node()?
+            .ancestors()
+            .find(|node| node.kind() == kind)
+            .ok_or_else(|| Box::new(HandleError::Stale) as BoxError)
+    }
+
+    /// Converts the diagnostic's UTF-16 protocol range to byte offsets in
+    /// `self.document`.
+    pub fn diagnostic_range(&self) -> Result<TextRange, BoxError> {
+        let index = self.document.line_index();
+        let range = self.diagnostic.range;
+        let start = index.offset_utf16(range.start.line, range.start.character);
+        let end = index.offset_utf16(range.end.line, range.end.character);
+        if end < start {
+            return Err(format!("invalid range {start}..{end}: end precedes start").into());
+        }
+        Ok(TextRange::new(TextSize::from(start), TextSize::from(end)))
+    }
+
+    /// A versioned single-document plan for `self.document`.
+    pub fn single_document_plan(&self, edits: Vec<Edit>) -> WorkspacePlan {
+        WorkspacePlan {
+            documents: vec![
+                DocumentPlan::new(
+                    self.document.uri.clone(),
+                    Some(self.document.version),
+                    self.document.source_arc().clone(),
+                    edits,
+                )
+                .with_line_index(self.document.line_index_arc().clone()),
+            ],
+            ..WorkspacePlan::default()
+        }
+    }
+
+    /// Validates `builder` and wraps its edits in a single-document plan.
+    pub fn finish_builder(&self, builder: &Builder) -> Result<WorkspacePlan, BoxError> {
+        Ok(self.single_document_plan(builder.finish()?))
     }
 }
 
@@ -468,6 +763,17 @@ impl InspectionRegistry {
             }
             if problem.source.is_empty() {
                 return Err(format!("diagnostic {:?} has no source", problem.id.0));
+            }
+            if let Some(help) = problem.help {
+                if help.code != problem.id.0 {
+                    return Err(format!(
+                        "diagnostic {:?} has mismatched help code {:?}",
+                        problem.id.0, help.code
+                    ));
+                }
+                if help.fix.trim().is_empty() {
+                    return Err(format!("diagnostic {:?} has empty help text", problem.id.0));
+                }
             }
             if problems.contains_key(&problem.id) {
                 return Err(format!(

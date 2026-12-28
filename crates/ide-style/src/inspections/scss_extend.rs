@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use swlsp_indexer::WorkspaceSymbolCatalog;
 use swlsp_language::LanguageId;
-use swlsp_lsp::{
-    DiagnosticId, Inspection, InspectionDefinition, InspectionScope, ProblemDefinition,
-};
+use swlsp_lsp::{Inspection, InspectionDefinition, InspectionScope, ProblemDefinition};
 use swlsp_lsp_protocol::DiagnosticSeverity;
 
 use crate::diagnostics::{
@@ -28,12 +26,11 @@ pub fn new_scss_extend(
             domain: "scss",
             scope: InspectionScope::Framework,
             languages: vec![LanguageId::Scss],
-            problems: vec![ProblemDefinition {
-                id: DiagnosticId::from(SCSS_EXTEND_MISSING_CODE),
-                source: "scss".to_owned(),
-                default_severity: DiagnosticSeverity::ERROR,
-                disabled_by_default: false,
-            }],
+            problems: vec![ProblemDefinition::new(
+                SCSS_EXTEND_MISSING_CODE,
+                "scss",
+                DiagnosticSeverity::ERROR,
+            )],
         },
         analyzers: vec![Arc::new(ScssExtendAnalyzer::new(styles, readiness))],
         fixes: Vec::new(),

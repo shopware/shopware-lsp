@@ -232,12 +232,6 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "Guard an optional entity with EntityDefinition.has('name'); has() is not checked.",
     ),
     help(
-        "shopware.snippet.core-collision",
-        "Prefix translation keys with the plugin name to keep the core text unchanged. Follow the related location to compare the original.",
-        "Requires an indexed core definition of the same key in the same application and locale. Other plugins and different locales are excluded.",
-        "Disable the hint for the files that deliberately override core text.",
-    ),
-    help(
         "shopware.theme.deprecated-text",
         "Move the texts into the theme's Administration snippets under the keys the theme manager builds: sw-theme.<theme>.<tab>.<block>.<section>.<field>.label. The quick fix writes the snippet files and removes the texts from theme.json, as bin/console theme:migrate-translations <theme> --strip does. Texts a snippet file already has win.",
         "Only reported when every Shopware version the theme supports is 6.7.1 or newer: older ones show the texts of theme.json. The label of a block or section without a field has no key and is not reported. The fix is not offered when the theme's technical name or a theme it inherits from is unknown.",

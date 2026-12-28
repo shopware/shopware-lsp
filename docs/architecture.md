@@ -197,6 +197,7 @@ See [`parser-architecture.md`](parser-architecture.md).
 | `cli-core` | Workspace-independent CLI runner (`args`, `serve`, `check`, `session`, feature commands), accepting a `ServerFactory` so `crates/cli` stays a thin binary wrapper |
 | `mcp` | Stdio MCP server (`rmcp`) exposing tools, prompts, skills, and resources over the shared `CliSession` |
 | `rewrite` | Validated immutable source edits, `ElementHandle`, `WorkspacePlan` |
+| `js-rewrite`, `twig-rewrite` | Composable lossless CST editors for JavaScript/TypeScript (`JsEditor`) and Twig/HTML (`TwigEditor`), mirroring `php-rewrite` |
 | `projectconfig` | Committed and editor configuration, domains, diagnostic policy, JSON schema, structural fingerprint |
 | `projectdetect` | Is this root a Shopware or Symfony project? |
 | `phar` | Reads `.phar` archives without invoking PHP |
@@ -707,7 +708,8 @@ For a new contributor:
    - [`indexing.md`](indexing.md) — scanning, repositories, persistence
    - [`lsp-server.md`](lsp-server.md) — protocol, providers, documents
    - [`diagnostics-pipeline.md`](diagnostics-pipeline.md) — inspections and
-     quick fixes
+     quick fixes ([`writing-diagnostics.md`](writing-diagnostics.md) for the
+     authoring cookbook)
    - [`refactoring-engine.md`](refactoring-engine.md) — edits and workspace
      plans
    - [`php-semantic-engine.md`](php-semantic-engine.md) — the PHP pipeline

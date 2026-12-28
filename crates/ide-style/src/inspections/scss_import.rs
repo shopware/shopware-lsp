@@ -29,18 +29,12 @@ pub fn new_scss_import(project_root: impl Into<String>) -> Arc<dyn Inspection> {
             scope: InspectionScope::Framework,
             languages: vec![LanguageId::Scss],
             problems: vec![
-                ProblemDefinition {
-                    id: DiagnosticId::from(SCSS_IMPORT_EXTENSION_CODE),
-                    source: "scss".to_owned(),
-                    default_severity: DiagnosticSeverity::WARNING,
-                    disabled_by_default: false,
-                },
-                ProblemDefinition {
-                    id: DiagnosticId::from(SCSS_IMPORT_MISSING_CODE),
-                    source: "scss".to_owned(),
-                    default_severity: DiagnosticSeverity::ERROR,
-                    disabled_by_default: false,
-                },
+                ProblemDefinition::new(
+                    SCSS_IMPORT_EXTENSION_CODE,
+                    "scss",
+                    DiagnosticSeverity::WARNING,
+                ),
+                ProblemDefinition::new(SCSS_IMPORT_MISSING_CODE, "scss", DiagnosticSeverity::ERROR),
             ],
         },
         analyzers: vec![

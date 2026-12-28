@@ -41,12 +41,11 @@ pub(crate) fn new_scss_css_variable_from(
             domain: "scss",
             scope: InspectionScope::Framework,
             languages: vec![LanguageId::Scss],
-            problems: vec![ProblemDefinition {
-                id: DiagnosticId::from(SCSS_PREFER_CSS_VARIABLE_CODE),
-                source: "scss".to_owned(),
-                default_severity: DiagnosticSeverity::HINT,
-                disabled_by_default: false,
-            }],
+            problems: vec![ProblemDefinition::new(
+                SCSS_PREFER_CSS_VARIABLE_CODE,
+                "scss",
+                DiagnosticSeverity::HINT,
+            )],
         },
         analyzers: vec![Arc::new(ScssCssVariableAnalyzer::new(variables, versions))],
         fixes: vec![Arc::new(RewriteNodeFix)],

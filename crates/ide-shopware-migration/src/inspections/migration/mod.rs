@@ -121,11 +121,12 @@ pub fn new_shopware_migration_inspections(
                 languages: vec![LanguageId::Php],
                 problems: codes
                     .iter()
-                    .map(|code| ProblemDefinition {
-                        id: DiagnosticId::from(*code),
-                        source: "shopware-rector".to_owned(),
-                        default_severity: protocol::DiagnosticSeverity::WARNING,
-                        disabled_by_default: false,
+                    .map(|code| {
+                        ProblemDefinition::new(
+                            *code,
+                            "shopware-rector",
+                            protocol::DiagnosticSeverity::WARNING,
+                        )
                     })
                     .collect(),
             },

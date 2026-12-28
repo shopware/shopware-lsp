@@ -21,6 +21,8 @@ swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-rewrite = { path = "../rewrite" }
+swlsp-js-rewrite = { path = "../js-rewrite" }
+swlsp-twig-rewrite = { path = "../twig-rewrite" }
 swlsp-shopware = { path = "../shopware" }
 swlsp-snippet = { path = "../snippet" }
 swlsp-suggestion = { path = "../suggestion" }

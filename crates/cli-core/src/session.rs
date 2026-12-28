@@ -528,6 +528,27 @@ impl CliSession {
         Ok(document)
     }
 
+    pub fn update_document(
+        &self,
+        document: &mut CliDocument,
+        source: String,
+    ) -> Result<(), CliError> {
+        document.version += 1;
+        document.source = source;
+        self.client
+            .notify(
+                "textDocument/didChange",
+                json!({
+                    "textDocument": {
+                        "uri": document.uri,
+                        "version": document.version,
+                    },
+                    "contentChanges": [{"text": document.source}],
+                }),
+            )
+            .map_err(|error| CliError::fail(format!("update document: {error}")))
+    }
+
     pub fn close_document(&self, document: &CliDocument) -> Result<(), CliError> {
         self.client
             .notify(
@@ -555,8 +576,18 @@ impl CliSession {
         path: &str,
         inspect: impl FnOnce(&CliDocument) -> Result<T, CliError>,
     ) -> Result<T, CliError> {
-        let document = self.open_document(path)?;
-        let result = inspect(&document);
+        self.with_document_mut(path, |document| inspect(document))
+    }
+
+    /// Opens `path`, runs `inspect` with mutable access (for in-memory
+    /// `didChange` updates) and closes it again.
+    pub fn with_document_mut<T>(
+        &self,
+        path: &str,
+        inspect: impl FnOnce(&mut CliDocument) -> Result<T, CliError>,
+    ) -> Result<T, CliError> {
+        let mut document = self.open_document(path)?;
+        let result = inspect(&mut document);
         match (result, self.close_document(&document)) {
             (Ok(result), Ok(())) => Ok(result),
             (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),

@@ -21,7 +21,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, TextDocument};
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
 
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 
@@ -30,6 +30,8 @@ pub trait ProjectAnalysis: Sized + Send + Sync + 'static {
     type Summary: Send + Sync + 'static;
 
     const INSPECTION: InspectionSpec;
+    /// Self-describing rules for this project analysis (see [`DeclaredAnalyzer::RULES`]).
+    const RULES: &'static [RuleSpec] = &[];
 
     /// The combined revision of every input [`Self::analyze`] reads besides
     /// the document itself; a change of any input must change it.
@@ -144,4 +146,5 @@ impl<P: ProjectAnalysis> ProblemAnalyzer for Project<P> {
 
 impl<P: ProjectAnalysis> DeclaredAnalyzer for Project<P> {
     const INSPECTION: InspectionSpec = P::INSPECTION;
+    const RULES: &'static [RuleSpec] = P::RULES;
 }

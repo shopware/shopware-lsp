@@ -26,6 +26,7 @@ swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-types = { path = "../php-types" }
 swlsp-rewrite = { path = "../rewrite" }
+swlsp-js-rewrite = { path = "../js-rewrite" }
 swlsp-shopware = { path = "../shopware" }
 swlsp-sql = { path = "../sql" }
 swlsp-symfony = { path = "../symfony" }
