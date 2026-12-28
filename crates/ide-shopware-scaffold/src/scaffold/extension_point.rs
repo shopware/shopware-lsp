@@ -212,7 +212,7 @@ fn class_source(
 }
 
 /// Orders the block of `use` lines by name.
-fn sorted_imports(source: &str) -> String {
+pub(super) fn sorted_imports(source: &str) -> String {
     let lines: Vec<&str> = source.split('\n').collect();
     let is_import = |line: &&str| line.starts_with("use ");
     let Some(start) = lines.iter().position(is_import) else {

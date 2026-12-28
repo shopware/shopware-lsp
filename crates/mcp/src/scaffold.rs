@@ -98,6 +98,8 @@ struct ScaffoldOutput {
     diff: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     shopware_version: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -347,6 +349,10 @@ fn call_command<Request: Serialize, Response: serde::de::DeserializeOwned + Defa
         .map_err(|error| CliError::fail(format!("{command}: {}", error.message)))
 }
 
+/// A scaffold that creates more files than this lists them instead of
+/// repeating their content.
+const MOST_SHOWN_FILES: usize = 8;
+
 fn scaffold_tool(runtime: &ToolCall<'_>, input: ScaffoldInput) -> Result<ScaffoldOutput, CliError> {
     let family = input.family.trim().to_lowercase();
     if family != "shopware" && family != "symfony" {
@@ -362,7 +368,7 @@ fn scaffold_tool(runtime: &ToolCall<'_>, input: ScaffoldInput) -> Result<Scaffol
     }
     runtime.with_session(|session| {
         let directory_uri = swlsp_uriutil::file_uri(&directory);
-        let (edit, primary, version) = if family == "symfony" {
+        let (edit, primary, version, notes) = if family == "symfony" {
             let response: scaffold::SymfonyScaffoldResponse = call_command(
                 session,
                 scaffold::CREATE_SYMFONY_SCAFFOLD_COMMAND,
@@ -379,6 +385,7 @@ fn scaffold_tool(runtime: &ToolCall<'_>, input: ScaffoldInput) -> Result<Scaffol
                 )),
                 response.file_uri,
                 String::new(),
+                Vec::new(),
             )
         } else {
             let response: scaffold::ShopwareResponse = call_command(
@@ -395,9 +402,17 @@ fn scaffold_tool(runtime: &ToolCall<'_>, input: ScaffoldInput) -> Result<Scaffol
                 response.edit,
                 response.primary_file_uri,
                 response.shopware_version,
+                response.notes,
             )
         };
-        let (files, diff) = apply_mcp_workspace_edit(runtime, session, edit.as_ref(), input.write)?;
+        let Some(edit) = &edit else {
+            return Err(CliError::fail("command returned no workspace edit"));
+        };
+        let created = created_uris(edit);
+        let listed = created.len() > MOST_SHOWN_FILES;
+        let (files, diff) = write_edit(runtime, session, edit, input.write, |uri| {
+            !listed || !created.contains(&uri) || uri == primary
+        })?;
         Ok(ScaffoldOutput {
             family: family.clone(),
             kind: kind.clone(),
@@ -406,6 +421,7 @@ fn scaffold_tool(runtime: &ToolCall<'_>, input: ScaffoldInput) -> Result<Scaffol
             files,
             diff,
             shopware_version: version,
+            notes,
         })
     })
 }

@@ -16,6 +16,7 @@ use swlsp_php::PhpIndex;
 use swlsp_shopware_dal::Index as DalIndex;
 use swlsp_shopware_entityschema::IndexedCatalog;
 
+mod entity_pages;
 mod entity_schema;
 mod entity_spec_completion;
 mod extension_point;

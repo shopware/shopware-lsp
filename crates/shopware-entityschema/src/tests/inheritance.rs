@@ -285,6 +285,53 @@ fn translated_inheritance_keeps_facade_and_storage_flags_separate() {
 }
 
 #[test]
+fn a_loaded_translated_field_becomes_api_aware_in_both_definitions() {
+    let imported = |api_aware: bool, facade: Option<bool>| {
+        let spec = complete_spec(EntitySpec {
+            mode: "new".into(),
+            namespace: "Acme\\Catalog".into(),
+            class_name: "Product".into(),
+            entity_name: "acme_product".into(),
+            fields: vec![
+                field("id", FIELD_ID),
+                FieldSpec {
+                    translated: true,
+                    api_aware,
+                    translation_api_aware: facade,
+                    ..stored("name", FIELD_STRING, "name", "name")
+                },
+            ],
+            ..EntitySpec::default()
+        });
+        attach_translation(
+            import_definition(&render_definition(&spec).unwrap(), None).unwrap(),
+            import_translation_definition(&render_translation_definition(&spec).unwrap(), None)
+                .unwrap(),
+        )
+    };
+    let mut spec = imported(false, None);
+    for field in &mut spec.fields {
+        if field.property_name == "name" {
+            assert_eq!(field.translation_api_aware, None);
+            field.api_aware = true;
+        }
+    }
+    let parent = render_definition(&spec).unwrap();
+    assert!(
+        parent.contains("new TranslatedField('name'))->addFlags(new ApiAware())"),
+        "{parent}"
+    );
+
+    // A facade that differs from its storage field keeps its own value.
+    let spec = imported(false, Some(true));
+    let name = field_by_property(&spec.fields, "name");
+    assert_eq!(
+        (name.api_aware, name.translation_api_aware),
+        (false, Some(true))
+    );
+}
+
+#[test]
 fn rewrite_inheritance_aware_method_is_safe_and_reversible() {
     let base = complete_spec(EntitySpec {
         mode: "edit".into(),

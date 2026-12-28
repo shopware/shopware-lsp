@@ -206,6 +206,8 @@
     "shopware/plugin",
     "shopware/scheduled-task",
     "shopware/service-decorator",
+    "shopware/store-api-route",
+    "shopware/storefront-page",
     "shopware/system-config",
     "symfony/command",
     "symfony/compiler-pass",

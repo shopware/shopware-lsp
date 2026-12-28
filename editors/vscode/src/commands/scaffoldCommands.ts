@@ -19,6 +19,7 @@ interface ShopwareScaffoldCreation {
   edit: ProtocolWorkspaceEdit;
   primaryFileUri: string;
   shopwareVersion?: string;
+  notes?: string[];
 }
 
 interface ScaffoldOffer {
@@ -409,7 +410,7 @@ async function createShopwareNewFile(
     ? ` for Shopware ${result.shopwareVersion}`
     : '';
   vscode.window.showInformationMessage(
-    `Created ${scaffold.label}${version}`,
+    [`Created ${scaffold.label}${version}.`, ...result.notes ?? []].join(' '),
   );
 }
 

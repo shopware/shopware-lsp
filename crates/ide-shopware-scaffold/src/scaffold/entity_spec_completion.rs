@@ -49,11 +49,14 @@ pub(crate) fn complete_identity(spec: &mut EntitySpec, plugin: &es::PluginContex
         && spec.definition_kind == es::DEFINITION_ENTITY
         && !spec.fields.iter().any(|field| field.kind == es::FIELD_ID)
     {
+        // Customers who may read a record need to refer to it.
+        let api_aware = spec.fields.iter().any(|field| field.api_aware);
         spec.fields.insert(
             0,
             FieldSpec {
                 id: "id".to_owned(),
                 kind: es::FIELD_ID.to_owned(),
+                api_aware,
                 editable: true,
                 ..FieldSpec::default()
             },
