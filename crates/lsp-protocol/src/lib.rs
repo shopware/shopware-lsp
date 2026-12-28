@@ -1591,6 +1591,10 @@ pub const SEMANTIC_MODIFIER_DEFAULT_LIBRARY: u32 = 1 << 6;
 /// Twig member origins extend the legend without changing the base token types.
 pub const SEMANTIC_MODIFIER_CMS_CONFIG: u32 = 1 << 7;
 pub const SEMANTIC_MODIFIER_PHP_MEMBER: u32 = 1 << 8;
+/// An SCSS variable of one block, mixin or function.
+pub const SEMANTIC_MODIFIER_LOCAL: u32 = 1 << 9;
+/// An SCSS variable that is a field of a `theme.json`.
+pub const SEMANTIC_MODIFIER_THEME_CONFIG: u32 = 1 << 10;
 
 /// Modifier names in bit order.
 pub const SEMANTIC_TOKEN_MODIFIERS: &[&str] = &[
@@ -1603,6 +1607,8 @@ pub const SEMANTIC_TOKEN_MODIFIERS: &[&str] = &[
     "defaultLibrary",
     "cmsConfig",
     "phpMember",
+    "local",
+    "themeConfig",
 ];
 
 impl SemanticTokensLegend {

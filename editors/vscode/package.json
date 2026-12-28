@@ -53,6 +53,39 @@
       {
         "id": "phpMember",
         "description": "Twig property or method resolved to a PHP member."
+      },
+      {
+        "id": "local",
+        "description": "SCSS variable of one block, mixin or function."
+      },
+      {
+        "id": "themeConfig",
+        "description": "SCSS variable that is a field of a Shopware theme.json."
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "scss",
+        "scopes": {
+          "parameter": [
+            "variable.parameter.scss"
+          ],
+          "variable": [
+            "variable.scss"
+          ],
+          "variable.themeConfig": [
+            "variable.other.constant.scss"
+          ],
+          "variable.defaultLibrary": [
+            "support.variable.scss"
+          ],
+          "function": [
+            "entity.name.function.scss"
+          ],
+          "function.defaultLibrary": [
+            "support.function.scss"
+          ]
+        }
       }
     ],
     "configuration": {
@@ -406,6 +439,16 @@
     "configurationDefaults": {
       "emmet.includeLanguages": {
         "twig": "html"
+      },
+      "editor.semanticTokenColorCustomizations": {
+        "rules": {
+          "parameter:scss": {
+            "italic": true
+          },
+          "variable.local:scss": {
+            "italic": true
+          }
+        }
       }
     },
     "snippets": [

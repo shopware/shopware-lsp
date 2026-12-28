@@ -23,7 +23,7 @@ use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_uriutil::filepath;
 
 use crate::callables::DocumentCallables;
-use crate::modules::{ModuleSource, is_same_file, touches};
+use crate::modules::{ModuleSource, argument_name, is_package, is_same_file, touches};
 use crate::refactor::{lower_ext, protocol_range};
 use crate::variables::DocumentVariables;
 
@@ -424,12 +424,6 @@ fn target_at(sheet: &Sheet<'_>, offset: u32) -> Option<Target> {
     })
 }
 
-/// The name of a named argument (`$name: value`) without its `$`.
-fn argument_name(argument: ByteRange, name: &str) -> ByteRange {
-    let start = argument.start + 1;
-    ByteRange::new(start, start + name.len() as u32)
-}
-
 struct Rename<'a> {
     ctx: &'a Context,
     index: &'a Index,
@@ -480,9 +474,7 @@ impl Rename<'_> {
 
     /// Whether `path` belongs to an installed package.
     fn is_package(&self, path: &str) -> bool {
-        self.relative(path)
-            .split('/')
-            .any(|part| matches!(part, "vendor" | "node_modules"))
+        is_package(self.project_root, path)
     }
 
     /// A theme's field is also its key in the saved configuration and in

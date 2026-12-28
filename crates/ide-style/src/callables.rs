@@ -47,6 +47,14 @@ impl<'a> DocumentCallables<'a> {
             .find(|definition| touches(definition.range, offset))
     }
 
+    /// Whether the open document itself defines the mixin or function `name`.
+    pub fn defines(&self, kind: CallableKind, name: &str) -> bool {
+        let normalized = normalize_variable_name(name);
+        self.analysis.definitions.iter().any(|definition| {
+            definition.kind == kind && normalize_variable_name(&definition.name) == normalized
+        })
+    }
+
     pub fn source(&self, call: &Call) -> ModuleSource {
         self.modules.source(call.namespace.as_deref())
     }

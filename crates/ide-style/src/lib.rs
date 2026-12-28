@@ -11,6 +11,7 @@ pub mod inspections;
 mod modules;
 pub mod refactor;
 pub mod reference;
+pub mod semantic;
 pub mod signature;
 mod variables;
 
@@ -194,6 +195,10 @@ fn register(server: &Registrar<'_>, s: &Services) {
         styles.clone(),
     )));
     server.references(Arc::new(crate::reference::VariableReferenceProvider::new(
+        styles.clone(),
+    )));
+    server.semantic_tokens(Arc::new(crate::semantic::ScssSymbolProvider::new(
+        s.root.clone(),
         styles.clone(),
     )));
     server.rename(Arc::new(crate::refactor::ScssRenameProvider::new(

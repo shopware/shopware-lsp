@@ -51,6 +51,8 @@ pub struct LocalVariable {
     /// Where its declaration ends. An earlier use in the scope means an
     /// outer variable.
     pub visible_from: u32,
+    /// Whether it is a parameter of a mixin, function or content block.
+    pub is_parameter: bool,
 }
 
 impl LocalVariable {
@@ -181,18 +183,18 @@ impl Resolver<'_> {
                 let end = end_of(node, SCSS_VARIABLE_DECLARATION);
                 match self.assigned(&name, range.start) {
                     Some(target) => self.push(name, range, target, false),
-                    None => self.declare_local(name, range, end),
+                    None => self.declare_local(name, range, end, false),
                 }
             }
             Role::Parameter => {
-                self.declare_local(name, range, end_of(node, SCSS_ARGUMENT));
+                self.declare_local(name, range, end_of(node, SCSS_ARGUMENT), true);
             }
             Role::LoopVariable => {
                 let rule = node.ancestor_or_self_of_kind(SCSS_AT_RULE);
                 let body = rule
                     .and_then(|rule| rule.children().find(|child| child.kind() == SCSS_BLOCK))
                     .map_or(range.end, |block| block.text_range().start().into());
-                self.declare_local(name, range, body);
+                self.declare_local(name, range, body, false);
             }
             Role::ModuleMember => {
                 if let Some(namespace) = module_namespace(node) {
@@ -251,7 +253,7 @@ impl Resolver<'_> {
             return target.clone();
         }
         let target = match top_level {
-            Some(top) if !self.exports_globals => self.new_local(name, top, visible_from),
+            Some(top) if !self.exports_globals => self.new_local(name, top, visible_from, false),
             _ => VariableTarget::Global,
         };
         if let Some(top) = top_level {
@@ -262,11 +264,17 @@ impl Resolver<'_> {
         target
     }
 
-    fn declare_local(&mut self, name: String, range: ByteRange, visible_from: u32) {
+    fn declare_local(
+        &mut self,
+        name: String,
+        range: ByteRange,
+        visible_from: u32,
+        is_parameter: bool,
+    ) {
         let Some(scope) = self.scopes.len().checked_sub(1) else {
             return;
         };
-        let target = self.new_local(&name, scope, visible_from);
+        let target = self.new_local(&name, scope, visible_from, is_parameter);
         self.scopes[scope].names.insert(
             normalize_variable_name(&name),
             (target.clone(), visible_from),
@@ -274,11 +282,18 @@ impl Resolver<'_> {
         self.push(name, range, target, true);
     }
 
-    fn new_local(&mut self, name: &str, scope: usize, visible_from: u32) -> VariableTarget {
+    fn new_local(
+        &mut self,
+        name: &str,
+        scope: usize,
+        visible_from: u32,
+        is_parameter: bool,
+    ) -> VariableTarget {
         self.result.locals.push(LocalVariable {
             name: name.to_owned(),
             scope: self.scopes[scope].range,
             visible_from,
+            is_parameter,
         });
         VariableTarget::Local(self.result.locals.len() - 1)
     }

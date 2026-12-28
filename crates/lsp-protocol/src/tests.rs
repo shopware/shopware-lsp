@@ -259,7 +259,7 @@ fn misc_shapes_serialize_compactly() {
     );
     assert_eq!(
         encode(&SemanticTokensLegend::shopware()),
-        json!({"tokenTypes": ["keyword", "property", "type", "variable", "string", "number", "class", "function", "operator", "namespace", "interface", "enum", "enumMember", "method", "parameter"], "tokenModifiers": ["declaration", "readonly", "static", "abstract", "deprecated", "modification", "defaultLibrary", "cmsConfig", "phpMember"]})
+        json!({"tokenTypes": ["keyword", "property", "type", "variable", "string", "number", "class", "function", "operator", "namespace", "interface", "enum", "enumMember", "method", "parameter"], "tokenModifiers": ["declaration", "readonly", "static", "abstract", "deprecated", "modification", "defaultLibrary", "cmsConfig", "phpMember", "local", "themeConfig"]})
     );
     assert_eq!(
         SEMANTIC_TOKEN_TYPES[SEMANTIC_TOKEN_OPERATOR as usize],
@@ -268,6 +268,8 @@ fn misc_shapes_serialize_compactly() {
     for (bit, name) in [
         (SEMANTIC_MODIFIER_CMS_CONFIG, "cmsConfig"),
         (SEMANTIC_MODIFIER_PHP_MEMBER, "phpMember"),
+        (SEMANTIC_MODIFIER_LOCAL, "local"),
+        (SEMANTIC_MODIFIER_THEME_CONFIG, "themeConfig"),
     ] {
         assert_eq!(
             SEMANTIC_TOKEN_MODIFIERS[bit.trailing_zeros() as usize],

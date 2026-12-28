@@ -2151,6 +2151,37 @@ Some things are not known without a running shop:
 - [Rename](#scss-rename) of the function and its parameters
 - All of this works in the interpolations of a string (`"#{name()}"`) too
 
+### SCSS Semantic Highlighting
+
+Semantic tokens show what the names in `.scss` files and the style sections of
+`.vue` files stand for. Names without a token keep the color of the syntax
+highlighting.
+
+| Name | Token |
+| --- | --- |
+| Parameter, and the named argument of a call | `parameter` |
+| Local variable, loop variables included | `variable.local` |
+| Field of a `theme.json` | `variable.themeConfig` |
+| Variable of an installed package, such as Shopware or Bootstrap | `variable.defaultLibrary` |
+| Mixin or function a stylesheet defines | `function` |
+| Mixin or function of an installed package | `function.defaultLibrary` |
+
+Definitions have the `declaration` modifier too. Your own global variables and
+the functions of CSS and Sass, such as `calc()` or `darken()`, have no token.
+
+In VS Code, parameters and local variables are italic, and fields of a
+`theme.json` have the color of constants. The standard themes use one color for
+all functions. Change any of this in the settings:
+
+```json
+"editor.semanticTokenColorCustomizations": {
+  "rules": {
+    "function:scss": { "bold": true },
+    "*.defaultLibrary:scss": "#808080"
+  }
+}
+```
+
 ### SCSS Rename
 
 Rename changes a variable, parameter, mixin or function in every stylesheet that
@@ -2812,7 +2843,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, hover, signature help, go-to-definition, variable, mixin and function references and rename, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, hover, signature help, go-to-definition, semantic highlighting, variable, mixin and function references and rename, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 
