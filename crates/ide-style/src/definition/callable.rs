@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use swlsp_lsp::{Context, DefinitionRequest, GotoDefinitionProvider};
 use swlsp_lsp_protocol as protocol;
-use swlsp_style::{Index, shares_style_area};
+use swlsp_style::Index;
 
 use crate::callables::DocumentCallables;
 use crate::definition::common::{ext_lower, request_offset, request_uri};
-use crate::modules::{ModuleSource, location};
+use crate::modules::location;
 
 /// Goes from an `@include` to the `@mixin` it uses, and from a call to its
 /// `@function`.
@@ -54,21 +54,9 @@ impl GotoDefinitionProvider for CallableDefinitionProvider {
         let Some(call) = callables.call_at(offset) else {
             return Vec::new();
         };
-        if callables.source(call) == ModuleSource::BuiltIn {
-            return Vec::new();
-        }
-        let Ok(definitions) = callables.definitions(call.usage.kind, &call.usage.name) else {
+        let Ok(targets) = callables.targets(call) else {
             return Vec::new();
         };
-        let mut targets = callables.candidates(call, &definitions);
-        if targets.is_empty() {
-            // The module may forward it from another file.
-            targets = definitions
-                .iter()
-                .filter(|definition| shares_style_area(&definition.file, &path))
-                .cloned()
-                .collect();
-        }
         targets
             .iter()
             .map(|target| {

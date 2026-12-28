@@ -174,6 +174,10 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.definition(Arc::new(
         crate::definition::VariableDefinitionProvider::new(styles.clone()),
     ));
+    server.hover(Arc::new(crate::hover::CallableHoverProvider::new(
+        s.root.clone(),
+        styles.clone(),
+    )));
     server.hover(Arc::new(crate::hover::VariableHoverProvider::new(
         s.root.clone(),
         styles.clone(),

@@ -151,4 +151,19 @@ impl<'a> DocumentCallables<'a> {
             .cloned()
             .collect()
     }
+
+    /// The definitions to show for `call`: those it can resolve to, or else
+    /// every one its module may forward.
+    pub fn targets(&self, call: &Call) -> Result<Vec<Callable>> {
+        if self.source(call) == ModuleSource::BuiltIn {
+            return Ok(Vec::new());
+        }
+        let mut definitions = self.definitions(call.usage.kind, &call.usage.name)?;
+        let candidates = self.candidates(call, &definitions);
+        if !candidates.is_empty() {
+            return Ok(candidates);
+        }
+        definitions.retain(|definition| shares_style_area(&definition.file, self.path));
+        Ok(definitions)
+    }
 }

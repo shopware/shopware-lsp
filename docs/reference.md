@@ -2076,6 +2076,8 @@ Some things are not known without a running shop:
   as placeholders
 - Go-to-definition from an `@include` to its `@mixin`, and find-references
   from either of them, in `.scss` files and the style sections of `.vue` files
+- Hover with the parameters, their default values and the comment above the
+  definition
 - Diagnostics for an `@include` that leaves out a required argument
   (`scss.mixin.missing-argument`), passes one the mixin does not take
   (`scss.mixin.invalid-argument`) or names a mixin that does not exist
@@ -2089,6 +2091,8 @@ Some things are not known without a running shop:
 - Go-to-definition from a call to its `@function`, and find-references from
   either of them, in `.scss` files and the style sections of `.vue` files.
   Calls inside a quoted string (`"#{name()}"`) are not found.
+- Hover with the parameters, their default values and the comment above the
+  definition
 - Diagnostics for a call that leaves out a required argument
   (`scss.function.missing-argument`) or passes one the function does not take
   (`scss.function.invalid-argument`). A function that is not defined is not
