@@ -1971,6 +1971,18 @@ Some things are not known without a running shop:
 - Twig `theme_config()` function key completion
 - Go-to-definition for theme config fields
 
+### SCSS Mixins
+- Mixin name completion after `@include`, which inserts the required arguments
+  as placeholders
+- Go-to-definition from an `@include` to its `@mixin`, and find-references
+  from either of them, in `.scss` files and the style sections of `.vue` files
+- Diagnostics for an `@include` that leaves out a required argument
+  (`scss.mixin.missing-argument`), passes one the mixin does not take
+  (`scss.mixin.invalid-argument`) or names a mixin that does not exist
+  (`scss.mixin.unknown`)
+- Administration and Storefront styles are kept apart, and a `@use` namespace
+  limits an include to its module
+
 ### Admin Component Support
 - Native `.vue` single-file component support preserves one lossless tree with
   full-file ranges for embedded template, JavaScript/TypeScript, and SCSS
@@ -2599,7 +2611,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, go-to-definition, unknown-variable diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, go-to-definition, mixin references, unknown-variable and mixin diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 

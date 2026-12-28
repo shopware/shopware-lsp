@@ -54,3 +54,45 @@ fn style_class_definition_uses_live_vue_template_and_style() {
     assert_eq!(locations[0].uri, file_uri(&path));
     assert_eq!(locations[0].range.start.line, 1);
 }
+
+// -- mixins -------------------------------------------------------------------
+
+#[test]
+fn mixin_definition_navigates_within_the_application() {
+    let root = tempfile::tempdir().unwrap();
+    let storefront = root.path().join("src/Resources/app/storefront/src/scss");
+    let mixins = p(&storefront.join("_mixins.scss"));
+    let administration = p(&root
+        .path()
+        .join("src/Resources/app/administration/src/mixins.scss"));
+    let index = Arc::new(swlsp_style::Index::new(cache(root.path()), None).unwrap());
+    index_file(&*index, &mixins, "\n@mixin badge($color) {}");
+    index_file(&*index, &administration, "@mixin badge() {}");
+    let source = "@use \"sass:meta\";\n@mixin own {}\n.a { @include badge(red); @include own; @include meta.badge; @include forwarded.badge(red); }";
+    let document = document(&file_uri(&p(&storefront.join("base.scss"))), source);
+    let provider = MixinDefinitionProvider::new(Some(index));
+    let at = |offset| definitions(&provider, &request_at(&document, offset));
+
+    for offset in [
+        index_of(source, "badge"),
+        index_of(source, "(red)"),
+        index_of(source, "forwarded.") + 12,
+    ] {
+        let locations = at(offset);
+        assert_eq!(locations.len(), 1);
+        assert_eq!(locations[0].uri, file_uri(&mixins));
+        assert_eq!(locations[0].range.start.line, 1);
+        assert_eq!(locations[0].range.start.character, 7);
+    }
+    for offset in [
+        index_of(source, "@include own") + 10,
+        index_of(source, "own"),
+    ] {
+        let locations = at(offset);
+        assert_eq!(locations.len(), 1);
+        assert_eq!(locations[0].range.start.line, 1);
+        assert_eq!(locations[0].range.start.character, 7);
+    }
+    assert!(at(index_of(source, "meta.badge") + 6).is_empty());
+    assert!(at(index_of(source, "red")).is_empty());
+}

@@ -194,6 +194,33 @@ Languages: scss. Domain: `scss`.
 - Fix: Import the resource without .scss: @import "~scss/variables". A quick fix removes the extension.
 - Exceptions: Only @import of a path starting with ~scss in Administration files is checked.
 
+## `scss.mixin`
+
+Reports @include rules whose mixin does not exist or does not accept the passed arguments.
+
+Languages: scss. Domain: `scss`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `scss.mixin.invalid-argument` | error | yes |
+| `scss.mixin.missing-argument` | error | yes |
+| `scss.mixin.unknown` | error | yes |
+
+**`scss.mixin.invalid-argument`**
+
+- Fix: Remove the argument, or correct its name to a parameter of the mixin. The problem links to the mixin's definition.
+- Exceptions: A mixin that collects its remaining arguments ($args...) accepts any. Where several stylesheets define the mixin, one that accepts the include is enough.
+
+**`scss.mixin.missing-argument`**
+
+- Fix: Pass a value for each parameter the message names. In a mixin of your own you can give the parameter a default value instead.
+- Exceptions: An include that spreads a list or map (@include name($values...)) is not reported. Where several stylesheets define the mixin, one that accepts the include is enough. Administration and Storefront styles are kept apart.
+
+**`scss.mixin.unknown`**
+
+- Fix: Define the mixin, or correct its name to one the workspace, Shopware or Bootstrap provides.
+- Exceptions: Only Administration and Storefront styles are checked, and only when Shopware's own styles (in the Storefront, its copy of Bootstrap) are part of the workspace. An include from a module (theme.button) or in a file with @use ... as * is not reported. A mixin of a package in node_modules is not indexed: mark its include with a @noinspection comment.
+
 ## `scss.variable`
 
 Reports SCSS variables that are neither defined in the workspace nor provided by Shopware themes.

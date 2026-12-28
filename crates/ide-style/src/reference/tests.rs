@@ -115,3 +115,43 @@ fn style_class_references_connect_scss_and_twig() {
     assert_eq!(locations.len(), 2);
     assert_ne!(locations[0].uri, file_uri(&p(&style_path)));
 }
+
+#[test]
+fn mixin_references_connect_definition_and_includes() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let storefront = root.path().join("src/Resources/app/storefront/src/scss");
+    let mixins = storefront.join("_mixins.scss");
+    let base = storefront.join("base.scss");
+    let other = storefront.join("other.scss");
+    let administration = root
+        .path()
+        .join("src/Resources/app/administration/src/a.scss");
+    let index = Arc::new(swlsp_style::Index::new(cache.path(), None).unwrap());
+    let mixins_source = "@mixin sw-badge($color) {}";
+    let base_source = ".a { @include sw-badge(red); }\n.b { @include sw_badge(blue); }";
+    for (path, source) in [
+        (&mixins, mixins_source),
+        (&base, "@include sw-badge(stale);"),
+        (&other, ".c { @include sw-badge(green); }"),
+        (&administration, ".d { @include sw-badge; }"),
+    ] {
+        self::index(index.as_ref(), path, source);
+    }
+    let provider = MixinReferenceProvider::new(Some(index));
+
+    let definition = document(&mixins, mixins_source, 1);
+    let offset = mixins_source.find("sw-badge").unwrap();
+    let locations = references(&provider, &request(&definition, offset, false));
+    assert_uris_match(&locations, &[&base, &other].map(|path| file_uri(&p(path))));
+
+    let include = document(&base, base_source, 2);
+    let offset = base_source.find("sw_badge").unwrap() + 2;
+    let locations = references(&provider, &request(&include, offset, true));
+    assert_uris_match(
+        &locations,
+        &[&base, &base, &other, &mixins].map(|path| file_uri(&p(path))),
+    );
+    let locations = references(&provider, &request(&include, offset, false));
+    assert_eq!(locations.len(), 3);
+}
