@@ -1,6 +1,7 @@
 //! The SCSS domain: style classes, variables and mixins.
 
 pub mod color;
+pub mod completion;
 pub mod definition;
 pub mod diagnostics;
 pub mod inspections;
@@ -110,6 +111,9 @@ fn register(server: &Registrar<'_>, s: &Services) {
     if !server.domain_enabled("scss") {
         return;
     }
+    server.completion(Arc::new(crate::completion::MixinCompletionProvider::new(
+        styles.clone(),
+    )));
     server.definition(Arc::new(
         crate::definition::StyleClassDefinitionProvider::new(styles.clone()),
     ));

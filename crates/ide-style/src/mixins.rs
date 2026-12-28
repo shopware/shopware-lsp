@@ -56,13 +56,17 @@ impl<'a> DocumentMixins<'a> {
     }
 
     pub fn source(&self, include: &MixinInclude) -> MixinSource {
-        let Some(namespace) = &include.namespace else {
+        self.namespace_source(include.namespace.as_deref())
+    }
+
+    fn namespace_source(&self, namespace: Option<&str>) -> MixinSource {
+        let Some(namespace) = namespace else {
             return MixinSource::Global;
         };
         match self
             .namespaces
             .iter()
-            .find(|(name, _)| name.as_ref() == Some(namespace))
+            .find(|(name, _)| name.as_deref() == Some(namespace))
         {
             Some((_, url)) if url.starts_with("sass:") => MixinSource::BuiltIn,
             Some((_, url)) => MixinSource::Module(url.clone()),
@@ -94,6 +98,33 @@ impl<'a> DocumentMixins<'a> {
                 .into_iter()
                 .filter(|definition| definition.file != self.path),
         );
+        Ok(result)
+    }
+
+    /// The mixins an include can name behind `namespace`, those of the open
+    /// document first.
+    pub fn available(&self, namespace: Option<&str>) -> Result<Vec<MixinDefinition>> {
+        let source = self.namespace_source(namespace);
+        if matches!(source, MixinSource::UnknownModule | MixinSource::BuiltIn) {
+            return Ok(Vec::new());
+        }
+        let mut result = self.analysis.definitions.clone();
+        result.extend(
+            self.index
+                .all_mixin_definitions()?
+                .into_iter()
+                .filter(|definition| {
+                    definition.file != self.path && shares_style_area(&definition.file, self.path)
+                }),
+        );
+        if let MixinSource::Module(url) = &source
+            && result
+                .iter()
+                .any(|definition| is_module_file(&definition.file, url))
+        {
+            // Otherwise the module only forwards mixins of other files.
+            result.retain(|definition| is_module_file(&definition.file, url));
+        }
         Ok(result)
     }
 

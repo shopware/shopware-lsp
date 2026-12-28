@@ -226,6 +226,19 @@ impl Index {
         Ok(result)
     }
 
+    /// Every mixin definition, sorted by file and offset.
+    pub fn all_mixin_definitions(&self) -> Result<Vec<MixinDefinition>> {
+        let catalogs = self.mixin_definitions.get_all_values_view()?;
+        let mut result: Vec<MixinDefinition> = catalogs
+            .iter()
+            .flat_map(|catalog| catalog.definitions.iter().cloned())
+            .collect();
+        result.sort_by(|left, right| {
+            (&left.file, left.range.start).cmp(&(&right.file, right.range.start))
+        });
+        Ok(result)
+    }
+
     /// Includes of mixin `name` (Sass-normalized), sorted by file and offset.
     pub fn mixin_usages(&self, name: &str) -> Result<Vec<MixinUsage>> {
         if name.is_empty() {

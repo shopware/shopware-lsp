@@ -1960,6 +1960,8 @@ Some things are not known without a running shop:
 - Go-to-definition for theme config fields
 
 ### SCSS Mixins
+- Mixin name completion after `@include`, which inserts the required arguments
+  as placeholders
 - Go-to-definition from an `@include` to its `@mixin`, and find-references
   from either of them, in `.scss` files and the style sections of `.vue` files
 - Diagnostics for an `@include` that leaves out a required argument
