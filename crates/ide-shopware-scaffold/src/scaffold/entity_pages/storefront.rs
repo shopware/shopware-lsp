@@ -3,8 +3,9 @@
 
 use serde_json::json;
 use swlsp_shopware_adminmodule::{EntityField, humanize};
+use swlsp_textutil::case::plural;
 
-use super::{Target, camel_case, fill, plural};
+use super::{Target, camel_case, fill};
 use crate::scaffold::shopware::{GeneratedFile, generated, indented_sorted_json};
 use crate::scaffold::{paths, snake_case};
 

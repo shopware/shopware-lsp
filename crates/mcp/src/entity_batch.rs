@@ -22,6 +22,8 @@ use swlsp_scaffold_protocol::{
 use super::scaffold::{call_command, edit_uris, write_edit};
 use super::{McpRuntime, ToolCall};
 
+mod reverse;
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct Input {
@@ -35,6 +37,8 @@ pub(crate) struct Output {
     applied: bool,
     entities: Vec<CreatedEntity>,
     files: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
     next_action: String,
 }
 
@@ -61,7 +65,7 @@ pub(crate) fn with_migrations(mut arguments: Value) -> Value {
 }
 
 pub(crate) fn create(runtime: &ToolCall<'_>, input: Input) -> Result<Output, CliError> {
-    runtime.resolve_path(&input.directory)?;
+    let directory_uri = swlsp_uriutil::file_uri(&runtime.resolve_path(&input.directory)?);
     check(&input.entities)?;
     let mut specs = input.entities;
     for spec in &mut specs {
@@ -76,14 +80,19 @@ pub(crate) fn create(runtime: &ToolCall<'_>, input: Input) -> Result<Output, Cli
             undo: Undo::default(),
             files: BTreeSet::new(),
             created: Vec::new(),
+            notes: Vec::new(),
         };
-        if let Err(error) = batch.run(steps) {
+        if let Err(error) = batch
+            .run(steps)
+            .and_then(|()| batch.reverse(directory_uri))
+        {
             return Err(batch.take_back(error));
         }
         Ok(Output {
             applied: true,
             entities: batch.created,
             files: batch.files.into_iter().collect(),
+            notes: batch.notes,
             next_action: "The entities, their migrations and mapping definitions are written; do not preview or apply them again. Call shopware_admin_module for list and detail pages in the Administration, or shopware_scaffold with kind=storefront-page to show an entity to customers. To change an entity later use shopware_entity_schema_load, _preview and _apply.".into(),
         })
     })
@@ -205,6 +214,7 @@ struct Batch<'a> {
     undo: Undo,
     files: BTreeSet<String>,
     created: Vec<CreatedEntity>,
+    notes: Vec<String>,
 }
 
 impl Batch<'_> {
@@ -289,11 +299,15 @@ impl Batch<'_> {
             .map(|entity| self.runtime.resolve_path(&entity.definition))
             .transpose()?
             .ok_or_else(|| CliError::fail(format!("{entity_name} was not created")))?;
+        self.load_uri(&swlsp_uriutil::file_uri(&path))
+    }
+
+    fn load_uri(&self, uri: &str) -> Result<EntitySpec, CliError> {
         call_command(
             self.session,
             scaffold::ENTITY_SCHEMA_LOAD_COMMAND,
             &EntitySchemaLoadRequest {
-                file_uri: swlsp_uriutil::file_uri(&path),
+                file_uri: uri.to_owned(),
                 ..EntitySchemaLoadRequest::default()
             },
         )

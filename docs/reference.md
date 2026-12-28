@@ -376,7 +376,16 @@ The order does not matter: a table is created before the foreign keys to it,
 and a field whose target is created later is added afterwards. Mapping
 definitions of many-to-many fields are created too, one for both directions.
 When one entity is refused, every file is restored and the error names the
-entity, the field and the reason. The tool only creates; editing an entity,
+entity, the field and the reason.
+
+Entities outside of the plugin get their side of an association too: a product
+gets `acmeBlogPosts`, a language the translations. These fields go into one
+`BulkEntityExtension` in `src/Extension`, or into the one the plugin already
+has. A plugin that supports Shopware before 6.6.10, which lacks that class,
+gets an `EntityExtension` for each entity. An entity of the plugin is not
+changed for this; `notes` names each one that lacks its side.
+
+The tool only creates; editing an entity,
 extensions and separate mapping definitions go through `_preview` and `_apply`.
 
 The server derives the rest: the directory (`src/Content/<className>`), the
