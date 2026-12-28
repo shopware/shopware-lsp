@@ -454,3 +454,48 @@ fn parse_template_from_file_retains_owning_paths() {
     assert_eq!(result.slots[0].file_path, template_path);
     assert_eq!(result.blocks[0].file_path, template_path);
 }
+
+#[test]
+fn template_blocks_tell_what_shopware_overrides_and_keeps() {
+    let blocks = |source: &str| -> Vec<(String, bool)> {
+        parse_template_content(source)
+            .override_blocks
+            .into_iter()
+            .map(|block| (block.name, block.calls_parent))
+            .collect()
+    };
+    let block = |name: &str, calls_parent| (name.to_owned(), calls_parent);
+
+    for parent in [
+        "{% parent %}",
+        "{% parent() %}",
+        "{%- parent -%}",
+        "<p>{% parent %}</p>",
+    ] {
+        assert_eq!(
+            blocks(&format!(
+                "<div>{{% block a %}}{parent}{{% endblock %}}</div>"
+            )),
+            [block("a", true)],
+            "{parent}"
+        );
+    }
+    for other in ["", "parent", "{{ parent() }}", "{# {% parent %} #}"] {
+        assert_eq!(
+            blocks(&format!("{{% block a %}}{other}{{% endblock %}}")),
+            [block("a", false)],
+            "{other}"
+        );
+    }
+    // One tag deeper still renders the content of the outer block.
+    assert_eq!(
+        blocks("{% block a %}{% block b %}{% parent %}{% endblock %}{% endblock %}"),
+        [block("a", true)]
+    );
+    assert_eq!(
+        blocks(
+            "{% block a %}{% block b %}{% if c %}{% parent %}{% endif %}{% endblock %}{% endblock %}"
+        ),
+        [block("a", false)]
+    );
+}

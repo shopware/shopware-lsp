@@ -243,7 +243,7 @@ Code lenses above your classes and listeners tell their place, such as
 
 ### Which extensions change the same block?
 
-A code lens above a Storefront or document block names the other extensions
+A code lens above a Storefront, document or Administration block names the other extensions
 that override it, and says when one of them does not call `parent()` and so can
 drop what the others add. A click opens their overrides.
 
