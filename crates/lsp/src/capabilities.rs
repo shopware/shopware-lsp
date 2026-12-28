@@ -217,6 +217,7 @@ fn collect_code_action_kinds(registry: &Registry, inspection_actions: bool) -> V
         .collect();
     if inspection_actions {
         unique.insert(protocol::CodeActionKind::QUICKFIX.as_str().to_owned());
+        unique.insert(protocol::CodeActionKind::SOURCE_FIX_ALL.as_str().to_owned());
     }
     unique.into_iter().collect()
 }

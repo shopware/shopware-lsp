@@ -342,6 +342,28 @@ fn check_fix_applies_the_fixes_and_reports_the_rest() {
 }
 
 #[test]
+fn lsp_codeaction_supports_source_fix_all() {
+    let (_root, root, imports) = fixable_workspace();
+    let target = format!("{imports}:1:1");
+    let run = super::common::run(&[
+        "--root",
+        &root,
+        "lsp",
+        "codeaction",
+        "--kind",
+        "source.fixAll",
+        "--exec",
+        "-w",
+        &target,
+    ]);
+    assert!(run.result.is_ok(), "{} {}", run.out, run.err);
+    assert_eq!(
+        std::fs::read_to_string(&imports).unwrap(),
+        "<?php\n\nnamespace App;\n\nuse App\\Used;\n\nfunction run(Used $used): void {}\n"
+    );
+}
+
+#[test]
 fn check_only_reports_and_fixes_the_selected_rules() {
     let (_root, root, imports) = fixable_workspace();
     let run = run(&["--root", &root, "check", "--only", "php.parse", &root]);

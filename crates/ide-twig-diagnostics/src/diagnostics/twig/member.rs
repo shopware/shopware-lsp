@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use swlsp_language::LanguageId;
-use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
+use swlsp_lsp::{
+    BoxError, Context, InspectionScope, InspectionSpec, Problem, RuleSpec, TextDocument,
+};
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::TWIG_ACCESSOR;
@@ -342,6 +344,30 @@ impl TwigNullAccessAnalyzer {
             php_index,
         }
     }
+}
+
+const NULL_ACCESS_RULE: RuleSpec = RuleSpec::warning(
+    TWIG_MEMBER_NULL_CODE,
+    "Rule null out before the access: wrap it in {% if value %}, use the null-safe \
+     accessor (value?.member, Twig 3.23), or give a fallback with ?? or |default.",
+)
+.opt_in()
+.exceptions(
+    "Off by default: Twig yields null for an attribute of null unless strict_variables \
+     is on. Accesses inside `is defined`, the left side of ??, the input of |default \
+     and a ?. chain are not reported; neither are values of unknown type.",
+)
+.opt_out("Leave the rule disabled when the project does not run with strict_variables.");
+
+impl DeclaredAnalyzer for TwigNullAccessAnalyzer {
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "twig.member.nullable",
+        "Twig member access on a value that can be null, where no condition around it rules null out: an error under strict_variables. Opt-in.",
+        "twig",
+        &[LanguageId::Twig],
+        "twig",
+    );
+    const RULES: &'static [RuleSpec] = &[NULL_ACCESS_RULE];
 }
 
 impl ProblemAnalyzer for TwigNullAccessAnalyzer {

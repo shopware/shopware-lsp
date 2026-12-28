@@ -445,13 +445,31 @@ impl Server {
         }
     }
 
-    /// Registers an inspection with its quick fixes.
+    /// Registers an inspection with its quick fixes and any inline [`RuleHelp`].
     ///
     /// # Panics
-    /// When the definition is invalid; workspace composition fails fast.
+    /// When the definition is invalid or explains a code twice; workspace
+    /// composition fails fast.
     pub fn register_inspection(&self, inspection: Arc<dyn Inspection>) {
         let mut result = Ok(());
-        self.update_registry(|registry| result = registry.inspections.register(inspection));
+        self.update_registry(|registry| {
+            let help: Vec<RuleHelp> = inspection
+                .definition()
+                .problems
+                .into_iter()
+                .filter_map(|problem| problem.help)
+                .collect();
+            result = registry.inspections.register(inspection);
+            if result.is_ok() {
+                for entry in help {
+                    assert!(
+                        registry.rule_help.insert(entry.code, entry).is_none(),
+                        "diagnostic {:?} is explained more than once",
+                        entry.code
+                    );
+                }
+            }
+        });
         if let Err(error) = result {
             panic!("register inspection: {error}");
         }

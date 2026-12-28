@@ -16,6 +16,7 @@ swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-php = { path = "../php" }
+swlsp-php-imports = { path = "../php-imports" }
 swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-rewrite = { path = "../php-rewrite" }
 swlsp-php-semantic = { path = "../php-semantic" }
@@ -24,3 +25,7 @@ swlsp-rewrite = { path = "../rewrite" }
 swlsp-syntax.workspace = true
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
+
+[dev-dependencies]
+swlsp-store = { path = "../store" }
+tempfile = "3"

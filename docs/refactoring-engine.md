@@ -6,8 +6,10 @@ flows through the same three stages: resolve an element in an immutable
 snapshot, compile byte edits, validate the result before the editor sees it.
 
 The core is [`swlsp-rewrite`](../crates/rewrite), with language-aware
-helpers in [`swlsp-php-rewrite`](../crates/php-rewrite) and callers in
-`crates/lsp-{inspections,codeaction,refactor,scaffold}`.
+editors in [`swlsp-php-rewrite`](../crates/php-rewrite),
+[`swlsp-js-rewrite`](../crates/js-rewrite), and
+[`swlsp-twig-rewrite`](../crates/twig-rewrite), and callers in
+`crates/ide-*`.
 
 ## Table of contents
 
@@ -427,9 +429,27 @@ Both compose: schedule an import, an attribute, and a member, then `finish()`
 once. The insertion-coalescing rule in `Builder` is what makes several
 independent operations at the same offset behave.
 
-When you need a Twig, XML, or YAML rewrite, use `swlsp_rewrite::Builder` directly with
-ranges from that language's `query` module. Only PHP currently has enough
-recurring rewrite shapes to justify a dedicated editor.
+### JavaScript/TypeScript and Twig/HTML editors
+
+[`swlsp-js-rewrite`](../crates/js-rewrite) (`JsEditor`) and
+[`swlsp-twig-rewrite`](../crates/twig-rewrite) (`TwigEditor`) follow the same
+pattern over the JS and Twig CSTs:
+
+- **`JsEditor`** covers `remove_statement`, `replace_import_with_global`,
+  `remove_destructured_binding`, `append_array_element`, and
+  `insert_object_property`, alongside shared JS query helpers (`import_source`,
+  `default_import_binding`, `side_effect_import`, `is_binding_unused`,
+  `member_calls_on_binding`, `receiver_text`).
+- **`TwigEditor`** covers `rename_html_tag`, `prefix_html_attribute`,
+  `add_html_attribute`, `set_or_append_html_attribute`, `remove_html_attribute`,
+  `replace_twig_filter`, and `remove_twig_filter`.
+
+Inside an analyzer, pass the compiled edits straight into
+`EditPlan::from_edits(title, source, &editor.finish()?)` to bind a validated
+quick fix without a custom `QuickFix` type (see
+[`writing-diagnostics.md`](writing-diagnostics.md#4-structured-jsts-and-twightml-rewrites-jseditor-and-twigeditor)).
+For XML, YAML, JSON, or SCSS rewrites, use `swlsp_rewrite::Builder` directly
+with ranges from that language's `query` module.
 
 ## Rename
 
@@ -591,6 +611,8 @@ eyeball a rewrite against a real project.
 
 ## Further reading
 
+- [`writing-diagnostics.md`](writing-diagnostics.md) — authoring cookbook for
+  `EditPlan`, `PhpEditPlan`, `JsEditor`, `TwigEditor`, and `SimpleRewriteFix`
 - [`diagnostics-pipeline.md`](diagnostics-pipeline.md) — where quick fixes are
   bound and resolved
 - [`parser-architecture.md`](parser-architecture.md) — elements, ranges, and

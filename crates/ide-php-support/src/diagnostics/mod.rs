@@ -1,8 +1,24 @@
-//! PHP diagnostic helpers shared across analyzer groups.
+//! PHP diagnostic helpers, composable rule sets, and table-driven rule
+//! templates shared across PHP-aware analyzer crates.
 
+pub mod patterns;
+pub mod rules;
+
+pub use patterns::{
+    AttributeStringConstantRule, AttributeStringConstantSpec, FunctionCallRule, FunctionCallSpec,
+    MethodCallRule, MethodCallSpec, StaticCallRule, StaticCallSpec, SuperglobalRule,
+};
+pub use rules::{PhpRule, PhpRuleContext, PhpRuleSet};
 pub use swlsp_ide::diagnostics::{
-    CodeGroup, DeclaredAnalyzer, LookupError, ProblemAnalyzer, Project, ProjectAnalysis,
-    Revisioned, SharedAnalysis, SummaryHandle, error, inputs, project, shared, test_support,
+    CodeGroup, DeclaredAnalyzer, DocumentRule, EditPlan, LookupError, PathFilter, ProblemAnalyzer,
+    ProblemEditExt, Project, ProjectAnalysis, Revisioned, SharedAnalysis, SourceEdit,
+    SummaryHandle, error, inputs, is_test_path, is_vendor_path, project, rule_set_definition,
+    run_document_rules, shared, sort_problems, test_support,
+};
+
+pub use crate::inspections::{
+    CLASS_CONSTANT_FIX_ID, PHP_EDIT_FIX_ID, PhpEditOp, PhpEditPlan, PhpSnippet, ProblemPhpEditExt,
+    class_constant_fix,
 };
 
 pub mod common {

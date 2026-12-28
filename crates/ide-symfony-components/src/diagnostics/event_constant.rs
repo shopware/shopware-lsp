@@ -9,22 +9,33 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde_json::json;
 use swlsp_event::{ReferenceOrigin, ReferenceRole};
-use swlsp_lsp::{BoxError, Context, Problem, TextDocument};
-use swlsp_lsp_protocol::DiagnosticSeverity;
+use swlsp_language::LanguageId;
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
 use swlsp_parser_php::syntax::PHP_STRING;
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::{Snapshot, SymbolKind};
 use swlsp_php_types::Kind as TypeKind;
-use swlsp_syntax::{SyntaxElement, SyntaxNodeExt};
+use swlsp_syntax::SyntaxNodeExt;
 use swlsp_textutil::lowercase;
 
 use super::event::event_document_references;
-use super::{lower_ext, problem};
-use crate::diagnostics::ProblemAnalyzer;
+use super::lower_ext;
+use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer, class_constant_fix};
 
 pub const EVENT_NAME_LITERAL_CODE: &str = "symfony.event.name_literal";
+
+const EVENT_NAME_LITERAL_RULE: RuleSpec = RuleSpec::hint(
+    EVENT_NAME_LITERAL_CODE,
+    "Name the event by its constant, such as KernelEvents::REQUEST, or by its class \
+     with ::class; a quick fix replaces the string and imports the class.",
+)
+.exceptions(
+    "Reported in getSubscribedEvents() and #[AsEventListener] for a name that is the \
+     value of a string constant of a class named …Events or …Event, or the name of an \
+     existing class. A name several such classes hold is left alone, unless exactly \
+     one of them is an …Events class.",
+);
 
 /// The constants that name an event: `(class, constant)` per event name in
 /// lower case.
@@ -101,6 +112,17 @@ fn preferred(candidates: &[(String, String)]) -> Option<&(String, String)> {
     }
 }
 
+impl DeclaredAnalyzer for EventConstantAnalyzer {
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "symfony.event.constant",
+        "Event subscribers and listeners naming an event by a string where a class constant, or the event class, holds the name.",
+        "symfony.events",
+        &[LanguageId::Php],
+        "symfony",
+    );
+    const RULES: &'static [RuleSpec] = &[EVENT_NAME_LITERAL_RULE];
+}
+
 impl ProblemAnalyzer for EventConstantAnalyzer {
     fn input_revision(&self, _document: &TextDocument) -> Option<u64> {
         Some(crate::diagnostics::inputs(&self.php_index))
@@ -159,15 +181,15 @@ impl ProblemAnalyzer for EventConstantAnalyzer {
                 continue;
             };
             let short = class.rsplit('\\').next().unwrap_or(&class);
-            let mut found = problem(
-                EVENT_NAME_LITERAL_CODE,
-                reference.node.range_trimmed_trivia(),
-                format!("Use {short}::{constant} for the event '{name}'"),
-                DiagnosticSeverity::HINT,
+            result.push(
+                Problem::from_rule(
+                    &EVENT_NAME_LITERAL_RULE,
+                    reference.node.range_trimmed_trivia(),
+                    format!("Use {short}::{constant} for the event '{name}'"),
+                )
+                .with_element(reference.node.clone())
+                .with_fix(class_constant_fix(class, constant)),
             );
-            found.payload = Some(json!({ "class": class, "constant": constant }));
-            found.element = Some(SyntaxElement::Node(reference.node.clone()));
-            result.push(found);
         }
         Ok(result)
     }

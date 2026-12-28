@@ -445,6 +445,12 @@ fn initialize_negotiates_code_action_resolution() {
             .unwrap()
             .contains(&json!("quickfix"))
     );
+    assert!(
+        actions["codeActionKinds"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("source.fixAll"))
+    );
     server.close_all().unwrap();
 }
 

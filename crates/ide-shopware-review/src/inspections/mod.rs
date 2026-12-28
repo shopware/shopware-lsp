@@ -60,21 +60,6 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         extensions,
         Some(compliance),
     )));
-    add(hint_inspection(diagnostics::DebugOutput));
+    add(analyzer(diagnostics::DebugOutput));
     add(new_services_xml_migration());
-}
-
-fn hint_inspection<A: diagnostics::DeclaredAnalyzer + 'static>(
-    analyzer: A,
-) -> Arc<dyn swlsp_lsp::Inspection> {
-    let mut definition = A::INSPECTION.definition();
-    for problem in &mut definition.problems {
-        problem.default_severity = swlsp_lsp_protocol::DiagnosticSeverity::HINT;
-    }
-    Arc::new(inspection::BoundInspection {
-        definition,
-        analyzers: vec![Arc::new(analyzer)],
-        fixes: Vec::new(),
-        bind: None,
-    })
 }

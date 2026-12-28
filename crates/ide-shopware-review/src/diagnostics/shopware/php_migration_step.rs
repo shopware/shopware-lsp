@@ -15,10 +15,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde_json::json;
 use swlsp_language::LanguageId;
-use swlsp_lsp::{BoxError, Context, DiagnosticId, Problem, TextDocument};
-use swlsp_lsp_protocol::DiagnosticSeverity;
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::*;
 use swlsp_php::PhpIndex;
@@ -26,13 +24,66 @@ use swlsp_sql::{ActionKind, Kind, statements};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
-use crate::diagnostics::ProblemAnalyzer;
 use crate::diagnostics::common::call_target_name;
+use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer, ProblemEditExt};
 
 pub const MIGRATION_CREATE_CODE: &str = "shopware.migration_step.create_unguarded";
 pub const MIGRATION_ADD_CODE: &str = "shopware.migration_step.add_unguarded";
 pub const MIGRATION_DESTRUCTIVE_CODE: &str = "shopware.migration_step.destructive_update";
 pub const MIGRATION_INSERT_CODE: &str = "shopware.migration_step.insert_unguarded";
+
+const MIGRATION_STEP_RULES: &[RuleSpec] = &[
+    RuleSpec::warning(
+        MIGRATION_CREATE_CODE,
+        "Write CREATE TABLE IF NOT EXISTS; a quick fix adds it. A migration runs again \
+         after a failed update, on a restored database, or when a plugin is reinstalled \
+         with its data kept.",
+    )
+    .exceptions(
+        "A temporary table, and a statement in a method that checks what exists first or \
+         sits in a try block, are not reported. SQL assembled at runtime is not looked at.",
+    )
+    .opt_out(
+        "A migration that already ran everywhere can keep its finding suppressed: \
+         // @phpstan-ignore shopware.migration_step.create_unguarded.",
+    ),
+    RuleSpec::warning(
+        MIGRATION_ADD_CODE,
+        "Check first: if (!$this->columnExists($connection, 'table', 'column')) for a \
+         column, indexExists() or a query on information_schema for a key. MySQL has no \
+         ADD COLUMN IF NOT EXISTS.",
+    )
+    .exceptions(
+        "Not reported when the method, or every caller of the helper method, calls \
+         something named …exist…, reads the schema (SHOW …, information_schema, the \
+         schema manager) before the statement, or runs it in a try block; and not for a \
+         table the migration creates itself.",
+    )
+    .opt_out("Suppress a migration that already ran everywhere with a comment on the line."),
+    RuleSpec::warning(
+        MIGRATION_DESTRUCTIVE_CODE,
+        "Move the statement to updateDestructive(), which runs once every server has the \
+         new code. For a NOT NULL column, add a default or allow NULL.",
+    )
+    .exceptions(
+        "Reported for dropping and renaming tables and columns, and for adding a NOT NULL \
+         column without a default, in update() and its helpers. Dropping an index or a \
+         foreign key is not reported, and neither is anything done to a table the \
+         migration creates itself.",
+    )
+    .opt_out("Suppress it where no rolling deployment has to be supported."),
+    // Inserting a row with a fresh ID is often meant; the rule is opt-in.
+    RuleSpec::warning(
+        MIGRATION_INSERT_CODE,
+        "Use INSERT IGNORE or ON DUPLICATE KEY UPDATE, or read the row first and insert \
+         only when it is missing.",
+    )
+    .opt_in()
+    .exceptions(
+        "Off unless configured. Not reported after a read of rows or a check in the same \
+         method, in a try block, or for a table the migration creates itself.",
+    ),
+];
 
 /// The codes of [`ShopwareMigrationStepAnalyzer`], and whether each is
 /// reported unless configured.
@@ -77,6 +128,17 @@ impl ShopwareMigrationStepAnalyzer {
     pub fn new(php_index: Option<PhpIndex>) -> Self {
         Self { php_index }
     }
+}
+
+impl DeclaredAnalyzer for ShopwareMigrationStepAnalyzer {
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "shopware.migration_step",
+        "Database migrations that fail when they run again (CREATE TABLE without IF NOT EXISTS, a column or key added without a check) or that break the previous version of the code during a deployment (drops and renames outside of updateDestructive()). Opt-in: inserts that add a row again.",
+        "shopware",
+        &[LanguageId::Php],
+        "shopware-lsp",
+    );
+    const RULES: &'static [RuleSpec] = MIGRATION_STEP_RULES;
 }
 
 impl ProblemAnalyzer for ShopwareMigrationStepAnalyzer {
@@ -306,14 +368,7 @@ fn check_migration(source: &str, class: &SyntaxNode, problems: &mut Vec<Problem>
         .collect();
     let own = |table: &str| created.contains(&lowercase(table));
     let mut report = |code: &str, range: TextRange, message: String| -> usize {
-        problems.push(Problem {
-            id: DiagnosticId::from(code),
-            range,
-            message,
-            severity: Some(DiagnosticSeverity::WARNING),
-            source: "shopware-lsp".to_owned(),
-            ..Problem::default()
-        });
+        problems.push(Problem::new(code, range, message));
         problems.len() - 1
     };
 
@@ -497,12 +552,16 @@ fn check_migration(source: &str, class: &SyntaxNode, problems: &mut Vec<Problem>
         }
     }
     for (index, text) in create_fixes {
-        problems[index].payload = Some(json!({
-            "title": "Add IF NOT EXISTS",
-            "expected": text,
-            "replacement": format!("{text} IF NOT EXISTS"),
-            "equivalent": true,
-        }));
+        let range = problems[index].range;
+        let replacement = format!("{text} IF NOT EXISTS");
+        let updated = std::mem::take(&mut problems[index]).with_replace_range(
+            "Add IF NOT EXISTS",
+            range,
+            text,
+            replacement,
+            true,
+        );
+        problems[index] = updated;
     }
 }
 

@@ -823,3 +823,184 @@ fn shared_anchor_quick_fix_merges_diagnostics_and_works_individually() {
     assert_eq!(second_only[0].title, "Fix shared");
     server.close_all().unwrap();
 }
+
+#[test]
+fn source_fix_all_applies_unambiguous_preferred_fixes_across_inspections() {
+    struct LiteralFix {
+        id: &'static str,
+        preferred: bool,
+    }
+    impl QuickFix for LiteralFix {
+        fn id(&self) -> FixId {
+            FixId::from(self.id)
+        }
+        fn present(
+            &self,
+            _: &Context,
+            fix: &FixContext,
+        ) -> Result<Option<FixPresentation>, BoxError> {
+            let replacement: String = fix.fix_payload()?;
+            Ok(Some(
+                FixPresentation::quick_fix(format!("Use {replacement}")).preferred(self.preferred),
+            ))
+        }
+        fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
+            Some(self)
+        }
+    }
+    impl RewriteQuickFix for LiteralFix {
+        fn build(&self, _: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
+            let replacement: String = fix.fix_payload()?;
+            let range = fix.diagnostic_range()?;
+            fix.resolve_anchor()?;
+            let mut builder = Builder::new(fix.source());
+            builder.replace_range(range, replacement)?;
+            fix.finish_builder(&builder)
+        }
+    }
+    struct PatternInspection {
+        id: &'static str,
+        needle: &'static str,
+        replacements: &'static [&'static str],
+        preferred: bool,
+    }
+    impl Inspection for PatternInspection {
+        fn definition(&self) -> InspectionDefinition {
+            test_definition(self.id, false)
+        }
+        fn inspect(
+            &self,
+            _: &Context,
+            document: &Arc<TextDocument>,
+            reporter: &mut dyn ProblemReporter,
+        ) -> Result<(), BoxError> {
+            for (index, _) in document.source().match_indices(self.needle) {
+                let start = index as u32;
+                let end = (index + self.needle.len()) as u32;
+                let fixes = self
+                    .replacements
+                    .iter()
+                    .map(|to| bind_fix(self.id, *to))
+                    .collect();
+                reporter.report(Problem {
+                    id: self.id.into(),
+                    range: range(start, end),
+                    element: element_at(document, start, end),
+                    message: format!("Replace {}", self.needle),
+                    fixes,
+                    ..Problem::default()
+                })?;
+            }
+            Ok(())
+        }
+        fn quick_fixes(&self) -> Vec<Arc<dyn QuickFix>> {
+            vec![Arc::new(LiteralFix {
+                id: self.id,
+                preferred: self.preferred,
+            })]
+        }
+    }
+
+    let dir = temp_dir();
+    let uri = file_uri(&dir.path().join("test.yaml"));
+    let server = Server::new(None, &root_string(&dir), "test");
+    enable_resolve_support(&server);
+    server.register_inspection(Arc::new(PatternInspection {
+        id: "test.first",
+        needle: "bad1",
+        replacements: &["ok1"],
+        preferred: true,
+    }));
+    server.register_inspection(Arc::new(PatternInspection {
+        id: "test.second",
+        needle: "bad2",
+        replacements: &["ok2"],
+        preferred: true,
+    }));
+    server.register_inspection(Arc::new(PatternInspection {
+        id: "test.manual",
+        needle: "manual",
+        replacements: &["auto"],
+        preferred: false,
+    }));
+    server.register_inspection(Arc::new(PatternInspection {
+        id: "test.ambiguous",
+        needle: "pick",
+        replacements: &["a", "b"],
+        preferred: true,
+    }));
+
+    let source = "a: bad1\nb: manual\nc: pick\nd: bad2\ne: bad1\n";
+    server.documents.open_document(&uri, source, 2);
+
+    // Cursor requests without `source` / `source.fixAll` in `only` do not emit source.fixAll.
+    assert!(
+        server
+            .code_action(&ctx(), &code_action_params(&uri, Vec::new(), &[]))
+            .is_empty()
+    );
+    assert!(
+        server
+            .code_action(&ctx(), &code_action_params(&uri, Vec::new(), &["quickfix"]))
+            .is_empty()
+    );
+
+    // `source` and `source.fixAll` both offer the action even with empty `context.diagnostics`.
+    for only in [&["source.fixAll"][..], &["source"][..]] {
+        let actions = server.code_action(&ctx(), &code_action_params(&uri, Vec::new(), only));
+        assert_eq!(actions.len(), 1, "{only:?}");
+        assert_eq!(
+            actions[0].kind,
+            Some(protocol::CodeActionKind::SOURCE_FIX_ALL)
+        );
+        assert!(actions[0].edit.is_none());
+
+        let resolved = server.resolve_code_action(&ctx(), actions[0].clone());
+        assert!(resolved.disabled.is_none(), "{:?}", resolved.disabled);
+        let edit = resolved.edit.unwrap();
+        let edits = &edit.document_changes[0].edits;
+        assert_eq!(edits.len(), 1);
+        let document = server.documents.get_document(&uri).unwrap();
+        let line_index = document.line_index();
+        let start = line_index
+            .offset_utf16(edits[0].range.start.line, edits[0].range.start.character)
+            as usize;
+        let end =
+            line_index.offset_utf16(edits[0].range.end.line, edits[0].range.end.character) as usize;
+        let updated = format!(
+            "{}{}{}",
+            &source[..start],
+            edits[0].new_text,
+            &source[end..]
+        );
+        assert_eq!(updated, "a: ok1\nb: manual\nc: pick\nd: ok2\ne: ok1\n");
+    }
+
+    // Stale document version disables resolution.
+    let stale_action = server
+        .code_action(
+            &ctx(),
+            &code_action_params(&uri, Vec::new(), &["source.fixAll"]),
+        )
+        .remove(0);
+    server.documents.update_document(&uri, "a: changed\n", 3);
+    let resolved = server.resolve_code_action(&ctx(), stale_action);
+    assert!(
+        resolved
+            .disabled
+            .as_ref()
+            .is_some_and(|disabled| disabled.reason.contains("document changed"))
+    );
+    assert!(resolved.edit.is_none());
+
+    // Document with no preferred fixes emits no source.fixAll action.
+    assert!(
+        server
+            .code_action(
+                &ctx(),
+                &code_action_params(&uri, Vec::new(), &["source.fixAll"]),
+            )
+            .is_empty()
+    );
+    server.close_all().unwrap();
+}

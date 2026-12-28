@@ -14,9 +14,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use serde_json::json;
 use swlsp_language::LanguageId;
-use swlsp_lsp::{BoxError, Context, DiagnosticId, Problem, TextDocument};
+use swlsp_lsp::{BoxError, Context, DiagnosticId, InspectionSpec, Problem, RuleSpec, TextDocument};
 use swlsp_lsp_protocol::DiagnosticSeverity;
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::*;
@@ -26,8 +25,8 @@ use swlsp_php_types::Kind as TypeKind;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 
 use super::php_semantic::Run;
-use crate::diagnostics::ProblemAnalyzer;
 use crate::diagnostics::common::{local_call_argument, unwrap_php_parentheses};
+use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer, class_constant_fix};
 
 pub const ROUTE_SCOPE_MISSING_CODE: &str = "shopware.php.route.scope_missing";
 pub const ROUTE_SCOPE_PATH_CODE: &str = "shopware.php.route.scope_path";
@@ -37,6 +36,81 @@ pub const ROUTE_ATTRIBUTE_LITERAL_CODE: &str = "shopware.php.route.attribute_lit
 pub const ROUTE_DEFAULT_INEFFECTIVE_CODE: &str = "shopware.php.route.default_ineffective";
 pub const ROUTE_XML_HTTP_REQUEST_CODE: &str = "shopware.php.route.xml_http_request";
 pub const ROUTE_ENTITY_RESPONSE_CODE: &str = "shopware.php.route.entity_response";
+
+const ROUTE_RULES: &[RuleSpec] = &[
+    RuleSpec::warning(
+        ROUTE_SCOPE_MISSING_CODE,
+        "Set the scope on the route or once on the controller class: \
+         #[Route(defaults: [PlatformRequest::ATTRIBUTE_ROUTE_SCOPE => [StorefrontRouteScope::ID]])].",
+    )
+    .exceptions(
+        "Reported only where Shopware is installed. A scope given on the class counts for \
+         every action.",
+    ),
+    RuleSpec::warning(
+        ROUTE_SCOPE_PATH_CODE,
+        "Start the path with /api/ for the api scope and with /store-api/ for the store-api \
+         scope; the scope refuses a request to any other path.",
+    )
+    .exceptions(
+        "A path that is not a known string, a route with several scopes and the other \
+         scopes are not checked.",
+    ),
+    RuleSpec::warning(
+        ROUTE_NAME_PREFIX_CODE,
+        "Name the route frontend.*, widgets.* or payment.*. The storefront router adds the \
+         sales channel URL only to those names when it generates a link.",
+    )
+    .exceptions("Only a route whose one scope is storefront is checked."),
+    RuleSpec::warning(
+        ROUTE_METHODS_MISSING_CODE,
+        "Name the HTTP methods the action handles: methods: ['GET'] or [Request::METHOD_POST].",
+    )
+    .exceptions("Methods given on the controller class count for every action."),
+    RuleSpec::hint(
+        ROUTE_ATTRIBUTE_LITERAL_CODE,
+        "Write the route default with the constant Shopware declares for it, such as \
+         PlatformRequest::ATTRIBUTE_ROUTE_SCOPE and StorefrontRouteScope::ID; a quick fix \
+         replaces the string.",
+    )
+    .exceptions(
+        "Only keys starting with an underscore that PlatformRequest has an ATTRIBUTE_ \
+         constant for, and the values of the route scope. The quick fix writes the short \
+         class name where the file imports the class, and the qualified name otherwise.",
+    ),
+    RuleSpec::warning(
+        ROUTE_DEFAULT_INEFFECTIVE_CODE,
+        "Remove the default, or move the route to a scope that acts on it. Privileges \
+         (_acl) are only checked in the api scope; the customer login, the context token \
+         and the HTTP cache only exist in the storefront and store-api scopes; \
+         XmlHttpRequest is only read in the storefront scope.",
+    )
+    .exceptions(
+        "Only these defaults are checked, and only where every scope of the route is known.",
+    ),
+    RuleSpec::hint(
+        ROUTE_XML_HTTP_REQUEST_CODE,
+        "Add 'XmlHttpRequest' => true to the route defaults when the action is requested \
+         with XMLHttpRequest, which Shopware's HttpClient does.",
+    )
+    .exceptions(
+        "Reported for a storefront action whose return type is JsonResponse. A request \
+         made with fetch() does not send the header Shopware looks at and is not refused, \
+         so the finding does not apply to an action only called that way.",
+    ),
+    RuleSpec::warning(
+        ROUTE_ENTITY_RESPONSE_CODE,
+        "In a Store API route, return a StoreApiResponse with the entity, collection or a \
+         struct: it is encoded with the fields flagged ApiAware only. In a storefront \
+         action, build the array from the values the page needs.",
+    )
+    .exceptions(
+        "Reported for JsonResponse and $this->json() in the store-api and storefront \
+         scopes, when the data is an entity, an entity collection or a search result, an \
+         array literal holding one, or the result of jsonSerialize() or getVars() on one. \
+         Data built in a variable first is checked by its type only.",
+    ),
+];
 
 /// The codes of [`ShopwareRouteAnalyzer`] with their default severity.
 pub const ROUTE_CODES: &[(&str, DiagnosticSeverity)] = &[
@@ -142,6 +216,17 @@ impl ShopwareRouteAnalyzer {
     pub fn new(php_index: Option<PhpIndex>) -> Self {
         Self { php_index }
     }
+}
+
+impl DeclaredAnalyzer for ShopwareRouteAnalyzer {
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "shopware.php.route",
+        "Route attributes that break Shopware's conventions: no route scope, an API route outside of the path of its scope, a storefront route the storefront router does not prefix, no HTTP methods, and route defaults written as strings where Shopware declares constants.",
+        "shopware",
+        &[LanguageId::Php],
+        "shopware-lsp",
+    );
+    const RULES: &'static [RuleSpec] = ROUTE_RULES;
 }
 
 impl ProblemAnalyzer for ShopwareRouteAnalyzer {
@@ -589,13 +674,13 @@ impl Run<'_> {
                 return;
             };
             let short = class.rsplit('\\').next().unwrap_or(class);
-            let mut found = problem(
+            let found = problem(
                 ROUTE_ATTRIBUTE_LITERAL_CODE,
                 node.range_trimmed_trivia(),
                 format!("Use the constant {short}::{constant} for '{value}'"),
-            );
-            found.element = Some(swlsp_syntax::SyntaxElement::Node(node.clone()));
-            found.payload = Some(json!({ "class": class, "constant": constant }));
+            )
+            .with_element(node.clone())
+            .with_fix(class_constant_fix(class.as_str(), constant.as_str()));
             run.push(found);
         };
         for item in phpquery::array_items(&defaults) {

@@ -5,25 +5,56 @@
 
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
-use swlsp_lsp::{BoxError, Context, Problem, TextDocument};
-use swlsp_lsp_protocol::DiagnosticSeverity;
-use swlsp_parser_js::query as jsquery;
-use swlsp_parser_js::syntax::{
-    JS_CALL_EXPRESSION, JS_IDENTIFIER, JS_IMPORT_STATEMENT, JS_MEMBER_EXPRESSION, JS_STRING,
-    TK_IDENTIFIER, TK_OPEN_BRACE,
+use swlsp_js_rewrite::{
+    default_import_binding, import_source, is_binding_unused, member_calls_on_binding,
+    receiver_text, single_expression,
 };
+use swlsp_language::LanguageId;
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
+use swlsp_parser_js::query as jsquery;
+use swlsp_parser_js::syntax::{JS_IMPORT_STATEMENT, JS_STRING};
 use swlsp_shopware::SupportedVersions;
 use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::lowercase;
 use swlsp_uriutil::filepath;
 
-use crate::diagnostics::ProblemAnalyzer;
+use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer, ProblemEditExt};
 
 pub const STOREFRONT_PLUGIN_SYSTEM_IMPORT_CODE: &str = "storefront.plugin-system.import";
 pub const STOREFRONT_DOM_ACCESS_CODE: &str = "storefront.dom-access.deprecated";
 pub const STOREFRONT_HTTP_CLIENT_CODE: &str = "storefront.http-client.deprecated";
 pub const STOREFRONT_QUERY_STRING_CODE: &str = "storefront.query-string.deprecated";
+
+const STOREFRONT_RULES: &[RuleSpec] = &[
+    RuleSpec::warning(
+        STOREFRONT_PLUGIN_SYSTEM_IMPORT_CODE,
+        "Use window.PluginManager and window.PluginBaseClass; a quick fix replaces the import.",
+    )
+    .exceptions(
+        "Reported from Shopware 6.6 on. An import that does not bind a default name is \
+         reported without a quick fix.",
+    ),
+    RuleSpec::warning(
+        STOREFRONT_DOM_ACCESS_CODE,
+        "Call the DOM API on the element: querySelector(), getAttribute(), dataset. A quick \
+         fix rewrites the common calls; DomAccess throws for a missing element or \
+         attribute where the DOM API returns null, so check each call. The import can be \
+         removed by a quick fix once nothing uses it.",
+    )
+    .exceptions("Reported from Shopware 6.7 on, for the default import of the helper."),
+    RuleSpec::warning(
+        STOREFRONT_HTTP_CLIENT_CODE,
+        "Use fetch(): await the response and read it with text() or json().",
+    )
+    .exceptions("Reported from Shopware 6.7 on, at the import."),
+    RuleSpec::warning(
+        STOREFRONT_QUERY_STRING_CODE,
+        "Use URLSearchParams. A quick fix rewrites parse() and stringify() with one \
+         argument; repeated keys become the last value and values stay strings, so check \
+         each call.",
+    )
+    .exceptions("Reported from Shopware 6.7 on, for the default import of the package."),
+];
 
 /// Every code of [`StorefrontJavaScriptAnalyzer`].
 pub const STOREFRONT_JAVASCRIPT_CODES: &[&str] = &[
@@ -52,6 +83,17 @@ impl StorefrontJavaScriptAnalyzer {
             versions: versions.into(),
         }
     }
+}
+
+impl DeclaredAnalyzer for StorefrontJavaScriptAnalyzer {
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "shopware.storefront_javascript",
+        "Storefront JavaScript importing the plugin system instead of using its globals, and from Shopware 6.7 the deprecated DomAccess and HttpClient helpers and the query-string package.",
+        "shopware",
+        &[LanguageId::JavaScript],
+        "shopware-lsp",
+    );
+    const RULES: &'static [RuleSpec] = STOREFRONT_RULES;
 }
 
 impl ProblemAnalyzer for StorefrontJavaScriptAnalyzer {
@@ -91,11 +133,10 @@ impl ProblemAnalyzer for StorefrontJavaScriptAnalyzer {
         let mut result = Vec::new();
         for import in jsquery::nodes(&root, &[JS_IMPORT_STATEMENT]) {
             ctx.check()?;
-            let Some(source) = import.children().find(|child| child.kind() == JS_STRING) else {
+            let Some(module) = import_source(&import) else {
                 continue;
             };
-            let module = jsquery::string_value(&source);
-            let binding = default_binding(&import);
+            let binding = default_import_binding(&import);
             if plugin_globals
                 && let Some((_, global)) = PLUGIN_SYSTEM_GLOBALS
                     .iter()
@@ -109,13 +150,12 @@ impl ProblemAnalyzer for StorefrontJavaScriptAnalyzer {
                     ),
                 );
                 if let Some(binding) = &binding {
-                    found.payload = Some(rewrite(
-                        &format!("Use {global}"),
+                    found = found.with_replace_node(
+                        format!("Use {global}"),
                         &import,
-                        &format!("const {binding} = {global};"),
+                        format!("const {binding} = {global};"),
                         true,
-                        false,
-                    ));
+                    );
                 }
                 result.push(found);
             }
@@ -160,50 +200,12 @@ impl ProblemAnalyzer for StorefrontJavaScriptAnalyzer {
 }
 
 fn problem(code: &str, node: &SyntaxNode, message: String) -> Problem {
-    Problem {
-        id: code.into(),
-        range: node.range_trimmed_trivia(),
-        element: Some(SyntaxElement::Node(node.clone())),
-        message,
-        severity: Some(DiagnosticSeverity::WARNING),
-        source: "shopware-lsp".into(),
-        ..Problem::default()
-    }
+    Problem::new(code, node.range_trimmed_trivia(), message)
+        .with_element(SyntaxElement::Node(node.clone()))
 }
 
 fn trimmed(node: &SyntaxNode) -> String {
     node.text().to_string().trim().to_owned()
-}
-
-/// The payload of a fix replacing `node` with `replacement`. `equivalent`
-/// says the code means the same afterwards.
-fn rewrite(
-    title: &str,
-    node: &SyntaxNode,
-    replacement: &str,
-    equivalent: bool,
-    remove_line: bool,
-) -> Value {
-    let mut map = Map::new();
-    map.insert("title".into(), Value::String(title.to_owned()));
-    map.insert("expected".into(), Value::String(trimmed(node)));
-    map.insert("replacement".into(), Value::String(replacement.to_owned()));
-    map.insert("equivalent".into(), Value::Bool(equivalent));
-    map.insert("removeLine".into(), Value::Bool(remove_line));
-    Value::Object(map)
-}
-
-/// The name of `import Name from '…'`; none for named or namespace imports.
-fn default_binding(import: &SyntaxNode) -> Option<String> {
-    let mut tokens = import
-        .children_with_tokens()
-        .filter_map(|element| element.into_token())
-        .filter(|token| !token.kind().is_trivia())
-        .skip(1);
-    let first = tokens.next()?;
-    let second = tokens.next()?;
-    (first.kind() == TK_IDENTIFIER && second.text() == "from" && first.kind() != TK_OPEN_BRACE)
-        .then(|| first.text().to_owned())
 }
 
 /// The import of a deprecated helper. It can be removed once nothing in the
@@ -216,58 +218,14 @@ fn deprecated_import(
     message: &str,
 ) -> Problem {
     let mut found = problem(code, import, message.to_owned());
-    let unused = binding.is_some_and(|binding| {
-        root.descendants_with_tokens()
-            .filter_map(|element| element.into_token())
-            .filter(|token| token.kind() == TK_IDENTIFIER && token.text() == binding)
-            .count()
-            == 1
-    });
-    if unused {
-        found.payload = Some(rewrite("Remove the unused import", import, "", true, true));
+    if binding.is_some_and(|binding| is_binding_unused(root, binding)) {
+        found = found.with_delete_node_line("Remove the unused import", import);
     }
     found
 }
 
-/// Calls `binding.method(...)`, with the method name.
-fn helper_calls(root: &SyntaxNode, binding: &str) -> Vec<(SyntaxNode, String)> {
-    jsquery::nodes(root, &[JS_CALL_EXPRESSION])
-        .into_iter()
-        .filter_map(|call| {
-            let callee = jsquery::call_callee(&call)?;
-            if callee.kind() != JS_MEMBER_EXPRESSION {
-                return None;
-            }
-            let mut parts = callee.children();
-            let (object, method) = (parts.next()?, parts.next()?);
-            (object.kind() == JS_IDENTIFIER
-                && trimmed(&object) == binding
-                && method.kind() == JS_IDENTIFIER
-                && parts.next().is_none())
-            .then(|| (call.clone(), trimmed(&method)))
-        })
-        .collect()
-}
-
-/// The one expression node an argument consists of; none for an argument
-/// with operators (`a || b`).
-fn single_expression(argument: &SyntaxNode) -> Option<SyntaxNode> {
-    let mut children = argument.children();
-    let expression = children.next()?;
-    (children.next().is_none() && trimmed(&expression) == trimmed(argument)).then_some(expression)
-}
-
-/// An argument as the receiver of a member access.
-fn receiver(argument: &SyntaxNode) -> String {
-    let text = trimmed(argument);
-    match single_expression(argument).map(|expression| expression.kind()) {
-        Some(JS_IDENTIFIER | JS_MEMBER_EXPRESSION | JS_CALL_EXPRESSION) => text,
-        _ => format!("({text})"),
-    }
-}
-
 fn dom_access_calls(root: &SyntaxNode, binding: &str, result: &mut Vec<Problem>) {
-    for (call, method) in helper_calls(root, binding) {
+    for (call, method) in member_calls_on_binding(root, binding) {
         let mut found = problem(
             STOREFRONT_DOM_ACCESS_CODE,
             &call,
@@ -282,21 +240,24 @@ fn dom_access_calls(root: &SyntaxNode, binding: &str, result: &mut Vec<Problem>)
             (
                 "querySelector" | "querySelectorAll" | "hasAttribute" | "getAttribute",
                 [element, name, ..],
-            ) => Some(format!("{}.{method}({})", receiver(element), trimmed(name))),
+            ) => Some(format!(
+                "{}.{method}({})",
+                receiver_text(element),
+                trimmed(name)
+            )),
             ("getDataAttribute", [element, name, ..]) => single_expression(name)
                 .filter(|name| name.kind() == JS_STRING)
                 .and_then(|name| dataset_key(&jsquery::string_value(&name)))
-                .map(|key| format!("{}.dataset.{key}", receiver(element))),
+                .map(|key| format!("{}.dataset.{key}", receiver_text(element))),
             _ => None,
         };
         if let Some(replacement) = replacement {
-            found.payload = Some(rewrite(
+            found = found.with_replace_node(
                 "Use the DOM API (returns null where DomAccess throws)",
                 &call,
-                &replacement,
+                replacement,
                 false,
-                false,
-            ));
+            );
         }
         result.push(found);
     }
@@ -329,7 +290,7 @@ fn dataset_key(attribute: &str) -> Option<String> {
 }
 
 fn query_string_calls(root: &SyntaxNode, binding: &str, result: &mut Vec<Problem>) {
-    for (call, method) in helper_calls(root, binding) {
+    for (call, method) in member_calls_on_binding(root, binding) {
         let argument = jsquery::iter_arguments(&call)
             .next()
             .map(|argument| trimmed(&argument));
@@ -351,13 +312,12 @@ fn query_string_calls(root: &SyntaxNode, binding: &str, result: &mut Vec<Problem
             ),
         );
         if let Some(replacement) = replacement {
-            found.payload = Some(rewrite(
+            found = found.with_replace_node(
                 "Use URLSearchParams (repeated keys and value types differ)",
                 &call,
-                &replacement,
+                replacement,
                 false,
-                false,
-            ));
+            );
         }
         result.push(found);
     }

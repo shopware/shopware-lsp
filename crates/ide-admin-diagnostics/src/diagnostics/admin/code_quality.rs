@@ -470,7 +470,7 @@ fn is_identifier(value: &str) -> bool {
 }
 
 /// The whitespace `node` is indented with on its line.
-pub(crate) fn line_indent(node: &SyntaxNode) -> String {
+fn line_indent(node: &SyntaxNode) -> String {
     let start = usize::from(node.range_trimmed_trivia().start());
     let source = node
         .ancestors()

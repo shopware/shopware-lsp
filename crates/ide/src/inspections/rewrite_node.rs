@@ -8,14 +8,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use swlsp_lsp::{
-    BoundFix, BoxError, Context, FixContext, FixId, FixPresentation, FixResolution, QuickFix,
-    RewriteQuickFix, bind_fix,
+    BoundFix, BoxError, Context, FixContext, FixId, FixPresentation, QuickFix, RewriteQuickFix,
+    bind_fix,
 };
-use swlsp_lsp_protocol as protocol;
-use swlsp_rewrite::{Builder, DocumentPlan, HandleError, WorkspacePlan};
+use swlsp_rewrite::{Builder, HandleError, WorkspacePlan};
 use swlsp_syntax::{TextRange, TextSize};
 
-use crate::inspections::inspection::resolve_anchor;
 use crate::inspections::range::protocol_text_range;
 
 pub const REWRITE_NODE_FIX_ID: &str = "rewrite-reported-source";
@@ -52,12 +50,9 @@ impl QuickFix for RewriteNodeFix {
         if payload.title.is_empty() || payload.expected.is_empty() {
             return Ok(None);
         }
-        Ok(Some(FixPresentation {
-            title: payload.title,
-            kind: Some(protocol::CodeActionKind::QUICKFIX),
-            preferred: payload.equivalent,
-            resolution: FixResolution::Eager,
-        }))
+        Ok(Some(
+            FixPresentation::quick_fix(payload.title).preferred(payload.equivalent),
+        ))
     }
 
     fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
@@ -68,7 +63,7 @@ impl QuickFix for RewriteNodeFix {
 impl RewriteQuickFix for RewriteNodeFix {
     fn build(&self, _ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         let payload: RewriteNodePayload = fix.fix_payload()?;
-        resolve_anchor(fix)?;
+        fix.resolve_anchor()?;
         let document = &fix.document;
         let source = document.source();
         let mut range = protocol_text_range(document.line_index(), fix.diagnostic.range)?;
@@ -81,25 +76,13 @@ impl RewriteQuickFix for RewriteNodeFix {
         }
         let mut builder = Builder::new(source);
         builder.replace_range(range, payload.replacement)?;
-        let edits = builder.finish()?;
-        Ok(WorkspacePlan {
-            documents: vec![
-                DocumentPlan::new(
-                    document.uri.clone(),
-                    Some(document.version),
-                    document.source_arc().clone(),
-                    edits,
-                )
-                .with_line_index(document.line_index_arc().clone()),
-            ],
-            ..WorkspacePlan::default()
-        })
+        fix.finish_builder(&builder)
     }
 }
 
 /// `start..end` widened to its line and line break when nothing else shares
 /// the line.
-fn whole_line(source: &str, start: usize, end: usize) -> TextRange {
+pub(crate) fn whole_line(source: &str, start: usize, end: usize) -> TextRange {
     let range = |start: usize, end: usize| {
         TextRange::new(TextSize::from(start as u32), TextSize::from(end as u32))
     };

@@ -25,6 +25,7 @@ After that, read the subsystem you are changing.
 | [`indexing.md`](indexing.md) | File discovery, change detection, the indexing run, transactions and the single-writer gate, `DataIndexer` repositories, cache versioning, the filesystem watcher, writing an indexer |
 | [`lsp-server.md`](lsp-server.md) | JSON-RPC transport and dispatch, the document manager, `SyntaxContext`, the provider pattern, registration, capabilities, gating, custom commands, the CLI and MCP frontends |
 | [`diagnostics-pipeline.md`](diagnostics-pipeline.md) | Inspections and problems, the reporter, the diagnostic envelope and element anchors, quick fixes, configuration gating, scheduling and caching, parse-error diagnostics |
+| [`writing-diagnostics.md`](writing-diagnostics.md) | Authoring cookbook: `RuleSpec`, built-in `EditPlan` / `PhpEditPlan` fixes, `PhpRuleSet` and table-driven PHP rules, `JsEditor` / `TwigEditor`, `ProjectAnalysis`, `SimpleRewriteFix`, and testing |
 | [`inspections.md`](inspections.md) | Every inspection with its description, languages, domain and diagnostic codes (generated) |
 | [`tokio-migration.md`](tokio-migration.md) | Record of the move to Tokio and the official MCP SDK (`rmcp`): the decisions, the outcome, and the one phase still open |
 | [`diagnostics-roadmap.md`](diagnostics-roadmap.md) | Comparison with IntelliJ, Roslyn, rust-analyzer and PHPStan, and the five completed steps that shaped the inspection architecture (a record: it names code as it was before each step) |
@@ -67,9 +68,11 @@ recovery test.
 [`parser-architecture.md`](parser-architecture.md#querying-nodes) for the query
 helper you need → [`indexing.md`](indexing.md) if the data is not indexed yet.
 
-**"I want to add a diagnostic."**
-[`diagnostics-pipeline.md`](diagnostics-pipeline.md#writing-an-analyzer) →
-[`refactoring-engine.md`](refactoring-engine.md) if it ships a quick fix.
+**"I want to add a diagnostic or autofixer."**
+[`writing-diagnostics.md`](writing-diagnostics.md) →
+[`diagnostics-pipeline.md`](diagnostics-pipeline.md) for pipeline internals →
+[`refactoring-engine.md`](refactoring-engine.md) if you need a custom workspace
+edit.
 
 **"I want to index something new."**
 [`indexing.md`](indexing.md#writing-an-indexer) →

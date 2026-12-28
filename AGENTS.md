@@ -149,7 +149,7 @@ the lockfile.
 | `crates/language` | Built-in language registry, embedded-section registry, and extension-to-parser mapping |
 | `crates/store`, `crates/indexer` | `swlsp-store`: namespaced SQLite store, coordinated mutations, `DataIndexer` repositories, `Indexer` traits, cache resolution/versioning; `swlsp-indexer`: `FileScanner`, filesystem watcher, PHAR sources, and workspace-symbol FTS |
 | `crates/http-fetch` | Isolated HTTPS client (`reqwest`/`rustls`) for fetching upstream Storefront templates |
-| `crates/rewrite` | Validated immutable source edits and workspace edit plans |
+| `crates/rewrite`, `crates/js-rewrite`, `crates/twig-rewrite` | Validated immutable source edits, workspace edit plans, and composable lossless CST editors for JS/TS (`JsEditor`) and Twig/HTML (`TwigEditor`) |
 | `crates/format` | Document formatting with Biome's formatters (JSON, JavaScript/TypeScript, CSS/SCSS): text in, text out |
 | `crates/shopware-adminmodule` | Administration CRUD modules rendered from a description (`admin-modules.yaml`) and the fields of an entity: text in, files out |
 | `crates/php-format` | PHP formatter for PER Coding Style 2.0 over the token stream of the native tree |
@@ -288,26 +288,37 @@ provider.
 ## Diagnostics and code actions
 
 New diagnostics should use the typed inspection system, not an independent
-code-action rediscovery pass.
+code-action rediscovery pass. See [`docs/writing-diagnostics.md`](docs/writing-diagnostics.md)
+for copy-paste recipes covering `RuleSpec`, built-in edits, `PhpRuleSet`,
+table-driven PHP matchers, `JsEditor`/`TwigEditor`, and `SimpleRewriteFix`.
 
 1. Define stable diagnostic and inspection IDs. IDs are configuration and API
    contracts; do not rename them casually.
 2. Analyze a `TextDocument` and report byte-oriented `swlsp_lsp::Problem`
    values.
 3. Declare every possible problem in an `InspectionDefinition`, including its
-   default severity and whether it is disabled by default.
-4. Put serializable context in the problem payload.
-5. Bind exact quick-fix IDs and payloads when reporting the problem.
+   default severity, whether it is disabled by default, and its `RuleHelp`.
+   Prefer `RuleSpec` + `DeclaredAnalyzer::RULES` beside the analyzer so code,
+   severity, opt-in flag, and help stay in one place and register
+   automatically.
+4. Put serializable context in the problem payload or bind typed fixes
+   directly on the `Problem` when reporting it (`with_edit_plan` /
+   `with_replace_node` / `with_removal` / `with_suggestion`, or
+   `with_php_edit` / `class_constant_fix` via `php_analyzer_inspection`).
+5. Only write a custom `QuickFix` (prefer `SimpleRewriteFix` + `simple_fix`
+   and `FixContext` helpers) when the built-in edit or PHP-editor fixes are
+   not enough.
 6. Implement deterministic edits as `RewriteQuickFix` implementations using
    `swlsp_rewrite::Builder` and `swlsp_rewrite::WorkspacePlan`.
 7. Use `CommandQuickFix` only when editor interaction, snippets, or another
    command-only workflow is genuinely required. MCP can apply workspace edits
    but cannot execute editor-only commands.
-8. Prefer lazy fixes for non-trivial or cross-file rewrites so element handles
-   can reject stale document versions.
+8. Prefer lazy fixes (or `EditPlan::revalidate()` when validity depends on
+   other indexed files) for non-trivial or cross-file rewrites so element
+   handles can reject stale document versions.
 9. Declare the inspection's configuration domain and scope in its
-   definition (`DeclaredAnalyzer::INSPECTION` for a single analyzer), next to
-   the code, and register it in its domain crate
+   definition (`DeclaredAnalyzer::INSPECTION` + `RULES` for a single analyzer),
+   next to the code, and register it in its domain crate
    (`crates/ide-<domain>/src/inspections/mod.rs`). Registration
    fails on a missing or unknown domain.
    A rule about the whole project (facts from several files) is a
@@ -317,16 +328,17 @@ code-action rediscovery pass.
    fields, only when the list is complete (no disk reads, no undeclared
    index); a refresh then reuses its results while they are unchanged. Cover each new input in
    `crates/app/tests/workspace/tests/inspection_inputs_test.rs`.
-10. Explain every diagnostic code with a `RuleHelp` entry in the `help.rs`
-    beside the domain's inspections (`Registrar::rule_help`): how to fix a
-    finding, what the rule deliberately leaves alone, and how to mark a
-    finding as intended. The configuration catalog, `docs/inspections.md` and
-    the MCP tool `shopware_explain_diagnostic` show it; a code without one
-    fails `inspection_reference_is_up_to_date`.
+10. Explain every diagnostic code with `RuleHelp` — inline via `RuleSpec` on
+    `DeclaredAnalyzer::RULES` (preferred) or in the `help.rs` beside the
+    domain's inspections (`Registrar::rule_help`): how to fix a finding, what
+    the rule deliberately leaves alone, and how to mark a finding as intended.
+    The configuration catalog, `docs/inspections.md` and the MCP tool
+    `shopware_explain_diagnostic` show it; a code without one fails
+    `inspection_reference_is_up_to_date`.
 11. Test the diagnostic, fix presentation, generated edit, stale-state
     behavior, configuration override, and MCP/CLI path when externally useful.
     Write diagnostic and fix tests with the fixture markup helpers
-    (`check_problems`, `check_diagnostics`, `check_fix`; see
+    (`check_problems`, `check_diagnostics`, `check_only_fix`, `check_fix`; see
     `docs/diagnostics-pipeline.md#debugging-and-testing`).
 
 Diagnostic ranges and edits must be derived from CST elements or validated byte

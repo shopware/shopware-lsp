@@ -47,7 +47,7 @@ pub(crate) fn register(
         index: s.require::<swlsp_theme::ThemeConfigIndexer>(),
         versions: s.value::<swlsp_shopware::SupportedVersions>().clone(),
     }));
-    add(hint_inspection(diagnostics::Project::new(
+    add(analyzer(diagnostics::Project::new(
         diagnostics::CoreSnippets(snippets),
     )));
     add(new_admin_dataset(diagnostics::AdminDataset {
@@ -67,19 +67,4 @@ pub(crate) fn register(
     add(filter_inspection(diagnostics::AppScriptCriteria(
         criteria.scripts.clone(),
     )));
-}
-
-fn hint_inspection<A: diagnostics::DeclaredAnalyzer + 'static>(
-    analyzer: A,
-) -> Arc<dyn swlsp_lsp::Inspection> {
-    let mut definition = A::INSPECTION.definition();
-    for problem in &mut definition.problems {
-        problem.default_severity = swlsp_lsp_protocol::DiagnosticSeverity::HINT;
-    }
-    Arc::new(inspection::BoundInspection {
-        definition,
-        analyzers: vec![Arc::new(analyzer)],
-        fixes: Vec::new(),
-        bind: None,
-    })
 }

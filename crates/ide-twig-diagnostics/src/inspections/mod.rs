@@ -4,8 +4,6 @@
 mod help;
 mod twig;
 
-use std::sync::Arc;
-
 use swlsp_ide::inspections::analyzer_inspection as analyzer;
 use swlsp_ide::{Registrar, Services};
 use swlsp_ide_php_support::ServicesPhpExt as _;
@@ -14,18 +12,7 @@ pub use twig::*;
 #[allow(unused_imports)]
 pub(crate) use swlsp_ide::inspections::*;
 
-use crate::diagnostics::{self, DeclaredAnalyzer};
-
-fn member_deprecations(
-    analyzer: diagnostics::TwigMemberDeprecationAnalyzer,
-) -> Arc<dyn swlsp_lsp::Inspection> {
-    Arc::new(BoundInspection {
-        definition: diagnostics::TwigMemberDeprecationAnalyzer::INSPECTION.definition(),
-        analyzers: vec![Arc::new(analyzer)],
-        fixes: vec![Arc::new(RewriteNodeFix)],
-        bind: None,
-    })
-}
+use crate::diagnostics;
 
 pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     let php = || s.php();
@@ -45,9 +32,10 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         twig(),
         php(),
     )));
-    add(member_deprecations(
-        diagnostics::TwigMemberDeprecationAnalyzer::new(twig(), php()),
-    ));
+    add(analyzer(diagnostics::TwigMemberDeprecationAnalyzer::new(
+        twig(),
+        php(),
+    )));
     add(analyzer(diagnostics::TwigMemberCallAnalyzer::new(
         twig(),
         php(),

@@ -3542,6 +3542,7 @@ dependencies = [
  "swlsp-admin",
  "swlsp-admin-twigmigration",
  "swlsp-ide",
+ "swlsp-js-rewrite",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-protocol",
@@ -3557,6 +3558,7 @@ dependencies = [
  "swlsp-symfony",
  "swlsp-syntax",
  "swlsp-textutil",
+ "swlsp-twig-rewrite",
  "swlsp-uriutil",
  "tempfile",
 ]
@@ -3619,14 +3621,17 @@ dependencies = [
  "swlsp-lsp-protocol",
  "swlsp-parser-php",
  "swlsp-php",
+ "swlsp-php-imports",
  "swlsp-php-resolver",
  "swlsp-php-rewrite",
  "swlsp-php-semantic",
  "swlsp-php-types",
  "swlsp-rewrite",
+ "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
+ "tempfile",
 ]
 
 [[package]]
@@ -3715,6 +3720,7 @@ dependencies = [
  "swlsp-ide",
  "swlsp-ide-php-support",
  "swlsp-indexer",
+ "swlsp-js-rewrite",
  "swlsp-language",
  "swlsp-lsp",
  "swlsp-lsp-phpanalysis",
@@ -4086,6 +4092,17 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "swlsp-js-rewrite"
+version = "0.1.0"
+dependencies = [
+ "swlsp-parser-js",
+ "swlsp-rewrite",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "thiserror",
 ]
 
 [[package]]
@@ -4946,6 +4963,17 @@ dependencies = [
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
+]
+
+[[package]]
+name = "swlsp-twig-rewrite"
+version = "0.1.0"
+dependencies = [
+ "swlsp-parser-twig",
+ "swlsp-rewrite",
+ "swlsp-syntax",
+ "swlsp-textutil",
+ "thiserror",
 ]
 
 [[package]]

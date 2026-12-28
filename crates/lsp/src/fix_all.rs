@@ -1,13 +1,12 @@
-//! "Fix all in file": one code action applying a quick fix to every problem
-//! of the same code in a document.
-//!
-//! Fixes are applied one after another to an in-memory copy of the
-//! document, re-running the inspection between steps, rather than merged
-//! from independently built edits: fixes can share side effects (two
-//! occurrences of a renamed type both adding its import, or each seeing the
-//! other keep an old import in use), which only sequential application gets
-//! right. The result is one validated edit of the original document.
+//! "Fix all in file" (`quickfix`) and `source.fixAll`: apply quick fixes
+//! sequentially to an in-memory copy of a document, re-running inspections
+//! between steps rather than merging independently built edits. Fixes can
+//! share side effects (two occurrences of a renamed type both adding its
+//! import, or each seeing the other keep an old import in use), which only
+//! sequential application gets right. The result is one validated edit of
+//! the original document.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -18,16 +17,20 @@ use swlsp_syntax::{TextRange, TextSize};
 
 use crate::context::{BoxError, Context};
 use crate::diagnostics::protocol_range;
-use crate::document::{TextDocument, diagnostic_element};
+use crate::document::{TextDocument, diagnostic_element, parse_path};
 use crate::inspection::{
-    DiagnosticId, FixContext, FixId, Problem, ProblemReporter, RegisteredInspection, code_string,
-    decode_diagnostic_envelope,
+    DiagnosticEnvelope, DiagnosticId, DocumentResolver, DocumentSnapshot, FixContext, FixId,
+    Problem, ProblemReporter, QuickFix, RegisteredInspection, code_string,
+    decode_diagnostic_envelope, supports_language,
 };
 use crate::server::Server;
 
 pub(crate) const FIX_ALL_SCHEMA: i64 = 3;
+pub(crate) const SOURCE_FIX_ALL_SCHEMA: i64 = 4;
+pub(crate) const SOURCE_FIX_ALL_TITLE: &str = "Fix all auto-fixable problems";
+const MAX_SOURCE_FIX_ALL_STEPS: usize = 500;
 
-/// The data of a fix-all code action, resolved lazily.
+/// The data of a per-code fix-all code action, resolved lazily.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct FixAllEnvelope {
@@ -37,6 +40,41 @@ pub(crate) struct FixAllEnvelope {
     pub fix: FixId,
     pub uri: String,
     pub version: i32,
+}
+
+/// The data of a `source.fixAll` code action, resolved lazily.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SourceFixAllEnvelope {
+    pub schema: i64,
+    pub uri: String,
+    pub version: i32,
+}
+
+/// Resolves the in-memory `current` snapshot for its own URI and delegates
+/// other URIs to the server's document resolver.
+struct OverlayDocumentResolver {
+    inner: Arc<dyn DocumentResolver>,
+    current: Arc<TextDocument>,
+}
+
+impl DocumentResolver for OverlayDocumentResolver {
+    fn resolve_document(&self, ctx: &Context, uri: &str) -> Result<DocumentSnapshot, BoxError> {
+        if uri == self.current.uri {
+            return Ok(DocumentSnapshot {
+                version: Some(self.current.version),
+                document: self.current.clone(),
+            });
+        }
+        self.inner.resolve_document(ctx, uri)
+    }
+
+    fn open_document(&self, uri: &str) -> Option<Arc<TextDocument>> {
+        if uri == self.current.uri {
+            return Some(self.current.clone());
+        }
+        self.inner.open_document(uri)
+    }
 }
 
 #[derive(Default)]
@@ -185,7 +223,7 @@ impl Server {
         let [only] = plan.documents.as_slice() else {
             return Ok(None);
         };
-        if only.uri != document.uri || !plan.creates.is_empty() {
+        if only.uri != document.uri || !plan.creates.is_empty() || !plan.deletes.is_empty() {
             return Ok(None);
         }
         let updated = only.apply()?;
@@ -194,6 +232,184 @@ impl Server {
             &updated,
             document.version + 1,
         ))))
+    }
+
+    /// Whether `document` has at least one diagnostic with an unambiguous
+    /// preferred single-document rewrite quick fix eligible for `source.fixAll`.
+    pub(crate) fn has_source_fix_all_candidate(
+        &self,
+        ctx: &Context,
+        document: &Arc<TextDocument>,
+    ) -> bool {
+        if !self.diagnostic_policy(&document.uri).enabled {
+            return false;
+        }
+        let diagnostics = self.diagnostics_for_document(ctx, document);
+        diagnostics.iter().any(|diagnostic| {
+            !ctx.is_cancelled()
+                && self
+                    .eligible_source_fix(ctx, document, diagnostic)
+                    .is_some()
+        })
+    }
+
+    /// Applies every unambiguous preferred single-document rewrite quick fix
+    /// across all active inspections in `document`, one at a time in memory.
+    /// Returns `Ok(None)` when no fix changes the document.
+    pub(crate) fn source_fix_all_plan(
+        &self,
+        ctx: &Context,
+        document: &Arc<TextDocument>,
+    ) -> Result<Option<WorkspacePlan>, BoxError> {
+        if !self.diagnostic_policy(&document.uri).enabled
+            || document.language.is_none()
+            || document.tree().is_none()
+        {
+            return Ok(None);
+        }
+        let mut current = document.clone();
+        let mut seen = HashSet::new();
+        let mut applied = 0usize;
+        while applied < MAX_SOURCE_FIX_ALL_STEPS {
+            ctx.check()?;
+            seen.insert(current.source().to_owned());
+            let diagnostics = if Arc::ptr_eq(&current, document) {
+                self.diagnostics_for_document(ctx, document)
+            } else {
+                self.collect_diagnostics_uncached(ctx, &current)
+            };
+            let mut stepped = false;
+            for diagnostic in &diagnostics {
+                ctx.check()?;
+                let Some((fix, fix_context)) = self.eligible_source_fix(ctx, &current, diagnostic)
+                else {
+                    continue;
+                };
+                let Some(rewrite) = fix.as_rewrite() else {
+                    continue;
+                };
+                let Ok(plan) = rewrite.build(ctx, &fix_context) else {
+                    continue;
+                };
+                let [only] = plan.documents.as_slice() else {
+                    continue;
+                };
+                if only.uri != current.uri || !plan.creates.is_empty() || !plan.deletes.is_empty() {
+                    continue;
+                }
+                let Ok(updated) = only.apply() else {
+                    continue;
+                };
+                if updated == current.source() || seen.contains(&updated) {
+                    continue;
+                }
+                if let Some((_, parse)) = parse_path(&current.uri, &updated)
+                    && parse.errors.len() > current.parse_errors().len()
+                {
+                    continue;
+                }
+                current = Arc::new(TextDocument::new(
+                    document.uri.clone(),
+                    &updated,
+                    current.version + 1,
+                ));
+                applied += 1;
+                stepped = true;
+                break;
+            }
+            if !stepped {
+                break;
+            }
+        }
+        if applied == 0 || current.source() == document.source() {
+            return Ok(None);
+        }
+        let edit = difference(document.source(), current.source());
+        Ok(Some(WorkspacePlan {
+            documents: vec![
+                DocumentPlan::new(
+                    document.uri.clone(),
+                    Some(document.version),
+                    document.source_arc().clone(),
+                    vec![edit],
+                )
+                .with_line_index(document.line_index_arc().clone()),
+            ],
+            ..WorkspacePlan::default()
+        }))
+    }
+
+    /// Returns the sole unambiguous preferred single-document rewrite fix for
+    /// `diagnostic` on `document`, if any.
+    fn eligible_source_fix(
+        &self,
+        ctx: &Context,
+        document: &Arc<TextDocument>,
+        diagnostic: &protocol::Diagnostic,
+    ) -> Option<(Arc<dyn QuickFix>, FixContext)> {
+        let (language, tree) = (document.language?, document.tree()?);
+        let envelope: DiagnosticEnvelope =
+            decode_diagnostic_envelope(diagnostic.data.as_ref()).ok()?;
+        if envelope.uri != document.uri
+            || envelope.document_version != document.version
+            || code_string(diagnostic.code.as_ref()).as_deref() != Some(envelope.code.0.as_str())
+        {
+            return None;
+        }
+        let registry = self.registry();
+        let registered = registry.inspections.inspection(&envelope.inspection)?;
+        let owner = registry.inspections.by_code.get(&envelope.code)?;
+        if !Arc::ptr_eq(owner, registered)
+            || !supports_language(&registered.definition, document.language)
+            || !self.inspection_action_enabled(&document.uri, registered, &envelope.code)
+        {
+            return None;
+        }
+        if envelope
+            .anchor
+            .resolve(&document.uri, document.version, language, tree)
+            .is_err()
+        {
+            return None;
+        }
+        let documents: Arc<dyn DocumentResolver> = Arc::new(OverlayDocumentResolver {
+            inner: self.document_resolver(),
+            current: document.clone(),
+        });
+        let mut eligible: Option<(Arc<dyn QuickFix>, FixContext)> = None;
+        for bound in &envelope.fixes {
+            let Some(fix) = registered.fixes.get(&bound.id) else {
+                continue;
+            };
+            if !fix
+                .as_rewrite()
+                .is_some_and(|rewrite| rewrite.supports_fix_all())
+            {
+                continue;
+            }
+            let fix_context = FixContext {
+                document: document.clone(),
+                diagnostic: diagnostic.clone(),
+                anchor: envelope.anchor.clone(),
+                problem_payload: envelope.payload.clone(),
+                fix_payload: bound.payload.clone(),
+                documents: documents.clone(),
+            };
+            let Ok(Some(presentation)) = fix.present(ctx, &fix_context) else {
+                continue;
+            };
+            if !presentation.preferred
+                || presentation.kind.as_ref() != Some(&protocol::CodeActionKind::QUICKFIX)
+            {
+                continue;
+            }
+            if eligible.is_some() {
+                // Multiple preferred quick fixes need a user decision.
+                return None;
+            }
+            eligible = Some((fix.clone(), fix_context));
+        }
+        eligible
     }
 }
 

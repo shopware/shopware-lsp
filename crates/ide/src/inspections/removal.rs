@@ -3,14 +3,13 @@
 use std::sync::Arc;
 
 use swlsp_lsp::{
-    BoxError, Context, FixContext, FixId, FixPresentation, FixResolution, QuickFix,
-    REMOVE_ELEMENT_FIX_ID, RewriteQuickFix,
+    BoxError, Context, FixContext, FixId, FixPresentation, QuickFix, REMOVE_ELEMENT_FIX_ID,
+    RewriteQuickFix,
 };
-use swlsp_lsp_protocol::CodeActionKind;
-use swlsp_rewrite::{Builder, DocumentPlan, HandleError, WorkspacePlan, removal_range};
+use swlsp_rewrite::{Builder, HandleError, WorkspacePlan, removal_range};
 use swlsp_syntax::SyntaxNodeExt;
 
-use super::{ProblemAnalyzer, protocol_text_range, resolve_anchor};
+use super::{ProblemAnalyzer, protocol_text_range};
 
 pub(super) struct RemoveElement(pub Vec<Arc<dyn ProblemAnalyzer>>);
 
@@ -20,12 +19,9 @@ impl QuickFix for RemoveElement {
     }
 
     fn present(&self, _: &Context, fix: &FixContext) -> Result<Option<FixPresentation>, BoxError> {
-        Ok(Some(FixPresentation {
-            title: fix.fix_payload()?,
-            kind: Some(CodeActionKind::QUICKFIX),
-            preferred: true,
-            resolution: FixResolution::Lazy,
-        }))
+        Ok(Some(
+            FixPresentation::quick_fix(fix.fix_payload::<String>()?).lazy(),
+        ))
     }
 
     fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
@@ -36,7 +32,10 @@ impl QuickFix for RemoveElement {
 impl RewriteQuickFix for RemoveElement {
     fn build(&self, ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
         ctx.check()?;
-        let node = resolve_anchor(fix)?.into_node().ok_or(HandleError::Stale)?;
+        let node = fix
+            .resolve_anchor()?
+            .into_node()
+            .ok_or(HandleError::Stale)?;
         let document = &fix.document;
         let code = fix
             .diagnostic
@@ -66,18 +65,7 @@ impl RewriteQuickFix for RemoveElement {
             let source = document.source();
             let mut builder = Builder::new(source);
             builder.delete(&removal_range(source, node.range_trimmed_trivia())?)?;
-            return Ok(WorkspacePlan {
-                documents: vec![
-                    DocumentPlan::new(
-                        document.uri.clone(),
-                        Some(document.version),
-                        document.source_arc().clone(),
-                        builder.finish()?,
-                    )
-                    .with_line_index(document.line_index_arc().clone()),
-                ],
-                ..WorkspacePlan::default()
-            });
+            return fix.finish_builder(&builder);
         }
         Err(HandleError::Stale.into())
     }

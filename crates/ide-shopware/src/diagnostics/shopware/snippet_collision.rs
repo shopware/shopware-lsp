@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use swlsp_language::LanguageId;
-use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_json::syntax::{JSON_OBJECT, JSON_STRING};
 use swlsp_snippet::{Snippet, SnippetIndexer, is_admin_snippet_file};
@@ -11,10 +11,14 @@ use swlsp_uriutil::filepath;
 
 use super::json_keys::{pair_key, pair_value, pairs, root_object};
 use super::snippet_files::{is_snippet_file, split_snippet_locale};
-use super::util::warning;
 use crate::diagnostics::{ProjectAnalysis, SummaryHandle};
 
-const CODE: &str = "shopware.snippet.core-collision";
+const RULE: RuleSpec = RuleSpec::hint(
+    "shopware.snippet.core-collision",
+    "Prefix translation keys with the plugin name to keep the core text unchanged. Follow the related location to compare the original.",
+)
+.exceptions("Requires an indexed core definition of the same key in the same application and locale. Other plugins and different locales are excluded.")
+.opt_out("Disable the hint for the files that deliberately override core text.");
 pub(crate) struct CoreSnippets(pub Arc<SnippetIndexer>);
 
 fn core(path: &str) -> bool {
@@ -40,15 +44,14 @@ impl ProjectAnalysis for CoreSnippets {
     // Keep just the paths. Query each actual key through the existing index
     // only if the plugin's locale has an installed core counterpart.
     type Summary = HashMap<(bool, String), HashSet<String>>;
-    const INSPECTION: InspectionSpec = InspectionSpec {
-        id: "shopware.snippet_collisions",
-        description: "Plugin snippet keys overriding a core translation in the same locale and application.",
-        domain: "shopware.snippets",
-        scope: InspectionScope::Framework,
-        languages: &[LanguageId::Json],
-        source: "shopware-lsp",
-        codes: &[CODE],
-    };
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "shopware.snippet_collisions",
+        "Plugin snippet keys overriding a core translation in the same locale and application.",
+        "shopware.snippets",
+        &[LanguageId::Json],
+        "shopware-lsp",
+    );
+    const RULES: &'static [RuleSpec] = &[RULE];
 
     fn revision(&self) -> u64 {
         self.0.revision()
@@ -117,17 +120,17 @@ impl ProjectAnalysis for CoreSnippets {
                     .filter(|s| paths.contains(&s.file))
                     .min_by_key(|s| (&s.file, s.line))
                 {
-                    let mut problem = warning(
-                        CODE,
-                        range,
-                        format!(
-                            "Snippet {full} overrides a core translation for {}. Use a plugin prefix if this is unintentional",
-                            key.1
-                        ),
+                    problems.push(
+                        Problem::from_rule(
+                            &RULE,
+                            range,
+                            format!(
+                                "Snippet {full} overrides a core translation for {}. Use a plugin prefix if this is unintentional",
+                                key.1
+                            ),
+                        )
+                        .with_related(location(source)),
                     );
-                    problem.severity = Some(protocol::DiagnosticSeverity::HINT);
-                    problem.related_information.push(location(source));
-                    problems.push(problem);
                 }
             }
         }

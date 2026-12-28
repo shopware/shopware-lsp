@@ -103,6 +103,7 @@
     "quickfix",
     "refactor.extract",
     "refactor.rewrite",
+    "source.fixAll",
     "source.organizeImports"
   ],
   "features": [

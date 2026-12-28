@@ -9,9 +9,7 @@ use crate::diagnostics::{
 };
 use swlsp_indexer::WorkspaceSymbolCatalog;
 use swlsp_language::LanguageId;
-use swlsp_lsp::{
-    DiagnosticId, Inspection, InspectionDefinition, InspectionScope, ProblemDefinition,
-};
+use swlsp_lsp::{Inspection, InspectionDefinition, InspectionScope, ProblemDefinition};
 use swlsp_lsp_protocol::DiagnosticSeverity;
 
 use swlsp_style::CallableKind;
@@ -74,12 +72,7 @@ fn inspection(
             languages: vec![LanguageId::Scss],
             problems: codes
                 .iter()
-                .map(|code| ProblemDefinition {
-                    id: DiagnosticId::from(*code),
-                    source: "scss".to_owned(),
-                    default_severity: DiagnosticSeverity::ERROR,
-                    disabled_by_default: false,
-                })
+                .map(|code| ProblemDefinition::new(*code, "scss", DiagnosticSeverity::ERROR))
                 .collect(),
         },
         analyzers: vec![Arc::new(ScssCallableAnalyzer::new(kind, styles, readiness))],

@@ -1,11 +1,12 @@
 //! Shared test helpers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use swlsp_lsp::{
     BoundFix, BoxError, Context, DocumentResolver, DocumentSnapshot, FixContext, FixPresentation,
-    Inspection, Problem, ProblemReporter, QuickFix, TextDocument, fixture, protocol_range,
+    Inspection, Problem, ProblemReporter, QuickFix, TextDocument, fixture, parse_path,
+    protocol_range,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_rewrite::ElementHandle;
@@ -101,7 +102,23 @@ pub fn wire_range(document: &TextDocument, range: TextRange) -> protocol::Range 
     protocol_range(document.line_index(), range)
 }
 
-/// Builds the fix and applies its single document plan.
+/// Verifies `updated` does not introduce new parser errors compared to
+/// `document`, mirroring `Server::validate_workspace_plan`.
+pub fn assert_no_new_parse_errors(document: &TextDocument, updated: &str, label: &str) {
+    if let Some((_, parse)) = parse_path(&document.uri, updated) {
+        let before = document.parse_errors().len();
+        let after = parse.errors.len();
+        assert!(
+            after <= before,
+            "{label}: rewrite introduced {} parser error(s) (before {before}, after {after}): {:?}\n--- output ---\n{updated}",
+            after - before,
+            parse.errors
+        );
+    }
+}
+
+/// Builds the fix and applies its single document plan, asserting it
+/// introduces no new parser errors.
 pub fn apply_single(fix: &Arc<dyn QuickFix>, context: &FixContext) -> String {
     let plan = fix
         .as_rewrite()
@@ -109,7 +126,9 @@ pub fn apply_single(fix: &Arc<dyn QuickFix>, context: &FixContext) -> String {
         .build(&Context::background(), context)
         .expect("build");
     assert_eq!(plan.documents.len(), 1, "plan documents");
-    plan.documents[0].apply().expect("apply")
+    let updated = plan.documents[0].apply().expect("apply");
+    assert_no_new_parse_errors(&context.document, &updated, fix.id().as_str());
+    updated
 }
 
 /// Asserts that `inspection` reports exactly the problems marked in
@@ -200,6 +219,134 @@ pub fn check_fix_with(
         .unwrap_or_else(|| panic!("fix {fix_id:?} is not offered"));
     assert_eq!(apply_single(&fix, &context), after, "fix {fix_id:?}");
     presentation
+}
+
+/// Applies the sole quick fix bound to the one marked problem in `before` and
+/// asserts the result is `after`. Useful when an inspection binds a single
+/// built-in fix and repeating its fix ID adds noise.
+pub fn check_only_fix(
+    inspection: &dyn Inspection,
+    uri: &str,
+    before: &str,
+    after: &str,
+) -> FixPresentation {
+    let (source, marked) = fixture::parse(before);
+    let document = document(uri, &source);
+    let problems = inspect(inspection, &document);
+    let candidates: Vec<(&Problem, &BoundFix)> = problems
+        .iter()
+        .filter(|problem| {
+            marked
+                .iter()
+                .any(|mark| mark.code == problem.id.as_str() && mark.range == problem.range)
+        })
+        .flat_map(|problem| problem.fixes.iter().map(move |bound| (problem, bound)))
+        .collect();
+    let [(problem, bound)] = candidates.as_slice() else {
+        panic!(
+            "expected exactly one bound fix on marked problem, found {}",
+            candidates.len()
+        );
+    };
+    let fix = quick_fix_with_id(inspection, bound.id.as_str());
+    let context = fix_context(&document, problem, bound, None);
+    let presentation = fix
+        .present(&Context::background(), &context)
+        .expect("present")
+        .unwrap_or_else(|| panic!("fix {:?} is not offered", bound.id));
+    assert_eq!(apply_single(&fix, &context), after, "fix {:?}", bound.id);
+    presentation
+}
+
+/// Applies every unambiguous preferred single-document rewrite fix offered by
+/// `inspection` sequentially in memory until none remain, asserting no new
+/// parser errors and no fix cycles, and compares the final text with `after`.
+/// Accepts either plain source or `{|code:text|}` fixture markup for `before`.
+/// Returns the number of fixes applied.
+pub fn check_fix_all(inspection: &dyn Inspection, uri: &str, before: &str, after: &str) -> usize {
+    check_fix_all_with(inspection, uri, before, after, None)
+}
+
+/// [`check_fix_all`] with other open documents for cross-file lookups.
+pub fn check_fix_all_with(
+    inspection: &dyn Inspection,
+    uri: &str,
+    before: &str,
+    after: &str,
+    documents: Option<Arc<dyn DocumentResolver>>,
+) -> usize {
+    const MAX_STEPS: usize = 200;
+    let (source, _) = fixture::parse(before);
+    let mut current = document(uri, &source);
+    let mut seen = HashSet::new();
+    let mut applied = 0usize;
+    let fixes: HashMap<String, Arc<dyn QuickFix>> = inspection
+        .quick_fixes()
+        .into_iter()
+        .map(|fix| (fix.id().0, fix))
+        .collect();
+    let ctx = Context::background();
+    loop {
+        seen.insert(current.source().to_owned());
+        let problems = inspect(inspection, &current);
+        let mut stepped = false;
+        for problem in &problems {
+            let mut preferred: Vec<(Arc<dyn QuickFix>, FixContext)> = Vec::new();
+            for bound in &problem.fixes {
+                let Some(fix) = fixes.get(bound.id.as_str()) else {
+                    continue;
+                };
+                if fix.as_rewrite().is_none() {
+                    continue;
+                }
+                let context = fix_context(&current, problem, bound, documents.clone());
+                let Some(presentation) = fix.present(&ctx, &context).expect("present") else {
+                    continue;
+                };
+                if presentation.preferred
+                    && presentation.kind.as_ref() == Some(&protocol::CodeActionKind::QUICKFIX)
+                {
+                    preferred.push((fix.clone(), context));
+                }
+            }
+            if preferred.len() != 1 {
+                continue;
+            }
+            let (fix, context) = preferred.pop().unwrap();
+            let plan = fix
+                .as_rewrite()
+                .expect("rewrite fix")
+                .build(&ctx, &context)
+                .expect("build");
+            if plan.documents.len() != 1
+                || plan.documents[0].uri != current.uri
+                || !plan.creates.is_empty()
+                || !plan.deletes.is_empty()
+            {
+                continue;
+            }
+            let updated = plan.documents[0].apply().expect("apply");
+            assert_no_new_parse_errors(&current, &updated, fix.id().as_str());
+            assert!(
+                !seen.contains(&updated),
+                "check_fix_all detected a cycle after {applied} fix(es) on {:?}",
+                fix.id()
+            );
+            applied += 1;
+            assert!(
+                applied <= MAX_STEPS,
+                "check_fix_all exceeded {MAX_STEPS} steps without converging"
+            );
+            current = Arc::new(TextDocument::new(uri, &updated, current.version + 1));
+            stepped = true;
+            break;
+        }
+        if !stepped {
+            break;
+        }
+    }
+    assert_eq!(current.source(), after, "check_fix_all");
+    applied
 }
 
 /// Several inspections run as one, for fixtures spanning inspections that

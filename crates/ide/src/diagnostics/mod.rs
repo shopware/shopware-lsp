@@ -11,7 +11,11 @@
 use std::sync::Arc;
 
 pub use swlsp_indexer::Revisioned;
-use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, TextDocument};
+use swlsp_lsp::{
+    BoxError, Context, InspectionDefinition, InspectionSpec, Problem, RuleSpec, TextDocument,
+};
+
+pub use crate::inspections::{EditPlan, ProblemEditExt, SourceEdit};
 
 pub mod common;
 
@@ -20,6 +24,12 @@ pub use error::LookupError;
 
 pub mod project;
 pub use project::{Project, ProjectAnalysis, SummaryHandle};
+
+pub mod rules;
+pub use rules::{
+    DocumentRule, PathFilter, is_test_path, is_vendor_path, rule_set_definition,
+    run_document_rules, sort_problems,
+};
 
 pub mod shared;
 pub use shared::{CodeGroup, SharedAnalysis};
@@ -69,7 +79,14 @@ pub fn inputs(index: &impl Revisioned) -> u64 {
 
 /// An analyzer that forms one inspection on its own and declares it beside
 /// its implementation: ID, configuration domain, languages, source and every
-/// code it reports.
+/// rule or code it reports.
 pub trait DeclaredAnalyzer: ProblemAnalyzer {
     const INSPECTION: InspectionSpec;
+    /// Self-describing rules (default severity, opt-in flag, and [`swlsp_lsp::RuleHelp`]).
+    /// Combined with `Self::INSPECTION.codes` by [`Self::definition`].
+    const RULES: &'static [RuleSpec] = &[];
+
+    fn definition() -> InspectionDefinition {
+        Self::INSPECTION.definition_with_rules(Self::RULES)
+    }
 }

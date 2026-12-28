@@ -20,12 +20,15 @@ mod versioning;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use argument::ArgumentEdit;
 pub use component::TwigComponentAnalyzer;
-pub(crate) use component_prop::{ComponentPropAnalyzer, PROP_FIX};
+pub(crate) use component_prop::ComponentPropAnalyzer;
+#[cfg(test)]
+pub(crate) use component_prop::PROP_FIX;
 pub use deprecation::TwigDeprecationAnalyzer;
 pub use enums::TwigEnumAnalyzer;
-pub(crate) use include::{INCLUDE_FIX, IncludeAnalyzer};
+#[cfg(test)]
+pub(crate) use include::INCLUDE_FIX;
+pub(crate) use include::IncludeAnalyzer;
 pub use live_event::LiveComponentEventAnalyzer;
 pub use macros::TwigMacroAnalyzer;
 pub use markup::TwigMarkupAnalyzer;

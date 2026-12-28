@@ -6,18 +6,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
-    BoundFix, BoxError, Context, DiagnosticId, FixContext, FixId, FixPresentation, FixResolution,
-    Inspection, InspectionDefinition, InspectionScope, ProblemDefinition, QuickFix,
-    RewriteQuickFix, bind_fix,
+    BoundFix, BoxError, Context, DiagnosticId, FixContext, FixPresentation, Inspection,
+    InspectionDefinition, InspectionScope, ProblemDefinition, bind_fix,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
-use swlsp_rewrite::{Builder, DocumentPlan, HandleError, WorkspacePlan};
+use swlsp_rewrite::{Builder, HandleError, WorkspacePlan};
 use swlsp_symfony::RouteIndexer;
 
 use crate::diagnostics::{ADMIN_API_CONTRACT_CODES, AdminApiContractAnalyzer};
 use crate::inspections::inspection::{BindProblems, BoundInspection};
-use crate::inspections::{RewriteNodeFix, resolve_anchor, rewrite_node_bound_fixes};
+use crate::inspections::{SimpleRewriteFix, rewrite_node_bound_fixes, simple_fix};
 
 pub const ADD_API_TYPE_MEMBER_FIX_ID: &str = "admin-api-add-type-member";
 
@@ -36,35 +35,35 @@ struct AddTypeMemberPayload {
 /// with. The type is elsewhere in the file than the reported request.
 struct AddTypeMemberFix;
 
-impl QuickFix for AddTypeMemberFix {
-    fn id(&self) -> FixId {
-        FixId::from(ADD_API_TYPE_MEMBER_FIX_ID)
+impl SimpleRewriteFix for AddTypeMemberFix {
+    type Payload = AddTypeMemberPayload;
+
+    fn id(&self) -> &'static str {
+        ADD_API_TYPE_MEMBER_FIX_ID
     }
 
-    fn present(&self, _: &Context, fix: &FixContext) -> Result<Option<FixPresentation>, BoxError> {
-        let payload: AddTypeMemberPayload = fix.fix_payload()?;
+    fn present(
+        &self,
+        _: &Context,
+        _: &FixContext,
+        payload: &AddTypeMemberPayload,
+    ) -> Result<Option<FixPresentation>, BoxError> {
         if payload.title.is_empty() || payload.insert.is_empty() {
             return Ok(None);
         }
-        Ok(Some(FixPresentation {
-            title: payload.title,
-            kind: Some(protocol::CodeActionKind::QUICKFIX),
-            preferred: false,
-            resolution: FixResolution::Eager,
-        }))
+        Ok(Some(
+            FixPresentation::quick_fix(&payload.title).preferred(false),
+        ))
     }
 
-    fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
-        Some(self)
-    }
-}
-
-impl RewriteQuickFix for AddTypeMemberFix {
-    fn build(&self, _: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
-        let payload: AddTypeMemberPayload = fix.fix_payload()?;
-        resolve_anchor(fix)?;
-        let document = &fix.document;
-        let source = document.source();
+    fn build(
+        &self,
+        _: &Context,
+        fix: &FixContext,
+        payload: AddTypeMemberPayload,
+    ) -> Result<WorkspacePlan, BoxError> {
+        fix.resolve_anchor()?;
+        let source = fix.source();
         let offset = payload.insert_at.ok_or(HandleError::Stale)?;
         let before = source.get(..offset as usize).ok_or(HandleError::Stale)?;
         if payload.expected.is_empty() || !before.ends_with(&payload.expected) {
@@ -72,19 +71,7 @@ impl RewriteQuickFix for AddTypeMemberFix {
         }
         let mut builder = Builder::new(source);
         builder.insert(offset, payload.insert)?;
-        let edits = builder.finish()?;
-        Ok(WorkspacePlan {
-            documents: vec![
-                DocumentPlan::new(
-                    document.uri.clone(),
-                    Some(document.version),
-                    document.source_arc().clone(),
-                    edits,
-                )
-                .with_line_index(document.line_index_arc().clone()),
-            ],
-            ..WorkspacePlan::default()
-        })
+        fix.finish_builder(&builder)
     }
 }
 
@@ -113,16 +100,17 @@ pub fn new_admin_api_contract(
             languages: vec![LanguageId::JavaScript],
             problems: ADMIN_API_CONTRACT_CODES
                 .iter()
-                .map(|code| ProblemDefinition {
-                    id: DiagnosticId::from(*code),
-                    source: "shopware-lsp".to_owned(),
-                    default_severity: protocol::DiagnosticSeverity::WARNING,
-                    disabled_by_default: false,
+                .map(|code| {
+                    ProblemDefinition::new(
+                        *code,
+                        "shopware-lsp",
+                        protocol::DiagnosticSeverity::WARNING,
+                    )
                 })
                 .collect(),
         },
         analyzers: vec![Arc::new(AdminApiContractAnalyzer::new(routes, php))],
-        fixes: vec![Arc::new(RewriteNodeFix), Arc::new(AddTypeMemberFix)],
+        fixes: vec![simple_fix(AddTypeMemberFix)],
         bind: Some(bind),
     })
 }

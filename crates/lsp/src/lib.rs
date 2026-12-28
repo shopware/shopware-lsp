@@ -66,7 +66,7 @@ pub use inspection::{
     BoundFix, CommandQuickFix, DiagnosticId, DocumentResolver, DocumentSnapshot, FixContext, FixId,
     FixPresentation, FixResolution, Inspection, InspectionDefinition, InspectionScope,
     InspectionSpec, Problem, ProblemDefinition, ProblemReporter, QuickFix, REMOVE_ELEMENT_FIX_ID,
-    RewriteQuickFix, RuleHelp, SuppressionReader, Suppressions, bind_fix,
+    RewriteQuickFix, RuleHelp, RuleSpec, SuppressionReader, Suppressions, bind_fix,
 };
 pub use providers::*;
 pub use rewrite::compile_workspace_edit;

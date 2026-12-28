@@ -1,7 +1,7 @@
 use swlsp_shopware::ResolvedVersion;
 
 use super::super::new_storefront_javascript;
-use crate::inspections::REWRITE_NODE_FIX_ID;
+use crate::inspections::EDIT_FIX_ID;
 use crate::inspections::test_support::{check_diagnostics, check_fix};
 
 #[allow(clippy::field_reassign_with_default)]
@@ -117,7 +117,7 @@ fn storefront_fixes_rewrite_the_reported_code() {
             true,
         ),
     ] {
-        let presentation = check_fix(inspection.as_ref(), URI, before, REWRITE_NODE_FIX_ID, after);
+        let presentation = check_fix(inspection.as_ref(), URI, before, EDIT_FIX_ID, after);
         assert_eq!(presentation.preferred, equivalent, "{before}");
     }
     // Calls: the DOM API returns null where DomAccess throws, and
@@ -159,13 +159,7 @@ fn storefront_fixes_rewrite_the_reported_code() {
         let after = format!(
             "import DomAccess from 'src/helper/dom-access.helper';\nconst value = {replacement};\n"
         );
-        let presentation = check_fix(
-            inspection.as_ref(),
-            URI,
-            &before,
-            REWRITE_NODE_FIX_ID,
-            &after,
-        );
+        let presentation = check_fix(inspection.as_ref(), URI, &before, EDIT_FIX_ID, &after);
         assert!(!presentation.preferred, "{call}");
     }
     let import = "{|storefront.query-string.deprecated:import queryString from 'query-string';|}\n";
@@ -183,13 +177,7 @@ fn storefront_fixes_rewrite_the_reported_code() {
             format!("{import}const value = {{|storefront.query-string.deprecated:{call}|}};\n");
         let after =
             format!("import queryString from 'query-string';\nconst value = {replacement};\n");
-        let presentation = check_fix(
-            inspection.as_ref(),
-            URI,
-            &before,
-            REWRITE_NODE_FIX_ID,
-            &after,
-        );
+        let presentation = check_fix(inspection.as_ref(), URI, &before, EDIT_FIX_ID, &after);
         assert!(!presentation.preferred, "{call}");
     }
     // What has no counterpart is reported without a fix.

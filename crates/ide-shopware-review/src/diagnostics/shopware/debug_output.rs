@@ -2,24 +2,27 @@
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 use std::sync::Arc;
 use swlsp_language::LanguageId;
-use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
-use swlsp_lsp_protocol::DiagnosticSeverity;
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
 use swlsp_parser_js::{query as js, syntax::*};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 
 pub(crate) struct DebugOutput;
-const CODE: &str = "shopware.javascript.debug_output";
+const RULE: RuleSpec = RuleSpec::hint(
+    "shopware.javascript.debug_output",
+    "Remove temporary console.log, console.debug or console.trace calls from shipped scripts or guard them for development.",
+)
+.exceptions("Checks standalone calls in extension Administration and Storefront sources. Conditional branches, test files and error logging are skipped.")
+.opt_out("Suppress intentional console output.");
 
 impl DeclaredAnalyzer for DebugOutput {
-    const INSPECTION: InspectionSpec = InspectionSpec {
-        id: "shopware.javascript.debug_output",
-        description: "Unguarded console output in Administration and Storefront extension sources.",
-        domain: "shopware",
-        scope: InspectionScope::Framework,
-        languages: &[LanguageId::JavaScript],
-        source: "shopware-lsp",
-        codes: &[CODE],
-    };
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "shopware.javascript.debug_output",
+        "Unguarded console output in Administration and Storefront extension sources.",
+        "shopware",
+        &[LanguageId::JavaScript],
+        "shopware-lsp",
+    );
+    const RULES: &'static [RuleSpec] = &[RULE];
 }
 
 fn extension_source(uri: &str) -> bool {
@@ -77,14 +80,11 @@ impl ProblemAnalyzer for DebugOutput {
             if unguarded(&call)
                 && let Some(callee) = js::call_callee(&call)
             {
-                problems.push(Problem {
-                    id: CODE.into(),
-                    range: callee.range_trimmed_trivia(),
-                    severity: Some(DiagnosticSeverity::HINT),
-                    source: "shopware-lsp".into(),
-                    message: "Review this console output before shipping. Remove debugging calls or guard them for development".into(),
-                    ..Problem::default()
-                });
+                problems.push(Problem::from_rule(
+                    &RULE,
+                    callee.range_trimmed_trivia(),
+                    "Review this console output before shipping. Remove debugging calls or guard them for development",
+                ));
             }
         }
         Ok(problems)

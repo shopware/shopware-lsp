@@ -5,7 +5,7 @@ use swlsp_lsp::Inspection;
 use swlsp_php::PhpIndex;
 
 use super::super::new_shopware_migration_step;
-use crate::inspections::REWRITE_NODE_FIX_ID;
+use crate::inspections::EDIT_FIX_ID;
 use crate::inspections::test_support::{check_diagnostics, check_fix};
 
 fn inspection() -> (tempfile::TempDir, Arc<dyn Inspection>) {
@@ -235,7 +235,7 @@ fn the_create_fix_adds_if_not_exists() {
             inspection.as_ref(),
             URI,
             &wrap(before),
-            REWRITE_NODE_FIX_ID,
+            EDIT_FIX_ID,
             &wrap(after),
         );
         assert!(presentation.preferred);

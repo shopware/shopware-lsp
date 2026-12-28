@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use swlsp_php::DocumentTypeExt as _;
 
-use swlsp_lsp::{BoxError, Context, Problem, TextDocument};
-use swlsp_lsp_protocol::DiagnosticSeverity;
+use swlsp_language::LanguageId;
+use swlsp_lsp::{BoxError, Context, InspectionSpec, Problem, RuleSpec, TextDocument};
 use swlsp_parser_php::query as phpquery;
 use swlsp_parser_php::syntax::{PHP_NAME, PHP_RETURN_STATEMENT};
 use swlsp_php::{NameResolver, PhpIndex};
@@ -12,12 +12,26 @@ use swlsp_php_types::{Kind as TypeKind, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::eq_ignore_case;
 
-use super::{lower_ext, problem};
-use crate::diagnostics::ProblemAnalyzer;
+use super::lower_ext;
 use crate::diagnostics::common::direct_return_expression;
+use crate::diagnostics::{
+    DeclaredAnalyzer, PhpEditPlan, PhpSnippet, ProblemAnalyzer, ProblemPhpEditExt,
+};
 
-const INVOKABLE_COMMAND_RETURN_TYPE_CODE: &str = "symfony.console.invoke.return_type";
-const INVOKABLE_COMMAND_RETURN_VALUE_CODE: &str = "symfony.console.invoke.return_value";
+const RETURN_TYPE_RULE: RuleSpec = RuleSpec::hint(
+    "symfony.console.invoke.return_type",
+    "Declare `: int` on __invoke(); a quick fix adds it.",
+)
+.exceptions("Only classes with #[AsCommand] are checked.");
+
+const RETURN_VALUE_RULE: RuleSpec = RuleSpec::warning(
+    "symfony.console.invoke.return_value",
+    "Return an exit code: Command::SUCCESS, Command::FAILURE or Command::INVALID.",
+)
+.exceptions(
+    "Not reported once __invoke() declares an int return type; the PHP analysis checks \
+     the value then.",
+);
 
 pub const INVOKABLE_COMMAND_RETURN_TYPE_MESSAGE: &str =
     "Symfony: Consider adding int return type to command __invoke()";
@@ -36,6 +50,17 @@ impl InvokableCommandAnalyzer {
     pub fn new(php_index: Option<PhpIndex>) -> Self {
         Self { php_index }
     }
+}
+
+impl DeclaredAnalyzer for InvokableCommandAnalyzer {
+    const INSPECTION: InspectionSpec = InspectionSpec::new(
+        "symfony.console.invoke",
+        "Invokable console commands whose `__invoke` does not return an integer exit code.",
+        "symfony.console",
+        &[LanguageId::Php],
+        "symfony",
+    );
+    const RULES: &'static [RuleSpec] = &[RETURN_TYPE_RULE, RETURN_VALUE_RULE];
 }
 
 impl ProblemAnalyzer for InvokableCommandAnalyzer {
@@ -76,12 +101,18 @@ impl ProblemAnalyzer for InvokableCommandAnalyzer {
                 if native_return_includes_int(&phpquery::method_return_type(&method)) {
                     continue;
                 }
-                result.push(problem(
-                    INVOKABLE_COMMAND_RETURN_TYPE_CODE,
-                    method_name_range(&method),
-                    INVOKABLE_COMMAND_RETURN_TYPE_MESSAGE.to_owned(),
-                    DiagnosticSeverity::HINT,
-                ));
+                result.push(
+                    Problem::from_rule(
+                        &RETURN_TYPE_RULE,
+                        method_name_range(&method),
+                        INVOKABLE_COMMAND_RETURN_TYPE_MESSAGE,
+                    )
+                    .with_element(method.clone())
+                    .with_php_edit(
+                        PhpEditPlan::new("Symfony: Use int return type for command __invoke()")
+                            .set_return_type(&method, PhpSnippet::raw("int")),
+                    ),
+                );
                 for php_return in phpquery::nodes(&method, &[PHP_RETURN_STATEMENT]) {
                     if phpquery::function_like_at(&php_return).as_ref() != Some(&method) {
                         continue;
@@ -96,11 +127,10 @@ impl ProblemAnalyzer for InvokableCommandAnalyzer {
                         .as_ref()
                         .unwrap_or(&php_return)
                         .range_trimmed_trivia();
-                    result.push(problem(
-                        INVOKABLE_COMMAND_RETURN_VALUE_CODE,
+                    result.push(Problem::from_rule(
+                        &RETURN_VALUE_RULE,
                         range,
-                        INVOKABLE_COMMAND_RETURN_VALUE_MESSAGE.to_owned(),
-                        DiagnosticSeverity::WARNING,
+                        INVOKABLE_COMMAND_RETURN_VALUE_MESSAGE,
                     ));
                 }
             }

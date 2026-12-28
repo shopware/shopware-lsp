@@ -207,11 +207,8 @@ pub(super) fn admin_inspections_with_snippets(
                 languages: vec![LanguageId::JavaScript, LanguageId::Twig, LanguageId::Vue],
                 problems: codes
                     .iter()
-                    .map(|code| ProblemDefinition {
-                        id: DiagnosticId::from(code.as_str()),
-                        source: "shopware-lsp".to_owned(),
-                        default_severity: severity(code),
-                        disabled_by_default: false,
+                    .map(|code| {
+                        ProblemDefinition::new(code.as_str(), "shopware-lsp", severity(code))
                     })
                     .collect(),
             },
@@ -318,11 +315,8 @@ pub fn new_admin_api_routes(
             languages: vec![LanguageId::JavaScript],
             problems: crate::diagnostics::ADMIN_API_ROUTE_CODES
                 .iter()
-                .map(|code| ProblemDefinition {
-                    id: DiagnosticId::from(*code),
-                    source: "shopware-lsp".to_owned(),
-                    default_severity: DiagnosticSeverity::WARNING,
-                    disabled_by_default: false,
+                .map(|code| {
+                    ProblemDefinition::new(*code, "shopware-lsp", DiagnosticSeverity::WARNING)
                 })
                 .collect(),
         },

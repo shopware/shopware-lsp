@@ -9,9 +9,8 @@ use crate::diagnostics::{
 use swlsp_indexer::WorkspaceSymbolCatalog;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
-    BoundFix, BoxError, Context, DiagnosticId, FixContext, FixId, FixPresentation, FixResolution,
-    Inspection, InspectionDefinition, InspectionScope, ProblemDefinition, QuickFix,
-    RewriteQuickFix,
+    BoundFix, BoxError, Context, FixContext, FixId, FixPresentation, FixResolution, Inspection,
+    InspectionDefinition, InspectionScope, ProblemDefinition, QuickFix, RewriteQuickFix,
 };
 use swlsp_lsp_protocol::{CodeActionKind, DiagnosticSeverity};
 use swlsp_rewrite::{DocumentPlan, HandleError, WorkspacePlan};
@@ -36,12 +35,11 @@ pub fn new_scss_variable(
             domain: "scss",
             scope: InspectionScope::Framework,
             languages: vec![LanguageId::Scss],
-            problems: vec![ProblemDefinition {
-                id: DiagnosticId::from(SCSS_VARIABLE_UNKNOWN_CODE),
-                source: "scss".to_owned(),
-                default_severity: DiagnosticSeverity::ERROR,
-                disabled_by_default: false,
-            }],
+            problems: vec![ProblemDefinition::new(
+                SCSS_VARIABLE_UNKNOWN_CODE,
+                "scss",
+                DiagnosticSeverity::ERROR,
+            )],
         },
         analyzers: vec![Arc::new(ScssVariableAnalyzer::new(variables, readiness))],
         fixes: vec![Arc::new(AddThemeFieldFix)],
