@@ -731,7 +731,7 @@ impl WatchLoop {
     }
 
     fn process(&mut self) {
-        let mut adds: Vec<String> = std::mem::take(&mut self.adds).into_iter().collect();
+        let adds: Vec<String> = std::mem::take(&mut self.adds).into_iter().collect();
         let mut removes: Vec<String> = std::mem::take(&mut self.removes).into_iter().collect();
         if std::mem::take(&mut self.full_scan) {
             if let Err(error) = self.scanner.index_all(&self.cancel)
@@ -741,19 +741,26 @@ impl WatchLoop {
             }
             return;
         }
-        adds.sort();
         removes.sort();
-        if !adds.is_empty()
-            && let Err(error) = self.scanner.index_files(&self.cancel, adds, true, None)
+        self.index(adds);
+        if !removes.is_empty() {
+            match self.scanner.remove_missing_files(&self.cancel, removes) {
+                Ok(back) => self.index(back),
+                Err(error) if !self.cancel.is_cancelled() => {
+                    log::warn!("Error removing deleted files: {error}");
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
+    fn index(&self, mut files: Vec<String>) {
+        files.sort();
+        if !files.is_empty()
+            && let Err(error) = self.scanner.index_files(&self.cancel, files, true, None)
             && !self.cancel.is_cancelled()
         {
             log::warn!("Error indexing changed files: {error}");
-        }
-        if !removes.is_empty()
-            && let Err(error) = self.scanner.remove_files(&self.cancel, &removes)
-            && !self.cancel.is_cancelled()
-        {
-            log::warn!("Error removing deleted files: {error}");
         }
     }
 }
