@@ -59,6 +59,7 @@ impl CompletionProvider for ThemeCompletionProvider {
                     .filter(|field| field.scss && seen.insert(field.key.as_str()))
                     .map(|field| {
                         let mut item = label_item(format!("${}", field.key));
+                        item.detail = field.value.clone();
                         item.text_edit = typed.map(|range| text_edit(range, item.label.clone()));
                         item
                     })

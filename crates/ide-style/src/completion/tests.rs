@@ -194,6 +194,9 @@ fn variables_are_not_offered_elsewhere() {
 fn a_variable_is_replaced_from_its_dollar_sign_on() {
     let items = complete_variable(".a { b: $m|x; }");
     assert_eq!(inserted(&items[0]), ("$my_gap", 8, 11));
+    assert_eq!(items[0].detail, "1px");
+    let items = complete_variable("@mixin m($in: 2px) { b: $i|; }");
+    assert_eq!(items[0].detail, "2px");
     let items = complete_variable("@use \"theme\" as t; .a { b: t.$|; }");
     assert_eq!(items.len(), 1);
     assert_eq!(inserted(&items[0]), ("$themed", 29, 30));

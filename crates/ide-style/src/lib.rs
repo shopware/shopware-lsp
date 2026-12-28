@@ -4,6 +4,7 @@ pub mod color;
 pub mod completion;
 pub mod definition;
 pub mod diagnostics;
+pub mod hover;
 pub mod inspections;
 mod mixins;
 mod modules;
@@ -128,6 +129,10 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.definition(Arc::new(
         crate::definition::VariableDefinitionProvider::new(styles.clone()),
     ));
+    server.hover(Arc::new(crate::hover::VariableHoverProvider::new(
+        s.root.clone(),
+        styles.clone(),
+    )));
     server.references(Arc::new(
         crate::reference::StyleClassReferenceProvider::new(styles.clone()),
     ));

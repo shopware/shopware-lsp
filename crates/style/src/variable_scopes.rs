@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use swlsp_parser_scss::query;
 use swlsp_parser_scss::syntax::{
     SCSS_ARGUMENT, SCSS_AT_RULE, SCSS_BLOCK, SCSS_STRING, SCSS_STYLESHEET, SCSS_VARIABLE,
-    SCSS_VARIABLE_DECLARATION,
+    SCSS_VARIABLE_DECLARATION, TK_COLON, TK_OPERATOR, TK_SEMICOLON,
 };
+use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_uriutil::filepath;
 
@@ -16,6 +17,9 @@ use crate::variables::{
     Role, VariableOccurrence, VariableOccurrenceKind, at_rule_name, classify_variable,
     function_name, module_namespace, normalize_variable_name, variable_name_and_range,
 };
+
+/// How many characters of a value are kept. Maps and inline images are longer.
+const MAX_VALUE_LENGTH: usize = 120;
 
 /// What a variable name stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,6 +200,12 @@ impl Resolver<'_> {
                 }
             }
         }
+        if let Some(variable) = self.result.variables.last_mut()
+            && variable.declares
+            && variable.occurrence.range == range
+        {
+            variable.occurrence.value = declared_value(node);
+        }
     }
 
     fn reference(&mut self, name: String, range: ByteRange) {
@@ -295,6 +305,53 @@ impl Scope {
             .filter(|(_, visible_from)| *visible_from <= offset)
             .map(|(target, _)| target.clone())
     }
+}
+
+/// What the declaration or parameter default of `variable` assigns, on one
+/// line and without flags such as `!default`.
+fn declared_value(variable: &SyntaxNode) -> String {
+    let Some(container) = variable
+        .ancestors()
+        .find(|node| matches!(node.kind(), SCSS_VARIABLE_DECLARATION | SCSS_ARGUMENT))
+    else {
+        return String::new();
+    };
+    let mut value = String::new();
+    let mut space = false;
+    let mut length = 0;
+    let assigned = container
+        .children_with_tokens()
+        .skip_while(|element| element.kind() != TK_COLON)
+        .skip(1);
+    let tokens = assigned.flat_map(|element| match element {
+        NodeOrToken::Token(token) => vec![token],
+        NodeOrToken::Node(node) => node
+            .descendants_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .collect(),
+    });
+    for token in tokens {
+        if token.kind().is_trivia() {
+            space = true;
+            continue;
+        }
+        if token.kind() == TK_SEMICOLON || (token.kind() == TK_OPERATOR && token.text() == "!") {
+            break;
+        }
+        if space && !value.is_empty() {
+            value.push(' ');
+        }
+        space = false;
+        for char in token.text().chars() {
+            if length == MAX_VALUE_LENGTH {
+                value.push('…');
+                return value;
+            }
+            value.push(char);
+            length += 1;
+        }
+    }
+    value
 }
 
 /// The end of the nearest node of `kind` around `variable`.
@@ -466,6 +523,51 @@ b: $a;
                 "1:l=1",
                 "1:x=global",
             ]
+        );
+    }
+
+    #[test]
+    fn declarations_carry_their_value() {
+        let long = format!("$long: \"{}\";", "x".repeat(200));
+        let source = format!(
+            "$a: 1px   solid // note
+  rgba($b, .5) !default;
+$map: (
+  a: 1,
+  b: (c: 2)
+);
+@mixin m($p, $q: $a + 1) {{ $empty: ; }}
+{long}"
+        );
+        let root = swlsp_parser_scss::parse(&source).root();
+        let resolution = resolve_variables("/project/a.scss", &root);
+        let values: Vec<(&str, &str)> = resolution
+            .variables
+            .iter()
+            .filter(|variable| variable.declares)
+            .map(|variable| {
+                let occurrence = &variable.occurrence;
+                (occurrence.name.as_str(), occurrence.value.as_str())
+            })
+            .collect();
+        let shortened = format!("\"{}…", "x".repeat(119));
+        assert_eq!(
+            values,
+            [
+                ("a", "1px solid rgba($b, .5)"),
+                ("map", "( a: 1, b: (c: 2) )"),
+                ("p", ""),
+                ("q", "$a + 1"),
+                ("empty", ""),
+                ("long", shortened.as_str()),
+            ]
+        );
+        assert!(
+            resolution
+                .variables
+                .iter()
+                .filter(|variable| !variable.declares)
+                .all(|variable| variable.occurrence.value.is_empty())
         );
     }
 
