@@ -9,7 +9,7 @@ use swlsp_parser_scss::query;
 use swlsp_parser_scss::syntax::{
     SCSS_ARGUMENT_LIST, SCSS_AT_RULE, TK_AT_KEYWORD, TK_COMMA, TK_IDENTIFIER, TK_OPEN_PAREN,
 };
-use swlsp_style::{Index, VariableOccurrenceKind, normalize_variable_name};
+use swlsp_style::{Index, VariableOccurrenceKind, VariableTarget, normalize_variable_name};
 use swlsp_syntax::{SyntaxNodeExt, SyntaxToken};
 use swlsp_uriutil::filepath;
 
@@ -61,7 +61,7 @@ impl CompletionProvider for VariableCompletionProvider {
         let Ok(declarations) = variables.available(namespace.as_deref(), offset) else {
             return Vec::new();
         };
-        let mut offered: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
+        let mut offered: BTreeMap<String, Option<Offer>> = BTreeMap::new();
         for declaration in declarations {
             if ctx.is_cancelled() {
                 return Vec::new();
@@ -72,17 +72,34 @@ impl CompletionProvider for VariableCompletionProvider {
             } else {
                 offered.entry(name).or_insert_with(|| {
                     let file = filepath::base(&declaration.file);
-                    Some((declaration.name, format!("Defined in `{file}`")))
+                    Some(Offer {
+                        documentation: format!("Defined in `{file}`"),
+                        name: declaration.name,
+                        value: declaration.value,
+                    })
                 });
             }
         }
         if namespace.is_none() {
             // The inner of two variables of one name comes last and wins.
-            for local in &variables.resolution.locals {
+            let resolution = &variables.resolution;
+            for (id, local) in resolution.locals.iter().enumerate() {
                 if local.is_visible_at(typed.text_range().start().into()) {
                     offered.insert(
                         normalize_variable_name(&local.name),
-                        Some((local.name.clone(), "Local variable".to_owned())),
+                        Some(Offer {
+                            name: local.name.clone(),
+                            value: resolution
+                                .variables
+                                .iter()
+                                .find(|variable| {
+                                    variable.declares
+                                        && variable.target == VariableTarget::Local(id)
+                                })
+                                .map(|variable| variable.occurrence.value.clone())
+                                .unwrap_or_default(),
+                            documentation: "Local variable".to_owned(),
+                        }),
                     );
                 }
             }
@@ -91,11 +108,12 @@ impl CompletionProvider for VariableCompletionProvider {
         offered
             .into_values()
             .flatten()
-            .map(|(name, documentation)| protocol::CompletionItem {
-                label: format!("${name}"),
+            .map(|offer| protocol::CompletionItem {
+                label: format!("${}", offer.name),
+                detail: offer.value,
                 kind: kind(protocol::CompletionItemKind::VARIABLE),
-                documentation: markdown(&documentation),
-                text_edit: Some(text_edit(range, format!("${name}"))),
+                documentation: markdown(&offer.documentation),
+                text_edit: Some(text_edit(range, format!("${}", offer.name))),
                 ..Default::default()
             })
             .collect()
@@ -104,6 +122,13 @@ impl CompletionProvider for VariableCompletionProvider {
     fn trigger_characters(&self) -> Vec<String> {
         vec!["$".to_owned()]
     }
+}
+
+/// A variable to complete.
+struct Offer {
+    name: String,
+    value: String,
+    documentation: String,
 }
 
 /// The `@use` namespace in front of the typed variable, if any; `None` when

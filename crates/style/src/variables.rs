@@ -27,6 +27,9 @@ pub struct VariableOccurrence {
     pub start: SourcePosition,
     pub end: SourcePosition,
     pub kind: VariableOccurrenceKind,
+    /// The value a declaration, a parameter default or a theme field gives
+    /// it, shortened when it is long. Empty for a usage.
+    pub value: String,
 }
 
 /// All declarations of one normalized variable name in one file.
@@ -99,6 +102,7 @@ pub fn theme_variables(fields: &[ThemeConfigField]) -> Vec<VariableOccurrence> {
                 start: SourcePosition { line, character: 0 },
                 end: SourcePosition { line, character: 0 },
                 kind: VariableOccurrenceKind::ThemeConfig,
+                value: field.value.clone(),
                 ..VariableOccurrence::default()
             }
         })

@@ -90,6 +90,7 @@ fn index_tracks_global_and_theme_scss_variables() {
     let declarations = index.variable_declarations("brand-primary").unwrap();
     assert_eq!(declarations.len(), 1);
     assert_eq!(declarations[0].file, variables_path);
+    assert!(!declarations[0].value.is_empty());
     assert_eq!(
         declarations[0].start,
         SourcePosition {

@@ -1982,7 +1982,10 @@ Some things are not known without a running shop:
 ### SCSS Variables
 - Completion after `$` of the variables a stylesheet can use: those declared in
   the stylesheets of the workspace, Bootstrap's included, and the parameters
-  and local variables in scope
+  and local variables in scope, each with its value
+- Hover shows every declared value of a variable and its file, `theme.json`
+  included. A value that only names another variable is followed to the end when
+  that is unambiguous.
 - Go-to-definition from a variable to its declaration, and find-references from
   either of them, in `.scss` files and the style sections of `.vue` files.
   Variables interpolated into a string are found too.
@@ -2639,7 +2642,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, go-to-definition, variable and mixin references, unknown-variable and mixin diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, hover, go-to-definition, variable and mixin references, unknown-variable and mixin diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 
