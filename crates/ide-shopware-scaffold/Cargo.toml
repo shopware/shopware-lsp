@@ -21,6 +21,7 @@ swlsp-parser-php = { path = "../parser-php" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-parser-xml = { path = "../parser-xml" }
 swlsp-parser-yaml = { path = "../parser-yaml" }
+swlsp-pathmatch = { path = "../pathmatch" }
 swlsp-php = { path = "../php" }
 swlsp-php-project = { path = "../php-project" }
 swlsp-php-resolver = { path = "../php-resolver" }

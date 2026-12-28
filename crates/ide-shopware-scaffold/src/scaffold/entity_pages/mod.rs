@@ -1,0 +1,399 @@
+//! Shows an entity of a plugin to customers: its Store API routes and its
+//! storefront pages, built the way Shopware builds its own.
+
+mod routing;
+mod store_api;
+mod storefront;
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use swlsp_rewrite::{Builder, DocumentPlan};
+use swlsp_shopware_adminmodule::{Entity, EntityField, Kind};
+use swlsp_shopware_entityschema::{self as entityschema, find_plugin_context};
+use swlsp_shopware_entityschema::{DEFINITION_ENTITY, EntitySpec, PluginContext};
+use swlsp_textutil::lowercase_char;
+use swlsp_uriutil::{file_uri, filepath};
+
+use super::shopware::{GeneratedFile, Scaffold};
+use super::{Provider, Result, errorf, paths};
+
+pub(super) const STORE_API_ROUTE: &str = "store-api-route";
+pub(super) const STOREFRONT_PAGE: &str = "storefront-page";
+
+/// The entity a scaffold is generated for and the names derived from it.
+struct Target {
+    plugin: PluginContext,
+    spec: EntitySpec,
+    entity: Entity,
+    /// The directory and namespace of the definition.
+    directory: String,
+    namespace: String,
+}
+
+impl Target {
+    /// `BlogPost`
+    fn class(&self) -> &str {
+        &self.spec.class_name
+    }
+
+    /// `blogPost`
+    fn property(&self) -> String {
+        camel_case(self.class())
+    }
+
+    /// `acme-blog-post`
+    fn route(&self) -> String {
+        self.spec.entity_name.replace('_', "-")
+    }
+
+    fn field(&self, accept: impl Fn(&EntityField) -> bool) -> Option<&EntityField> {
+        self.entity.fields.iter().find(|field| accept(field))
+    }
+
+    fn has_active(&self) -> bool {
+        self.field(|field| field.name == "active" && field.kind == Kind::Bool)
+            .is_some()
+    }
+
+    /// The property that names a record.
+    fn label(&self) -> Option<&EntityField> {
+        ["name", "title", "label"]
+            .into_iter()
+            .find_map(|name| self.field(|field| field.name == name && field.kind == Kind::String))
+            .or_else(|| self.field(|field| field.kind == Kind::String))
+    }
+
+    /// The association with the picture of a record.
+    fn picture(&self) -> Option<&EntityField> {
+        self.field(|field| field.kind == Kind::ManyToOne && field.target_entity == "media")
+    }
+
+    /// The day a record belongs to.
+    fn date(&self) -> Option<&EntityField> {
+        let is_date = |field: &EntityField| matches!(field.kind, Kind::Date | Kind::DateTime);
+        self.field(|field| field.name == "publishedAt" && is_date(field))
+    }
+
+    fn texts(&self) -> impl Iterator<Item = &EntityField> {
+        self.entity
+            .fields
+            .iter()
+            .filter(|field| field.kind == Kind::LongText)
+    }
+
+    /// The placeholders every template knows.
+    fn placeholders(&self) -> BTreeMap<&'static str, String> {
+        let or = |class: &str, fallback: &str| {
+            if class.is_empty() { fallback } else { class }
+                .trim_start_matches('\\')
+                .to_owned()
+        };
+        const DAL: &str = "Shopware\\Core\\Framework\\DataAbstractionLayer";
+        let entity = or(&self.spec.entity_class, &format!("{DAL}\\Entity"));
+        let collection = or(
+            &self.spec.collection_class,
+            &format!("{DAL}\\EntityCollection"),
+        );
+        let short = |class: &str| class.rsplit('\\').next().unwrap_or(class).to_owned();
+        let name = &self.spec.entity_name;
+        BTreeMap::from([
+            ("Class", self.class().to_owned()),
+            ("property", self.property()),
+            ("entity_name", name.clone()),
+            ("route", self.route()),
+            ("repository", camel_case(name) + "Repository"),
+            ("Entity", short(&entity)),
+            ("EntityClass", entity),
+            ("Collection", short(&collection)),
+            ("CollectionClass", collection),
+            ("namespace", format!("{}\\SalesChannel", self.namespace)),
+            (
+                "plugin",
+                self.plugin.base_namespace.trim_matches('\\').to_owned(),
+            ),
+            ("Bundle", short(&self.plugin.plugin_class)),
+        ])
+    }
+}
+
+/// `acme_blog_post` as `acmeBlogPost`, which is how Symfony derives the name
+/// of an argument from the ID of a service.
+fn camel_case(name: &str) -> String {
+    let pascal = super::pascal_name(name);
+    let mut characters = pascal.chars();
+    characters
+        .next()
+        .map(|first| lowercase_char(first).to_string() + characters.as_str())
+        .unwrap_or_default()
+}
+
+/// `template` with each `%name%` replaced. PHP code sorts its imports.
+fn fill(template: &str, placeholders: &BTreeMap<&'static str, String>) -> String {
+    let mut source = template.trim_start_matches('\n').to_owned();
+    for (name, value) in placeholders {
+        source = source.replace(&format!("%{name}%"), value);
+    }
+    if source.starts_with("<?php") {
+        super::extension_point::sorted_imports(&source)
+    } else {
+        source
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Composer {
+    require: BTreeMap<String, serde_json::Value>,
+}
+
+impl Provider {
+    pub(super) fn entity_pages(&self, kind: &str, directory: &str, name: &str) -> Result<Scaffold> {
+        let target = self.page_target(directory, name)?;
+        let route_attribute = self.route_attribute();
+        let mut scaffold = Scaffold::default();
+        let mut notes = Vec::new();
+        let mut routed = Vec::new();
+
+        let api = store_api::files(&target, &route_attribute);
+        let exists = |file: &GeneratedFile| std::path::Path::new(&file.path).exists();
+        // A page reuses the routes the plugin already has.
+        if kind == STORE_API_ROUTE || !api.iter().any(exists) {
+            scaffold.primary.clone_from(&api[0].path);
+            routed.push(routing::Import {
+                kind: "store_api",
+                file: api[0].path.clone(),
+                pattern: "**/*Route.php",
+            });
+            scaffold.files.extend(api);
+            notes.extend(hidden_fields(&target));
+        }
+        if kind == STOREFRONT_PAGE {
+            let (files, controller) = storefront::files(&target, &route_attribute);
+            routed.push(routing::Import {
+                kind: "storefront",
+                file: controller.clone(),
+                pattern: "**/*Controller.php",
+            });
+            scaffold.files.extend(files);
+            scaffold.primary = controller;
+            match storefront_requirement(&target.plugin)? {
+                Requirement::Present => {}
+                Requirement::Added(document) => scaffold.documents.push(*document),
+                Requirement::Missing => notes.push(
+                    "The pages need the Storefront: add shopware/storefront to \"require\" in the composer.json of the plugin."
+                        .to_owned(),
+                ),
+            }
+        }
+        match routing::plan(&target.plugin, &routed)? {
+            routing::Change::None => {}
+            routing::Change::Create(file) => scaffold.files.push(file),
+            routing::Change::Edit(document) => scaffold.documents.push(*document),
+        }
+        if !loads_services(&target.plugin) {
+            notes.push(format!(
+                "No service configuration of the plugin loads its classes by namespace. Register the new classes with autowire and autoconfigure, for example with a resource for {}\\.",
+                target.plugin.base_namespace.trim_matches('\\')
+            ));
+        }
+        if target.has_active() {
+            notes.push("Only records with active = true are returned.".to_owned());
+        } else {
+            notes.push(format!(
+                "{} has no active field, so every record is public.",
+                target.spec.entity_name
+            ));
+        }
+        scaffold.notes = notes;
+        Ok(scaffold)
+    }
+
+    fn page_target(&self, directory: &str, name: &str) -> Result<Target> {
+        let plugin = find_plugin_context(&self.root, directory)?;
+        let entities = self
+            .entities
+            .as_ref()
+            .ok_or_else(|| errorf!("the entity index is unavailable"))?;
+        let definitions = match entities.scan(&plugin.root, None) {
+            Ok((_, definitions)) => definitions,
+            Err(entityschema::Error::IndexNotReady) => {
+                return Err(errorf!("the workspace is still being indexed, try again"));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let is_entity = |spec: &EntitySpec| {
+            (spec.definition_kind.is_empty() || spec.definition_kind == DEFINITION_ENTITY)
+                && !spec.entity_name.is_empty()
+        };
+        let Some(definition) = definitions
+            .iter()
+            .find(|definition| is_entity(&definition.spec) && definition.spec.entity_name == name)
+        else {
+            let known: Vec<&str> = definitions
+                .iter()
+                .filter(|definition| is_entity(&definition.spec))
+                .map(|definition| definition.spec.entity_name.as_str())
+                .collect();
+            let known = if known.is_empty() {
+                "defines no entity".to_owned()
+            } else {
+                format!("defines {}", known.join(", "))
+            };
+            return Err(errorf!(
+                "the name of this scaffold is an entity of the plugin; {name:?} is not one, the plugin {known}"
+            ));
+        };
+        let spec = definition.spec.clone();
+        let namespace = spec
+            .definition_class
+            .trim_start_matches('\\')
+            .rsplit_once('\\')
+            .map_or_else(
+                || spec.namespace.clone(),
+                |(namespace, _)| namespace.to_owned(),
+            );
+        Ok(Target {
+            entity: Entity::from_spec(&spec, &|_| String::new()),
+            directory: paths::dir(&definition.path),
+            namespace,
+            spec,
+            plugin,
+        })
+    }
+
+    /// The class of `#[Route]`, which had another name before Symfony 6.4.
+    fn route_attribute(&self) -> String {
+        const ATTRIBUTE: &str = "Symfony\\Component\\Routing\\Attribute\\Route";
+        const ANNOTATION: &str = "Symfony\\Component\\Routing\\Annotation\\Route";
+        let old = self.php.as_ref().is_some_and(|php| {
+            php.find_class(ATTRIBUTE).is_none() && php.find_class(ANNOTATION).is_some()
+        });
+        if old { ANNOTATION } else { ATTRIBUTE }.to_owned()
+    }
+}
+
+enum Requirement {
+    Present,
+    Added(Box<DocumentPlan>),
+    /// It has to be added by hand.
+    Missing,
+}
+
+/// Requires the Storefront next to the core, in the same version.
+fn storefront_requirement(plugin: &PluginContext) -> Result<Requirement> {
+    let path = paths::join(&[&plugin.root, "composer.json"]);
+    let Some(source) = paths::read_file(&path)? else {
+        return Ok(Requirement::Missing);
+    };
+    let Ok(composer) = serde_json::from_str::<Composer>(&source) else {
+        return Ok(Requirement::Missing);
+    };
+    if composer.require.contains_key("shopware/storefront") {
+        return Ok(Requirement::Present);
+    }
+    let Some(version) = composer
+        .require
+        .get("shopware/core")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(Requirement::Missing);
+    };
+    let line = |package: &str| format!("\"{package}\": {}", serde_json::Value::from(version));
+    let core = line("shopware/core");
+    let mut found = source.match_indices(&core);
+    let (Some((offset, _)), None) = (found.next(), found.next()) else {
+        return Ok(Requirement::Missing);
+    };
+    let head = &source[..offset];
+    let indent = &head[head.rfind('\n').map_or(0, |at| at + 1)..];
+    let separator = if indent.trim().is_empty() {
+        format!(",\n{indent}")
+    } else {
+        ", ".to_owned()
+    };
+    let mut builder = Builder::new(&source);
+    builder.insert(
+        (offset + core.len()) as u32,
+        format!("{separator}{}", line("shopware/storefront")),
+    )?;
+    let edits = builder.finish()?;
+    Ok(Requirement::Added(Box::new(DocumentPlan::new(
+        file_uri(&path),
+        None,
+        source,
+        edits,
+    ))))
+}
+
+/// The Store API leaves out every field without the `ApiAware` flag.
+fn hidden_fields(target: &Target) -> Option<String> {
+    let hidden: Vec<&str> = target
+        .spec
+        .fields
+        .iter()
+        .filter(|field| {
+            let api_aware = match field.translation_api_aware {
+                Some(facade) if field.translated => facade,
+                _ => field.api_aware,
+            };
+            !api_aware && !field.association_api_aware
+        })
+        .map(|field| field.property_name.as_str())
+        .filter(|name| !name.is_empty() && *name != "translations")
+        .collect();
+    (!hidden.is_empty()).then(|| {
+        format!(
+            "The Store API leaves out fields without the ApiAware flag: {}. Set apiAware, or associationApiAware for an association, on those that customers may read.",
+            hidden.join(", ")
+        )
+    })
+}
+
+/// Whether a service configuration of the plugin registers classes by their
+/// namespace.
+fn loads_services(plugin: &PluginContext) -> bool {
+    let config = filepath::join(&[plugin.source_root.as_str(), "Resources", "config"]);
+    configurations(&config, "services")
+        .iter()
+        .any(|(_, source)| {
+            source.contains("resource:")
+                || source.contains("resource=")
+                || source.contains("->load(")
+        })
+}
+
+/// The path and source of each `<name>.<extension>` in `directory` and of
+/// the files in its subdirectory `<name>`.
+fn configurations(directory: &str, name: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for directory in [directory.to_owned(), filepath::join(&[directory, name])] {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let Some((stem, extension)) = file.rsplit_once('.') else {
+                continue;
+            };
+            let named = directory.ends_with(name) || stem == name;
+            if !named || !matches!(extension, "yaml" | "yml" | "php" | "xml") {
+                continue;
+            }
+            if let Ok(source) = std::fs::read_to_string(entry.path()) {
+                found.push((filepath::join(&[directory.as_str(), file.as_str()]), source));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// `Blog post` as `Blog posts`.
+fn plural(label: &str) -> String {
+    match label.strip_suffix('y') {
+        Some(stem) if !stem.ends_with(['a', 'e', 'i', 'o', 'u']) => format!("{stem}ies"),
+        _ if label.ends_with(['s', 'x']) || label.ends_with("ch") => format!("{label}es"),
+        _ => format!("{label}s"),
+    }
+}

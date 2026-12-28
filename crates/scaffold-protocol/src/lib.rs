@@ -132,6 +132,9 @@ pub struct ShopwareResponse {
         skip_serializing_if = "String::is_empty"
     )]
     pub shopware_version: String,
+    /// What is left to do, or to know, about the generated files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

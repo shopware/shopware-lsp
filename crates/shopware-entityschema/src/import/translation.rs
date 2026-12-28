@@ -138,8 +138,15 @@ pub fn attach_translation(mut parent: EntitySpec, imported: ImportedTranslation)
         field.id = parent_field.id.clone();
         field.translated = true;
         field.translation_use_for_sort = parent_field.translation_use_for_sort;
-        field.translation_api_aware = parent_field.translation_api_aware;
-        field.translation_api_aware_sources = parent_field.translation_api_aware_sources.clone();
+        // A facade that agrees with its storage field follows it, so that a
+        // change of the field reaches both.
+        if parent_field.translation_api_aware != Some(field.api_aware)
+            || parent_field.translation_api_aware_sources != field.api_aware_sources
+        {
+            field.translation_api_aware = parent_field.translation_api_aware;
+            field.translation_api_aware_sources =
+                parent_field.translation_api_aware_sources.clone();
+        }
         field.translation_search_rank = parent_field.translation_search_rank;
         field.translation_search_tokenize = parent_field.translation_search_tokenize;
         field.translation_behavior = parent_field.translation_behavior.clone();

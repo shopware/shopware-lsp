@@ -10,6 +10,7 @@ use swlsp_rewrite::{Builder, CreateFilePlan, DocumentPlan, WorkspacePlan};
 use swlsp_shopware_entityschema::canonical_json;
 use swlsp_uriutil::file_uri;
 
+use crate::scaffold::entity_pages::{STORE_API_ROUTE, STOREFRONT_PAGE};
 use crate::scaffold::paths::{self, FileError, Stat};
 use crate::scaffold::placement::is_admin_kind;
 use crate::scaffold::symfony::{ensure_scaffold_target_available, namespace_for_directory};
@@ -17,12 +18,23 @@ use crate::scaffold::{Provider, Result, Sorted, errorf, pascal_name};
 
 pub use swlsp_scaffold_protocol::{ShopwareRequest, ShopwareResponse};
 
-struct GeneratedFile {
-    path: String,
-    content: String,
+pub(super) struct GeneratedFile {
+    pub(super) path: String,
+    pub(super) content: String,
 }
 
-fn generated(path: String, content: impl Into<String>) -> GeneratedFile {
+/// What a kind generates.
+#[derive(Default)]
+pub(super) struct Scaffold {
+    pub(super) files: Vec<GeneratedFile>,
+    /// Edits of files that exist.
+    pub(super) documents: Vec<DocumentPlan>,
+    pub(super) primary: String,
+    /// What is left to do or to know.
+    pub(super) notes: Vec<String>,
+}
+
+pub(super) fn generated(path: String, content: impl Into<String>) -> GeneratedFile {
     GeneratedFile {
         path,
         content: content.into(),
@@ -64,7 +76,24 @@ impl Provider {
         if !valid_scaffold_name(&request.name) {
             return Err(errorf!("invalid Shopware scaffold name {:?}", request.name));
         }
-        let (files, primary) = self.shopware_files(&directory, &request)?;
+        let Scaffold {
+            files,
+            documents,
+            primary,
+            notes,
+        } = match request.kind.as_str() {
+            STORE_API_ROUTE | STOREFRONT_PAGE => {
+                self.entity_pages(&request.kind, &directory, &request.name)?
+            }
+            _ => {
+                let (files, primary) = self.shopware_files(&directory, &request)?;
+                Scaffold {
+                    files,
+                    primary,
+                    ..Scaffold::default()
+                }
+            }
+        };
         if files.is_empty() {
             return Err(errorf!(
                 "shopware scaffold {:?} produced no files",
@@ -72,7 +101,10 @@ impl Provider {
             ));
         }
         let mut seen: HashSet<String> = HashSet::with_capacity(files.len());
-        let mut plan = WorkspacePlan::default();
+        let mut plan = WorkspacePlan {
+            documents,
+            ..WorkspacePlan::default()
+        };
         for file in files {
             let path = paths::clean(&file.path);
             if !seen.insert(path.clone()) {
@@ -114,6 +146,7 @@ impl Provider {
             edit: Some(edit),
             primary_file_uri: file_uri(&primary),
             shopware_version: self.shopware_version(),
+            notes,
         })
     }
 
@@ -378,7 +411,7 @@ impl Provider {
 
 /// `value` in the canonical JSON encoding, indented by two spaces with object
 /// keys sorted, so generated files are deterministic.
-fn indented_sorted_json(value: &Value) -> String {
+pub(super) fn indented_sorted_json(value: &Value) -> String {
     String::from_utf8(canonical_json::to_vec_indent(&Sorted(value)).unwrap_or_default())
         .unwrap_or_default()
 }

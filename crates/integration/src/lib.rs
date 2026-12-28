@@ -403,6 +403,22 @@ pub fn scaffolds() -> Vec<ScaffoldDefinition> {
                 ),
             ],
         ),
+        scaffold(
+            "shopware",
+            "store-api-route",
+            "Store API Routes for an Entity",
+            "Store API routes that list the records of an entity of the plugin and return a single one; the name is the entity",
+            "workspace-edit",
+            "acme_blog_post",
+        ),
+        scaffold(
+            "shopware",
+            "storefront-page",
+            "Storefront Pages for an Entity",
+            "Storefront list and detail page of an entity of the plugin, with the Store API routes they read from; the name is the entity",
+            "workspace-edit",
+            "acme_blog_post",
+        ),
         scaffold_with_options(
             "shopware",
             "admin-component",

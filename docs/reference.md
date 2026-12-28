@@ -329,7 +329,16 @@ one); it previews and writes the same way. `shopware_admin_module` takes a
 plugin directory and the names of its entities, adds them to
 `admin-modules.yaml` and [generates their Administration
 modules](admin-modules.md) in one call. Without entities it regenerates what
-the file describes. The typed DAL entity workflow is
+the file describes. To show an entity to customers, `shopware_scaffold` has two kinds that take
+the plugin directory and the entity as name. `store-api-route` writes a list
+and a detail route with their abstract classes and responses, and imports them
+in `routes.yaml` when no route configuration covers them. `storefront-page`
+adds a controller, page loaders, events, templates and snippets for a list and
+a detail page, writes the routes too when the entity has none, and requires
+`shopware/storefront` in the `composer.json`. Records with an `active` field
+are only returned while it is true. `notes` in the answer say what is left to
+do, such as fields the Store API leaves out for want of the `ApiAware` flag.
+The typed DAL entity workflow is
 available through `shopware_entity_schema_bootstrap`, `_field_types`,
 `_search`, `_load`, `_preview`, `_apply`, and `_reconcile`.
 
