@@ -4,7 +4,6 @@ pub(super) mod choice;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use serde_json::json;
 use swlsp_ide::inspections::{SuggestionFix, suggestion_bound_fixes};
 use swlsp_lsp::{
     BoxError, CommandQuickFix, Context, FixContext, FixId, FixPresentation, FixResolution,
@@ -15,6 +14,7 @@ use swlsp_parser_twig::{query, syntax::TWIG_LITERAL_HASH_ITEMS};
 use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt};
 use swlsp_twig::{is_twig_identifier, literal_properties};
 
+use super::dal_write::insert_snippet;
 use crate::diagnostics::{AppScriptWriter, DeclaredAnalyzer};
 use crate::inspections::{BoundInspection, RewriteNodeFix, resolve_anchor};
 use crate::script_writer::{ScriptWriter, row_target};
@@ -83,19 +83,7 @@ impl CommandQuickFix for InsertFields {
         let Some((offset, snippet)) = self.snippet(ctx, fix, &hash, &fields, &suggestions) else {
             return Ok(None);
         };
-        let doc = &fix.document;
-        let (line, character) = doc.line_index().position_utf16(offset);
-        Ok(Some(protocol::CommandAction {
-            title: TITLE.to_owned(),
-            command: "shopware.editor.insertSnippetAtPosition".to_owned(),
-            arguments: vec![
-                json!(doc.uri),
-                json!(line),
-                json!(character),
-                json!(snippet),
-                json!(doc.version),
-            ],
-        }))
+        Ok(Some(insert_snippet(TITLE, &fix.document, offset, &snippet)))
     }
 }
 

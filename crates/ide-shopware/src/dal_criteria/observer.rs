@@ -33,6 +33,8 @@ impl Dependency {
                 ((self.definition || self.options) && source.contains("Filter"))
                     || ((self.bindings || self.definition || self.options)
                         && super::php::has_criteria_calls(source))
+                    || ((self.bindings || self.definition)
+                        && crate::dal_write::has_write_calls(source))
             }
             Some(LanguageId::JavaScript | LanguageId::Vue) => {
                 (self.definition || (self.options && source.contains("equals")))

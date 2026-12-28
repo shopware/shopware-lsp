@@ -4,6 +4,7 @@ mod extract;
 mod options;
 pub use options::{WriteChoice, WriteOptions};
 
+use crate::index::short_name;
 use crate::{Definition, Field};
 pub(crate) use extract::{CreateDefaults, FieldFlags};
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,21 @@ impl Definition {
         (key.type_ == "IdField" && keys.next().is_none()).then_some(&key.name)
     }
 
+    /// FkFieldSerializer fills an absent foreign key with the ID of that
+    /// entity in the write context: the language of the request, the row
+    /// itself, or a record written through another association of the row.
+    fn context_supplies(&self, key: &Field, supplied: &impl Fn(&str) -> bool) -> bool {
+        let target = key.target_class.as_str();
+        !target.is_empty()
+            && (short_name(target) == "LanguageDefinition"
+                || target == self.fully_qualified_class
+                || self.fields.iter().any(|other| {
+                    other.target_class == target
+                        && other.write_type() == Some(WriteType::ToOne)
+                        && supplied(&other.name)
+                }))
+    }
+
     /// Required input properties for a known create. An owning association
     /// can populate its FK, and translations can be written inline or under
     /// the translations key. Never require a whole association by name.
@@ -121,6 +137,7 @@ impl Definition {
                     continue;
                 }
                 "TranslatedField" if supplied("translations") => continue,
+                "FkField" if self.context_supplies(field, &supplied) => continue,
                 "FkField"
                     if !field.storage_name.is_empty()
                         && self.fields.iter().any(|other| {

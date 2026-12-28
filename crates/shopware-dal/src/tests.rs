@@ -1466,6 +1466,12 @@ class TestDefinition extends EntityDefinition {
             (new ReferenceVersionField(ProductDefinition::class))->addFlags(new Required()),
         ]);
         $fields->add((new NumberRangeField('code', 'code'))->addFlags(new Required()));
+        if (Feature::isActive('v6.8.0.0')) {
+            $fields->add((new StringField('gated', 'gated'))->addFlags(new Required()));
+        }
+        $fields->add(Feature::isActive('v6.8.0.0')
+            ? (new StringField('variant', 'variant'))->addFlags(new Required())
+            : new StringField('variant', 'variant'));
         return $fields;
     }
 }";
@@ -1508,6 +1514,35 @@ class TestDefinition extends EntityDefinition {
     let definitions = idx.extended_definitions().unwrap();
     let test = unique_entity_definition(&definitions, "test").unwrap();
     assert_eq!(test.generated_create_key(), None);
+    idx.close().unwrap();
+}
+
+#[test]
+fn the_write_context_supplies_foreign_keys() {
+    let directory = tempfile::tempdir().unwrap();
+    let idx = Index::new(directory.path(), None).unwrap();
+    let source = r"<?php
+class CustomerDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'customer';
+    protected function defineFields() {return new FieldCollection([
+        (new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required()),
+        (new FkField('language_id', 'languageId', LanguageDefinition::class))->addFlags(new Required()),
+        (new FkField('origin_id', 'originId', self::class))->addFlags(new Required()),
+        (new FkField('billing_id', 'billingId', AddressDefinition::class))->addFlags(new Required()),
+        (new FkField('shipping_id', 'shippingId', AddressDefinition::class))->addFlags(new Required()),
+        (new FkField('group_id', 'groupId', GroupDefinition::class))->addFlags(new Required()),
+        new ManyToOneAssociationField('billing', 'billing_id', AddressDefinition::class),
+        new ManyToOneAssociationField('shipping', 'shipping_id', AddressDefinition::class),
+    ]);}
+}";
+    index(source, "/project/CustomerDefinition.php", &idx);
+    let definitions = idx.extended_definitions().unwrap();
+    let customer = unique_entity_definition(&definitions, "customer").unwrap();
+    let missing = |given| customer.missing_create_fields(false, |name| name == given, |_| None);
+    assert_eq!(missing(""), ["billingId", "groupId", "shippingId"]);
+    assert_eq!(missing("billingId"), ["groupId", "shippingId"]);
+    // The address written for one association is the default of the other.
+    assert_eq!(missing("billing"), ["groupId"]);
     idx.close().unwrap();
 }
 

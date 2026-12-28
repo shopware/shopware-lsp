@@ -8,13 +8,15 @@ use std::sync::Arc;
 use swlsp_language::LanguageId;
 use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, TextDocument};
 use swlsp_shopware_dal::FieldPath;
-use swlsp_syntax::TextRange;
 use swlsp_twig::{
     InvalidWriterInput, LiteralResolver, WriterInput, WriterRow, literal_properties,
     script_writer_payloads,
 };
 
-use super::{dal_field::field_problem, util::warning};
+use super::{
+    dal_field::field_problem,
+    util::{has_errors, warning},
+};
 use crate::dal_criteria::check::{PathCheck, check_path};
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 use crate::script_writer::{ScriptWriter, WriterSnapshot, is_writer_script, writable};
@@ -99,13 +101,6 @@ impl ProblemAnalyzer for AppScriptWriter {
         problems.dedup_by(|a, b| a.range == b.range && a.id == b.id && a.message == b.message);
         Ok(problems)
     }
-}
-
-fn has_errors(document: &TextDocument, range: TextRange) -> bool {
-    document
-        .parse_errors()
-        .iter()
-        .any(|error| range.contains(error.range.start()))
 }
 
 fn payload_problem(

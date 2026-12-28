@@ -1178,6 +1178,22 @@ Languages: php, javascript, vue. Domain: `shopware.dal`.
 - Exceptions: Checks literal paths in PHP and Administration Criteria passed to a known repository. PHP checks addAssociation, addAssociations, getAssociation and addFields using the repository collection type or explicit constructor service bindings. PHP filters can also use a known path prefix. Dynamic paths, ambiguous roots, runtime properties and JSON keys are skipped.
 - Opt out: Suppress this warning for fields supplied at runtime by an extension.
 
+## `shopware.dal.write`
+
+Checks that entities created through a PHP repository have all their required fields.
+
+Languages: php. Domain: `shopware.dal`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.dal.missing-required-field` | warning | yes |
+
+**`shopware.dal.missing-required-field`**
+
+- Fix: Supply the listed fields in the row: Shopware rejects the write without them. An owning association can supply its foreign key. In VS Code, a quick fix inserts the fields and tabs through the values.
+- Exceptions: Checks rows written as array literals directly in EntityRepository::create(), and in upsert() when the row has no ID or a literal null. The entity must be known from the repository's collection type, its service binding or a container get('<entity>.repository'). Honors defaults and inherited values. Skips rows held in variables, rows with spread or computed keys, nested rows and fields a definition adds behind a condition.
+- Opt out: Suppress the warning if an extension supplies the value while writing.
+
 ## `shopware.decoration`
 
 Decorators type-hinting the concrete service instead of its abstract class.

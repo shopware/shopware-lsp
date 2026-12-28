@@ -38,6 +38,15 @@ pub(crate) fn register(
     add(filter_inspection(diagnostics::DalFieldAnalyzer(
         criteria.clone(),
     )));
+    add(new_dal_write(diagnostics::DalWriteAnalyzer(
+        criteria
+            .repositories
+            .clone()
+            .map(|repositories| crate::dal_write::PhpWriter {
+                catalog: criteria.catalog.clone(),
+                repositories,
+            }),
+    )));
     add(analyzer(diagnostics::DalDefinitionAnalyzer::new(
         php(),
         Some(dal.clone()),
