@@ -8,7 +8,7 @@
 use swlsp_shopware_entityschema::{self as es, EntitySpec, FieldSpec, RelationTarget};
 use swlsp_uriutil::file_uri;
 
-use crate::scaffold::entity_schema::Lookup;
+use crate::scaffold::entity_schema::{Lookup, is_test_definition};
 use crate::scaffold::paths;
 use crate::scaffold::snake_case;
 
@@ -181,6 +181,57 @@ fn complete_field(field: &mut FieldSpec, owner: &EntitySpec, lookup: &Lookup) {
         _ => {
             let property = &field.property_name;
             fill(&mut field.storage_name, || snake_case(property));
+        }
+    }
+}
+
+/// Why `spec` cannot be new: its technical name is taken.
+pub(crate) fn already_defined(spec: &EntitySpec, lookup: &Lookup) -> Option<String> {
+    if spec.mode != "new" || spec.definition_kind != es::DEFINITION_ENTITY {
+        return None;
+    }
+    let existing = lookup.entity(&spec.entity_name)?;
+    (!is_test_definition(&existing.definition_class)).then(|| {
+        format!(
+            "{} is already defined by {}; load that definition to edit it, or choose another name",
+            spec.entity_name, existing.definition_class
+        )
+    })
+}
+
+/// Says which entity a relation names in vain, and which one is meant.
+pub(crate) fn name_unknown_targets(
+    issues: &mut [es::ValidationIssue],
+    spec: &EntitySpec,
+    lookup: &Lookup,
+) {
+    let fields = || {
+        spec.fields.iter().chain(
+            spec.bulk_extensions
+                .iter()
+                .flat_map(|target| &target.fields),
+        )
+    };
+    for issue in issues
+        .iter_mut()
+        .filter(|issue| issue.code == "entity.relation.target.missing")
+    {
+        let Some(field) = fields().find(|field| field.id == issue.field_id) else {
+            continue;
+        };
+        let name = field.target_entity_name.as_str();
+        if name.is_empty() || lookup.entity(name).is_some() {
+            continue;
+        }
+        issue.message = format!("The entity {name} does not exist");
+        if let Some(meant) = swlsp_suggestion::unique_closest_by(
+            name,
+            lookup.entity_names(),
+            swlsp_suggestion::Case::Sensitive,
+            2,
+            |candidate| candidate,
+        ) {
+            issue.message.push_str(&format!("; did you mean {meant}?"));
         }
     }
 }

@@ -339,31 +339,52 @@ a detail page, writes the routes too when the entity has none, and requires
 are only returned while it is true. `notes` in the answer say what is left to
 do, such as fields the Store API leaves out for want of the `ApiAware` flag.
 The typed DAL entity workflow is
-available through `shopware_entity_schema_bootstrap`, `_field_types`,
-`_search`, `_load`, `_preview`, `_apply`, and `_reconcile`.
+available through `shopware_entity_schema_create`, `_bootstrap`,
+`_field_types`, `_search`, `_load`, `_preview`, `_apply`, and `_reconcile`.
 
-A new entity needs no other call than preview and apply. The spec names the
-plugin, the class, the entity and its fields, and a relation names its target
-entity:
+`shopware_entity_schema_create` writes new entities in one call, one or several
+that refer to each other. A spec names the class, the entity and its fields,
+and a relation names its target entity:
 
 ```json
 {
-  "pluginRootUri": "custom/plugins/AcmeBlog",
-  "className": "BlogPost",
-  "entityName": "acme_blog_post",
-  "fields": [
-    { "kind": "string", "propertyName": "title", "translated": true, "required": true },
-    { "kind": "many-to-one", "propertyName": "cover", "targetEntityName": "media" },
-    { "kind": "many-to-many", "propertyName": "products", "targetEntityName": "product" }
+  "directory": "custom/plugins/AcmeBlog",
+  "entities": [
+    {
+      "className": "BlogPost",
+      "entityName": "acme_blog_post",
+      "fields": [
+        { "kind": "string", "propertyName": "title", "translated": true, "required": true },
+        { "kind": "many-to-one", "propertyName": "cover", "targetEntityName": "media" },
+        { "kind": "many-to-many", "propertyName": "products", "targetEntityName": "product" },
+        { "kind": "one-to-many", "propertyName": "comments", "targetEntityName": "acme_blog_comment" }
+      ]
+    },
+    {
+      "className": "BlogComment",
+      "entityName": "acme_blog_comment",
+      "fields": [
+        { "kind": "many-to-one", "propertyName": "post", "targetEntityName": "acme_blog_post", "required": true },
+        { "kind": "long-text", "propertyName": "content" }
+      ]
+    }
   ]
 }
 ```
 
+The order does not matter: a table is created before the foreign keys to it,
+and a field whose target is created later is added afterwards. Mapping
+definitions of many-to-many fields are created too, one for both directions.
+When one entity is refused, every file is restored and the error names the
+entity, the field and the reason. The tool only creates; editing an entity,
+extensions and separate mapping definitions go through `_preview` and `_apply`.
+
 The server derives the rest: the directory (`src/Content/<className>`), the
 `id` field, columns, target classes, the version field of a relation to a
 versioned entity, and the migration. It never changes a value the spec sets or
-a field loaded from a definition. When a many-to-many field needs a mapping
-definition that does not exist, the preview returns its spec in `nextSpecs`.
+a field loaded from a definition. `_preview` accepts the same short specs with
+the plugin as `pluginRootUri`; when a many-to-many field needs a mapping
+definition that does not exist, it returns its spec in `nextSpecs`.
 
 Bootstrap keeps its
 result inline by returning compact field summaries and omitting relation rows.

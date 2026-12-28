@@ -36,6 +36,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         r#"kind="hierarchy""#,
         "spec.inheritanceAware=true",
         "reverseInheritedProperty",
+        "call shopware_entity_schema_create once",
         "shopware_entity_schema_preview and shopware_entity_schema_apply",
         "always use shopware_scaffold",
         "always use shopware_admin_api_service",
@@ -93,6 +94,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         "shopware_entity_schema_field_types",
         "shopware_entity_schema_search",
         "shopware_entity_schema_load",
+        "shopware_entity_schema_create",
         "shopware_entity_schema_preview",
         "shopware_entity_schema_apply",
         "shopware_entity_schema_reconcile",
@@ -160,8 +162,8 @@ fn mcp_server_advertises_analysis_and_write_tools() {
         text("shopware_entity_schema_load", "description").contains("edit an existing DAL entity")
     );
     assert!(
-        text("shopware_entity_schema_preview", "description")
-            .contains("Start here for a new DAL entity")
+        text("shopware_entity_schema_create", "description")
+            .contains("Always use this to create new DAL entities")
     );
     assert!(
         text("shopware_entity_schema_apply", "description").contains("never reproduce the preview")
@@ -749,6 +751,135 @@ abstract class EntityDefinition {}
     let again = client.call_ok("shopware_admin_module", arguments);
     assert_eq!(again["applied"], false);
     assert_eq!(again["files"], json!([]));
+}
+
+/// Every file below `directory` with its content.
+fn file_contents(directory: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    let mut result = std::collections::BTreeMap::new();
+    let mut open = vec![directory.to_path_buf()];
+    while let Some(directory) = open.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                result.insert(path.to_string_lossy().into_owned(), String::new());
+                open.push(path);
+            } else {
+                let content = std::fs::read_to_string(&path).unwrap();
+                result.insert(path.to_string_lossy().into_owned(), content);
+            }
+        }
+    }
+    result
+}
+
+/// Related entities in one call: given in the wrong order, with associations
+/// in both directions.
+#[test]
+fn mcp_creates_related_entities_in_one_call() {
+    let root = temp_dir();
+    let plugin = root.path().join("custom/plugins/AcmeBlog");
+    std::fs::create_dir_all(plugin.join("src")).unwrap();
+    write_plugin_composer(
+        &plugin,
+        "acme/blog",
+        "Acme\\\\Blog",
+        "Acme\\\\Blog\\\\AcmeBlog",
+    );
+    let mut client = McpClient::connect(root.path());
+    let comment = json!({
+        "className": "BlogComment",
+        "entityName": "acme_blog_comment",
+        "fields": [
+            {"kind": "many-to-one", "propertyName": "post", "targetEntityName": "acme_blog_post", "required": true},
+            {"kind": "long-text", "propertyName": "content"},
+        ],
+    });
+    let post = json!({
+        "className": "BlogPost",
+        "entityName": "acme_blog_post",
+        "fields": [
+            {"kind": "string", "propertyName": "title", "required": true, "translated": true},
+            {"kind": "one-to-many", "propertyName": "comments", "targetEntityName": "acme_blog_comment"},
+            {"kind": "many-to-many", "propertyName": "tags", "targetEntityName": "acme_blog_tag"},
+        ],
+    });
+    let tag = json!({
+        "className": "BlogTag",
+        "entityName": "acme_blog_tag",
+        "fields": [
+            {"kind": "string", "propertyName": "name", "required": true},
+            {"kind": "many-to-many", "propertyName": "posts", "targetEntityName": "acme_blog_post"},
+        ],
+    });
+
+    // The last entity is refused: nothing of the others stays.
+    let before = file_contents(&plugin);
+    let mut wrong = tag.clone();
+    wrong["fields"][1]["targetEntityName"] = json!("acme_blog_pots");
+    let refused = client.call_tool(
+        "shopware_entity_schema_create",
+        json!({"directory": "custom/plugins/AcmeBlog", "entities": [comment, post, wrong]}),
+    );
+    assert!(refused.is_error);
+    assert!(
+        refused.text.contains("acme_blog_tag: field posts: The entity acme_blog_pots does not exist; did you mean acme_blog_post?"),
+        "{}",
+        refused.text
+    );
+    assert!(
+        refused.text.contains("every file is as before"),
+        "{}",
+        refused.text
+    );
+    assert_eq!(file_contents(&plugin), before);
+
+    let created = client.call_ok(
+        "shopware_entity_schema_create",
+        json!({"directory": "custom/plugins/AcmeBlog", "entities": [comment, post, tag]}),
+    );
+    let names: Vec<&str> = created["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entity| entity["entityName"].as_str().unwrap())
+        .collect();
+    // One mapping serves both sides.
+    assert_eq!(
+        names,
+        [
+            "acme_blog_post",
+            "acme_blog_comment",
+            "acme_blog_tag",
+            "acme_blog_tag_acme_blog_post"
+        ]
+    );
+    let read = |path: &str| std::fs::read_to_string(plugin.join("src/Content").join(path)).unwrap();
+    let definition = read("BlogPost/BlogPostDefinition.php");
+    assert!(
+        definition.contains("BlogCommentDefinition::class, 'post_id'"),
+        "{definition}"
+    );
+    assert!(
+        definition.contains("BlogTagBlogPostDefinition::class"),
+        "{definition}"
+    );
+    assert!(read("BlogTag/BlogTagDefinition.php").contains("BlogTagBlogPostDefinition::class"));
+    // Tables come before the foreign keys to them.
+    let migrations: Vec<String> = created["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|file| file.as_str())
+        .filter(|file| file.contains("/Migration/"))
+        .map(|file| std::fs::read_to_string(root.path().join(file)).unwrap())
+        .filter(|content| content.contains("CREATE TABLE"))
+        .collect();
+    assert!(
+        migrations[0].contains("CREATE TABLE IF NOT EXISTS `acme_blog_post`"),
+        "{}",
+        migrations[0]
+    );
+    assert!(migrations[1].contains("`acme_blog_comment`"));
 }
 
 #[test]
