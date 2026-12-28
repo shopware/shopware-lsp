@@ -2337,3 +2337,44 @@ fn template_completions_include_runtime_scope() {
     assert!(block["item"].detail.contains("Twig block scope"));
     assert!(doc(&block["item"]).contains("Product"));
 }
+
+#[test]
+fn completion_offers_the_blocks_a_vue_override_can_extend() {
+    let fixture = Fixture::new(false);
+    let admin_root =
+        swlsp_uriutil::filepath::from_slash("/project/Resources/app/administration/src");
+    let twig_block = |name: &str| TwigBlock {
+        name: name.into(),
+        ..Default::default()
+    };
+    fixture.save(component! {
+            name: "sw-card".into(),
+            kind: ComponentRegistrationKind::Register,
+            file_path: join(&[&admin_root, "sw-card.js"]),
+            template_path: join(&[&admin_root, "sw-card.html.twig"]),
+            blocks: vec![twig_block("sw_card_title"), twig_block("sw_card_content")],
+    });
+    let provider = fixture.provider();
+    let override_path = join(&[&admin_root, "sw-card.override.vue"]);
+    for (source, marker) in [
+        (
+            r#"<template><sw-block extends=""></sw-block></template>"#,
+            "extends=\"",
+        ),
+        (
+            r#"<template><sw-block extends="sw_card"></sw-block></template>"#,
+            "sw_card",
+        ),
+    ] {
+        let items = labels(&complete_after(&provider, &override_path, source, marker));
+        assert_eq!(items, ["sw_card_content", "sw_card_title"], "{source}");
+    }
+    // A component of its own has nothing to extend.
+    let items = labels(&complete_after(
+        &provider,
+        &join(&[&admin_root, "sw-card.vue"]),
+        r#"<template><sw-block extends=""></sw-block></template>"#,
+        "extends=\"",
+    ));
+    assert!(!has(&items, "sw_card_content"));
+}

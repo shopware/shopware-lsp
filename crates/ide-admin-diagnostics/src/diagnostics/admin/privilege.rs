@@ -2,13 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use swlsp_admin::{AdminSymbolKind, ComponentRegistrationKind, TwigBlock};
+use swlsp_admin::{
+    AdminSymbolKind, ComponentRegistrationKind, TwigBlock, is_vue_override_path,
+    native_block_references,
+};
 use swlsp_lsp::{BoxError, Context, Problem};
 use swlsp_lsp_protocol::{DiagnosticSeverity, DiagnosticTag};
 use swlsp_parser_twig::ast::{AstNode, TwigBlock as TwigBlockNode};
 use swlsp_parser_twig::{query as twigquery, syntax as twigsyntax};
 use swlsp_suggestion::similar;
-use swlsp_syntax::SyntaxNode;
+use swlsp_syntax::{SyntaxNode, TextRange};
 
 use super::analyzer::AdminAnalyzer;
 use super::twig::AdminTwigDiagnosticDocument;
@@ -94,6 +97,10 @@ impl AdminAnalyzer {
         analysis: &AdminTwigDiagnosticDocument,
         diagnostics: &mut Vec<Problem>,
     ) {
+        if is_vue_override_path(&analysis.template_path) {
+            self.check_native_block_references(root, &analysis.template_path, diagnostics);
+            return;
+        }
         let Some(owner) = &analysis.live_owner else {
             return;
         };
@@ -120,6 +127,69 @@ impl AdminAnalyzer {
             names.push(block.name.clone());
         }
         find_block_tags(root, &parent.name, &blocks, &names, diagnostics);
+    }
+
+    /// Checks `<sw-block extends>` names. Unlike a Twig override, such a
+    /// template cannot declare blocks, so Shopware never renders the content
+    /// of a name the component does not have.
+    fn check_native_block_references(
+        &self,
+        root: &SyntaxNode,
+        template_path: &str,
+        diagnostics: &mut Vec<Problem>,
+    ) {
+        let references = native_block_references(root);
+        if references.is_empty() {
+            return;
+        }
+        let Some(indexer) = self.indexer() else {
+            return;
+        };
+        let Ok(Some(parent)) = indexer.get_parent_component_for_template(template_path) else {
+            return;
+        };
+        // Without any block the template of the component is most likely not
+        // known, and an unresolved parent may have more blocks.
+        if parent.blocks.is_empty()
+            || !parent.extends_component.is_empty()
+                && !matches!(
+                    indexer.get_effective_component(&parent.extends_component),
+                    Ok(Some(_))
+                )
+        {
+            return;
+        }
+        let names: Vec<String> = parent
+            .blocks
+            .iter()
+            .map(|block| block.name.clone())
+            .collect();
+        for (name, range) in references {
+            match parent.component_block(&name) {
+                None => diagnostics.push(Problem {
+                    range,
+                    message: format!(
+                        "Block '{name}' does not exist in component '{}', so its content is never rendered",
+                        parent.name
+                    ),
+                    source: "shopware-lsp".into(),
+                    severity: Some(DiagnosticSeverity::WARNING),
+                    id: "admin.component.block-not-found".into(),
+                    payload: Some(payload(vec![
+                        ("blockName", text(&name)),
+                        (
+                            "suggestions",
+                            string_array(admin_nearby_suggestions(&name, &names)),
+                        ),
+                    ])),
+                    ..Problem::default()
+                }),
+                Some(block) if !block.deprecated.is_empty() => {
+                    diagnostics.push(deprecated_block_problem(&name, &block.deprecated, range));
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     pub(super) fn find_html_start_tags(
@@ -189,18 +259,23 @@ fn find_block_tags(
             continue;
         };
         if !parent_block.deprecated.is_empty() {
-            diagnostics.push(Problem {
-                range: name_token.text_range(),
-                message: format!(
-                    "Administration Twig block '{block_name}' is deprecated: {}",
-                    parent_block.deprecated
-                ),
-                source: "shopware-lsp".into(),
-                severity: Some(DiagnosticSeverity::HINT),
-                id: "admin.component.deprecated-block".into(),
-                tags: vec![DiagnosticTag::DEPRECATED],
-                ..Problem::default()
-            });
+            diagnostics.push(deprecated_block_problem(
+                &block_name,
+                &parent_block.deprecated,
+                name_token.text_range(),
+            ));
         }
+    }
+}
+
+fn deprecated_block_problem(name: &str, deprecated: &str, range: TextRange) -> Problem {
+    Problem {
+        range,
+        message: format!("Administration block '{name}' is deprecated: {deprecated}"),
+        source: "shopware-lsp".into(),
+        severity: Some(DiagnosticSeverity::HINT),
+        id: "admin.component.deprecated-block".into(),
+        tags: vec![DiagnosticTag::DEPRECATED],
+        ..Problem::default()
     }
 }

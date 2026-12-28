@@ -818,3 +818,82 @@ EventBus.emit('save', {|admin.event-bus.payload-type:false|});
         assert_eq!(payload_str(problem, "eventName"), "save");
     }
 }
+
+#[test]
+fn admin_analyzer_reports_unknown_native_blocks() {
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("Resources/app/administration/src");
+    let override_path = join(&[&admin_root, "sw-card.override.vue"]);
+    save_block_components(&fixture, &admin_root);
+    let source = r#"<template>
+    <sw-block extends="sw_card_content"><sw-block-parent /></sw-block>
+    <sw-block extends="{|admin.component.block-not-found:sw_card_contnet|}" />
+    <sw-block extends="{|admin.component.block-not-found:something_else|}" />
+    <sw-block extends="{|admin.component.deprecated-block:sw_card_legacy|}" />
+</template>
+<script setup>
+swDefineOverride({});
+</script>"#;
+    // Nothing is known about the component yet.
+    fixture.check_path(
+        &override_path,
+        r#"<template><sw-block extends="something_else" /></template>"#,
+    );
+    fixture.save(vue_component! {
+        name: "sw-card".into(),
+        kind: ComponentRegistrationKind::Register,
+        file_path: join(&[&admin_root, "sw-card.js"]),
+        template_path: join(&[&admin_root, "sw-card.html.twig"]),
+        blocks: vec![
+            block("sw_card_content", 8),
+            TwigBlock {
+                deprecated: "Use sw_card_content instead.".into(),
+                ..block("sw_card_legacy", 4)
+            },
+        ],
+    });
+    let problems = fixture.check_path(&override_path, source);
+    assert!(suggestions(&problems[0]).contains(&"sw_card_content".to_owned()));
+    assert!(suggestions(&problems[1]).is_empty());
+}
+
+#[test]
+fn admin_analyzer_ignores_native_blocks_of_a_partly_known_component() {
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("Resources/app/administration/src");
+    save_block_components(&fixture, &admin_root);
+    fixture.save(vue_component! {
+        name: "acme-card".into(),
+        kind: ComponentRegistrationKind::Extend,
+        file_path: join(&[&admin_root, "acme-card.js"]),
+        template_path: join(&[&admin_root, "acme-card.html.twig"]),
+        extends_component: "sw-unknown".into(),
+        blocks: vec![block("acme_card", 1)],
+    });
+    fixture.check_path(
+        &join(&[&admin_root, "acme-card.override.vue"]),
+        r#"<template><sw-block extends="sw_unknown_content" /></template>"#,
+    );
+}
+
+/// Shopware registers these tags globally.
+fn save_block_components(fixture: &Fixture, admin_root: &str) {
+    for name in ["sw-block", "sw-block-parent"] {
+        fixture.save(vue_component! {
+            name: name.into(),
+            file_path: join(&[admin_root, name, "index.ts"]),
+            props: vec![
+                swlsp_admin::VueComponentProp {
+                    name: "extends".into(),
+                    ..Default::default()
+                },
+                // The build adds it.
+                swlsp_admin::VueComponentProp {
+                    name: "swInternalComponentName".into(),
+                    required: true,
+                    ..Default::default()
+                },
+            ],
+        });
+    }
+}

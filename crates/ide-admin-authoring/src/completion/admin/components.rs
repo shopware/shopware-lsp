@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use swlsp_admin::{
     VueComponent, VueComponentProp, VueDynamicComponentSelector, camel_to_kebab,
-    canonical_event_name, is_component_tag, static_component_name_for_tag, vue_prop_allowed_values,
-    vue_prop_value_type,
+    canonical_event_name, is_build_provided_prop, is_component_tag, static_component_name_for_tag,
+    vue_prop_allowed_values, vue_prop_value_type,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_js::query as jsquery;
@@ -372,6 +372,9 @@ impl AdminCompletionProvider {
         };
         let mut items = Vec::new();
         for prop in &component.props {
+            if is_build_provided_prop(&prop.name) {
+                continue;
+            }
             let attribute_name = camel_to_kebab(&prop.name);
             let mut completion = item(
                 &attribute_name,

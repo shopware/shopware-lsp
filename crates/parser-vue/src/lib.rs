@@ -194,6 +194,13 @@ pub fn sections(source: &str) -> Vec<Section> {
         let Some(open) = find_byte(bytes, cursor, b'<') else {
             break;
         };
+        if bytes[open..].starts_with(b"<!--") {
+            let Some(end) = find_str(bytes, open + 4, b"-->") else {
+                break;
+            };
+            cursor = end + 3;
+            continue;
+        }
         let tag = scan_tag(bytes, open);
         if !tag.ok || tag.closing || tag.name.is_empty() {
             cursor = open + 1;

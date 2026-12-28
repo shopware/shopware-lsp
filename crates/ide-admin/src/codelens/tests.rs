@@ -289,3 +289,91 @@ fn block_lens_follows_the_configuration_of_an_override() {
         ]
     );
 }
+
+#[test]
+fn block_lens_covers_vue_overrides() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let components = Arc::new(AdminComponentIndexer::new(&p(&root.join("cache")), None).unwrap());
+    let file =
+        |package: &str, name: &str| root.join(package).join(ADMIN).join("sw-card").join(name);
+    let native = |body: &str| {
+        format!("<template>\n<sw-block extends=\"buy\">{body}</sw-block>\n</template>")
+    };
+    let register = "import template from './sw-card.html.twig';\nShopware.Component.register('sw-card', { template });";
+    let mine = native("<sw-block-parent />");
+    let sources = [
+        (file(CORE, "sw-card.html.twig"), CARD.to_owned()),
+        (file(CORE, "index.js"), register.to_owned()),
+        (file(MINE, "sw-card.override.vue"), mine.clone()),
+        (file(ALPHA, "index.override.vue"), native("alpha")),
+        (file(BETA, "sw-card.html.twig"), overriding("{% parent %}")),
+        (
+            file(BETA, "index.js"),
+            register.replace("register", "override"),
+        ),
+    ];
+    for (path, source) in &sources {
+        write(path, source);
+        components.index(&parsed(path, source)).unwrap();
+    }
+    let provider = AdminBlockCollisionCodeLensProvider::new(components.clone(), None);
+
+    let lenses = lenses_for(&provider, &file(MINE, "sw-card.override.vue"), &mine);
+    assert_eq!(
+        titles(&lenses),
+        ["Also overridden by Alpha (without parent()) and Beta"]
+    );
+    assert_eq!(lenses[0].range.start.line, 1);
+    assert_eq!(
+        targets(&lenses[0]),
+        [
+            target(&file(ALPHA, "index.override.vue"), 2),
+            target(&file(BETA, "sw-card.html.twig"), 2),
+        ]
+    );
+
+    // Core and Twig overrides see them too, with unsaved changes.
+    let alpha = file(ALPHA, "index.override.vue");
+    let edited = parsed(&alpha, &native("<sw-block-parent />"));
+    components.update_live_document(
+        &p(&alpha),
+        Some(&edited.syntax_tree().unwrap().root()),
+        edited.source(),
+        None,
+    );
+    let core = lenses_for(&provider, &file(CORE, "sw-card.html.twig"), CARD);
+    assert_eq!(titles(&core), ["Overridden by Alpha, Beta and Mine"]);
+}
+
+#[test]
+fn block_lens_covers_the_blocks_of_a_vue_component() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let components = Arc::new(AdminComponentIndexer::new(&p(&root.join("cache")), None).unwrap());
+    let file = |package: &str, name: &str| root.join(package).join(ADMIN).join(name);
+    let base = "<template>\n<div><sw-block name=\"buy\"><p /></sw-block></div>\n</template>";
+    let sources = [
+        (file(CORE, "sw-card.vue"), base),
+        (
+            file(CORE, "main.js"),
+            "Shopware.Component.register('sw-card', () => import('./sw-card.vue'));",
+        ),
+        (
+            file(MINE, "sw-card.override.vue"),
+            "<template><sw-block extends=\"buy\" /></template>",
+        ),
+        // The same block name in another component is another block.
+        (
+            file(BETA, "sw-other.override.vue"),
+            "<template><sw-block extends=\"buy\" /></template>",
+        ),
+    ];
+    for (path, source) in &sources {
+        write(path, source);
+        components.index(&parsed(path, source)).unwrap();
+    }
+    let provider = AdminBlockCollisionCodeLensProvider::new(components, None);
+    let lenses = lenses_for(&provider, &file(CORE, "sw-card.vue"), base);
+    assert_eq!(titles(&lenses), ["Overridden by Mine (without parent())"]);
+}

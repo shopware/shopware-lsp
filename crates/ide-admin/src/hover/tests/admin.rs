@@ -285,7 +285,7 @@ fn admin_twig_block_hover_shows_parent_and_deprecation() {
     )
     .unwrap();
     let value = &hover.contents.value;
-    assert_contains(value, "Administration Twig block");
+    assert_contains(value, "Administration block");
     assert_contains(value, "Parent component:** `sw-card`");
     assert_contains(value, "Use sw_card_content instead");
     let range = hover.range.unwrap();
@@ -1922,4 +1922,35 @@ fn admin_hover_preserves_section_order_and_location_precedence() {
         }]),
         "## `empty`\n\n"
     );
+}
+
+#[test]
+fn vue_override_block_hover_shows_the_component() {
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("Resources/app/administration/src");
+    fixture.save(component! {
+        name: "sw-card".into(),
+        kind: ComponentRegistrationKind::Register,
+        file_path: join(&[&admin_root, "sw-card.js"]),
+        blocks: vec![TwigBlock {
+            name: "sw_card_content".into(),
+            ..Default::default()
+        }],
+    });
+    let source = r#"<template><sw-block extends="sw_card_content" /></template>"#;
+    let hover = hover(
+        &fixture.provider(),
+        &join(&[&admin_root, "sw-card.override.vue"]),
+        source,
+        Probe {
+            language: true,
+            ..Probe::at(index_of(source, "sw_card_content") + 2)
+        },
+    )
+    .unwrap();
+    assert_contains(
+        &hover.contents.value,
+        "Administration block:** `sw_card_content`",
+    );
+    assert_contains(&hover.contents.value, "Parent component:** `sw-card`");
 }
