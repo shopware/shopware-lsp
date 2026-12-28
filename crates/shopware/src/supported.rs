@@ -331,8 +331,9 @@ impl<'de> Deserialize<'de> for PhpManifest {
     }
 }
 
-/// PHP syntax compatibility follows the declared requirement, independently
-/// of the PHP installation Composer emulates for dependency resolution.
+/// PHP syntax compatibility follows the package's declared PHP target:
+/// `require.php` first, then `config.platform.php`, and finally the PHP
+/// minimum of a required Shopware package as a fallback.
 pub fn minimum_php(content: &[u8]) -> Option<Version> {
     let manifest: PhpManifest = serde_json::from_slice(content).ok()?;
     if let Some(php) = &manifest.require.php {
@@ -341,21 +342,24 @@ pub fn minimum_php(content: &[u8]) -> Option<Version> {
             return constraint_lower_bound(constraint);
         }
     }
-    if let Some(shopware) = manifest.require.shopware.iter().flatten().next() {
-        let version = constraint_lower_bound(shopware.as_str()?)?;
-        // Release boundaries from FriendsOfShopware/shopware-static-data,
-        // data/php-version.json. Do not extrapolate to unknown release lines.
-        let (major, minor) = match (version.major, version.minor, version.patch) {
-            (6, 0..=3, _) => (7, 2),
-            (6, 4, 0..=1) => (7, 4),
-            (6, 4, _) => (8, 0),
-            (6, 5, _) => (8, 1),
-            (6, 6..=7, _) => (8, 2),
-            _ => return None,
-        };
-        return Some(Version::new(major, minor, 0));
+    if let Some(platform) = &manifest.platform_php
+        && let Some(version) = platform.as_str().and_then(constraint_lower_bound)
+    {
+        return Some(version);
     }
-    constraint_lower_bound(manifest.platform_php.as_ref()?.as_str()?)
+    let shopware = manifest.require.shopware.iter().flatten().next()?;
+    let version = constraint_lower_bound(shopware.as_str()?)?;
+    // Release boundaries from FriendsOfShopware/shopware-static-data,
+    // data/php-version.json. Do not extrapolate to unknown release lines.
+    let (major, minor) = match (version.major, version.minor, version.patch) {
+        (6, 0..=3, _) => (7, 2),
+        (6, 4, 0..=1) => (7, 4),
+        (6, 4, _) => (8, 0),
+        (6, 5, _) => (8, 1),
+        (6, 6..=7, _) => (8, 2),
+        _ => return None,
+    };
+    Some(Version::new(major, minor, 0))
 }
 
 #[cfg(test)]
@@ -429,6 +433,39 @@ mod tests {
         assert_eq!(
             minimum_php(br#"{"config":{"platform":{"php":"8.3"}}}"#),
             Some(Version::new(8, 3, 0))
+        );
+        // config.platform.php overrides the inferred Shopware package floor when
+        // require.php is absent or a wildcard, while disabled/blank platform entries
+        // fall back to the Shopware requirement.
+        assert_eq!(
+            minimum_php(
+                br#"{"require":{"shopware/core":"6.7.17.1"},"config":{"platform":{"php":"8.5"}}}"#
+            ),
+            Some(Version::new(8, 5, 0))
+        );
+        assert_eq!(
+            minimum_php(
+                br#"{"require":{"php":"*","shopware/core":"6.7.17.1"},"config":{"platform":{"php":"8.5"}}}"#
+            ),
+            Some(Version::new(8, 5, 0))
+        );
+        assert_eq!(
+            minimum_php(
+                br#"{"require":{"shopware/core":"^6.8"},"config":{"platform":{"php":"8.5"}}}"#
+            ),
+            Some(Version::new(8, 5, 0))
+        );
+        assert_eq!(
+            minimum_php(
+                br#"{"require":{"shopware/core":"~6.6.0"},"config":{"platform":{"php":false}}}"#
+            ),
+            Some(Version::new(8, 2, 0))
+        );
+        assert_eq!(
+            minimum_php(
+                br#"{"require":{"shopware/core":"~6.6.0"},"config":{"platform":{"php":""}}}"#
+            ),
+            Some(Version::new(8, 2, 0))
         );
         // Other Shopware packages and wildcard php requirements fall through cleanly.
         assert_eq!(

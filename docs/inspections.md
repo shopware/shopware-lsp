@@ -139,7 +139,7 @@ Languages: php. Domain: `php`.
 
 ### Rule `php.version`
 
-- Fix: Use syntax supported by the minimum PHP version in the nearest composer.json. The check uses require.php first, then the PHP minimum for the required Shopware package (shopware/core, platform, administration, or storefront), then config.platform.php.
+- Fix: Use syntax supported by the minimum PHP version in the nearest composer.json. The check uses require.php first, then config.platform.php, then the PHP minimum for the required Shopware package (shopware/core, platform, administration, or storefront).
 - Exceptions: Packages without a known minimum are skipped. Only syntax is checked.
 - Opt out: Use @noinspection PhpVersionInspection for an intentional exception.
 
