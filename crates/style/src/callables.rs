@@ -1,11 +1,13 @@
-//! Sass mixins: their definitions, the `@include` rules using them, and
-//! whether the arguments of an include fit a definition.
+//! Sass mixins and functions: their definitions, the `@include` rules and
+//! function calls using them, and whether the arguments of a call fit a
+//! definition.
 
 use serde::{Deserialize, Serialize};
 use swlsp_parser_scss::query;
 use swlsp_parser_scss::syntax::{
-    SCSS_ARGUMENT, SCSS_ARGUMENT_LIST, SCSS_AT_RULE, SCSS_BLOCK, SCSS_FUNCTION_CALL,
-    SCSS_INTERPOLATION, SCSS_STYLESHEET, SCSS_VARIABLE, TK_AT_KEYWORD, TK_CLOSE_PAREN, TK_COLON,
+    SCSS_ARGUMENT, SCSS_ARGUMENT_LIST, SCSS_AT_RULE, SCSS_BLOCK, SCSS_DECLARATION,
+    SCSS_FUNCTION_CALL, SCSS_INTERPOLATION, SCSS_RULE, SCSS_STYLESHEET, SCSS_VARIABLE,
+    SCSS_VARIABLE_DECLARATION, TK_AT_KEYWORD, TK_CLOSE_BRACE, TK_CLOSE_PAREN, TK_COLON,
     TK_IDENTIFIER, TK_OPERATOR, TK_SEMICOLON,
 };
 use swlsp_syntax::rowan::NodeOrToken;
@@ -15,8 +17,17 @@ use swlsp_uriutil::filepath;
 use crate::model::{ByteRange, SourcePosition};
 use crate::variables::{at_rule_name, eq_ignore_case, normalize_variable_name};
 
+/// Mixins and functions have separate names: `@mixin size` and
+/// `@function size` can exist side by side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallableKind {
+    #[default]
+    Mixin,
+    Function,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MixinParameter {
+pub struct CallableParameter {
     /// The name without the leading `$`.
     pub name: String,
     pub has_default: bool,
@@ -24,23 +35,26 @@ pub struct MixinParameter {
     pub rest: bool,
 }
 
-/// One `@mixin` rule; `range` covers its name.
+/// One `@mixin` or `@function` rule; `range` covers its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MixinDefinition {
+pub struct Callable {
+    pub kind: CallableKind,
     pub name: String,
     pub file: String,
     pub range: ByteRange,
     pub start: SourcePosition,
     pub end: SourcePosition,
-    pub parameters: Vec<MixinParameter>,
+    pub parameters: Vec<CallableParameter>,
     /// Whether the parameter list was read in full; an unfinished one says
-    /// nothing about the arguments the mixin takes.
+    /// nothing about the arguments it takes.
     pub complete: bool,
 }
 
-/// One `@include` rule; `range` covers the mixin name without a namespace.
+/// One `@include` rule or function call; `range` covers the name without a
+/// namespace.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MixinUsage {
+pub struct CallUsage {
+    pub kind: CallableKind,
     pub name: String,
     pub file: String,
     pub range: ByteRange,
@@ -48,55 +62,56 @@ pub struct MixinUsage {
     pub end: SourcePosition,
 }
 
-/// All definitions of one normalized mixin name in one file.
+/// All definitions of one normalized name in one file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MixinDefinitionCatalog {
+pub struct CallableCatalog {
     pub name: String,
     pub file: String,
-    pub definitions: Vec<MixinDefinition>,
+    pub definitions: Vec<Callable>,
 }
 
-/// All includes of one normalized mixin name in one file.
+/// All calls of one normalized name in one file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MixinUsageCatalog {
+pub struct CallCatalog {
     pub name: String,
     pub file: String,
-    pub usages: Vec<MixinUsage>,
+    pub usages: Vec<CallUsage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MixinArgument {
+pub struct CallArgument {
     /// The name of a named argument, without the leading `$`.
     pub name: Option<String>,
     pub range: ByteRange,
 }
 
-/// An `@include` of a live document with everything needed to check it.
+/// An `@include` or function call of a live document with everything needed
+/// to check it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MixinInclude {
-    pub usage: MixinUsage,
+pub struct Call {
+    pub usage: CallUsage,
     /// The `@use` namespace in front of the name (`theme.button`).
     pub namespace: Option<String>,
-    pub arguments: Vec<MixinArgument>,
+    pub arguments: Vec<CallArgument>,
     /// Whether an argument is a list or map spread with `...`.
     pub spread: bool,
-    /// Whether the rule was read in full.
+    /// Whether the call was read in full.
     pub complete: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MixinAnalysis {
-    pub definitions: Vec<MixinDefinition>,
-    pub includes: Vec<MixinInclude>,
+pub struct CallableAnalysis {
+    pub definitions: Vec<Callable>,
+    pub calls: Vec<Call>,
 }
 
-/// Why the arguments of an include do not fit a mixin. Sass refuses to
+/// Why the arguments of a call do not fit a definition. Sass refuses to
 /// compile each of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArgumentMismatch {
     /// A parameter without a default value gets no argument.
     Missing { parameter: String },
-    /// A named argument the mixin has no parameter for.
+    /// A named argument there is no parameter for.
     Unknown { name: String, range: ByteRange },
     /// A positional argument beyond the last parameter.
     Surplus { range: ByteRange },
@@ -105,7 +120,7 @@ pub enum ArgumentMismatch {
 }
 
 /// The Shopware application a stylesheet is compiled for. The two never see
-/// each other's mixins.
+/// each other's definitions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleArea {
     Administration,
@@ -134,21 +149,250 @@ pub fn shares_style_area(left: &str, right: &str) -> bool {
     }
 }
 
-/// Every mixin definition and include below `root`, in source order.
-pub fn analyze_mixins(path: &str, root: &SyntaxNode) -> MixinAnalysis {
-    let mut analysis = MixinAnalysis::default();
-    for rule in root.descendants() {
-        if rule.kind() != SCSS_AT_RULE {
+/// Every mixin and function definition, include and function call below
+/// `root`, in source order.
+pub fn analyze_callables(path: &str, root: &SyntaxNode) -> CallableAnalysis {
+    let mut analysis = CallableAnalysis::default();
+    for node in root.descendants() {
+        if node.kind() == SCSS_FUNCTION_CALL {
+            analysis.calls.extend(function_call(path, &node));
+        }
+        if node.kind() != SCSS_AT_RULE {
             continue;
         }
-        match at_rule_name(&rule).as_str() {
-            "mixin" => analysis.definitions.extend(definition(path, &rule)),
-            "include" => analysis.includes.extend(include(path, &rule)),
+        match at_rule_name(&node).as_str() {
+            "mixin" => analysis
+                .definitions
+                .extend(definition(path, CallableKind::Mixin, &node)),
+            "function" => {
+                analysis
+                    .definitions
+                    .extend(definition(path, CallableKind::Function, &node))
+            }
+            "include" => analysis.calls.extend(include(path, &node)),
             _ => {}
         }
     }
     analysis
 }
+
+/// Functions that stay CSS or that Sass treats specially, so that no
+/// stylesheet can or does define them. They make up most calls of a
+/// stylesheet and are not read as calls.
+fn is_reserved_function(name: &str) -> bool {
+    [
+        "and",
+        "calc",
+        "element",
+        "env",
+        "expression",
+        "hsl",
+        "hsla",
+        "if",
+        "not",
+        "or",
+        "rgb",
+        "rgba",
+        "url",
+        "using",
+        "var",
+        "with",
+    ]
+    .iter()
+    .any(|reserved| eq_ignore_case(name, reserved))
+}
+
+/// Whether CSS or Sass itself has a function `name`. A call of it means that
+/// one wherever a definition of the same name is not imported.
+pub fn is_native_function(name: &str) -> bool {
+    NATIVE_FUNCTIONS
+        .binary_search(&normalize_variable_name(name).to_ascii_lowercase().as_str())
+        .is_ok()
+}
+
+/// CSS functions and the functions Sass provides without `@use`, sorted.
+const NATIVE_FUNCTIONS: &[&str] = &[
+    "abs",
+    "acos",
+    "adjust-color",
+    "adjust-hue",
+    "alpha",
+    "anchor",
+    "anchor-size",
+    "append",
+    "asin",
+    "atan",
+    "atan2",
+    "attr",
+    "blackness",
+    "blue",
+    "blur",
+    "brightness",
+    "calc-size",
+    "call",
+    "ceil",
+    "change-color",
+    "circle",
+    "clamp",
+    "color",
+    "color-mix",
+    "comparable",
+    "complement",
+    "conic-gradient",
+    "content-exists",
+    "contrast",
+    "contrast-color",
+    "cos",
+    "counter",
+    "counters",
+    "cross-fade",
+    "cubic-bezier",
+    "darken",
+    "desaturate",
+    "device-cmyk",
+    "drop-shadow",
+    "ellipse",
+    "exp",
+    "fade-in",
+    "fade-out",
+    "feature-exists",
+    "fit-content",
+    "floor",
+    "format",
+    "function-exists",
+    "get-function",
+    "global-variable-exists",
+    "grayscale",
+    "green",
+    "hue",
+    "hue-rotate",
+    "hwb",
+    "hypot",
+    "ie-hex-str",
+    "image",
+    "image-set",
+    "index",
+    "inset",
+    "inspect",
+    "invert",
+    "is-bracketed",
+    "is-superselector",
+    "join",
+    "keywords",
+    "lab",
+    "layer",
+    "lch",
+    "leader",
+    "length",
+    "light-dark",
+    "lighten",
+    "lightness",
+    "linear",
+    "linear-gradient",
+    "list-separator",
+    "local",
+    "log",
+    "map-get",
+    "map-has-key",
+    "map-keys",
+    "map-merge",
+    "map-remove",
+    "map-values",
+    "matrix",
+    "matrix3d",
+    "max",
+    "min",
+    "minmax",
+    "mix",
+    "mixin-exists",
+    "mod",
+    "nth",
+    "oklab",
+    "oklch",
+    "opacify",
+    "opacity",
+    "paint",
+    "path",
+    "percentage",
+    "perspective",
+    "polygon",
+    "pow",
+    "quote",
+    "radial-gradient",
+    "random",
+    "ray",
+    "rect",
+    "red",
+    "rem",
+    "repeat",
+    "repeating-conic-gradient",
+    "repeating-linear-gradient",
+    "repeating-radial-gradient",
+    "rotate",
+    "rotate3d",
+    "rotatex",
+    "rotatey",
+    "rotatez",
+    "round",
+    "saturate",
+    "saturation",
+    "scale",
+    "scale-color",
+    "scale3d",
+    "scalex",
+    "scaley",
+    "scalez",
+    "scroll",
+    "selector",
+    "selector-append",
+    "selector-extend",
+    "selector-nest",
+    "selector-parse",
+    "selector-replace",
+    "selector-unify",
+    "sepia",
+    "set-nth",
+    "shape",
+    "sibling-count",
+    "sibling-index",
+    "sign",
+    "simple-selectors",
+    "sin",
+    "skew",
+    "skewx",
+    "skewy",
+    "sqrt",
+    "steps",
+    "str-index",
+    "str-insert",
+    "str-length",
+    "str-slice",
+    "style",
+    "supports",
+    "symbols",
+    "tan",
+    "target-counter",
+    "target-counters",
+    "target-text",
+    "to-lower-case",
+    "to-upper-case",
+    "translate",
+    "translate3d",
+    "translatex",
+    "translatey",
+    "translatez",
+    "transparentize",
+    "type-of",
+    "unique-id",
+    "unit",
+    "unitless",
+    "unquote",
+    "variable-exists",
+    "view",
+    "whiteness",
+    "xywh",
+    "zip",
+];
 
 /// The URL each `@use` namespace of the document stands for, `None` as the
 /// namespace for `as *`. The stylesheets of a `.vue` file are read too.
@@ -205,15 +449,12 @@ fn module_name(url: &str) -> &str {
     name.split('.').next().unwrap_or(name)
 }
 
-/// Checks `include` against `definition`, empty when Sass accepts it.
-pub fn argument_mismatches(
-    include: &MixinInclude,
-    definition: &MixinDefinition,
-) -> Vec<ArgumentMismatch> {
-    if !include.complete || !definition.complete {
+/// Checks `call` against `definition`, empty when Sass accepts it.
+pub fn argument_mismatches(call: &Call, definition: &Callable) -> Vec<ArgumentMismatch> {
+    if !call.complete || !definition.complete {
         return Vec::new();
     }
-    let parameters: Vec<&MixinParameter> = definition
+    let parameters: Vec<&CallableParameter> = definition
         .parameters
         .iter()
         .filter(|parameter| !parameter.rest)
@@ -221,7 +462,7 @@ pub fn argument_mismatches(
     let has_rest = parameters.len() < definition.parameters.len();
     let mut filled = vec![false; parameters.len()];
     let mut result = Vec::new();
-    let positional = include.arguments.iter().filter(|arg| arg.name.is_none());
+    let positional = call.arguments.iter().filter(|arg| arg.name.is_none());
     for (position, argument) in positional.enumerate() {
         match filled.get_mut(position) {
             Some(slot) => *slot = true,
@@ -231,7 +472,7 @@ pub fn argument_mismatches(
             }),
         }
     }
-    for argument in &include.arguments {
+    for argument in &call.arguments {
         let Some(name) = &argument.name else {
             continue;
         };
@@ -253,7 +494,7 @@ pub fn argument_mismatches(
         }
     }
     // A spread list or map may fill any of the open parameters.
-    if !include.spread {
+    if !call.spread {
         result.extend(
             parameters
                 .iter()
@@ -267,7 +508,7 @@ pub fn argument_mismatches(
     result
 }
 
-fn definition(path: &str, rule: &SyntaxNode) -> Option<MixinDefinition> {
+fn definition(path: &str, kind: CallableKind, rule: &SyntaxNode) -> Option<Callable> {
     let (name, list) = named_rule_head(rule)?.into_parts()?;
     let mut parameters = Vec::new();
     let mut complete = true;
@@ -281,65 +522,128 @@ fn definition(path: &str, rule: &SyntaxNode) -> Option<MixinDefinition> {
                 complete = false;
                 continue;
             };
-            parameters.push(MixinParameter {
+            parameters.push(CallableParameter {
                 name,
                 has_default,
                 rest: !has_default && is_spread(&argument),
             });
         }
     }
-    Some(MixinDefinition {
+    Some(Callable {
+        kind,
         name: name.text().to_owned(),
         file: path.to_owned(),
         range: name.text_range().into(),
         parameters,
         complete,
-        ..MixinDefinition::default()
+        ..Callable::default()
     })
 }
 
-fn include(path: &str, rule: &SyntaxNode) -> Option<MixinInclude> {
+fn include(path: &str, rule: &SyntaxNode) -> Option<Call> {
     let head = named_rule_head(rule)?;
     let namespace = head.namespace.clone();
-    let mut complete = head.ends_cleanly;
+    let ends_cleanly = head.ends_cleanly;
     let (name, list) = head.into_parts()?;
-    let mut arguments = Vec::new();
-    let mut spread = false;
-    if let Some(list) = list {
-        complete &= is_closed(&list);
-        for argument in list
-            .children()
-            .filter(|child| child.kind() == SCSS_ARGUMENT)
-        {
-            let Some(range) = significant_range(&argument) else {
-                complete = false;
-                continue;
-            };
-            if is_spread(&argument) {
-                spread = true;
-                continue;
+    let mut call = call(path, CallableKind::Mixin, &name, list.as_ref());
+    call.namespace = namespace;
+    call.complete &= ends_cleanly;
+    Some(call)
+}
+
+/// The function call at `node`, `None` for what only looks like one: the
+/// head of `@mixin name(…)`, a selector (`:not(…)`) or `and (…)`.
+fn function_call(path: &str, node: &SyntaxNode) -> Option<Call> {
+    let name = query::function_name_token(node)?;
+    let list = node
+        .children()
+        .find(|child| child.kind() == SCSS_ARGUMENT_LIST)?;
+    if is_reserved_function(name.text())
+        || name.text_range().end() != significant_range(&list)?.start.into()
+        || in_selector(node)
+    {
+        return None;
+    }
+    if let Some(rule) = node.parent().filter(|parent| parent.kind() == SCSS_AT_RULE)
+        && matches!(
+            at_rule_name(&rule).as_str(),
+            "mixin" | "function" | "include"
+        )
+    {
+        return None;
+    }
+    let mut namespace = None;
+    if let Some(before) = name.prev_token() {
+        if before.text() == "." {
+            let module = before.prev_token()?;
+            if module.kind() != TK_IDENTIFIER {
+                return None;
             }
-            let name = leading_variable(&argument)
-                .filter(|(_, has_value)| *has_value)
-                .map(|(name, _)| name);
-            arguments.push(MixinArgument { name, range });
+            namespace = Some(module.text().to_owned());
+        } else if before.kind() == TK_CLOSE_BRACE {
+            // `#{$prefix}name(…)` has no name to look up.
+            return None;
         }
     }
-    Some(MixinInclude {
-        usage: MixinUsage {
+    let mut call = call(path, CallableKind::Function, &name, Some(&list));
+    call.namespace = namespace;
+    Some(call)
+}
+
+/// Whether `node` is part of a selector and not of an interpolation in it.
+fn in_selector(node: &SyntaxNode) -> bool {
+    node.ancestors()
+        .find(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                SCSS_INTERPOLATION
+                    | SCSS_DECLARATION
+                    | SCSS_VARIABLE_DECLARATION
+                    | SCSS_AT_RULE
+                    | SCSS_RULE
+            )
+        })
+        .is_some_and(|ancestor| ancestor.kind() == SCSS_RULE)
+}
+
+fn call(path: &str, kind: CallableKind, name: &SyntaxToken, list: Option<&SyntaxNode>) -> Call {
+    let mut arguments = Vec::new();
+    let mut spread = false;
+    let mut complete = list.is_none_or(is_closed);
+    for argument in list
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|child| child.kind() == SCSS_ARGUMENT)
+    {
+        let Some(range) = significant_range(&argument) else {
+            complete = false;
+            continue;
+        };
+        if is_spread(&argument) {
+            spread = true;
+            continue;
+        }
+        let name = leading_variable(&argument)
+            .filter(|(_, has_value)| *has_value)
+            .map(|(name, _)| name);
+        arguments.push(CallArgument { name, range });
+    }
+    Call {
+        usage: CallUsage {
+            kind,
             name: name.text().to_owned(),
             file: path.to_owned(),
             range: name.text_range().into(),
-            ..MixinUsage::default()
+            ..CallUsage::default()
         },
-        namespace,
+        namespace: None,
         arguments,
         spread,
         complete,
-    })
+    }
 }
 
-/// What follows `@mixin` or `@include`: `name`, `name(…)` or `module.name(…)`.
+/// What follows `@mixin`, `@function` or `@include`: `name`, `name(…)` or `module.name(…)`.
 struct RuleHead {
     namespace: Option<String>,
     target: SyntaxElement,
@@ -450,13 +754,13 @@ fn is_spread(argument: &SyntaxNode) -> bool {
 mod tests {
     use super::*;
 
-    fn analyze(source: &str) -> MixinAnalysis {
-        analyze_mixins("/project/a.scss", &swlsp_parser_scss::parse(source).root())
+    fn analyze(source: &str) -> CallableAnalysis {
+        analyze_callables("/project/a.scss", &swlsp_parser_scss::parse(source).root())
     }
 
     fn mismatches(source: &str) -> Vec<ArgumentMismatch> {
         let analysis = analyze(source);
-        argument_mismatches(&analysis.includes[0], &analysis.definitions[0])
+        argument_mismatches(&analysis.calls[0], &analysis.definitions[0])
     }
 
     fn missing(name: &str) -> ArgumentMismatch {
@@ -509,7 +813,7 @@ mod tests {
     #[test]
     fn reads_includes_with_their_arguments() {
         let source = "@include plain;\n@include theme.button(1px 2px, $color: rgba(0, 0, 0, .5), $list...) using ($x) { a: b }\n@include prefix-#{$name};\n@include trailing($a, );\n@include block { a: b }";
-        let includes = analyze(source).includes;
+        let includes = analyze(source).calls;
         let names: Vec<_> = includes
             .iter()
             .map(|include| include.usage.name.as_str())
@@ -541,6 +845,60 @@ mod tests {
     }
 
     #[test]
+    fn reads_function_calls_where_sass_evaluates_them() {
+        let source = "@use \"math\" as m;
+$map: (a: one(1), \"b\": m.two($x: 1, $y...));
+@function def($a, $b: three(1)) { @return four(five()); }
+@mixin mix($a: six()) {}
+.a:not(.b):hover(1)-#{seven(1)} { b: calc(1px + #{eight(1)}) var(--c) rgba(0, 0, 0, 0); c: x-#{y}no(1); }
+@include mix(nine(1)) using ($x) { }
+@include m.mix(1);
+@if not (ten(1)) and (eleven (1)) { }
+@media (min-width: twelve(md)) and (max-width: 1px) { }";
+        let analysis = analyze(source);
+        assert_eq!(
+            analysis
+                .definitions
+                .iter()
+                .map(|definition| (definition.kind, definition.name.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (CallableKind::Function, "def"),
+                (CallableKind::Mixin, "mix")
+            ]
+        );
+        let calls: Vec<_> = analysis
+            .calls
+            .iter()
+            .filter(|call| call.usage.kind == CallableKind::Function)
+            .map(|call| {
+                assert!(call.complete);
+                call.usage.name.as_str()
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                "twelve"
+            ]
+        );
+        let two = &analysis.calls[1];
+        assert_eq!(two.namespace.as_deref(), Some("m"));
+        assert!(two.spread);
+        assert_eq!(two.arguments[0].name.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn native_functions_are_found_by_any_spelling() {
+        assert!(NATIVE_FUNCTIONS.is_sorted());
+        for name in ["scale", "translateX", "map_get", "type-of"] {
+            assert!(is_native_function(name), "{name}");
+        }
+        assert!(!is_native_function("divide"));
+    }
+
+    #[test]
     fn unfinished_rules_are_not_judged() {
         for source in [
             "@mixin a($x) {}\n@include a(",
@@ -552,7 +910,7 @@ mod tests {
             assert_eq!(mismatches(source), [], "{source}");
         }
         for source in ["@mixin", "@include", "@include theme.", "@include (1)"] {
-            assert_eq!(analyze(source), MixinAnalysis::default(), "{source}");
+            assert_eq!(analyze(source), CallableAnalysis::default(), "{source}");
         }
     }
 
