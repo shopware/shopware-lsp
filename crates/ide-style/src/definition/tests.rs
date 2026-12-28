@@ -70,7 +70,7 @@ fn mixin_definition_navigates_within_the_application() {
     index_file(&*index, &administration, "@mixin badge() {}");
     let source = "@use \"sass:meta\";\n@mixin own {}\n.a { @include badge(red); @include own; @include meta.badge; @include forwarded.badge(red); }";
     let document = document(&file_uri(&p(&storefront.join("base.scss"))), source);
-    let provider = MixinDefinitionProvider::new(Some(index));
+    let provider = CallableDefinitionProvider::new(Some(index));
     let at = |offset| definitions(&provider, &request_at(&document, offset));
 
     for offset in [
@@ -95,6 +95,34 @@ fn mixin_definition_navigates_within_the_application() {
     }
     assert!(at(index_of(source, "meta.badge") + 6).is_empty());
     assert!(at(index_of(source, "red")).is_empty());
+}
+
+#[test]
+fn function_definition_is_not_a_mixin_of_the_same_name() {
+    let root = tempfile::tempdir().unwrap();
+    let storefront = root.path().join("src/Resources/app/storefront/src/scss");
+    let functions = p(&storefront.join("_functions.scss"));
+    let index = Arc::new(swlsp_style::Index::new(cache(root.path()), None).unwrap());
+    index_file(
+        &*index,
+        &functions,
+        "@mixin size() {}\n@function size($a) { @return $a; }",
+    );
+    let source = ".a { b: calc(1px + #{size(1)}); c: size(feature(\"X\")); @include size; }";
+    let document = document(&file_uri(&p(&storefront.join("base.scss"))), source);
+    let provider = CallableDefinitionProvider::new(Some(index));
+    for (offset, line) in [
+        (index_of(source, "size(1)"), 1),
+        (index_of(source, "size(feature"), 1),
+        (index_of(source, "size; }"), 0),
+    ] {
+        let locations = definitions(&provider, &request_at(&document, offset));
+        assert_eq!(locations.len(), 1);
+        assert_eq!(locations[0].uri, file_uri(&functions));
+        assert_eq!(locations[0].range.start.line, line);
+    }
+    let argument = request_at(&document, index_of(source, "X"));
+    assert!(definitions(&provider, &argument).is_empty());
 }
 
 // -- variables ----------------------------------------------------------------

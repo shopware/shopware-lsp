@@ -2015,6 +2015,18 @@ Some things are not known without a running shop:
 - Administration and Storefront styles are kept apart, and a `@use` namespace
   limits an include to its module
 
+### SCSS Functions
+- Function name completion in values, which inserts the required arguments as
+  placeholders
+- Go-to-definition from a call to its `@function`, and find-references from
+  either of them, in `.scss` files and the style sections of `.vue` files.
+  Calls inside a quoted string (`"#{name()}"`) are not found.
+- Diagnostics for a call that leaves out a required argument
+  (`scss.function.missing-argument`) or passes one the function does not take
+  (`scss.function.invalid-argument`). A function that is not defined is not
+  reported, because Sass writes its call to the CSS. A function named like one
+  of CSS or Sass, such as `scale`, is only checked in the file defining it.
+
 ### Admin Component Support
 - Native `.vue` single-file component support preserves one lossless tree with
   full-file ranges for embedded template, JavaScript/TypeScript, and SCSS
@@ -2651,7 +2663,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, hover, go-to-definition, variable and mixin references, unknown-variable and mixin diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, hover, go-to-definition, variable, mixin and function references, unknown-variable, mixin and function diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 

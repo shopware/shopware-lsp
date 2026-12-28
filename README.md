@@ -159,7 +159,7 @@ for supported platforms and global installation.
 | XML and YAML | Services, routes, DBAL type registrations, configuration, translations, validation |
 | JavaScript and TypeScript | Administration components, snippets, routes, assets, formatting |
 | Vue | Administration component templates, scripts, styles, props, slots, events and blocks |
-| SCSS | Variables, mixins, imports, feature flags, classes, colors, formatting |
+| SCSS | Variables, mixins, functions, imports, feature flags, classes, colors, formatting |
 | JSON | Snippets, theme configuration, Composer and Shopware metadata, entity snapshots, formatting |
 | Dotenv, Dockerfile and Compose | Environment declarations, definitions, references and hover |
 

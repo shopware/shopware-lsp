@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use swlsp_indexer::{Indexer, ParsedFile};
-use swlsp_style::Index;
+use swlsp_style::{CallableKind, Index};
 
-use crate::diagnostics::ScssMixinAnalyzer;
+use crate::diagnostics::ScssCallableAnalyzer;
 use crate::diagnostics::test_support::check_problems;
 
 const STOREFRONT: &str = "/project/src/Resources/app/storefront/src/scss";
@@ -20,11 +20,20 @@ fn styles(files: &[(&str, &str)]) -> (tempfile::TempDir, Arc<Index>) {
     (dir, index)
 }
 
-/// Checks `fixture` as the Storefront's `base.scss`.
+/// Checks the includes of `fixture` as the Storefront's `base.scss`.
 fn check(files: &[(&str, &str)], fixture: &str) -> Vec<String> {
+    check_kind(CallableKind::Mixin, files, fixture)
+}
+
+/// Checks the function calls of `fixture` as the Storefront's `base.scss`.
+fn check_functions(files: &[(&str, &str)], fixture: &str) -> Vec<String> {
+    check_kind(CallableKind::Function, files, fixture)
+}
+
+fn check_kind(kind: CallableKind, files: &[(&str, &str)], fixture: &str) -> Vec<String> {
     let (_dir, index) = styles(files);
     let (_, problems) = check_problems(
-        &ScssMixinAnalyzer::new(Some(index), None),
+        &ScssCallableAnalyzer::new(kind, Some(index), None),
         &format!("file://{STOREFRONT}/base.scss"),
         fixture,
     );
@@ -70,7 +79,7 @@ fn problems_point_to_the_definition() {
     let mixins = format!("{STOREFRONT}/_mixins.scss");
     let (_dir, index) = styles(&[(&mixins, "\n@mixin badge($color) {}")]);
     let (_, problems) = check_problems(
-        &ScssMixinAnalyzer::new(Some(index), None),
+        &ScssCallableAnalyzer::new(CallableKind::Mixin, Some(index), None),
         &format!("file://{STOREFRONT}/base.scss"),
         ".a { @include {|scss.mixin.missing-argument:badge|}; }",
     );
@@ -156,5 +165,55 @@ fn namespaced_includes_are_checked_against_their_module() {
   @include undeclared.badge(1, 2);
   @include meta.load-css(\"theme\");
 }",
+    );
+}
+
+#[test]
+fn function_calls_are_checked_wherever_a_value_is() {
+    let functions = format!("{STOREFRONT}/_functions.scss");
+    let messages = check_functions(
+        &[(
+            &functions,
+            "@function divide($dividend, $divisor, $precision: 10) { @return 1; } @mixin divide() {}",
+        )],
+        "$a: divide(1, 2);
+$b: (key: {|scss.function.missing-argument:divide|}(1));
+@function own($x: {|scss.function.missing-argument:divide|}(1)) { @return {|scss.function.missing-argument:divide|}(); }
+.a-#{divide(1, 2, 3, {|scss.function.invalid-argument:4|})} {
+  width: calc(100% - #{divide(1, $divisor: 2)});
+  height: -divide(1);
+  @include divide(divide(1, 2, {|scss.function.invalid-argument:$scale: 1|}));
+  @if divide($values...) == own() { b: own(1, {|scss.function.invalid-argument:2|}); }
+}",
+    );
+    assert_eq!(
+        messages,
+        [
+            "SCSS function 'divide' requires the argument $divisor",
+            "SCSS function 'divide' requires the argument $divisor",
+            "SCSS function 'divide' requires the arguments $dividend, $divisor",
+            "SCSS function 'divide' takes only 3 arguments",
+            "SCSS function 'divide' has no parameter $scale",
+            "SCSS function 'own' takes only 1 argument",
+        ]
+    );
+}
+
+#[test]
+fn functions_without_a_visible_definition_are_css() {
+    let theme = format!("{STOREFRONT}/_theme.scss");
+    let administration = format!("{ADMINISTRATION}/functions.scss");
+    check_functions(
+        &[
+            (&theme, "@function scale($step) { @return $step; }"),
+            (&administration, "@function gap($a, $b) { @return $a; }"),
+        ],
+        "@use \"sass:math\";
+.a:not(.b) { transform: scale(1, 2); b: gap(1); c: unknown(); d: math.div(1); }",
+    );
+    // Its own function replaces the one of CSS.
+    check_functions(
+        &[],
+        "@function scale($step) { @return $step; } .a { b: scale(1, {|scss.function.invalid-argument:2|}); }",
     );
 }

@@ -1,4 +1,4 @@
-//! Usages of SCSS mixins.
+//! Usages of SCSS mixins and functions.
 
 use std::sync::Arc;
 
@@ -6,23 +6,23 @@ use swlsp_lsp::{Context, ProviderResult, ReferenceRequest, ReferencesProvider};
 use swlsp_lsp_protocol as protocol;
 use swlsp_style::{Index, shares_style_area};
 
-use crate::mixins::DocumentMixins;
+use crate::callables::DocumentCallables;
 use crate::modules::{ModuleSource, location};
 use crate::reference::{lower_ext, request_offset, sort_locations};
 
-/// Finds the `@include` rules of a mixin, from its definition or from one of
-/// its includes.
-pub struct MixinReferenceProvider {
+/// Finds the `@include` rules of a mixin and the calls of a function, from
+/// the definition or from one of them.
+pub struct CallableReferenceProvider {
     index: Option<Arc<Index>>,
 }
 
-impl MixinReferenceProvider {
+impl CallableReferenceProvider {
     pub fn new(index: Option<Arc<Index>>) -> Self {
         Self { index }
     }
 }
 
-impl ReferencesProvider for MixinReferenceProvider {
+impl ReferencesProvider for CallableReferenceProvider {
     fn get_references(
         &self,
         _ctx: &Context,
@@ -42,16 +42,16 @@ impl ReferencesProvider for MixinReferenceProvider {
         if !matches!(lower_ext(&path).as_str(), ".scss" | ".vue") {
             return Ok(Vec::new());
         }
-        let mixins = DocumentMixins::new(index, &path, root);
-        let name = match (mixins.definition_at(offset), mixins.include_at(offset)) {
-            (Some(definition), _) => definition.name.clone(),
-            (None, Some(include)) if mixins.source(include) != ModuleSource::BuiltIn => {
-                include.usage.name.clone()
+        let callables = DocumentCallables::new(index, &path, root);
+        let (kind, name) = match (callables.definition_at(offset), callables.call_at(offset)) {
+            (Some(definition), _) => (definition.kind, definition.name.clone()),
+            (None, Some(call)) if callables.source(call) != ModuleSource::BuiltIn => {
+                (call.usage.kind, call.usage.name.clone())
             }
             _ => return Ok(Vec::new()),
         };
-        let mut result: Vec<protocol::Location> = mixins
-            .usages(&name)?
+        let mut result: Vec<protocol::Location> = callables
+            .usages(kind, &name)?
             .iter()
             .map(|usage| {
                 location(
@@ -65,8 +65,8 @@ impl ReferencesProvider for MixinReferenceProvider {
             .collect();
         if request.params.context.include_declaration {
             result.extend(
-                mixins
-                    .definitions(&name)?
+                callables
+                    .definitions(kind, &name)?
                     .iter()
                     .filter(|definition| shares_style_area(&definition.file, &path))
                     .map(|definition| {

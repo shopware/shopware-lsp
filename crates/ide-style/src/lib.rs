@@ -1,5 +1,6 @@
-//! The SCSS domain: style classes, variables and mixins.
+//! The SCSS domain: style classes, variables, mixins and functions.
 
+mod callables;
 pub mod color;
 pub mod completion;
 pub mod definition;
@@ -7,7 +8,6 @@ pub mod diagnostics;
 pub mod hover;
 mod imports;
 pub mod inspections;
-mod mixins;
 mod modules;
 pub mod reference;
 mod variables;
@@ -88,6 +88,28 @@ fn register(server: &Registrar<'_>, s: &Services) {
                 opt_out: "",
             },
             swlsp_lsp::RuleHelp {
+                code: "scss.function.missing-argument",
+                fix: "Pass a value for each parameter the message names. In a function of your \
+                  own you can give the parameter a default value instead.",
+                exceptions: "A call that spreads a list or map (name($values...)) is not \
+                             reported, nor is a function no indexed stylesheet defines: Sass \
+                             writes such a call to the CSS. A function named like one of CSS or \
+                             Sass (scale, color) is only checked in the file defining it. Where \
+                             several stylesheets define the function, one that accepts the call \
+                             is enough. Administration and Storefront styles are kept apart.",
+                opt_out: "",
+            },
+            swlsp_lsp::RuleHelp {
+                code: "scss.function.invalid-argument",
+                fix: "Remove the argument, or correct its name to a parameter of the function. \
+                  The problem links to the function's definition.",
+                exceptions: "A function that collects its remaining arguments ($args...) accepts \
+                             any. A function named like one of CSS or Sass (scale, color) is \
+                             only checked in the file defining it. Where several stylesheets \
+                             define the function, one that accepts the call is enough.",
+                opt_out: "",
+            },
+            swlsp_lsp::RuleHelp {
                 code: "scss.import.extension",
                 fix: "Import the resource without .scss: @import \"~scss/variables\". A quick fix \
                   removes the extension.",
@@ -112,21 +134,25 @@ fn register(server: &Registrar<'_>, s: &Services) {
         styles.clone(),
         Some(s.symbols.clone()),
     ));
+    server.inspection(inspections::new_scss_function(
+        styles.clone(),
+        Some(s.symbols.clone()),
+    ));
     if !server.domain_enabled("scss") {
         return;
     }
-    server.completion(Arc::new(crate::completion::MixinCompletionProvider::new(
-        styles.clone(),
-    )));
+    server.completion(Arc::new(
+        crate::completion::CallableCompletionProvider::new(styles.clone()),
+    ));
     server.completion(Arc::new(
         crate::completion::VariableCompletionProvider::new(styles.clone()),
     ));
     server.definition(Arc::new(
         crate::definition::StyleClassDefinitionProvider::new(styles.clone()),
     ));
-    server.definition(Arc::new(crate::definition::MixinDefinitionProvider::new(
-        styles.clone(),
-    )));
+    server.definition(Arc::new(
+        crate::definition::CallableDefinitionProvider::new(styles.clone()),
+    ));
     server.definition(Arc::new(crate::definition::ImportDefinitionProvider::new(
         s.root.clone(),
     )));
@@ -140,7 +166,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.references(Arc::new(
         crate::reference::StyleClassReferenceProvider::new(styles.clone()),
     ));
-    server.references(Arc::new(crate::reference::MixinReferenceProvider::new(
+    server.references(Arc::new(crate::reference::CallableReferenceProvider::new(
         styles.clone(),
     )));
     server.references(Arc::new(crate::reference::VariableReferenceProvider::new(
