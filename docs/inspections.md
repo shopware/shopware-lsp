@@ -1222,7 +1222,7 @@ Languages: php. Domain: `shopware.dal`.
 |---|---|---|
 | `shopware.dal.missing-required-field` | warning | yes |
 
-**`shopware.dal.missing-required-field`**
+### Rule `shopware.dal.missing-required-field`
 
 - Fix: Supply the listed fields in the row: Shopware rejects the write without them. An owning association can supply its foreign key. In VS Code, a quick fix inserts the fields and tabs through the values.
 - Exceptions: Checks rows written as array literals directly in EntityRepository::create(), and in upsert() when the row has no ID or a literal null. The entity must be known from the repository's collection type, its service binding or a container get('<entity>.repository'). Honors defaults and inherited values. Skips rows held in variables, rows with spread or computed keys, nested rows and fields a definition adds behind a condition.
