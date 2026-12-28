@@ -2078,6 +2078,7 @@ Some things are not known without a running shop:
   from either of them, in `.scss` files and the style sections of `.vue` files
 - Hover with the parameters, their default values and the comment above the
   definition
+- Signature help with the current parameter while the arguments are typed
 - Diagnostics for an `@include` that leaves out a required argument
   (`scss.mixin.missing-argument`), passes one the mixin does not take
   (`scss.mixin.invalid-argument`) or names a mixin that does not exist
@@ -2093,6 +2094,7 @@ Some things are not known without a running shop:
   Calls inside a quoted string (`"#{name()}"`) are not found.
 - Hover with the parameters, their default values and the comment above the
   definition
+- Signature help with the current parameter while the arguments are typed
 - Diagnostics for a call that leaves out a required argument
   (`scss.function.missing-argument`) or passes one the function does not take
   (`scss.function.invalid-argument`). A function that is not defined is not
@@ -2735,7 +2737,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, hover, go-to-definition, variable, mixin and function references, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, hover, signature help, go-to-definition, variable, mixin and function references, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 

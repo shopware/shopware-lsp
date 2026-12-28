@@ -8,7 +8,7 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_style::{Callable, CallableKind, Index};
 use swlsp_uriutil::filepath;
 
-use crate::callables::DocumentCallables;
+use crate::callables::{DocumentCallables, comment_markdown, parameter_labels};
 use crate::hover::{lower_ext, markdown_hover, rel_or, request_byte_range, request_offset};
 use crate::modules::is_same_file;
 
@@ -93,52 +93,11 @@ fn signature(definition: &Callable) -> String {
         CallableKind::Mixin => "@mixin",
         CallableKind::Function => "@function",
     };
-    let parameters: Vec<String> = definition
-        .parameters
-        .iter()
-        .map(|parameter| {
-            let name = &parameter.name;
-            match (parameter.rest, parameter.has_default) {
-                (true, _) => format!("${name}..."),
-                (false, true) => format!("${name}: {}", parameter.default),
-                (false, false) => format!("${name}"),
-            }
-        })
-        .collect();
+    let parameters = parameter_labels(definition);
     let head = format!("{keyword} {}", definition.name);
     let line = format!("{head}({})", parameters.join(", "));
     if line.chars().count() <= MAX_LINE {
         return line;
     }
     format!("{head}(\n  {}\n)", parameters.join(",\n  "))
-}
-
-/// The comment with its line breaks and indentation, which Markdown would
-/// drop, and without markup other than inline code.
-fn comment_markdown(comment: &str) -> String {
-    let mut result = String::new();
-    for (index, line) in comment.lines().enumerate() {
-        if index > 0 {
-            result.push_str("  \n");
-        }
-        let text = line.trim_start_matches(' ');
-        result.extend(std::iter::repeat_n('\u{a0}', line.len() - text.len()));
-        if text.is_empty() {
-            result.push('\u{a0}');
-        }
-        let mut in_code = false;
-        for (position, char) in text.char_indices() {
-            if char == '`' {
-                // An unpaired one opens no code.
-                in_code = !in_code && text[position + 1..].contains('`');
-            } else if !in_code
-                && (matches!(char, '<' | '*' | '_' | '[' | '\\' | '~')
-                    || (position == 0 && matches!(char, '#' | '>' | '-' | '+' | '=')))
-            {
-                result.push('\\');
-            }
-            result.push(char);
-        }
-    }
-    result
 }

@@ -10,6 +10,7 @@ mod imports;
 pub mod inspections;
 mod modules;
 pub mod reference;
+pub mod signature;
 mod variables;
 
 use std::sync::Arc;
@@ -180,6 +181,9 @@ fn register(server: &Registrar<'_>, s: &Services) {
     )));
     server.hover(Arc::new(crate::hover::VariableHoverProvider::new(
         s.root.clone(),
+        styles.clone(),
+    )));
+    server.signature_help(Arc::new(crate::signature::CallableSignatureProvider::new(
         styles.clone(),
     )));
     server.references(Arc::new(

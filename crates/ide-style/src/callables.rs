@@ -167,3 +167,50 @@ impl<'a> DocumentCallables<'a> {
         Ok(definitions)
     }
 }
+
+/// The parameters of `definition` as written: `$color`, `$size: 1rem`,
+/// `$rest...`.
+pub(crate) fn parameter_labels(definition: &Callable) -> Vec<String> {
+    definition
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let name = &parameter.name;
+            match (parameter.rest, parameter.has_default) {
+                (true, _) => format!("${name}..."),
+                (false, true) => format!("${name}: {}", parameter.default),
+                (false, false) => format!("${name}"),
+            }
+        })
+        .collect()
+}
+
+/// The comment with its line breaks and indentation, which Markdown would
+/// drop, and without markup other than inline code.
+pub(crate) fn comment_markdown(comment: &str) -> String {
+    let mut result = String::new();
+    for (index, line) in comment.lines().enumerate() {
+        if index > 0 {
+            result.push_str("  \n");
+        }
+        let text = line.trim_start_matches(' ');
+        result.extend(std::iter::repeat_n('\u{a0}', line.len() - text.len()));
+        if text.is_empty() {
+            result.push('\u{a0}');
+        }
+        let mut in_code = false;
+        for (position, char) in text.char_indices() {
+            if char == '`' {
+                // An unpaired one opens no code.
+                in_code = !in_code && text[position + 1..].contains('`');
+            } else if !in_code
+                && (matches!(char, '<' | '*' | '_' | '[' | '\\' | '~')
+                    || (position == 0 && matches!(char, '#' | '>' | '-' | '+' | '=')))
+            {
+                result.push('\\');
+            }
+            result.push(char);
+        }
+    }
+    result
+}
