@@ -2,3 +2,4 @@
 
 mod dal;
 mod snippet;
+mod theme;

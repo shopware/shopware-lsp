@@ -110,6 +110,18 @@ fn register(server: &Registrar<'_>, s: &Services) {
                 opt_out: "",
             },
             swlsp_lsp::RuleHelp {
+                code: "scss.import.missing",
+                fix: "Correct the path, or create the stylesheet. The underscore of a partial \
+                  and the .scss extension can be left out.",
+                exceptions: "Only a path that must lead to a file of the project is reported: a \
+                             relative one, or one whose first directory exists next to the \
+                             stylesheet or below an alias (~scss, or a resolve entry in \
+                             theme.json). A package that is not installed is not reported, nor \
+                             is an @import that stays CSS (of a .css file or with a media \
+                             query).",
+                opt_out: "",
+            },
+            swlsp_lsp::RuleHelp {
                 code: "scss.import.extension",
                 fix: "Import the resource without .scss: @import \"~scss/variables\". A quick fix \
                   removes the extension.",
@@ -121,7 +133,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
     );
     let styles = s.get::<swlsp_style::Index>();
     let supported_versions = s.value::<swlsp_shopware::SupportedVersions>().clone();
-    server.inspection(inspections::new_scss_import());
+    server.inspection(inspections::new_scss_import(s.root.clone()));
     server.inspection(inspections::new_scss_css_variable(
         styles.clone(),
         supported_versions,
@@ -144,6 +156,9 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.completion(Arc::new(
         crate::completion::CallableCompletionProvider::new(styles.clone()),
     ));
+    server.completion(Arc::new(crate::completion::ImportCompletionProvider::new(
+        s.root.clone(),
+    )));
     server.completion(Arc::new(
         crate::completion::VariableCompletionProvider::new(styles.clone()),
     ));

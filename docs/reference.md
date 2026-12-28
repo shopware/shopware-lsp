@@ -2038,6 +2038,10 @@ Some things are not known without a running shop:
   kept apart, and a `@use` namespace limits a variable to its module.
 
 ### SCSS Imports
+- Path completion in `@import`, `@use`, `@forward` and `meta.load-css`, one
+  directory at a time, with the aliases described below
+- Diagnostics for a path that leads to no file (`scss.import.missing`), unless
+  it can belong to a package that is not installed
 - Go-to-definition from the path of an `@import`, `@use`, `@forward` or
   `meta.load-css` to the stylesheet, in `.scss` files and the style sections of
   `.vue` files
@@ -2706,7 +2710,7 @@ immediately.
 | JavaScript (.js) | Completion, go-to-definition, hover, diagnostics (admin) |
 | TypeScript (.ts) | Completion, go-to-definition, hover, diagnostics (admin) |
 | Vue SFC (.vue) | Administration component indexing and template/script/style language features |
-| SCSS (.scss) | Completion, hover, go-to-definition, variable, mixin and function references, unknown-variable, mixin and function diagnostics, color swatches and color picker |
+| SCSS (.scss) | Completion, hover, go-to-definition, variable, mixin and function references, unknown-variable, missing-import, mixin and function diagnostics, color swatches and color picker |
 | Dotenv (.env, .env.*, *.env) | Go-to-definition, references, hover |
 | Dockerfile / Compose | Environment declaration navigation, references, hover |
 

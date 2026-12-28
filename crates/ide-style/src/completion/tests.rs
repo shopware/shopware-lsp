@@ -6,7 +6,7 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_style::Index;
 
 use super::test_support::request_with_cursor;
-use super::{CallableCompletionProvider, VariableCompletionProvider};
+use super::{CallableCompletionProvider, ImportCompletionProvider, VariableCompletionProvider};
 
 const STOREFRONT: &str = "/project/src/Resources/app/storefront/src/scss";
 
@@ -253,4 +253,86 @@ fn a_variable_is_replaced_from_its_dollar_sign_on() {
     let items = complete_variable("@use \"theme\" as t; .a { b: t.$|; }");
     assert_eq!(items.len(), 1);
     assert_eq!(inserted(&items[0]), ("$themed", 29, 30));
+}
+
+#[test]
+fn import_paths_are_completed_part_by_part() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    const PLUGIN: &str = "custom/A/src/Resources";
+    let scss = format!("{PLUGIN}/app/storefront/src/scss");
+    let core = "src/Storefront/Resources/app/storefront/vendor/bootstrap/scss";
+    for file in [
+        &format!("{scss}/base.scss"),
+        &format!("{scss}/_mixins.scss"),
+        &format!("{scss}/layout.scss"),
+        &format!("{scss}/layout/_header.scss"),
+        &format!("{scss}/layout/logo.svg"),
+        &format!("{scss}/page/a/a.scss"),
+        &format!("{scss}/node_modules/a.scss"),
+        &format!("{PLUGIN}/app/storefront/vendor/tippy/tippy.scss"),
+        &format!("{PLUGIN}/theme.json"),
+        &format!("{core}/_grid.scss"),
+        "src/Administration/Resources/app/administration/src/app/assets/scss/variables.scss",
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let theme =
+            r#"{"style": [{"base.scss": {"resolve": {"vendor": "app/storefront/vendor"}}}]}"#;
+        std::fs::write(path, theme).unwrap();
+    }
+    let provider = ImportCompletionProvider::new(root.to_string_lossy());
+    let complete = |file: &str, source: &str| {
+        let uri = swlsp_uriutil::file_uri(&root.join(file).to_string_lossy());
+        provider.get_completions(&Context::background(), &request_with_cursor(&uri, source))
+    };
+    let labels = |file: &str, source: &str| -> Vec<String> {
+        let items = complete(file, source).into_iter();
+        items.map(|item| item.label).collect()
+    };
+    let base = format!("{scss}/base.scss");
+    for (source, expected) in [
+        (
+            "@import '|';",
+            &["layout", "layout/", "mixins", "page/", "~vendor/"][..],
+        ),
+        (
+            "@import 'mixins', \"la|\";",
+            &["layout", "layout/", "mixins", "page/", "~vendor/"],
+        ),
+        ("@use './|';", &["layout", "layout/", "mixins", "page/"]),
+        ("@forward 'layout/|';", &["header"]),
+        ("@include meta.load-css('page/a/|');", &["a"]),
+        ("@import '~vendor/|';", &["tippy/"]),
+        ("@import '~vendor/tippy/ti|", &["tippy"]),
+        ("@import 'bootstrap/scss/|';", &["grid"]),
+        (
+            "@import '../scss/|';",
+            &["layout", "layout/", "mixins", "page/"],
+        ),
+        ("@import 'none/|';", &[]),
+        ("@import 'mixins'|;", &[]),
+        ("@import |'mixins';", &[]),
+        ("@use 'sass:|';", &[]),
+        (".a { content: '|'; }", &[]),
+        (
+            "@import '|\n.a { b: 'c'; }",
+            &["layout", "layout/", "mixins", "page/", "~vendor/"],
+        ),
+    ] {
+        assert_eq!(labels(&base, source), expected, "{source}");
+    }
+    assert_eq!(
+        labels(
+            "custom/A/src/Resources/app/administration/src/a.scss",
+            "@import '~scss/|';"
+        ),
+        ["variables"]
+    );
+
+    let items = complete(&base, "@import 'pa|xy/a/a';");
+    assert_eq!(inserted(&items[3]), ("page", 9, 13));
+    let items = complete(&base, "@import 'layout/he|ad';");
+    assert_eq!(inserted(&items[0]), ("header", 16, 20));
+    assert_eq!(items[0].detail, "_header.scss");
 }

@@ -202,18 +202,24 @@ Languages: scss. Domain: `scss`.
 
 ## `scss.import`
 
-Administration SCSS importing a shared `~scss` resource with its file extension.
+Imports of stylesheets that do not exist, and Administration SCSS importing a shared `~scss` resource with its file extension.
 
 Languages: scss. Domain: `scss`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
 | `scss.import.extension` | warning | yes |
+| `scss.import.missing` | error | yes |
 
 **`scss.import.extension`**
 
 - Fix: Import the resource without .scss: @import "~scss/variables". A quick fix removes the extension.
 - Exceptions: Only @import of a path starting with ~scss in Administration files is checked.
+
+**`scss.import.missing`**
+
+- Fix: Correct the path, or create the stylesheet. The underscore of a partial and the .scss extension can be left out.
+- Exceptions: Only a path that must lead to a file of the project is reported: a relative one, or one whose first directory exists next to the stylesheet or below an alias (~scss, or a resolve entry in theme.json). A package that is not installed is not reported, nor is an @import that stays CSS (of a .css file or with a media query).
 
 ## `scss.mixin`
 
