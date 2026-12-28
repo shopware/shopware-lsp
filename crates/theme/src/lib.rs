@@ -1,11 +1,13 @@
 //! Storefront theme configuration (`theme.json`) and icon packs.
 
+mod edit;
 mod icon_provider;
 mod indexer;
 mod json;
 mod parser;
 mod types;
 
+pub use edit::{NewThemeField, add_theme_field};
 pub use icon_provider::{ExtensionPaths, IconProvider};
 pub use indexer::{ThemeConfigIndexer, is_theme_file};
 pub use parser::{

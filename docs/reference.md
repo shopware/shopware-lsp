@@ -2107,6 +2107,39 @@ Some things are not known without a running shop:
 - Rename of a variable, from its declaration or a usage. A parameter is renamed
   together with the named arguments of its calls (see
   [SCSS Rename](#scss-rename)).
+- In a theme, a quick fix on an unknown variable adds it to `theme.json`, and a
+  code action on a declaration moves the variable there (see
+  [Variables to theme.json](#variables-to-themejson))
+
+### Variables to theme.json
+Both actions work in the stylesheets of an extension that has a
+`Resources/theme.json`.
+
+- **Shopware: Add $name to theme.json**, a quick fix on a variable nothing
+  defines (`scss.variable.unknown`). The type is `color` or `fontFamily` when
+  the variable's name or the property using it says so, and otherwise `text`.
+  The value is left empty for you to fill in; Sass leaves a property with an
+  empty variable out of the CSS.
+- **Shopware: Move $name to theme.json**, on a declaration at the top level of a
+  stylesheet. The field takes over the value and the declaration is removed,
+  because it would overrule the value set in the shop. The type is `color` for
+  a color, `number` for a whole number, `fontFamily` for a list of fonts and
+  otherwise `text`.
+
+The new field follows the last one of the same type: it gets the same tab,
+block and section, the next order, and a label if the theme writes labels. The
+formatting of the file is kept, and `config` and `fields` are created when they
+are missing.
+
+Shopware writes the fields in front of all styles, so a variable is only moved
+when it means the same there. It is not when
+
+- its value reads another variable, calls a function that is not one of CSS, is
+  a map, or is `true`, `false` or `null` (Shopware writes a switch as `0` or
+  `1`, and Sass takes both for true);
+- the theme declares the variable more than once;
+- the Storefront or Bootstrap has a variable of that name, unless the
+  declaration is in the theme's `overrides.scss`, which comes before them.
 
 ### SCSS Imports
 - Path completion in `@import`, `@use`, `@forward` and `meta.load-css`, one

@@ -275,7 +275,7 @@ Languages: scss. Domain: `scss`.
 
 **`scss.variable.unknown`**
 
-- Fix: Define the variable, or correct its name to one the workspace or a Shopware theme provides. A variable of a theme field must be declared in the theme's theme.json.
+- Fix: Define the variable, or correct its name to one the workspace or a Shopware theme provides. A variable of a theme field must be declared in the theme's theme.json; in a theme, a quick fix adds the field.
 - Exceptions: Module variables (math.$pi) and named arguments are not checked. A variable bound anywhere in the file (a parameter, a loop variable) counts as defined. Nothing is reported until indexing has finished.
 
 ## `shopware.admin.api_contract`
