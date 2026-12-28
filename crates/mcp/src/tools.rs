@@ -121,6 +121,8 @@ struct ExplainedRule {
     exceptions: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     opt_out: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    url: String,
 }
 
 /// How any code is configured or suppressed.
@@ -205,12 +207,15 @@ struct McpRelatedDiagnostic {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct McpDiagnostic {
     path: String,
     range: McpRange,
     severity: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     code: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    docs_url: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     source: String,
     message: String,
@@ -409,6 +414,7 @@ fn explain_diagnostic(
                 fix: text(&rule["help"]["fix"]),
                 exceptions: text(&rule["help"]["exceptions"]),
                 opt_out: text(&rule["help"]["optOut"]),
+                url: text(&rule["help"]["url"]),
             });
         }
     }
@@ -868,6 +874,11 @@ impl McpRuntime {
                 None | Some(Value::Null) => String::new(),
                 Some(code) => code_text(code),
             },
+            docs_url: diagnostic
+                .code_description
+                .as_ref()
+                .map(|description| description.href.clone())
+                .unwrap_or_default(),
             source: diagnostic.source.clone(),
             message: diagnostic.message.clone(),
             tags,

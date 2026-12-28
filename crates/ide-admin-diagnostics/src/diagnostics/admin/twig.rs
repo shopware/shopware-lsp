@@ -174,7 +174,7 @@ impl AdminAnalyzer {
                     "Unknown Administration component template member '{}'",
                     identifier.name
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.unknown-template-member".into(),
                 payload: Some(payload(vec![
@@ -333,7 +333,7 @@ impl AdminAnalyzer {
                         binding.member_name,
                         resolved.qualified_name()
                     ),
-                    source: "shopware".into(),
+                    source: "shopware-lsp".into(),
                     severity: Some(DiagnosticSeverity::WARNING),
                     id: "admin.component.unknown-slot-prop".into(),
                     payload: Some(payload(vec![
@@ -393,7 +393,7 @@ impl AdminAnalyzer {
                     "Administration Vue directive 'v-{}' is not registered",
                     reference.name
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.directive.not-found".into(),
                 payload: Some(payload(vec![
@@ -549,7 +549,7 @@ impl AdminAnalyzer {
                     access.member,
                     scoped.qualified_name()
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.unknown-slot-prop".into(),
                 payload: Some(payload(vec![
@@ -615,7 +615,7 @@ fn unknown_typed_vue_member_problem(
             "Unknown property '{}' on {receiver_kind} '{qualified}'",
             access.member
         ),
-        source: "shopware".into(),
+        source: "shopware-lsp".into(),
         severity: Some(DiagnosticSeverity::WARNING),
         id: "admin.component.unknown-vue-member".into(),
         payload: Some(payload(vec![

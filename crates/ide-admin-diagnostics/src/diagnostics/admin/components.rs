@@ -176,7 +176,7 @@ impl AdminAnalyzer {
                 "Administration component '{display_name}' is deprecated: {}",
                 component.deprecated
             ),
-            source: "shopware".into(),
+            source: "shopware-lsp".into(),
             severity: Some(DiagnosticSeverity::HINT),
             id: "admin.component.deprecated".into(),
             tags: vec![DiagnosticTag::DEPRECATED],
@@ -270,7 +270,7 @@ impl AdminAnalyzer {
             diagnostics.push(Problem {
                 range: reference.range,
                 message: format!("Unknown slot '{}' on component '{owner}'", reference.name),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.unknown-slot".into(),
                 payload: Some(payload(vec![
@@ -353,7 +353,7 @@ impl AdminAnalyzer {
                     "Missing required prop '{}' on component '{tag_name}'",
                     prop.name
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.missing-required-prop".into(),
                 payload: Some(payload(vec![
@@ -395,7 +395,7 @@ impl AdminAnalyzer {
                 "Administration component '{}' is not registered",
                 candidate.name
             ),
-            source: "shopware".into(),
+            source: "shopware-lsp".into(),
             severity: Some(DiagnosticSeverity::WARNING),
             id: "admin.component.not-found".into(),
             payload: Some(payload(vec![
@@ -446,7 +446,7 @@ impl AdminAnalyzer {
                     message: format!(
                         "Model binding '{name}' on component '{tag_name}' requires an assignable expression"
                     ),
-                    source: "shopware".into(),
+                    source: "shopware-lsp".into(),
                     severity: Some(DiagnosticSeverity::WARNING),
                     id: "admin.component.model-not-assignable".into(),
                     payload: Some(payload(vec![
@@ -489,7 +489,7 @@ impl AdminAnalyzer {
                 message: format!(
                     "Model binding '{name}' on component '{tag_name}' expects {expected_type}, but the expression has type {actual_type}"
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.model-type".into(),
                 payload: Some(payload(vec![
@@ -697,7 +697,7 @@ impl AdminAnalyzer {
         diagnostics.push(Problem {
             range: name_token.text_range(),
             message: format!("Administration component '{tag_name}' is not registered"),
-            source: "shopware".into(),
+            source: "shopware-lsp".into(),
             severity: Some(DiagnosticSeverity::WARNING),
             id: "admin.component.not-found".into(),
             payload: Some(payload(vec![
@@ -723,7 +723,7 @@ fn bound_prop_type_problem(
             "Prop '{}' on component '{tag_name}' expects {expected_type}, but the {subject} has type {actual_type}",
             prop.name
         ),
-        source: "shopware".into(),
+        source: "shopware-lsp".into(),
         severity: Some(DiagnosticSeverity::WARNING),
         id: "admin.component.bound-prop-type".into(),
         payload: Some(payload(vec![
@@ -864,7 +864,7 @@ fn append_deprecated_admin_prop_problem(
         message: format!(
             "Prop '{prop_name}' on Administration component '{owner}' is deprecated: {message}"
         ),
-        source: "shopware".into(),
+        source: "shopware-lsp".into(),
         severity: Some(DiagnosticSeverity::HINT),
         id: "admin.component.deprecated-prop".into(),
         tags: vec![DiagnosticTag::DEPRECATED],
@@ -1017,7 +1017,7 @@ fn append_unknown_admin_contract_problem(
             "Unknown {kind} '{}' on component '{tag_name}'",
             reference.name
         ),
-        source: "shopware".into(),
+        source: "shopware-lsp".into(),
         severity: Some(DiagnosticSeverity::WARNING),
         id: format!("admin.component.unknown-{kind}").as_str().into(),
         payload: Some(payload(vec![
@@ -1055,7 +1055,7 @@ fn check_unknown_component_object_binding_field(
     diagnostics.push(Problem {
         range: field.name_range,
         message: format!("Unknown v-bind prop '{name}' on component '{tag_name}'"),
-        source: "shopware".into(),
+        source: "shopware-lsp".into(),
         severity: Some(DiagnosticSeverity::WARNING),
         id: "admin.component.unknown-prop".into(),
         payload: Some(payload(vec![
@@ -1314,7 +1314,7 @@ fn check_static_prop_types(
                 "Prop '{}' on component '{tag_name}' expects {}; bind the value with ':'",
                 prop.name, prop.type_
             ),
-            source: "shopware".into(),
+            source: "shopware-lsp".into(),
             severity: Some(DiagnosticSeverity::WARNING),
             id: "admin.component.static-prop-type".into(),
             payload: Some(payload(vec![
@@ -1400,7 +1400,7 @@ fn invalid_admin_prop_value_problem(
             "Prop '{}' on component '{tag_name}' does not accept value {:?}",
             prop.name, actual
         ),
-        source: "shopware".into(),
+        source: "shopware-lsp".into(),
         severity: Some(DiagnosticSeverity::WARNING),
         id: "admin.component.invalid-prop-value".into(),
         payload: Some(payload(vec![

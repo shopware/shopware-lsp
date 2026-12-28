@@ -1,7 +1,7 @@
 //! Diagnostics scheduling, caching, push/pull delivery and the inspection
 //! problem reporter.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -19,7 +19,7 @@ use crate::context::{BoxError, CancellationToken, Context, is_cancellation, lock
 use crate::document::{TextDocument, diagnostic_element};
 use crate::inspection::{
     BoundFixEnvelope, DIAGNOSTIC_ENVELOPE_SCHEMA, DiagnosticEnvelope, InspectionDefinition,
-    Problem, ProblemReporter, RegisteredInspection, Suppressions, code_string,
+    Problem, ProblemReporter, RegisteredInspection, RuleHelp, Suppressions, code_string,
     encode_diagnostic_data,
 };
 use crate::server::{Server, read, trace_enabled};
@@ -572,6 +572,7 @@ impl Server {
                 inspection,
                 policy: &policy,
                 suppressions: suppressions.as_deref(),
+                rule_help: &registry.rule_help,
                 diagnostics: Vec::new(),
             };
             if let Err(error) = inspection.inspection.inspect(ctx, document, &mut reporter) {
@@ -674,6 +675,7 @@ impl Server {
                 inspection,
                 policy: &policy,
                 suppressions: suppressions.as_deref(),
+                rule_help: &registry.rule_help,
                 diagnostics: Vec::new(),
             };
             if let Err(error) = inspection.inspection.inspect(ctx, document, &mut reporter) {
@@ -731,6 +733,7 @@ impl Server {
                 inspection,
                 policy: &policy,
                 suppressions: suppressions.as_deref(),
+                rule_help: &registry.rule_help,
                 diagnostics: Vec::new(),
             };
             if inspection
@@ -782,6 +785,7 @@ struct InspectionProblemReporter<'a> {
     inspection: &'a RegisteredInspection,
     policy: &'a DiagnosticPolicy,
     suppressions: Option<&'a dyn Suppressions>,
+    rule_help: &'a BTreeMap<&'static str, RuleHelp>,
     diagnostics: Vec<protocol::Diagnostic>,
 }
 
@@ -875,10 +879,17 @@ impl ProblemReporter for InspectionProblemReporter<'_> {
         } else {
             problem.source
         };
+        let code_description =
+            self.rule_help
+                .get(problem.id.0.as_str())
+                .map(|help| protocol::CodeDescription {
+                    href: help.resolved_url(),
+                });
         self.diagnostics.push(protocol::Diagnostic {
             range: protocol_range(self.document.line_index(), problem.range),
             severity: Some(severity),
             code: Some(Value::String(problem.id.0)),
+            code_description,
             source,
             message: problem.message,
             tags: problem.tags,

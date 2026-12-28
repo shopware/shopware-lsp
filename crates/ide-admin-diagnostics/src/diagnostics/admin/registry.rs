@@ -165,7 +165,7 @@ impl AdminAnalyzer {
             diagnostics.push(Problem {
                 range: javascript_string_content_range(literal, document.source()),
                 message: format!("{label} '{name}' is not registered"),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: code.into(),
                 payload: Some(payload(vec![
@@ -209,7 +209,7 @@ impl AdminAnalyzer {
             diagnostics.push(Problem {
                 range: javascript_string_content_range(literal, document.source()),
                 message: format!("{label} '{name}' is not registered"),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: code.into(),
                 payload: Some(payload(vec![
@@ -281,7 +281,7 @@ fn module_route_problem(name: &str, range: TextRange, names: &[String]) -> Probl
     Problem {
         range,
         message: format!("Administration module route '{name}' is not registered"),
-        source: "shopware".into(),
+        source: "shopware-lsp".into(),
         severity: Some(DiagnosticSeverity::WARNING),
         id: "admin.module-route.not-found".into(),
         payload: Some(payload(vec![

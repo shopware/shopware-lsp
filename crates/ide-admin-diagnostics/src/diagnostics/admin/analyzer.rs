@@ -83,7 +83,7 @@ impl AdminAnalyzer {
                 diagnostics.push(Problem {
                     range: parent_name_node.range_trimmed_trivia(),
                     message: format!("Parent component '{parent_name}' is not registered"),
-                    source: "shopware".into(),
+                    source: "shopware-lsp".into(),
                     severity: Some(DiagnosticSeverity::WARNING),
                     id: "admin.component.parent-not-found".into(),
                     payload: Some(payload(vec![("componentName", text(&parent_name))])),
@@ -147,7 +147,7 @@ impl AdminAnalyzer {
                                     "EventBus event '{event_name}' requires a payload of type {}",
                                     event.type_
                                 ),
-                                source: "shopware".into(),
+                                source: "shopware-lsp".into(),
                                 severity: Some(DiagnosticSeverity::WARNING),
                                 id: "admin.event-bus.missing-payload".into(),
                                 payload: Some(payload(vec![
@@ -177,7 +177,7 @@ impl AdminAnalyzer {
                             message: format!(
                                 "EventBus.on('{event_name}') requires an event handler"
                             ),
-                            source: "shopware".into(),
+                            source: "shopware-lsp".into(),
                             severity: Some(DiagnosticSeverity::WARNING),
                             id: "admin.event-bus.missing-handler".into(),
                             payload: Some(payload(vec![("eventName", text(&event_name))])),
@@ -255,7 +255,7 @@ impl AdminAnalyzer {
         Ok(Some(Problem {
             range: expression.range_trimmed_trivia(),
             message,
-            source: "shopware".into(),
+            source: "shopware-lsp".into(),
             severity: Some(DiagnosticSeverity::WARNING),
             id: id.into(),
             payload: Some(payload(vec![
@@ -319,7 +319,7 @@ impl AdminAnalyzer {
             diagnostics.push(Problem {
                 range,
                 message: format!("Unknown member '{member_name}' on {qualified_receiver}"),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.shopware-utils.unknown-member".into(),
                 payload: Some(payload(vec![
@@ -383,7 +383,7 @@ impl AdminAnalyzer {
                 message: format!(
                     "Unknown member '{member_name}' on Shopware.Context.{receiver_path}"
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.shopware-context.unknown-member".into(),
                 payload: Some(payload(vec![
@@ -448,7 +448,7 @@ impl AdminAnalyzer {
                 message: format!(
                     "Unknown member '{member_name}' on Application '{container_name}' container"
                 ),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.application-container.unknown-member".into(),
                 payload: Some(payload(vec![
@@ -510,7 +510,7 @@ impl AdminAnalyzer {
             diagnostics.push(Problem {
                 range,
                 message: format!("Unknown Administration component instance member '{name}'"),
-                source: "shopware".into(),
+                source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.unknown-instance-member".into(),
                 payload: Some(payload(vec![

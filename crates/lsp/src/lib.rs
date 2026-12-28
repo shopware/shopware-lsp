@@ -64,9 +64,10 @@ pub use document::{
 };
 pub use inspection::{
     BoundFix, CommandQuickFix, DiagnosticId, DocumentResolver, DocumentSnapshot, FixContext, FixId,
-    FixPresentation, FixResolution, Inspection, InspectionDefinition, InspectionScope,
-    InspectionSpec, Problem, ProblemDefinition, ProblemReporter, QuickFix, REMOVE_ELEMENT_FIX_ID,
-    RewriteQuickFix, RuleHelp, RuleSpec, SuppressionReader, Suppressions, bind_fix,
+    FixPresentation, FixResolution, INSPECTION_REFERENCE_URL, Inspection, InspectionDefinition,
+    InspectionScope, InspectionSpec, Problem, ProblemDefinition, ProblemReporter, QuickFix,
+    REMOVE_ELEMENT_FIX_ID, RewriteQuickFix, RuleHelp, RuleSpec, SuppressionReader, Suppressions,
+    bind_fix, rule_reference_slug, rule_reference_url,
 };
 pub use providers::*;
 pub use rewrite::compile_workspace_edit;

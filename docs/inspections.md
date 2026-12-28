@@ -21,7 +21,7 @@ Languages: php. Domain: `php`.
 |---|---|---|
 | `php.unusedImport` | hint | yes |
 
-**`php.unusedImport`**
+### Rule `php.unusedImport`
 
 - Fix: Remove the import; a quick fix removes that item, and the Organize Imports source action cleans up the whole file.
 - Exceptions: A name used only in a doc comment counts as used. Files with a syntax error are not checked.
@@ -53,97 +53,97 @@ Languages: php. Domain: `php`.
 | `php.version` | warning | yes |
 | `php.visibility` | warning | yes |
 
-**`php.abstract`**
+### Rule `php.abstract`
 
 - Fix: Use Implement missing methods and replace the throwing stubs, implement the methods manually, or declare the class abstract.
 - Exceptions: Abstract classes, interfaces and traits are not checked; a method inherited from a parent or a trait counts.
 
-**`php.arguments`**
+### Rule `php.arguments`
 
 - Fix: Pass the arguments the signature in the message expects: the detail after the colon names the parameter and the type given.
 - Exceptions: Arguments of unknown or mixed type match anything. Extra positional arguments to a function declared in the project are accepted, as PHP does. Calls with a spread of unknown shape and dynamic callees are not checked. A partial application is checked like a call: a `?` stands for an argument of any type, `...` for all that are left, and more placeholders than parameters are an error.
 
-**`php.deprecated`**
+### Rule `php.deprecated`
 
 - Fix: Use the replacement the message or the declaration's @deprecated note names.
 - Exceptions: Uses inside a declaration that is itself deprecated, and inside the deprecated class itself, are not reported.
 
-**`php.duplicate`**
+### Rule `php.duplicate`
 
 - Fix: Keep one declaration of the class: rename or remove the other, or correct the namespace so it matches the file's PSR-4 path.
 
-**`php.enumValue`**
+### Rule `php.enumValue`
 
 - Fix: Use a declared backing value in from(). Use tryFrom() and handle null if invalid input is expected.
 - Exceptions: Only checks literal arguments when every case has a known backing value of the same type. Skips dynamic values and tryFrom().
 - Opt out: Suppress php.enumValue when deliberately testing ValueError.
 
-**`php.extension`**
+### Rule `php.extension`
 
 - Fix: If the runtime has the extension, add it to php.extensions (or remove it from php.disabledExtensions) in .config/shopware-lsp.yaml; otherwise stop using the symbol.
 - Exceptions: Reported only for an extension the project explicitly lacks; an extension whose availability is unknown is not reported.
 
-**`php.inheritance`**
+### Rule `php.inheritance`
 
 - Fix: Do not extend the class: use composition, or decorate its service. A class marked @final in its PHPDoc is not meant to be extended and may become final.
 
-**`php.matchDuplicate`**
+### Rule `php.matchDuplicate`
 
 - Fix: Remove the repeated condition. The quick fix removes an entire arm only when its sole condition is duplicated and no comments would be lost.
 - Exceptions: Checks only known literals and resolved enum cases.
 - Opt out: Suppress php.matchDuplicate if you need to keep the repeated condition.
 
-**`php.matchImpossible`**
+### Rule `php.matchImpossible`
 
 - Fix: Choose a condition of the same type as the subject. PHP match uses strict comparisons.
 - Exceptions: Skips comparisons whose types may overlap, including unknown types and unions.
 - Opt out: Suppress php.matchImpossible if you are deliberately testing an impossible comparison.
 
-**`php.matchMissing`**
+### Rule `php.matchMissing`
 
 - Fix: Handle the listed enum cases or add a default arm. The quick fix adds throwing arms for you to fill in.
 - Exceptions: Skips subjects without a unique enum type, dynamic conditions and matches with a default arm.
 - Opt out: Suppress php.matchMissing if the unhandled cases should throw.
 
-**`php.override`**
+### Rule `php.override`
 
 - Fix: Make the member compatible with the one it overrides: same static-ness, no narrower visibility, compatible parameter and return types. For a method marked #[Override] that overrides nothing, correct its name or remove the attribute.
 - Exceptions: Constructors, private parent members and interfaces are not checked. With #[\ReturnTypeWillChange] the return type is not compared.
 
-**`php.parse`**
+### Rule `php.parse`
 
 - Fix: Correct the syntax at the reported position; the message names what the parser expected.
 
-**`php.phpunitDataProvider`**
+### Rule `php.phpunitDataProvider`
 
 - Fix: Point the test at an existing public provider. For PHPUnit 10 and newer declare the provider static and remove any use of $this.
 - Exceptions: Dynamic names and ambiguous targets are skipped. Legacy annotations require static methods only when the project declares PHPUnit 10 or newer.
 - Opt out: Suppress an intentional exception with @noinspection php.phpunitDataProvider.
 
-**`php.redundantOverride`**
+### Rule `php.redundantOverride`
 
 - Fix: Use the Remove redundant override quick fix to inherit the parent implementation. This includes empty methods over empty parents, copied bodies and exact calls to the parent that preserve the result.
 - Exceptions: Requires a unique concrete parent method and matching native signatures. Skips possible trait substitutions, default arguments, comments, attributes other than #[Override] and copied code with scope-dependent names or unresolved members.
 - Opt out: Document why the override is intentional or disable diagnostics.rules.php.redundantOverride.
 
-**`php.returnType`**
+### Rule `php.returnType`
 
 - Fix: Return a value of the declared type, or change the declared return type.
 - Exceptions: Generators are not checked, nor are values of unknown or mixed type or declared types with unresolved templates.
 
-**`php.undefined`**
+### Rule `php.undefined`
 
 - Fix: Correct the name, import the class with a use statement, or declare the member. A class with one close match has a quick fix that corrects the name or its import. A class that exists in another namespace has a quick fix that imports it, for up to ten classes of that name. For a class of an optional package, guard the use with class_exists().
 - Exceptions: Functions and constants are never reported. Not reported: members on a receiver of unknown type, on classes with a matching magic method (__call, __get, ...), on stdClass and #[AllowDynamicProperties] classes, and static:: on a class that is not final.
 - Opt out: Guard an optional class with class_exists(), interface_exists(), trait_exists() or enum_exists(), and an optional method with method_exists(); guarded uses are not reported.
 
-**`php.version`**
+### Rule `php.version`
 
 - Fix: Use syntax supported by the minimum PHP version in the nearest composer.json. The check uses require.php first, then the PHP minimum for the required Shopware package (shopware/core, platform, administration, or storefront), then config.platform.php.
 - Exceptions: Packages without a known minimum are skipped. Only syntax is checked.
 - Opt out: Use @noinspection PhpVersionInspection for an intentional exception.
 
-**`php.visibility`**
+### Rule `php.visibility`
 
 - Fix: Use a public method or accessor of the class, or widen the member's visibility if the class is yours.
 - Exceptions: Not reported for classes with a matching magic method, and for Closure::bind scopes.
@@ -158,7 +158,7 @@ Languages: php. Domain: `php`.
 |---|---|---|
 | `php.uselessVariable` | hint | yes |
 
-**`php.uselessVariable`**
+### Rule `php.uselessVariable`
 
 - Fix: Return the assigned expression directly. The quick fix removes the temporary variable and keeps the expression in place.
 - Exceptions: Only adjacent statements inside functions, methods and closures are checked. Shared variables, reference returns, annotated assignments and variables read in a surrounding finally block are left alone.
@@ -174,7 +174,7 @@ Languages: scss. Domain: `scss`.
 |---|---|---|
 | `scss.variable.prefer-css-variable` | hint | yes |
 
-**`scss.variable.prefer-css-variable`**
+### Rule `scss.variable.prefer-css-variable`
 
 - Fix: Read the custom property: var(--name). The Administration emits one for every variable of its variables.scss, and it follows runtime changes such as themes. A quick fix replaces the variable.
 - Exceptions: Only a variable of the Administration's variables.scss standing on its own in a declaration value is reported, from Shopware 6.5 on. A variable that is computed with, interpolated, passed to a function or mixin, used in a query or bound in the file itself is left alone: Sass needs its value at build time.
@@ -189,7 +189,7 @@ Languages: scss. Domain: `scss`.
 |---|---|---|
 | `scss.extend.missing` | error | yes |
 
-**`scss.extend.missing`**
+### Rule `scss.extend.missing`
 
 - Fix: Correct the name, or declare the class or placeholder. Add !optional when it may be missing.
 - Exceptions: Only Administration and Storefront styles are checked, and only when Shopware's own styles (in the Storefront, its copy of Bootstrap) are part of the workspace. A class that an interpolated selector (.btn-#{$color}), Bootstrap's utilities or a mixin's & can produce counts as declared. Elements, pseudo-classes and interpolated names are not checked. Styles of a package in node_modules are not indexed: mark an @extend of their classes with a @noinspection comment.
@@ -205,12 +205,12 @@ Languages: scss. Domain: `scss`.
 | `scss.function.invalid-argument` | error | yes |
 | `scss.function.missing-argument` | error | yes |
 
-**`scss.function.invalid-argument`**
+### Rule `scss.function.invalid-argument`
 
 - Fix: Remove the argument, or correct its name to a parameter of the function. The problem links to the function's definition.
 - Exceptions: A function that collects its remaining arguments ($args...) accepts any. A function named like one of CSS or Sass (scale, color) is only checked in the file defining it. Where several stylesheets define the function, one that accepts the call is enough.
 
-**`scss.function.missing-argument`**
+### Rule `scss.function.missing-argument`
 
 - Fix: Pass a value for each parameter the message names. In a function of your own you can give the parameter a default value instead.
 - Exceptions: A call that spreads a list or map (name($values...)) is not reported, nor is a function no indexed stylesheet defines: Sass writes such a call to the CSS. A function named like one of CSS or Sass (scale, color) is only checked in the file defining it. Where several stylesheets define the function, one that accepts the call is enough. Administration and Storefront styles are kept apart.
@@ -226,12 +226,12 @@ Languages: scss. Domain: `scss`.
 | `scss.import.extension` | warning | yes |
 | `scss.import.missing` | error | yes |
 
-**`scss.import.extension`**
+### Rule `scss.import.extension`
 
 - Fix: Import the resource without .scss: @import "~scss/variables". A quick fix removes the extension.
 - Exceptions: Only @import of a path starting with ~scss in Administration files is checked.
 
-**`scss.import.missing`**
+### Rule `scss.import.missing`
 
 - Fix: Correct the path, or create the stylesheet. The underscore of a partial and the .scss extension can be left out.
 - Exceptions: Only a path that must lead to a file of the project is reported: a relative one, or one whose first directory exists next to the stylesheet or below an alias (~scss, or a resolve entry in theme.json). A package that is not installed is not reported, nor is an @import that stays CSS (of a .css file or with a media query).
@@ -248,17 +248,17 @@ Languages: scss. Domain: `scss`.
 | `scss.mixin.missing-argument` | error | yes |
 | `scss.mixin.unknown` | error | yes |
 
-**`scss.mixin.invalid-argument`**
+### Rule `scss.mixin.invalid-argument`
 
 - Fix: Remove the argument, or correct its name to a parameter of the mixin. The problem links to the mixin's definition.
 - Exceptions: A mixin that collects its remaining arguments ($args...) accepts any. Where several stylesheets define the mixin, one that accepts the include is enough.
 
-**`scss.mixin.missing-argument`**
+### Rule `scss.mixin.missing-argument`
 
 - Fix: Pass a value for each parameter the message names. In a mixin of your own you can give the parameter a default value instead.
 - Exceptions: An include that spreads a list or map (@include name($values...)) is not reported. Where several stylesheets define the mixin, one that accepts the include is enough. Administration and Storefront styles are kept apart.
 
-**`scss.mixin.unknown`**
+### Rule `scss.mixin.unknown`
 
 - Fix: Define the mixin, or correct its name to one the workspace, Shopware or Bootstrap provides.
 - Exceptions: Only Administration and Storefront styles are checked, and only when Shopware's own styles (in the Storefront, its copy of Bootstrap) are part of the workspace. An include from a module (theme.button) or in a file with @use ... as * is not reported. A mixin of a package in node_modules is not indexed: mark its include with a @noinspection comment.
@@ -273,7 +273,7 @@ Languages: scss. Domain: `scss`.
 |---|---|---|
 | `scss.variable.unknown` | error | yes |
 
-**`scss.variable.unknown`**
+### Rule `scss.variable.unknown`
 
 - Fix: Define the variable, or correct its name to one the workspace or a Shopware theme provides. A variable of a theme field must be declared in the theme's theme.json; in a theme, a quick fix adds the field.
 - Exceptions: Module variables (math.$pi) and named arguments are not checked. A variable bound anywhere in the file (a parameter, a loop variable) counts as defined. Nothing is reported until indexing has finished.
@@ -290,17 +290,17 @@ Languages: javascript. Domain: `administration`.
 | `admin.api.request-unknown-key` | warning | yes |
 | `admin.api.response-type` | warning | yes |
 
-**`admin.api.request-missing-key`**
+### Rule `admin.api.request-missing-key`
 
 - Fix: Send the key, or read it in the controller with a default value or after has(). For a request of a declared type a quick fix adds the member to the type.
 - Exceptions: Only reported when every key of the request is known: an object literal without a spread or a computed key, or a declared type. A key the controller reads with a default, tests with has() or reads as a boolean may be left out.
 
-**`admin.api.request-unknown-key`**
+### Rule `admin.api.request-unknown-key`
 
 - Fix: Remove the key from the request, or read it in the controller. In a declared payload type a quick fix removes the member.
 - Exceptions: Checked for an object literal, a constant that holds one and a parameter typed with a type or interface of the same file. A controller that passes its request or data bag on, reads a key that is not a literal, takes a Criteria or maps the payload with a resolver of its own takes any key and is not checked. The controller is read as saved on disk.
 
-**`admin.api.response-type`**
+### Rule `admin.api.response-type`
 
 - Fix: Change the declared type to what the controller answers; a quick fix removes a member the controller does not answer or corrects string, number and boolean.
 - Exceptions: Checked for a method that sends one request and returns Promise<Name>, where Name is a type or interface of the same file with members. Only the members the type declares are compared: a key the controller answers and the type leaves out is not reported. A controller with several different answers is not checked.
@@ -316,12 +316,12 @@ Languages: javascript. Domain: `administration`.
 | `admin.api.route-method` | warning | yes |
 | `admin.api.route-not-found` | warning | yes |
 
-**`admin.api.route-method`**
+### Rule `admin.api.route-method`
 
 - Fix: Call the HTTP client method the route declares in methods, or add the method to the route.
 - Exceptions: A route without methods answers every one.
 
-**`admin.api.route-not-found`**
+### Rule `admin.api.route-not-found`
 
 - Fix: Correct the path, or declare the route in a controller with the api route scope. The request goes to /api plus the path given to the HTTP client.
 - Exceptions: Only paths below a segment starting with an underscore, such as /_action/, are checked: the entity endpoints are generated. A path that is built at runtime, apart from interpolations in a template string and getApiBasePath() of an ApiService, is not checked, and neither are test files.
@@ -340,25 +340,25 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.block-parent.conditional` | error | yes |
 | `admin.block-parent.repeated` | error | yes |
 
-**`admin.block-override.conditional`**
+### Rule `admin.block-override.conditional`
 
 - Fix: Declare the override unconditionally and put the v-if (or {% if %}) inside it, around the content.
 - Exceptions: v-show does not count as a condition.
 
-**`admin.block-override.nested`**
+### Rule `admin.block-override.nested`
 
 - Fix: Move the inner <sw-block extends> out of the outer one; each override is declared on its own, at the top level of the template.
 - Exceptions: <sw-block> without extends is a new block, not an override, and may be nested.
 
-**`admin.block-override.repeated`**
+### Rule `admin.block-override.repeated`
 
 - Fix: Declare the override once and put the v-for (or {% for %}) inside it.
 
-**`admin.block-parent.conditional`**
+### Rule `admin.block-parent.conditional`
 
 - Fix: Render <sw-block-parent> unconditionally; to hide the parent content conditionally wrap it in an element with the condition inside the override.
 
-**`admin.block-parent.repeated`**
+### Rule `admin.block-parent.repeated`
 
 - Fix: Render <sw-block-parent> once, outside the loop.
 
@@ -380,53 +380,61 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.module.snippets-import` | warning | yes |
 | `admin.state.deprecated` | warning | yes |
 
-**`admin.component.console-only-catch`**
+### Rule `admin.component.console-only-catch`
 
 - Fix: Show the user a failure notification, recover from the error or propagate it to the caller.
 - Exceptions: Checks a single console.warn or console.error in a catch block or a Promise catch callback. Handlers with other statements are skipped.
 - Opt out: Suppress an intentional logging-only handler.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#more-review-checks
 
-**`admin.component.extension-manager-override`**
+### Rule `admin.component.extension-manager-override`
 
 - Fix: Remove the override. The Store rejects extensions that change the Extension Manager.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#more-review-checks
 
-**`admin.component.inline-lifecycle`**
+### Rule `admin.component.inline-lifecycle`
 
 - Fix: Move initialization into a component method such as createdComponent or mountedComponent and delegate to it so extensions can override it.
 - Exceptions: Empty hooks and hooks that delegate directly to a component method are left alone.
 - Opt out: Suppress the hook if its logic must stay inline.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#more-review-checks
 
-**`admin.component.legacy-unmount`**
+### Rule `admin.component.legacy-unmount`
 
 - Fix: Rename beforeDestroy to beforeUnmount and destroyed to unmounted in a registered Vue 3 component.
 - Exceptions: Requires a minimum Shopware target of 6.7. Compatibility pairs that already declare the new hook are skipped.
 - Opt out: Keep the older hook for supported Vue 2 versions or suppress it for a compatibility adapter.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.component.undeclared-emit`**
+### Rule `admin.component.undeclared-emit`
 
 - Fix: List the event in the emits option of the component; a quick fix adds it for an event emitted in the script.
 - Exceptions: Reported from Shopware 6.7 on, and only for a literal event name. Events declared by a parent component or a mixin count. A component whose parent or mixins are not indexed is not checked.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.import.core-source`**
+### Rule `admin.import.core-source`
 
 - Fix: Take the class or service from the global Shopware object instead of importing the core file.
 
-**`admin.locale.manual-registration`**
+### Rule `admin.locale.manual-registration`
 
 - Fix: Remove the duplicate Locale.extend call and any unused import. Shopware loads the matching JSON file from the snippet directory.
 - Exceptions: Only top-level calls with a matching literal locale and relative default import are checked, from Shopware 6.1. Runtime dictionaries and unknown versions are skipped.
 - Opt out: Suppress the call if the explicit registration is required by a custom loader.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#more-review-checks
 
-**`admin.module.snippets-import`**
+### Rule `admin.module.snippets-import`
 
 - Fix: Keep translations in a directory named snippet. Remove duplicate entries and unused imports.
 - Exceptions: Checks the module snippets option. From Shopware 6.1 it also checks top-level component registrations that map a locale directly to its matching snippet import. Extensionless imports require indexed JSON translations.
 - Opt out: Keep custom dictionaries and suppress intentional duplicates.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#more-review-checks
 
-**`admin.state.deprecated`**
+### Rule `admin.state.deprecated`
 
 - Fix: Read and change the Pinia store through Shopware.Store.get(). A quick fix rewrites State.commit('store/action', ...) and mapState()/mapGetters() with literal names; check that the store has the action or property before applying it.
 - Exceptions: Reported from Shopware 6.7 on. A mapState() mapping through a function is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
 ## `shopware.admin.component`
 
@@ -447,51 +455,51 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.directive.not-found` | warning | yes |
 | `admin.filter.not-found` | warning | yes |
 
-**`admin.cms-block.not-found`**
+### Rule `admin.cms-block.not-found`
 
 - Fix: Use the name of a CMS block registered with registerCmsBlock(); a quick fix offers close names.
 - Exceptions: The name property of a register call declares a block and is not checked.
 
-**`admin.cms-element.not-found`**
+### Rule `admin.cms-element.not-found`
 
 - Fix: Use the name of a CMS element registered with registerCmsElement(); a quick fix offers close names.
 - Exceptions: The name property of a register call declares an element and is not checked.
 
-**`admin.component.block-not-found`**
+### Rule `admin.component.block-not-found`
 
 - Fix: Correct the block name to one the parent component's template defines; a quick fix offers the close name.
 - Exceptions: In a Twig template, reported only for a name close to a parent block, since the template may define blocks of its own. An .override.vue file can't, so there every unknown <sw-block extends> name is reported.
 
-**`admin.component.deprecated`**
+### Rule `admin.component.deprecated`
 
 - Fix: Use the replacement the deprecation note names.
 - Exceptions: From Shopware 6.7 the components replaced by Meteor are reported by admin.twig.migration.* instead.
 
-**`admin.component.deprecated-block`**
+### Rule `admin.component.deprecated-block`
 
 - Fix: Override the block the deprecation note names instead.
 
-**`admin.component.not-found`**
+### Rule `admin.component.not-found`
 
 - Fix: Use the name of a registered component; a quick fix offers close names. A component of the extension itself must be registered with Component.register() and imported from the module's entry file.
 - Exceptions: Only sw- and mt- tags are checked. Nothing is reported while the component index is empty.
 
-**`admin.component.parent-not-found`**
+### Rule `admin.component.parent-not-found`
 
 - Fix: Pass the name of a registered component as the second argument of Component.extend().
 
-**`admin.component.registry-not-found`**
+### Rule `admin.component.registry-not-found`
 
 - Fix: Use the name of a registered component; a quick fix offers close names.
 - Exceptions: Nothing is reported while the component index is empty.
 - Opt out: Guard an optional component with getComponentRegistry().has('name'); has() is not checked.
 
-**`admin.directive.not-found`**
+### Rule `admin.directive.not-found`
 
 - Fix: Correct the directive name; a quick fix offers the close registered name.
 - Exceptions: Reported only when a registered name is close to the one written; a name with no close match is taken for one added at runtime.
 
-**`admin.filter.not-found`**
+### Rule `admin.filter.not-found`
 
 - Fix: Use the name of a registered filter; a quick fix offers close names.
 - Exceptions: Only Filter.getByName() calls are checked.
@@ -517,60 +525,60 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.component.unknown-slot` | warning | yes |
 | `admin.component.unknown-slot-prop` | warning | yes |
 
-**`admin.component.bound-prop-type`**
+### Rule `admin.component.bound-prop-type`
 
 - Fix: Pass a value of the type the prop expects.
 - Exceptions: Only mismatches between whole categories are reported (a string for an Array prop); nullable values and expressions of unknown type are not.
 
-**`admin.component.deprecated-prop`**
+### Rule `admin.component.deprecated-prop`
 
 - Fix: Use the prop the deprecation note names.
 
-**`admin.component.invalid-prop-value`**
+### Rule `admin.component.invalid-prop-value`
 
 - Fix: Use one of the values the prop accepts; a quick fix offers close ones.
 - Exceptions: Only literal values of props with a closed set of values are checked.
 
-**`admin.component.missing-required-prop`**
+### Rule `admin.component.missing-required-prop`
 
 - Fix: Pass the prop; a quick fix adds the attribute with a placeholder value.
 - Exceptions: Not reported when the prop arrives through v-model, or when the tag has a v-bind object that cannot be read statically.
 
-**`admin.component.model-not-assignable`**
+### Rule `admin.component.model-not-assignable`
 
 - Fix: Bind v-model to something that can be assigned: a data property or a writable computed property, not a literal or a call.
 
-**`admin.component.model-type`**
+### Rule `admin.component.model-type`
 
 - Fix: Bind a value of the type the component's model expects.
 - Exceptions: Not reported when the type of the expression is unknown.
 
-**`admin.component.static-prop-type`**
+### Rule `admin.component.static-prop-type`
 
 - Fix: Bind the value so it is read as an expression: write :prop="...". A quick fix adds the colon.
 - Exceptions: String props, and boolean attributes without a value, are not reported.
 
-**`admin.component.unknown-event`**
+### Rule `admin.component.unknown-event`
 
 - Fix: Correct the event name; a quick fix offers the close name.
 - Exceptions: Reported only for a name close to a declared event. Native DOM events are not checked.
 
-**`admin.component.unknown-model`**
+### Rule `admin.component.unknown-model`
 
 - Fix: Correct the v-model argument; a quick fix offers the close name.
 - Exceptions: Reported only for a name close to a declared model.
 
-**`admin.component.unknown-prop`**
+### Rule `admin.component.unknown-prop`
 
 - Fix: Correct the prop name; a quick fix offers the close name.
 - Exceptions: Reported only for a name close to a declared prop. HTML attributes, data-* and aria-* fall through to the root element and are not checked.
 
-**`admin.component.unknown-slot`**
+### Rule `admin.component.unknown-slot`
 
 - Fix: Correct the slot name; a quick fix offers the close name.
 - Exceptions: Reported only for a name close to a declared slot. Dynamic slot families such as column-* are accepted.
 
-**`admin.component.unknown-slot-prop`**
+### Rule `admin.component.unknown-slot-prop`
 
 - Fix: Use a prop the slot exposes; a quick fix offers close names.
 - Exceptions: Not reported when the slot's props are not fully known, or when the whole scope object is bound to one variable.
@@ -585,11 +593,12 @@ Languages: javascript. Domain: `administration`.
 |---|---|---|
 | `admin.component.sync-registration` | information | yes |
 
-**`admin.component.sync-registration`**
+### Rule `admin.component.sync-registration`
 
 - Fix: Export the configuration from the component's file and register it with () => import('./component') in the file that imports it. A quick fix does both when the file holds nothing but the component and a file above it imports it.
 - Exceptions: Reported from Shopware 6.5 on, for register() and extend() calls whose configuration and imported Twig templates add up to 4 KB or more. A smaller component is not worth a request of its own. Component.override() is left alone, because Shopware indexes the template blocks of an override at registration only when it gets an object, and so is a configuration imported from another file.
 - Opt out: Components marked with Component.markComponentAsSync() in the same file are skipped; suppress the registration of any other component that has to load on boot.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.5.md
 
 ## `shopware.admin.dataset`
 
@@ -602,13 +611,13 @@ Languages: javascript, vue. Domain: `shopware.extensions`.
 | `shopware.admin.dataset.permission-missing` | warning | yes |
 | `shopware.admin.dataset.unfiltered` | hint | yes |
 
-**`shopware.admin.dataset.permission-missing`**
+### Rule `shopware.admin.dataset.permission-missing`
 
 - Fix: Narrow the Admin SDK selector or add the required read permission to manifest.xml with the quick fix.
 - Exceptions: Only literal selectors on known datasets in an app with indexed Shopware entity definitions are checked. Unresolved fields and unselected associations are skipped.
 - Opt out: If a relation is always empty or unavailable, suppress this warning for that call.
 
-**`shopware.admin.dataset.unfiltered`**
+### Rule `shopware.admin.dataset.unfiltered`
 
 - Fix: Pass { selectors: ['id', 'name'] } as the third argument to data.subscribe, choosing only the fields you need.
 - Exceptions: Dynamic options, data.get calls and unknown datasets are skipped.
@@ -635,61 +644,61 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.shopware-context.unknown-member` | warning | yes |
 | `admin.shopware-utils.unknown-member` | warning | yes |
 
-**`admin.application-container.unknown-member`**
+### Rule `admin.application-container.unknown-member`
 
 - Fix: Correct the service or factory name; a quick fix offers the close name.
 - Exceptions: Reported only when a registered name is close to the one written; a name with no close match is taken for one added at runtime.
 
-**`admin.component.deprecated-member`**
+### Rule `admin.component.deprecated-member`
 
 - Fix: Use the member the deprecation note names.
 
-**`admin.component.unknown-instance-member`**
+### Rule `admin.component.unknown-instance-member`
 
 - Fix: Declare the member on the component (data, props, computed, methods, inject), or correct its name; a quick fix offers close names.
 - Exceptions: Names starting with $ are not checked, nor are components whose members cannot be listed completely (object spreads, mixins that cannot be resolved).
 
-**`admin.component.unknown-super-member`**
+### Rule `admin.component.unknown-super-member`
 
 - Fix: Name a method or computed property the overridden or extended component declares, or drop the call when the component no longer has it; a quick fix offers close names.
 - Exceptions: Not reported when the base component is not indexed or its members cannot be listed completely (object spreads, unresolved mixins or parents), nor for names that are not string literals.
 
-**`admin.component.unknown-template-member`**
+### Rule `admin.component.unknown-template-member`
 
 - Fix: Correct the name to a member of the component; a quick fix offers the close name.
 - Exceptions: Reported only when a registered name is close to the one written; a name with no close match is taken for one added at runtime.
 
-**`admin.component.unknown-vue-member`**
+### Rule `admin.component.unknown-vue-member`
 
 - Fix: Use a property the value has; a quick fix offers close names.
 - Exceptions: Not reported when the type of the value is not fully known.
 
-**`admin.event-bus.handler-type`**
+### Rule `admin.event-bus.handler-type`
 
 - Fix: Pass a function as the handler.
 - Exceptions: Not reported when the type of the argument is unknown.
 
-**`admin.event-bus.missing-handler`**
+### Rule `admin.event-bus.missing-handler`
 
 - Fix: Pass a handler function as the second argument of on().
 - Exceptions: Only events declared in the typed EventBus event map are checked.
 
-**`admin.event-bus.missing-payload`**
+### Rule `admin.event-bus.missing-payload`
 
 - Fix: Pass the payload the event declares as the second argument of emit().
 - Exceptions: Only events declared in the typed EventBus event map are checked; events whose payload may be undefined need none.
 
-**`admin.event-bus.payload-type`**
+### Rule `admin.event-bus.payload-type`
 
 - Fix: Pass a payload of the type the event declares.
 - Exceptions: Not reported when the type of the argument is unknown.
 
-**`admin.shopware-context.unknown-member`**
+### Rule `admin.shopware-context.unknown-member`
 
 - Fix: Correct the property name; a quick fix offers the close name.
 - Exceptions: Reported only when a registered name is close to the one written; a name with no close match is taken for one added at runtime.
 
-**`admin.shopware-utils.unknown-member`**
+### Rule `admin.shopware-utils.unknown-member`
 
 - Fix: Correct the helper name; a quick fix offers the close name.
 - Exceptions: Reported only when a registered name is close to the one written; a name with no close match is taken for one added at runtime.
@@ -724,109 +733,130 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.twig.migration.url-field` | warning | yes |
 | `admin.vue-i18n.tc-deprecated` | warning | yes |
 
-**`admin.slot-syntax-deprecated`**
+### Rule `admin.slot-syntax-deprecated`
 
 - Fix: Use <template #name="scope"> in place of slot and slot-scope; a quick fix rewrites the tag.
 - Exceptions: slot on an element other than <template> is not reported.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.alert`**
+### Rule `admin.twig.migration.alert`
 
 - Fix: Replace sw-alert with mt-banner. The quick fix "Migrate sw-alert to mt-banner" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.button`**
+### Rule `admin.twig.migration.button`
 
 - Fix: Replace sw-button with mt-button. The quick fix "Migrate sw-button to mt-button" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.card`**
+### Rule `admin.twig.migration.card`
 
 - Fix: Replace sw-card with mt-card. The quick fix "Migrate sw-card to mt-card" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.checkbox-field`**
+### Rule `admin.twig.migration.checkbox-field`
 
 - Fix: Replace sw-checkbox-field with mt-checkbox. The quick fix "Migrate sw-checkbox-field to mt-checkbox" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.colorpicker`**
+### Rule `admin.twig.migration.colorpicker`
 
 - Fix: Replace sw-colorpicker with mt-colorpicker. The quick fix "Migrate sw-colorpicker to mt-colorpicker" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.datepicker`**
+### Rule `admin.twig.migration.datepicker`
 
 - Fix: Replace sw-datepicker with mt-datepicker. The quick fix "Migrate sw-datepicker to mt-datepicker" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.email-field`**
+### Rule `admin.twig.migration.email-field`
 
 - Fix: Replace sw-email-field with mt-email-field. The quick fix "Migrate sw-email-field to mt-email-field" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.icon`**
+### Rule `admin.twig.migration.icon`
 
 - Fix: Replace sw-icon with mt-icon. The quick fix "Migrate sw-icon to mt-icon" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.loader`**
+### Rule `admin.twig.migration.loader`
 
 - Fix: Replace sw-loader with mt-loader. The quick fix "Migrate sw-loader to mt-loader" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.number-field`**
+### Rule `admin.twig.migration.number-field`
 
 - Fix: Replace sw-number-field with mt-number-field. The quick fix "Migrate sw-number-field to mt-number-field" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.password-field`**
+### Rule `admin.twig.migration.password-field`
 
 - Fix: Replace sw-password-field with mt-password-field. The quick fix "Migrate sw-password-field to mt-password-field" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.popover`**
+### Rule `admin.twig.migration.popover`
 
 - Fix: Replace sw-popover with mt-floating-ui. The quick fix "Migrate sw-popover to mt-floating-ui" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.progress-bar`**
+### Rule `admin.twig.migration.progress-bar`
 
 - Fix: Replace sw-progress-bar with mt-progress-bar. The quick fix "Migrate sw-progress-bar to mt-progress-bar" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.select-field`**
+### Rule `admin.twig.migration.select-field`
 
 - Fix: Replace sw-select-field with mt-select. The quick fix "Migrate sw-select-field to mt-select" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.skeleton-bar`**
+### Rule `admin.twig.migration.skeleton-bar`
 
 - Fix: Replace sw-skeleton-bar with mt-skeleton-bar. The quick fix "Migrate sw-skeleton-bar to mt-skeleton-bar" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.switch-field`**
+### Rule `admin.twig.migration.switch-field`
 
 - Fix: Replace sw-switch-field with mt-switch. The quick fix "Migrate sw-switch-field to mt-switch" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.text-field`**
+### Rule `admin.twig.migration.text-field`
 
 - Fix: Replace sw-text-field with mt-text-field. The quick fix "Migrate sw-text-field to mt-text-field" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.textarea-field`**
+### Rule `admin.twig.migration.textarea-field`
 
 - Fix: Replace sw-textarea-field with mt-textarea. The quick fix "Migrate sw-textarea-field to mt-textarea" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.twig.migration.url-field`**
+### Rule `admin.twig.migration.url-field`
 
 - Fix: Replace sw-url-field with mt-url-field. The quick fix "Migrate sw-url-field to mt-url-field" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`admin.vue-i18n.tc-deprecated`**
+### Rule `admin.vue-i18n.tc-deprecated`
 
 - Fix: Call $t() with the same arguments; it handles pluralization. A quick fix renames the call.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
 ## `shopware.admin.module`
 
@@ -840,18 +870,18 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.module.not-found` | warning | yes |
 | `admin.privilege.not-found` | warning | yes |
 
-**`admin.module-route.not-found`**
+### Rule `admin.module-route.not-found`
 
 - Fix: Use the name of a route a module registers (module name, a dot, the route key, for example sw.product.detail); a quick fix offers close names.
 - Exceptions: Nothing is reported while the route index is empty, nor for a name without a dot: module routes always have one, and such a name is a route registered with the router directly.
 
-**`admin.module.not-found`**
+### Rule `admin.module.not-found`
 
 - Fix: Use the name of a registered module; a quick fix offers close names.
 - Exceptions: Nothing is reported while the module index is empty.
 - Opt out: Guard an optional module with getModuleRegistry().has('name'); has() is not checked.
 
-**`admin.privilege.not-found`**
+### Rule `admin.privilege.not-found`
 
 - Fix: Use a privilege key a privilege mapping registers (for example product.viewer); a quick fix offers close names.
 - Exceptions: Only acl.can() in templates is checked. Nothing is reported until the project registers privileges of its own.
@@ -866,11 +896,12 @@ Languages: php. Domain: `administration`.
 |---|---|---|
 | `admin.privilege.route-mismatch` | warning | yes |
 
-**`admin.privilege.route-mismatch`**
+### Rule `admin.privilege.route-mismatch`
 
 - Fix: Compare the route’s _acl entry with the extension’s Administration grants. Correct the spelling or register the intended permission.
 - Exceptions: Only a unique nearby local grant with the same prefix and operation is suggested. A known permission from another extension is accepted.
 - Opt out: Suppress the finding if another service supplies the permission at runtime.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#more-review-checks
 
 ## `shopware.admin_module`
 
@@ -883,16 +914,18 @@ Languages: yaml. Domain: `administration`.
 | `shopware.admin_module.invalid` | error | yes |
 | `shopware.admin_module.outdated` | warning | yes |
 
-**`shopware.admin_module.invalid`**
+### Rule `shopware.admin_module.invalid`
 
 - Fix: Correct the description so that it fits the entity: name fields the entity has, give a field without a derived input a component, and keep every field in one card. The message names what is wrong.
 - Exceptions: Only src/Resources/shopware-lsp/admin-modules.yaml of a plugin is read, and only entities the plugin defines itself can be described.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/admin-modules.md
 
-**`shopware.admin_module.outdated`**
+### Rule `shopware.admin_module.outdated`
 
 - Fix: Apply the quick fix "Generate Administration modules": it writes the files of every described module as one edit. When a generated file was edited by hand, move the change into a file of your own first (Shopware.Component.override and Twig blocks), or set managed: false on the page to take it over.
 - Exceptions: Files outside the generated directory of a module are never compared or written, except the import of the module in main.js.
 - Opt out: Set managed: false on listing or detail: the page is written once more outside generated/ and never again.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/admin-modules.md
 
 ## `shopware.app_script`
 
@@ -910,42 +943,42 @@ Languages: twig. Domain: `shopware.appScripts`.
 | `app_script.unknown-entity` | warning | yes |
 | `app_script.write-permission-missing` | error | yes |
 
-**`app_script.invalid-sync-operation`**
+### Rule `app_script.invalid-sync-operation`
 
 - Fix: Supply entity, action and payload in each writer.sync operation. Use upsert or delete and a non-empty payload. A quick fix corrects a close action name.
 - Exceptions: Only complete, unambiguous operation hashes are checked. Computed values and uncertain assignments are skipped.
 - Opt out: Suppress the diagnostic on a deliberately nonstandard operation.
 
-**`app_script.permission-missing`**
+### Rule `app_script.permission-missing`
 
 - Fix: Add a <read> permission to the app's manifest.xml with the quick fix. Use services.config.app for the app's own settings.
 - Exceptions: Checks services.config.get for system_config read access, direct repository reads, resolved associations in criteria paths and entity aggregations. The app's own custom entities and permissions that already grant read access are respected. Store API, writer calls and unresolved associations are skipped.
 - Opt out: Suppress the diagnostic if access is granted separately.
 
-**`app_script.response-unused`**
+### Rule `app_script.response-unused`
 
 - Fix: Pass the response to hook.setResponse() so Shopware sends it. The quick fix attaches the assigned response or wraps a discarded call.
 - Exceptions: Only direct json, redirect and render calls on an available response service are checked. A response passed to other code may be handled there.
 - Opt out: Suppress the warning on a deliberately discarded response.
 
-**`app_script.service-unavailable`**
+### Rule `app_script.service-unavailable`
 
 - Fix: Use a service the hook provides, or move the script to a hook that provides it. Check the registered hook or the directory under Resources/scripts.
 - Exceptions: Scripts of a hook the index does not know are not checked.
 
-**`app_script.unknown-config-key`**
+### Rule `app_script.unknown-config-key`
 
 - Fix: Use a short key declared in this app's Resources/config/config.xml. The quick fix replaces a typo when there is one close match.
 - Exceptions: Only literal services.config.app keys are checked. Dynamic keys, global config.get calls and apps without indexed fields are skipped.
 - Opt out: Suppress the warning for a key supplied at runtime.
 
-**`app_script.unknown-entity`**
+### Rule `app_script.unknown-entity`
 
 - Fix: Use a DAL entity name from the project in repository, store or writer calls, including sync operations. A quick fix offers a unique close name.
 - Exceptions: Only literal names are checked. Without a close match, runtime custom entities and workspaces without core entity definitions are skipped.
 - Opt out: Suppress the warning for an entity supplied by an optional extension.
 
-**`app_script.write-permission-missing`**
+### Rule `app_script.write-permission-missing`
 
 - Fix: Choose the manifest permission your writer call needs. Delete requires delete. For upsert, choose create for inserts or update for existing records. Apps doing both need both grants.
 - Exceptions: Checks literal writer targets, including sync operations. Upserts are reported only when neither write privilege is present. The app's own custom entities are already writable.
@@ -970,61 +1003,61 @@ Languages: twig. Domain: `shopware.appScripts`.
 | `app_script.unknown-aggregation-result` | warning | yes |
 | `app_script.unknown-field` | warning | yes |
 
-**`app_script.invalid-aggregation-type`**
+### Rule `app_script.invalid-aggregation-type`
 
 - Fix: Use a case-sensitive aggregation type such as sum, avg, stats, terms or histogram. The quick fix corrects a close spelling.
 - Exceptions: Only literal types in resolved criteria are checked. A nested aggregation is checked under terms, histogram or filter.
 - Opt out: Suppress this warning if a custom parser provides another aggregation type.
 
-**`app_script.invalid-aggregation-value`**
+### Rule `app_script.invalid-aggregation-value`
 
 - Fix: Give each aggregation a non-empty, non-numeric name. Use a list of filters and a nested aggregation for filter. Histogram intervals are minute, hour, day, week, month, quarter and year.
 - Exceptions: The inspection skips computed values and does not validate time zones or date formats. Histogram intervals are case-insensitive.
 - Opt out: Suppress this warning if the project accepts another form of the value.
 
-**`app_script.invalid-filter-choice`**
+### Rule `app_script.invalid-filter-choice`
 
 - Fix: Use a backed enum value or one of the strict DAL choices shown in the warning. Select the quick fix for a unique close spelling in a quoted string.
 - Exceptions: Checks Twig repository equality filters, shorthand maps and equalsAny or equalsAll lists when the field is known. Skips dynamic values, nulls, incomplete sets, documentation-only lists and partial-match filters.
 - Opt out: Suppress this warning for an intentional query for a legacy value.
 
-**`app_script.invalid-filter-operator`**
+### Rule `app_script.invalid-filter-operator`
 
 - Fix: Use AND or OR for multi, or AND, OR or XOR for not. Range keys are gt, gte, lt and lte. The operator for since and until also accepts eq and neq.
 - Exceptions: Dynamic operators are skipped. Omitted logical operators default to AND.
 - Opt out: Suppress this warning if the project extends the set of operators.
 
-**`app_script.invalid-filter-type`**
+### Rule `app_script.invalid-filter-type`
 
 - Fix: Use a supported filter type such as equals, equalsAny, range or multi. Type names are case-sensitive. The quick fix corrects a close spelling.
 - Exceptions: Only literal type names in structured filters are checked. Shorthand filters and dynamic types are skipped.
 - Opt out: Suppress this warning if a project-specific parser accepts this filter type.
 
-**`app_script.invalid-filter-value`**
+### Rule `app_script.invalid-filter-value`
 
 - Fix: Give equals a scalar or null. For multiple values, use equalsAny or equalsAll with a non-empty list of scalars or nulls. Range comparisons accept numbers, non-empty strings and null.
 - Exceptions: Only literal values in resolved criteria are checked. The inspection skips computed values and does not validate date interval syntax or field-specific types.
 - Opt out: Suppress this warning if a project-specific parser accepts the value.
 
-**`app_script.invalid-sort-direction`**
+### Rule `app_script.invalid-sort-direction`
 
 - Fix: Use ASC or DESC for the order of a sort entry. An unsupported direction falls back to ascending order.
 - Exceptions: Lowercase and mixed-case directions are valid. Omitted directions, dynamic values and simple string sorts are skipped.
 - Opt out: Omit order to use ascending order, or suppress this warning for a custom parser.
 
-**`app_script.missing-criteria-property`**
+### Rule `app_script.missing-criteria-property`
 
 - Fix: Supply the properties named in the warning. For example, an equals filter needs field and value, and a sort entry needs field.
 - Exceptions: Dynamic values count as present. Incomplete hashes, computed keys and ambiguous criteria are skipped.
 - Opt out: Suppress this warning if a project-specific parser supplies the missing properties.
 
-**`app_script.unknown-aggregation-result`**
+### Rule `app_script.unknown-aggregation-result`
 
 - Fix: Use the exact result name from the criteria that produced this collection. For a filter, use the wrapped aggregation's name. The quick fix replaces the lookup name when one close spelling stands out.
 - Exceptions: Only literal get() names on resolved repository or store aggregation results are checked. Computed names, incomplete lists, duplicate names and ambiguous assignments are skipped.
 - Opt out: Suppress this warning on the lookup if an extension supplies the result at runtime.
 
-**`app_script.unknown-field`**
+### Rule `app_script.unknown-field`
 
 - Fix: Use a DAL property name from the entity at this point in the criteria path. The quick fix replaces the misspelled segment when one close match stands out.
 - Exceptions: Only literal paths on known repository or store entities are checked. Dynamic criteria, ambiguous bindings, unresolved association targets and runtime keys are skipped.
@@ -1046,43 +1079,43 @@ Languages: twig. Domain: `shopware.appScripts`.
 | `app_script.missing-required-field` | warning | yes |
 | `app_script.unknown-writer-field` | warning | yes |
 
-**`app_script.invalid-delete-field`**
+### Rule `app_script.invalid-delete-field`
 
 - Fix: Use only primary key fields in delete rows. Other fields do not constrain which records Shopware deletes.
 - Exceptions: Checks known fields on entities with indexed primary keys, including composite keys and sync deletes.
 - Opt out: Suppress the warning if the payload deliberately carries extra data.
 
-**`app_script.invalid-writer-choice`**
+### Rule `app_script.invalid-writer-choice`
 
 - Fix: Use a backed enum value or one of the field's strict choices in the upsert. A quick fix corrects a unique close spelling in a direct string literal.
 - Exceptions: Checks known literals in direct and sync upserts. Skips documentation-only choices, incomplete sets, nulls, dynamic expressions and ambiguous rows. Shared values are never rewritten.
 - Opt out: Suppress the warning if a custom serializer deliberately accepts additional values.
 
-**`app_script.invalid-writer-payload`**
+### Rule `app_script.invalid-writer-payload`
 
 - Fix: Pass a list of non-empty field maps to upsert, delete or a sync operation. Use the quick fix to wrap a single known row in a list.
 - Exceptions: Checks literal payloads and unambiguous local assignments. Named sync batches are supported. Dynamic values and uncertain keys are skipped.
 - Opt out: Suppress the warning if the payload is deliberately constructed for a different writer.
 
-**`app_script.invalid-writer-value`**
+### Rule `app_script.invalid-writer-value`
 
 - Fix: Use the DAL field's input type in an upsert. Pass one map for a to-one association and a collection of maps for a to-many association. Quick fixes convert simple boolean and integer literals.
 - Exceptions: Checks known literal values in direct and sync upserts. Float fields accept numeric strings. Null fields, dynamic expressions, unknown types and free-form JSON are skipped.
 - Opt out: Suppress this warning if a custom serializer accepts the supplied type.
 
-**`app_script.missing-delete-key`**
+### Rule `app_script.missing-delete-key`
 
 - Fix: Supply each missing primary key in the delete row. For a mapping entity, include both sides of the relationship.
 - Exceptions: Checks direct deletes and sync deletes with known DAL keys. Shopware supplies version keys. Dynamic or ambiguous rows are skipped.
 - Opt out: Suppress the warning if a custom writer supplies the key.
 
-**`app_script.missing-required-field`**
+### Rule `app_script.missing-required-field`
 
 - Fix: Supply the listed properties when creating a record, or provide its existing ID for a partial update. An owning association can supply its foreign key. In VS Code, insert missing fields and tab through the values.
 - Exceptions: Checks top-level upserts with an omitted or literal null generated ID, including sync operations. Honors defaults and inherited values. Skips nested writes, ambiguous keys and possible updates.
 - Opt out: Suppress this warning if a custom write handler supplies the missing values.
 
-**`app_script.unknown-writer-field`**
+### Rule `app_script.unknown-writer-field`
 
 - Fix: Use a DAL property name on each writer row. A quick fix corrects a close spelling when the replacement is writable and unused.
 - Exceptions: Checks literal upsert, delete and sync rows and follows known associations. Dynamic targets, ambiguous bindings and free-form JSON keys are skipped.
@@ -1098,10 +1131,11 @@ Languages: php. Domain: `shopware.dal`.
 |---|---|---|
 | `shopware.criteria.id-filter` | warning | yes |
 
-**`shopware.criteria.id-filter`**
+### Rule `shopware.criteria.id-filter`
 
 - Fix: Pass the IDs to the constructor: new Criteria($ids). A quick fix does this when the Criteria is created in the same block and the statement adds no other filter.
 - Exceptions: Only an id filter passed directly to addFilter() is reported: inside NotFilter, OrFilter or MultiFilter, or as a post filter, it does not restrict the search to the IDs.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
 ## `shopware.dal.definition`
 
@@ -1117,24 +1151,24 @@ Languages: php. Domain: `shopware`.
 | `shopware.dal.entity_property.readonly` | warning | yes |
 | `shopware.dal.entity_property.setter_missing` | warning | yes |
 
-**`shopware.dal.entity_property.getter_missing`**
+### Rule `shopware.dal.entity_property.getter_missing`
 
 - Fix: Add a getter named get, is or has followed by the property name.
 
-**`shopware.dal.entity_property.missing`**
+### Rule `shopware.dal.entity_property.missing`
 
 - Fix: Add a property to the entity class with the name of the field (the second argument of most fields, the first of association fields), plus a getter and a setter.
 - Exceptions: Definitions without their own getEntityClass() hydrate ArrayEntity and are not checked. Fields without a name argument (CustomFields, ReferenceVersionField, TranslationsAssociationField) are not checked.
 
-**`shopware.dal.entity_property.private`**
+### Rule `shopware.dal.entity_property.private`
 
 - Fix: Make the property protected; the entity hydrator cannot write private properties.
 
-**`shopware.dal.entity_property.readonly`**
+### Rule `shopware.dal.entity_property.readonly`
 
 - Fix: Remove readonly from the property; the DAL assigns it after constructing the entity.
 
-**`shopware.dal.entity_property.setter_missing`**
+### Rule `shopware.dal.entity_property.setter_missing`
 
 - Fix: Add a setter named set followed by the property name.
 - Exceptions: Fields flagged Runtime or Computed need no setter.
@@ -1149,7 +1183,7 @@ Languages: javascript, vue. Domain: `shopware`.
 |---|---|---|
 | `shopware.dal.entity-not-found` | warning | yes |
 
-**`shopware.dal.entity-not-found`**
+### Rule `shopware.dal.entity-not-found`
 
 - Fix: Correct the entity name; for a close name a quick fix offers it. Otherwise declare the entity, or remove the code that asks for it.
 - Exceptions: A name without a close match is only reported where Shopware's own entities are indexed, and never when it starts with custom_entity_ or ce_, the prefixes of custom entities created at runtime. A name that is not a string literal is not checked.
@@ -1166,13 +1200,13 @@ Languages: php, javascript, vue. Domain: `shopware.dal`.
 | `shopware.dal.invalid-filter-choice` | warning | yes |
 | `shopware.dal.unknown-field` | warning | yes |
 
-**`shopware.dal.invalid-filter-choice`**
+### Rule `shopware.dal.invalid-filter-choice`
 
 - Fix: Use a backed enum value or one of the strict DAL choices shown in the warning. Select the quick fix for a unique close spelling in a quoted string.
 - Exceptions: Checks PHP equality filters and Administration Criteria.equals and Criteria.equalsAny when the field is known. Skips dynamic values, nulls, incomplete sets, documentation-only lists and partial-match filters.
 - Opt out: Suppress this warning for an intentional query for a legacy value.
 
-**`shopware.dal.unknown-field`**
+### Rule `shopware.dal.unknown-field`
 
 - Fix: Use a DAL property or association on the entity named in the warning. The quick fix replaces only the misspelled segment when there is one close match.
 - Exceptions: Checks literal paths in PHP and Administration Criteria passed to a known repository. PHP checks addAssociation, addAssociations, getAssociation and addFields using the repository collection type or explicit constructor service bindings. PHP filters can also use a known path prefix. Dynamic paths, ambiguous roots, runtime properties and JSON keys are skipped.
@@ -1204,7 +1238,7 @@ Languages: php. Domain: `shopware`.
 |---|---|---|
 | `shopware.decoration.abstraction` | warning | yes |
 
-**`shopware.decoration.abstraction`**
+### Rule `shopware.decoration.abstraction`
 
 - Fix: Type-hint the abstract class the message names: another extension may decorate the service, and its decorator is not an instance of the concrete class.
 
@@ -1224,31 +1258,31 @@ Languages: json. Domain: `shopware.entitySchema`.
 | `shopware.entity_snapshot.reconcile` | warning | yes |
 | `shopware.entity_snapshot.schema_drift` | warning | yes |
 
-**`shopware.entity_snapshot.graph`**
+### Rule `shopware.entity_snapshot.graph`
 
 - Fix: Restore the snapshot files from version control; their parent links no longer form one history.
 
-**`shopware.entity_snapshot.invalid`**
+### Rule `shopware.entity_snapshot.invalid`
 
 - Fix: Do not edit snapshot files by hand: restore the file from version control, or recreate it with the MCP tool shopware_entity_schema_write.
 
-**`shopware.entity_snapshot.migration_changed`**
+### Rule `shopware.entity_snapshot.migration_changed`
 
 - Fix: Revert the change to the migration and put it into a new migration; a migration that has run on an installation is not run again.
 
-**`shopware.entity_snapshot.migration_missing`**
+### Rule `shopware.entity_snapshot.migration_missing`
 
 - Fix: Restore the migration the snapshot references; a released migration must not be deleted.
 
-**`shopware.entity_snapshot.parent_missing`**
+### Rule `shopware.entity_snapshot.parent_missing`
 
 - Fix: Restore the missing parent snapshots from version control; a snapshot may only be removed together with everything that follows it.
 
-**`shopware.entity_snapshot.reconcile`**
+### Rule `shopware.entity_snapshot.reconcile`
 
 - Fix: Two branches each added a snapshot. Reconcile them with the entity schema tool shopware_entity_schema_reconcile, which writes one snapshot following both.
 
-**`shopware.entity_snapshot.schema_drift`**
+### Rule `shopware.entity_snapshot.schema_drift`
 
 - Fix: The entity definitions were changed without a snapshot and migration. Call the MCP tool shopware_entity_schema_write with driftDecision=migrate, which writes both.
 
@@ -1262,7 +1296,7 @@ Languages: javascript. Domain: `shopware`.
 |---|---|---|
 | `shopware.javascript.debug_output` | hint | yes |
 
-**`shopware.javascript.debug_output`**
+### Rule `shopware.javascript.debug_output`
 
 - Fix: Remove temporary console.log, console.debug or console.trace calls from shipped scripts or guard them for development.
 - Exceptions: Checks standalone calls in extension Administration and Storefront sources. Conditional branches, test files and error logging are skipped.
@@ -1289,62 +1323,74 @@ Languages: php. Domain: `shopware.migrations`.
 | `shopware.migration.announced.type.widened` | warning | yes |
 | `shopware.migration.announced.visibility` | warning | yes |
 
-**`shopware.migration.announced.abstract`**
+### Rule `shopware.migration.announced.abstract`
 
 - Fix: Implement the method in the subclass now; an implementation is valid before and after the change.
 - Exceptions: A subclass that inherits an implementation from a class in between is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.final`**
+### Rule `shopware.migration.announced.final`
 
 - Fix: Stop extending the class; decorate the service or use its extension points. There is no declaration that works before and after the change.
 - Opt out: Mark the subclass @deprecated tag:<version> when it is removed with the change.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.internal`**
+### Rule `shopware.migration.announced.internal`
 
 - Fix: Stop using the class or method before the version in the message: it leaves the public API then. Look for the replacement in its deprecation note or the upgrade guide.
 - Exceptions: Code in the package that declares it, and code marked @deprecated tag:<version> for the same version, is not reported.
 - Opt out: Mark the class or function that goes away with the change: @deprecated tag:<version>.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.parameter.removed`**
+### Rule `shopware.migration.announced.parameter.removed`
 
 - Fix: Stop passing the argument; the method ignores it from the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.parameter.renamed`**
+### Rule `shopware.migration.announced.parameter.renamed`
 
 - Fix: Pass the argument by position instead of by name: no name is valid before and after the change.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.parameter.required`**
+### Rule `shopware.migration.announced.parameter.required`
 
 - Fix: Pass the new argument by position now, after the existing ones; Shopware already accepts it.
 - Exceptions: Calls with a spread argument are not judged.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.parameter.type`**
+### Rule `shopware.migration.announced.parameter.type`
 
 - Fix: Pass a value of the announced type.
 - Exceptions: Only values that can never fit are reported: an int|string value for a parameter narrowed to int is not.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.property.readonly`**
+### Rule `shopware.migration.announced.property.readonly`
 
 - Fix: Stop assigning the property from outside its class; pass the value to the constructor or use the method that sets it.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.property.redeclared`**
+### Rule `shopware.migration.announced.property.redeclared`
 
 - Fix: Remove the redeclaration and use the inherited property; no declaration is valid before and after the change.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.property.type`**
+### Rule `shopware.migration.announced.property.type`
 
 - Fix: Assign a value of the announced type.
 - Exceptions: Only values that can never fit are reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.type.widened`**
+### Rule `shopware.migration.announced.type.widened`
 
 - Fix: Handle the announced type where the value is used: check for null before dereferencing or passing it on, or use ?->.
 - Exceptions: A use that already accepts the wider type is not reported, nor one after a check such as !== null.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
-**`shopware.migration.announced.visibility`**
+### Rule `shopware.migration.announced.visibility`
 
 - Fix: Stop calling the method or reading the property from outside the scope it will be visible in.
 - Exceptions: Access from a scope that stays allowed (the class itself, or a subclass for protected) is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
 ## `shopware.migration.api`
 
@@ -1361,35 +1407,41 @@ Languages: php. Domain: `shopware.migrations`.
 | `shopware.migration.api.property` | warning | yes |
 | `shopware.migration.api.static_method.rename` | warning | yes |
 
-**`shopware.migration.api.class.rename`**
+### Rule `shopware.migration.api.class.rename`
 
 - Fix: Use the new class name; the quick fix "Rename class" rewrites the use statement and the references.
 - Exceptions: Short-name uses of an imported class are not reported separately, only the import. A grouped use statement is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.api.constant.rename`**
+### Rule `shopware.migration.api.constant.rename`
 
 - Fix: Read the constant from the class the message names; a quick fix moves the reference.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.api.exception_factory`**
+### Rule `shopware.migration.api.exception_factory`
 
 - Fix: Create the exception through the static factory the message names; a quick fix replaces the `new` expression.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.api.method.rename`**
+### Rule `shopware.migration.api.method.rename`
 
 - Fix: Call the new method name; a quick fix renames the call.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.api.property`**
+### Rule `shopware.migration.api.property`
 
 - Fix: Call the getter the message names in place of reading the property; a quick fix does it.
 - Exceptions: An assignment to the property is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.api.static_method.rename`**
+### Rule `shopware.migration.api.static_method.rename`
 
 - Fix: Call the replacement the message names; a quick fix rewrites the call.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
 ## `shopware.migration.behavior`
 
@@ -1412,62 +1464,74 @@ Languages: php. Domain: `shopware.migrations`.
 | `shopware.migration.reverse_proxy.ban_all` | warning | yes |
 | `shopware.migration.scheduled_task.exception_logger` | warning | yes |
 
-**`shopware.migration.annotation.route_defaults`**
+### Rule `shopware.migration.annotation.route_defaults`
 
 - Fix: Move the annotation into the defaults of @Route (_captcha, _loginRequired, _routeScope); a quick fix does it.
 - Exceptions: A @RouteScope whose scopes are not a literal list is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.cart_behavior.permission`**
+### Rule `shopware.migration.cart_behavior.permission`
 
 - Fix: Check $behavior->hasPermission(CheckoutPermissions::SKIP_CART_PERSISTENCE) instead; a quick fix rewrites the call and adds the import.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.context_metadata.state`**
+### Rule `shopware.migration.context_metadata.state`
 
 - Fix: Set the indexing flag with $context->addState(); a quick fix rewrites the call.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.entity_extension.entity_name`**
+### Rule `shopware.migration.entity_extension.entity_name`
 
 - Fix: Implement getEntityName() returning the entity name (Definition::ENTITY_NAME) and, from 6.7, remove getDefinitionClass(); a quick fix does it when the definition class can be read from getDefinitionClass().
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.entity_search_result.get_entities`**
+### Rule `shopware.migration.entity_search_result.get_entities`
 
 - Fix: Read from `$result->getEntities()` and iterate or count that collection. The quick fix handles reads. Review writes and calls such as `slice()` manually because moving the call can change the object modified or the return type.
 - Exceptions: Reported from Shopware 6.8 on, and before that for the methods the installed EntitySearchResult marks as deprecated.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.faker.property_call`**
+### Rule `shopware.migration.faker.property_call`
 
 - Fix: Call the Faker formatter as a method ($faker->name()); a quick fix adds the parentheses.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.message_handler.subscriber`**
+### Rule `shopware.migration.message_handler.subscriber`
 
 - Fix: Replace AbstractMessageHandler with a handler class marked #[AsMessageHandler] whose __invoke() takes the message; a quick fix converts the class.
 - Exceptions: A class that has both handle() and __invoke() is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.price_definition.filterable`**
+### Rule `shopware.migration.price_definition.filterable`
 
 - Fix: Implement FilterableInterface on the price definition; a quick fix adds it.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.product_stream.enrich_criteria`**
+### Rule `shopware.migration.product_stream.enrich_criteria`
 
 - Fix: Call $builder->enrichCriteria($criteria, ...) in place of adding the result of buildFilters(); a quick fix rewrites the common patterns and marks the others with a TODO comment.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.reflection_helper.native`**
+### Rule `shopware.migration.reflection_helper.native`
 
 - Fix: Use PHP's ReflectionMethod, ReflectionProperty or ReflectionClass directly; a quick fix rewrites the call.
 - Exceptions: Calls with named or spread arguments are reported without a quick fix.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.reverse_proxy.ban_all`**
+### Rule `shopware.migration.reverse_proxy.ban_all`
 
 - Fix: Implement banAll() on the gateway; a quick fix adds an implementation that bans everything.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.scheduled_task.exception_logger`**
+### Rule `shopware.migration.scheduled_task.exception_logger`
 
 - Fix: Take a Psr\Log\LoggerInterface in the constructor and pass it as the second argument of parent::__construct(); a quick fix does both.
 - Exceptions: Handlers without a constructor of their own are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
 ## `shopware.migration.signature`
 
@@ -1484,35 +1548,41 @@ Languages: php. Domain: `shopware.migrations`.
 | `shopware.migration.declaration.type` | warning | yes |
 | `shopware.migration.thumbnail.generate` | warning | yes |
 
-**`shopware.migration.arguments.add_default`**
+### Rule `shopware.migration.arguments.add_default`
 
 - Fix: Pass the argument explicitly, with the value the message names, so the behavior stays the same when the default changes; a quick fix adds it.
 - Exceptions: Not reported when the argument is already passed, by position or by name.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.arguments.remove`**
+### Rule `shopware.migration.arguments.remove`
 
 - Fix: Remove the argument or parameter the message names; a quick fix does it.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.declaration.interface_to_abstract`**
+### Rule `shopware.migration.declaration.interface_to_abstract`
 
 - Fix: Extend the abstract class the message names in place of implementing the interface, and use it in type declarations; a quick fix does it.
 - Exceptions: A class that already extends another class is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.declaration.parameter.add`**
+### Rule `shopware.migration.declaration.parameter.add`
 
 - Fix: Add the parameter to the overriding method, as the message spells it; a quick fix inserts it.
 - Exceptions: Constructors and methods with a variadic parameter are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.declaration.type`**
+### Rule `shopware.migration.declaration.type`
 
 - Fix: Declare the type the message names on the overriding method; a quick fix sets it and imports its classes.
 - Exceptions: An override that declares something other than today's inherited type is left alone.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
-**`shopware.migration.thumbnail.generate`**
+### Rule `shopware.migration.thumbnail.generate`
 
 - Fix: Call generate() with a MediaCollection; a quick fix wraps the single media entity.
 - Exceptions: Reported only when the Shopware target version is known (shopware.targetVersion, or shopware/core in composer.lock) and has reached the version in the message.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
 ## `shopware.migration_step`
 
@@ -1527,25 +1597,25 @@ Languages: php. Domain: `shopware`.
 | `shopware.migration_step.destructive_update` | warning | yes |
 | `shopware.migration_step.insert_unguarded` | warning | no |
 
-**`shopware.migration_step.add_unguarded`**
+### Rule `shopware.migration_step.add_unguarded`
 
 - Fix: Check first: if (!$this->columnExists($connection, 'table', 'column')) for a column, indexExists() or a query on information_schema for a key. MySQL has no ADD COLUMN IF NOT EXISTS.
 - Exceptions: Not reported when the method, or every caller of the helper method, calls something named …exist…, reads the schema (SHOW …, information_schema, the schema manager) before the statement, or runs it in a try block; and not for a table the migration creates itself.
 - Opt out: Suppress a migration that already ran everywhere with a comment on the line.
 
-**`shopware.migration_step.create_unguarded`**
+### Rule `shopware.migration_step.create_unguarded`
 
 - Fix: Write CREATE TABLE IF NOT EXISTS; a quick fix adds it. A migration runs again after a failed update, on a restored database, or when a plugin is reinstalled with its data kept.
 - Exceptions: A temporary table, and a statement in a method that checks what exists first or sits in a try block, are not reported. SQL assembled at runtime is not looked at.
 - Opt out: A migration that already ran everywhere can keep its finding suppressed: // @phpstan-ignore shopware.migration_step.create_unguarded.
 
-**`shopware.migration_step.destructive_update`**
+### Rule `shopware.migration_step.destructive_update`
 
 - Fix: Move the statement to updateDestructive(), which runs once every server has the new code. For a NOT NULL column, add a default or allow NULL.
 - Exceptions: Reported for dropping and renaming tables and columns, and for adding a NOT NULL column without a default, in update() and its helpers. Dropping an index or a foreign key is not reported, and neither is anything done to a table the migration creates itself.
 - Opt out: Suppress it where no rolling deployment has to be supported.
 
-**`shopware.migration_step.insert_unguarded`**
+### Rule `shopware.migration_step.insert_unguarded`
 
 - Fix: Use INSERT IGNORE or ON DUPLICATE KEY UPDATE, or read the row first and insert only when it is missing.
 - Exceptions: Off unless configured. Not reported after a read of rows or a check in the same method, in a try block, or for a table the migration creates itself.
@@ -1560,7 +1630,7 @@ Languages: php. Domain: `shopware`.
 |---|---|---|
 | `shopware.migration_step.timestamp_sequence` | hint | yes |
 
-**`shopware.migration_step.timestamp_sequence`**
+### Rule `shopware.migration_step.timestamp_sequence`
 
 - Fix: Generate new steps with bin/console database:create-migration. Keep the timestamps of released migrations unchanged.
 - Exceptions: Requires a regular sequence of at least three literal timestamps in the same directory. An isolated round number is accepted.
@@ -1584,48 +1654,57 @@ Languages: php. Domain: `shopware`.
 | `shopware.php.superglobal` | warning | yes |
 | `shopware.php.tls.verification_disabled` | warning | yes |
 
-**`shopware.php.cookie.insecure`**
+### Rule `shopware.php.cookie.insecure`
 
 - Fix: Pass secure: true (the sixth argument, or the `secure` key of the options array).
 - Exceptions: A call whose options come from a variable is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.crypto.predictable_salt`**
+### Rule `shopware.php.crypto.predictable_salt`
 
 - Fix: Do not pass a salt: password_hash() generates one. Replace crypt() with password_hash().
 - Exceptions: A salt that is not a string literal is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.crypto.weak_key`**
+### Rule `shopware.php.crypto.weak_key`
 
 - Fix: Use at least 2048 bits for RSA keys.
 - Exceptions: Only a literal private_key_bits value is judged.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.foreign_key_checks.disabled`**
+### Rule `shopware.php.foreign_key_checks.disabled`
 
 - Fix: Leave FOREIGN_KEY_CHECKS alone in a migration or plugin update: delete or migrate rows in dependency order, children before parents.
 - Exceptions: Only strings inside update() of a MigrationStep or Plugin subclass are reported; updateDestructive() is not.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.function.disallowed`**
+### Rule `shopware.php.function.disallowed`
 
 - Fix: Remove the call. For diagnostics use a PSR logger; to stop a request throw an exception or return a response.
 - Exceptions: Methods and namespaced functions with the same name are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.glob_brace`**
+### Rule `shopware.php.glob_brace`
 
 - Fix: Call glob() once per alternative and merge the results; GLOB_BRACE does not exist on every platform (Alpine/musl).
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.session.function`**
+### Rule `shopware.php.session.function`
 
 - Fix: Use the session of the request: $request->getSession().
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.superglobal`**
+### Rule `shopware.php.superglobal`
 
 - Fix: Read the value from the Symfony Request the controller or subscriber receives ($request->query, $request->request, $request->files).
 - Exceptions: $_SERVER, $_ENV, $_COOKIE and $_SESSION are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.tls.verification_disabled`**
+### Rule `shopware.php.tls.verification_disabled`
 
 - Fix: Keep certificate and host verification on. For a private CA configure its certificate (CURLOPT_CAINFO, the `cafile` stream option) instead of disabling the check.
 - Exceptions: Only literal option values are judged; a value from a variable is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
 ## `shopware.php.route`
 
@@ -1644,42 +1723,42 @@ Languages: php. Domain: `shopware`.
 | `shopware.php.route.scope_path` | warning | yes |
 | `shopware.php.route.xml_http_request` | hint | yes |
 
-**`shopware.php.route.attribute_literal`**
+### Rule `shopware.php.route.attribute_literal`
 
 - Fix: Write the route default with the constant Shopware declares for it, such as PlatformRequest::ATTRIBUTE_ROUTE_SCOPE and StorefrontRouteScope::ID; a quick fix replaces the string.
 - Exceptions: Only keys starting with an underscore that PlatformRequest has an ATTRIBUTE_ constant for, and the values of the route scope. The quick fix writes the short class name where the file imports the class, and the qualified name otherwise.
 
-**`shopware.php.route.default_ineffective`**
+### Rule `shopware.php.route.default_ineffective`
 
 - Fix: Remove the default, or move the route to a scope that acts on it. Privileges (_acl) are only checked in the api scope; the customer login, the context token and the HTTP cache only exist in the storefront and store-api scopes; XmlHttpRequest is only read in the storefront scope.
 - Exceptions: Only these defaults are checked, and only where every scope of the route is known.
 
-**`shopware.php.route.entity_response`**
+### Rule `shopware.php.route.entity_response`
 
 - Fix: In a Store API route, return a StoreApiResponse with the entity, collection or a struct: it is encoded with the fields flagged ApiAware only. In a storefront action, build the array from the values the page needs.
 - Exceptions: Reported for JsonResponse and $this->json() in the store-api and storefront scopes, when the data is an entity, an entity collection or a search result, an array literal holding one, or the result of jsonSerialize() or getVars() on one. Data built in a variable first is checked by its type only.
 
-**`shopware.php.route.methods_missing`**
+### Rule `shopware.php.route.methods_missing`
 
 - Fix: Name the HTTP methods the action handles: methods: ['GET'] or [Request::METHOD_POST].
 - Exceptions: Methods given on the controller class count for every action.
 
-**`shopware.php.route.name_prefix`**
+### Rule `shopware.php.route.name_prefix`
 
 - Fix: Name the route frontend.*, widgets.* or payment.*. The storefront router adds the sales channel URL only to those names when it generates a link.
 - Exceptions: Only a route whose one scope is storefront is checked.
 
-**`shopware.php.route.scope_missing`**
+### Rule `shopware.php.route.scope_missing`
 
 - Fix: Set the scope on the route or once on the controller class: #[Route(defaults: [PlatformRequest::ATTRIBUTE_ROUTE_SCOPE => [StorefrontRouteScope::ID]])].
 - Exceptions: Reported only where Shopware is installed. A scope given on the class counts for every action.
 
-**`shopware.php.route.scope_path`**
+### Rule `shopware.php.route.scope_path`
 
 - Fix: Start the path with /api/ for the api scope and with /store-api/ for the store-api scope; the scope refuses a request to any other path.
 - Exceptions: A path that is not a known string, a route with several scopes and the other scopes are not checked.
 
-**`shopware.php.route.xml_http_request`**
+### Rule `shopware.php.route.xml_http_request`
 
 - Fix: Add 'XmlHttpRequest' => true to the route defaults when the action is requested with XMLHttpRequest, which Shopware's HttpClient does.
 - Exceptions: Reported for a storefront action whose return type is JsonResponse. A request made with fetch() does not send the header Shopware looks at and is not refused, so the finding does not apply to an action only called that way.
@@ -1722,151 +1801,180 @@ Languages: php. Domain: `shopware`.
 | `shopware.php.system_config.sales_channel` | warning | yes |
 | `shopware.php.user.store_token` | warning | yes |
 
-**`shopware.php.catch.empty`**
+### Rule `shopware.php.catch.empty`
 
 - Fix: Handle the failure, log it, or rethrow. When ignoring it is right, catch the specific exception.
 - Exceptions: A catch of a specific exception class is not reported.
 - Opt out: Put a comment in the block that says why the failure can be ignored.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.catch.silent_fallback`**
+### Rule `shopware.php.catch.silent_fallback`
 
 - Fix: Handle or log the failure before returning a fallback, or catch only the expected exception.
 - Exceptions: Only a broad catch returning just [], null or false is checked.
 - Opt out: Document an intentional fallback with a comment in the block.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.context.cli_in_route`**
+### Rule `shopware.php.context.cli_in_route`
 
 - Fix: Accept the request Context in the route action or use the framework context from its SalesChannelContext.
 - Exceptions: Checks resolved Context::createCLIContext() calls in HTTP actions. Commands, task handlers and unannotated helpers are left alone.
 - Opt out: Suppress the call if an independent CLI context is intentional.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.context.default`**
+### Rule `shopware.php.context.default`
 
 - Fix: Use the Context the caller already has: controllers and subscribers receive one, and services should take it as a parameter. In console commands and scheduled tasks use Context::createCLIContext().
 - Exceptions: Not reported when the installed Shopware has no Context::createCLIContext() yet. Tests may create a default context; suppress it there or switch the rule off for the test directory.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.cookie.symfony_insecure`**
+### Rule `shopware.php.cookie.symfony_insecure`
 
 - Fix: Pass secure: true to new Cookie() or Cookie::create(), or chain ->withSecure().
 - Exceptions: A creation followed by ->withSecure() or ->withSecure(true) in the same chain is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.decorator.concrete_extension`**
+### Rule `shopware.php.decorator.concrete_extension`
 
 - Fix: Extend the abstract class named in the message and implement getDecorated(), so other decorators of the same service keep working.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.filesystem.getcwd`**
+### Rule `shopware.php.filesystem.getcwd`
 
 - Fix: Inject the %kernel.project_dir% parameter and build the path from it.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.filesystem.local_write`**
+### Rule `shopware.php.filesystem.local_write`
 
 - Fix: Write through a Flysystem filesystem service (shopware.filesystem.private or .public), which also works with remote storage and several app servers. For a temporary file build the path from sys_get_temp_dir().
 - Exceptions: A path that mentions sys_get_temp_dir(), tempnam(), or a name containing temp or tmp, and the standard streams, are not reported. Console commands that generate files into the project (scaffolding) are a legitimate reason to suppress the finding.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.function.debug_output`**
+### Rule `shopware.php.function.debug_output`
 
 - Fix: Remove the call, or log the value. To format a value into a string pass true as the second argument of print_r() or var_export().
 - Exceptions: print_r($value, true) and var_export($value, true) return a string and are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.internal.class_extension`**
+### Rule `shopware.php.internal.class_extension`
 
 - Fix: Do not extend the class. Decorate the service through its abstract class or interface, or subscribe to the events it dispatches.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.internal.function_call`**
+### Rule `shopware.php.internal.function_call`
 
 - Fix: Use the public API instead; internal functions change without notice.
 - Exceptions: Calls from the package that declares the function are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.internal.method_call`**
+### Rule `shopware.php.internal.method_call`
 
 - Fix: Call the public API that wraps the method; internal methods change without notice between minor versions.
 - Exceptions: Calls from the package that declares the method, and from the Shopware namespace itself, are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.listener.route_condition`**
+### Rule `shopware.php.listener.route_condition`
 
 - Fix: For a listener restricted to one route, subscribe to the named event, such as frontend.home.page.request. Check the execution order before removing the route guard. For repository writes in kernel.controller_arguments, consider a domain event after validation. Shopware has no route-specific controller_arguments event.
 - Exceptions: Requires a leading return for other routes. Skips global work, nested checks, route prefixes and argument listeners without a direct repository write. Route-specific controller events require a minimum Shopware version of 6.6.10.
 - Opt out: If the original timing is intentional, disable this rule for the listener file.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.message.entity_payload`**
+### Rule `shopware.php.message.entity_payload`
 
 - Fix: Put the ID in the message and load the entity in the handler. For a sales channel context carry the sales channel ID and the context token, or the values the handler needs.
 - Exceptions: Only properties and constructor parameters of AsyncMessageInterface messages are checked. A Context is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.plugin.redundant_config_delete`**
+### Rule `shopware.php.plugin.redundant_config_delete`
 
 - Fix: Let Shopware remove declared settings when uninstalling without retaining user data. Keep cleanup for custom keys where needed.
 - Exceptions: From 6.3.5, checks deletePluginConfiguration($this) and simple SQL deletes of the plugin’s own configuration namespace during uninstall. Individual keys and additional predicates are skipped.
 - Opt out: Suppress intentional cleanup when the timing or scope matters.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.repository.ids_only`**
+### Rule `shopware.php.repository.ids_only`
 
 - Fix: Use searchIds(criteria, context) when the caller reads only the IDs.
 - Exceptions: Checks direct search(...)->getIds() and search(...)->getEntities()->getIds() chains on repositories. Stored results are left alone.
 - Opt out: Suppress the suggestion if the entity hydration events are required.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.repository.in_loop`**
+### Rule `shopware.php.repository.in_loop`
 
 - Fix: Collect the IDs first and run one search or one write with all of them outside the loop; for writes pass all payloads to a single upsert().
 - Exceptions: The expression a foreach iterates over and the initializer of a for loop run once and are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.repository.unbounded_search`**
+### Rule `shopware.php.repository.unbounded_search`
 
 - Fix: Restrict the Criteria: pass IDs, add a filter or setLimit(), or iterate with RepositoryIterator. When only IDs or a count are needed use searchIds() or an aggregation.
 - Exceptions: Sorting and loading associations alone do not restrict the rows. The rule skips searchIds(), Criteria with IDs, other method calls on the Criteria, and Criteria passed to or received from another function. Neither is a search of a configuration table that stays small, such as app, language, currency or sales_channel: the entity is read from the collection the repository is typed with (EntityRepository<AppCollection>) or from the name of the variable (appRepository).
 - Opt out: List a small table of the project under shopware.smallEntities.add in .config/shopware-lsp.yaml, and a built-in one that is large in the project under shopware.smallEntities.remove.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.response.empty`**
+### Rule `shopware.php.response.empty`
 
 - Fix: Return content, or state that there is none: new Response(null, Response::HTTP_NO_CONTENT), or a JsonResponse with data.
 - Exceptions: Status codes 204, 301, 302, 303, 304, 307 and 308 need no body. Arguments passed through a spread are not judged.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.route.acl_missing`**
+### Rule `shopware.php.route.acl_missing`
 
 - Fix: Add the privileges the action needs to the route: defaults: ['_acl' => ['my_entity:update']]. Use privileges that exist; the Administration role must grant them.
 - Exceptions: Routes with an _acl default on the method or the class, routes without a methods list, GET-only routes, and routes outside the api route scope are not reported. A missing _acl is not proof of a missing check: writes through a repository with the caller's context are checked by the DAL.
 - Opt out: Declare that the route needs no privilege of its own with an empty list: defaults: ['_acl' => []]. Shopware treats it like no _acl.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.route.get_mutation`**
+### Rule `shopware.php.route.get_mutation`
 
 - Fix: Move the write into a route that accepts POST, PATCH or DELETE. For a link sent by mail, let the GET route show a confirmation page whose form posts the change.
 - Exceptions: create() is not reported (logging a visit), nor are routes that also accept another method.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.scheduled_task.interval`**
+### Rule `shopware.php.scheduled_task.interval`
 
 - Fix: Return at least 300 seconds from getDefaultInterval(). For work that must run more often dispatch a message when the triggering event happens.
 - Exceptions: Only a literal return value is judged.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.session.constructor`**
+### Rule `shopware.php.session.constructor`
 
 - Fix: Read the session in the method that needs it; a constructor runs when the service is built, possibly before a request exists, and starts the session for every request.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.session.payment_handler`**
+### Rule `shopware.php.session.payment_handler`
 
 - Fix: Carry the state in the order transaction (custom fields) or in the request data bag; payment handlers also run without a storefront session (Store API, headless).
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.session.store_api`**
+### Rule `shopware.php.session.store_api`
 
 - Fix: Store API routes are stateless: take the value from the request or the SalesChannelContext, and keep state in the cart or the customer.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.state.translated_name`**
+### Rule `shopware.php.state.translated_name`
 
 - Fix: Compare getTechnicalName() with the technical name of the state (for example OrderTransactionStates::STATE_PAID).
 - Exceptions: Printing the name and comparing two names with each other are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.system_config.constructor`**
+### Rule `shopware.php.system_config.constructor`
 
 - Fix: Keep the SystemConfigService in a property and read the value in the method that uses it, with the sales channel ID of the current context.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md#php-preflight-checks
 
-**`shopware.php.system_config.sales_channel`**
+### Rule `shopware.php.system_config.sales_channel`
 
 - Fix: Pass $context->getSalesChannelId() as the second argument, so a value overridden for the sales channel is used.
 - Exceptions: Checks a direct SalesChannelContext parameter and omitted channel IDs when a ShopwareSalesChannelEvent parameter provides the context. The event check respects an explicit scope. String variables are accepted as IDs.
 - Opt out: For an event, pass null explicitly for an intentionally global setting.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
-**`shopware.php.user.store_token`**
+### Rule `shopware.php.user.store_token`
 
 - Fix: Do not read the store token of an administration user; it is the merchant's credential for the Shopware Store.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
 ## `shopware.snippet`
 
@@ -1879,12 +1987,12 @@ Languages: javascript, twig. Domain: `shopware.snippets`.
 | `admin.snippet.missing` | warning | yes |
 | `frontend.snippet.missing` | warning | yes |
 
-**`admin.snippet.missing`**
+### Rule `admin.snippet.missing`
 
 - Fix: Add the key to an Administration snippet file of the extension; the quick fix "Create admin snippet" does it. Or correct the key.
 - Exceptions: Keys built at runtime are not checked, nor are module titles and descriptions that contain spaces (plain text).
 
-**`frontend.snippet.missing`**
+### Rule `frontend.snippet.missing`
 
 - Fix: Correct the key, create a Storefront snippet in Resources/snippet/**/*.json, or add the key to an existing Symfony messages catalogue. The same finding offers the available quick fixes.
 - Exceptions: A key in either catalogue counts. This rule covers the messages domain in Storefront templates and other Twig templates in projects with Storefront snippets. Other translation domains use the Symfony rules. Keys built at runtime are skipped.
@@ -1899,7 +2007,7 @@ Languages: json. Domain: `shopware.snippets`.
 |---|---|---|
 | `shopware.snippet.core-collision` | hint | yes |
 
-**`shopware.snippet.core-collision`**
+### Rule `shopware.snippet.core-collision`
 
 - Fix: Prefix translation keys with the plugin name to keep the core text unchanged. Follow the related location to compare the original.
 - Exceptions: Requires an indexed core definition of the same key in the same application and locale. Other plugins and different locales are excluded.
@@ -1917,17 +2025,17 @@ Languages: json. Domain: `shopware.snippets`.
 | `shopware.snippet.file.type-mismatch` | warning | yes |
 | `shopware.snippet.file.unknown-key` | warning | yes |
 
-**`shopware.snippet.file.missing-key`**
+### Rule `shopware.snippet.file.missing-key`
 
 - Fix: Add the named keys with their translation; the main language file (the sibling with the same stem in en, else en-GB: storefront.en-GB.json for storefront.de-DE.json) defines them. The quick fix adds every missing key of the file at once, with the text of the main file to translate.
 - Exceptions: A file without a main language file beside it, or without a locale in its name, is not compared.
 
-**`shopware.snippet.file.type-mismatch`**
+### Rule `shopware.snippet.file.type-mismatch`
 
 - Fix: Give the key the same shape as in the main language file: a text where it has a text, an object where it has nested keys.
 - Exceptions: A file without a main language file beside it, or without a locale in its name, is not compared.
 
-**`shopware.snippet.file.unknown-key`**
+### Rule `shopware.snippet.file.unknown-key`
 
 - Fix: Remove the key, or add it to the main language file when the snippet is used.
 - Exceptions: A file without a main language file beside it, or without a locale in its name, is not compared.
@@ -1943,12 +2051,12 @@ Languages: php, twig. Domain: `shopware.store`.
 | `shopware.store.app.php-file` | warning | yes |
 | `shopware.store.app.twig-location` | warning | yes |
 
-**`shopware.store.app.php-file`**
+### Rule `shopware.store.app.php-file`
 
 - Fix: Remove the PHP file from the app; an app runs its logic in app scripts or on its own server.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.app.twig-location`**
+### Rule `shopware.store.app.twig-location`
 
 - Fix: Move the template to Resources/views, or to Resources/scripts when it is an app script.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
@@ -1968,32 +2076,32 @@ Languages: xml. Domain: `shopware.store`.
 | `shopware.store.app.license` | warning | yes |
 | `shopware.store.app.secret` | warning | yes |
 
-**`shopware.store.app.author`**
+### Rule `shopware.store.app.author`
 
 - Fix: Add <author> to <meta> in manifest.xml.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.app.copyright`**
+### Rule `shopware.store.app.copyright`
 
 - Fix: Add <copyright> to <meta> in manifest.xml.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.app.icon`**
+### Rule `shopware.store.app.icon`
 
 - Fix: Add the icon as a PNG file at Resources/config/plugin.png, or point <icon> in <meta> at the file.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.app.icon-size`**
+### Rule `shopware.store.app.icon-size`
 
 - Fix: Scale the icon to between 84x84 and 256x256 pixels and compress it to at most 30 kB.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.app.license`**
+### Rule `shopware.store.app.license`
 
 - Fix: Add <license> to <meta> in manifest.xml.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.app.secret`**
+### Rule `shopware.store.app.secret`
 
 - Fix: Remove <secret> from <setup> before the release; the Store generates the app secret, shown on the extension's detail page.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
@@ -2022,78 +2130,78 @@ Languages: json. Domain: `shopware.store`.
 | `shopware.store.support-link` | warning | yes |
 | `shopware.store.version` | warning | yes |
 
-**`shopware.store.asset-dependency`**
+### Rule `shopware.store.asset-dependency`
 
 - Fix: Declare shopware/administration or shopware/storefront in Composer require when the plugin ships that entry point.
 - Exceptions: Requires Store validation and an indexed main.js or main.ts. Packages declared in suggest and plugins requiring shopware/platform are skipped.
 - Opt out: List a genuinely optional integration in suggest.
 
-**`shopware.store.authors`**
+### Rule `shopware.store.authors`
 
 - Fix: Add at least one entry to authors in composer.json.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.autoload`**
+### Rule `shopware.store.autoload`
 
 - Fix: Add a psr-4 (or psr-0) namespace mapping to autoload so the plugin class can be loaded.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.composer-description`**
+### Rule `shopware.store.composer-description`
 
 - Fix: Add a top-level description to composer.json.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.description`**
+### Rule `shopware.store.description`
 
 - Fix: Add extra.description with a de-DE and an en-GB text of 150 to 185 characters each.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.icon`**
+### Rule `shopware.store.icon`
 
 - Fix: Add the icon as a PNG file at src/Resources/config/plugin.png, or point extra.plugin-icon at the file.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.icon-size`**
+### Rule `shopware.store.icon-size`
 
 - Fix: Scale the icon to between 84x84 and 256x256 pixels and compress it to at most 30 kB.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.label`**
+### Rule `shopware.store.label`
 
 - Fix: Add extra.label to composer.json with a de-DE and an en-GB text.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.license`**
+### Rule `shopware.store.license`
 
 - Fix: Set license to proprietary or to an SPDX identifier or expression such as MIT or (MIT OR Apache-2.0).
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.manufacturer-link`**
+### Rule `shopware.store.manufacturer-link`
 
 - Fix: Add extra.manufacturerLink with a de-DE and an en-GB URL.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.name`**
+### Rule `shopware.store.name`
 
 - Fix: Add the package name (vendor/name) to composer.json.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.plugin-class`**
+### Rule `shopware.store.plugin-class`
 
 - Fix: Set extra.shopware-plugin-class to the fully qualified name of the plugin class.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.require-core`**
+### Rule `shopware.store.require-core`
 
 - Fix: Require shopware/core in composer.json with the version range the extension supports.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.support-link`**
+### Rule `shopware.store.support-link`
 
 - Fix: Add extra.supportLink with a de-DE and an en-GB URL.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
 
-**`shopware.store.version`**
+### Rule `shopware.store.version`
 
 - Fix: Add a version such as 1.0.0 to composer.json; the Store release is created from it.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
@@ -2108,7 +2216,7 @@ Languages: json. Domain: `shopware.store`.
 |---|---|---|
 | `shopware.store.theme.preview-media` | warning | yes |
 
-**`shopware.store.theme.preview-media`**
+### Rule `shopware.store.theme.preview-media`
 
 - Fix: Set previewMedia in theme.json to an image path relative to the Resources directory, and make sure the file exists.
 - Exceptions: Checked only for an extension that sets validation.store_compliance: true in .shopware-extension.yml.
@@ -2126,25 +2234,29 @@ Languages: javascript. Domain: `shopware`.
 | `storefront.plugin-system.import` | warning | yes |
 | `storefront.query-string.deprecated` | warning | yes |
 
-**`storefront.dom-access.deprecated`**
+### Rule `storefront.dom-access.deprecated`
 
 - Fix: Call the DOM API on the element: querySelector(), getAttribute(), dataset. A quick fix rewrites the common calls; DomAccess throws for a missing element or attribute where the DOM API returns null, so check each call. The import can be removed by a quick fix once nothing uses it.
 - Exceptions: Reported from Shopware 6.7 on, for the default import of the helper.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`storefront.http-client.deprecated`**
+### Rule `storefront.http-client.deprecated`
 
 - Fix: Use fetch(): await the response and read it with text() or json().
 - Exceptions: Reported from Shopware 6.7 on, at the import.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
-**`storefront.plugin-system.import`**
+### Rule `storefront.plugin-system.import`
 
 - Fix: Use window.PluginManager and window.PluginBaseClass; a quick fix replaces the import.
 - Exceptions: Reported from Shopware 6.6 on. An import that does not bind a default name is reported without a quick fix.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.6.md
 
-**`storefront.query-string.deprecated`**
+### Rule `storefront.query-string.deprecated`
 
 - Fix: Use URLSearchParams. A quick fix rewrites parse() and stringify() with one argument; repeated keys become the last value and values stay strings, so check each call.
 - Exceptions: Reported from Shopware 6.7 on, for the default import of the package.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
 ## `shopware.theme`
 
@@ -2156,7 +2268,7 @@ Languages: twig. Domain: `shopware.theme`.
 |---|---|---|
 | `theme.icon.missing` | warning | yes |
 
-**`theme.icon.missing`**
+### Rule `theme.icon.missing`
 
 - Fix: Use the name of an icon the pack contains, or name the pack that has it: {% sw_icon 'name' style {'pack': 'solid'} %}.
 - Exceptions: A pack given by a variable is not checked.
@@ -2171,7 +2283,7 @@ Languages: json. Domain: `shopware.theme`.
 |---|---|---|
 | `shopware.theme.deprecated-text` | warning | yes |
 
-**`shopware.theme.deprecated-text`**
+### Rule `shopware.theme.deprecated-text`
 
 - Fix: Move the texts into the theme's Administration snippets under the keys the theme manager builds: sw-theme.<theme>.<tab>.<block>.<section>.<field>.label. The quick fix writes the snippet files and removes the texts from theme.json, as bin/console theme:migrate-translations <theme> --strip does. Texts a snippet file already has win.
 - Exceptions: Only reported when every Shopware version the theme supports is 6.7.1 or newer: older ones show the texts of theme.json. The label of a block or section without a field has no key and is not reported. The fix is not offered when the theme's technical name or a theme it inherits from is unknown.
@@ -2191,30 +2303,30 @@ Languages: twig. Domain: `shopware.twigVersioning`.
 | `twig.versioning.original_missing` | warning | yes |
 | `twig.versioning.outdated` | warning | yes |
 
-**`twig.block.deprecated`**
+### Rule `twig.block.deprecated`
 
 - Fix: Override the block the upstream deprecation note names instead; the deprecated block is removed with the version in the note.
 
-**`twig.block.missing`**
+### Rule `twig.block.missing`
 
 - Fix: No parent template has the block, usually because a Shopware update removed, renamed or moved it. Move the content to a block the parent has. Delete the override only when no Shopware version the extension supports has the block.
 - Exceptions: Blocks nested in another block are new blocks and not reported, nor are overrides whose parents are not all in the project or are computed at runtime. Overrides with a versioning comment are reported as twig.versioning.original_missing.
 
-**`twig.block.redundant_override`**
+### Rule `twig.block.redundant_override`
 
 - Fix: The block repeats its parent unchanged: remove the override, or replace its body with {{ parent() }}; a quick fix does the latter.
 
-**`twig.versioning.comment_missing`**
+### Rule `twig.versioning.comment_missing`
 
 - Fix: Add a {# shopware-block: <hash>@<version> #} comment that records which upstream block the override was written against; a quick fix adds it.
 - Exceptions: Off by default. Blocks that only delegate to parent() need no comment.
 
-**`twig.versioning.original_missing`**
+### Rule `twig.versioning.original_missing`
 
 - Fix: The upstream block is gone or moved. Find where the content lives now and move the override there, or delete it.
 - Exceptions: Blocks without a versioning comment are reported as twig.block.missing.
 
-**`twig.versioning.outdated`**
+### Rule `twig.versioning.outdated`
 
 - Fix: The upstream block changed since the override was written. Compare the upstream block, carry the change over where needed, then update the comment; quick fixes show the diff and update the comment.
 
@@ -2232,24 +2344,24 @@ Languages: php, twig. Domain: `symfony.assets`.
 | `symfony.encore.entry.missing` | warning | yes |
 | `symfony.vite.entry.missing` | warning | yes |
 
-**`symfony.asset.missing`**
+### Rule `symfony.asset.missing`
 
 - Fix: Correct the path to an asset that exists; a quick fix offers close names.
 - Exceptions: Paths built at runtime, URLs, and raw HTML paths with no close indexed asset (they may be served by a dev server) are not reported.
 
-**`symfony.asset.package.missing`**
+### Rule `symfony.asset.package.missing`
 
 - Fix: Use an asset package configured under framework.assets.packages; a quick fix offers close names.
 
-**`symfony.asset_mapper.entrypoint.missing`**
+### Rule `symfony.asset_mapper.entrypoint.missing`
 
 - Fix: Use an importmap entry marked entrypoint: true, or mark the entry as an entrypoint in importmap.php.
 
-**`symfony.encore.entry.missing`**
+### Rule `symfony.encore.entry.missing`
 
 - Fix: Use an entry name webpack.config.js adds with addEntry(); a quick fix offers close names.
 
-**`symfony.vite.entry.missing`**
+### Rule `symfony.vite.entry.missing`
 
 - Fix: Use an entry name the Vite configuration declares; a quick fix offers close names.
 
@@ -2265,17 +2377,17 @@ Languages: php. Domain: `symfony.console`.
 | `symfony.console.command.missing` | warning | yes |
 | `symfony.console.option.missing` | warning | yes |
 
-**`symfony.console.argument.missing`**
+### Rule `symfony.console.argument.missing`
 
 - Fix: Declare the argument in the command's configure() (addArgument) or correct the name; a quick fix offers close names.
 - Exceptions: Not reported for a command that declares no arguments at all.
 
-**`symfony.console.command.missing`**
+### Rule `symfony.console.command.missing`
 
 - Fix: Use the name of a registered command; a quick fix offers close names.
 - Exceptions: Only find(), get() and has() on a console Application are checked.
 
-**`symfony.console.option.missing`**
+### Rule `symfony.console.option.missing`
 
 - Fix: Declare the option in the command's configure() (addOption) or correct the name; a quick fix offers close names.
 - Exceptions: Not reported for a command that declares no options at all. An option's shortcut counts.
@@ -2291,12 +2403,12 @@ Languages: php. Domain: `symfony.console`.
 | `symfony.console.invoke.return_type` | hint | yes |
 | `symfony.console.invoke.return_value` | warning | yes |
 
-**`symfony.console.invoke.return_type`**
+### Rule `symfony.console.invoke.return_type`
 
 - Fix: Declare `: int` on __invoke(); a quick fix adds it.
 - Exceptions: Only classes with #[AsCommand] are checked.
 
-**`symfony.console.invoke.return_value`**
+### Rule `symfony.console.invoke.return_value`
 
 - Fix: Return an exit code: Command::SUCCESS, Command::FAILURE or Command::INVALID.
 - Exceptions: Not reported once __invoke() declares an int return type; the PHP analysis checks the value then.
@@ -2311,7 +2423,7 @@ Languages: xml, yaml. Domain: `symfony.services`.
 |---|---|---|
 | `symfony.constant.missing` | warning | yes |
 
-**`symfony.constant.missing`**
+### Rule `symfony.constant.missing`
 
 - Fix: Use an existing constant (Class::NAME) or enum case in !php/const, !php/enum or <argument type="constant">.
 
@@ -2328,21 +2440,21 @@ Languages: php. Domain: `symfony.doctrine`.
 | `symfony.doctrine.type_class.invalid` | warning | yes |
 | `symfony.doctrine.type_class.missing` | warning | yes |
 
-**`symfony.doctrine.column.missing`**
+### Rule `symfony.doctrine.column.missing`
 
 - Fix: Correct the column name to a storage name of the entity's fields; a quick fix offers the close name.
 - Exceptions: Reported only for a name close to a known column of a known table.
 
-**`symfony.doctrine.table.missing`**
+### Rule `symfony.doctrine.table.missing`
 
 - Fix: Correct the table name; a quick fix offers the close name.
 - Exceptions: Reported only for a name close to a table an entity definition declares; other tables (migrations, third-party tables) are not known and not reported.
 
-**`symfony.doctrine.type_class.invalid`**
+### Rule `symfony.doctrine.type_class.invalid`
 
 - Fix: Make the class extend Doctrine\DBAL\Types\Type, or register one that does.
 
-**`symfony.doctrine.type_class.missing`**
+### Rule `symfony.doctrine.type_class.missing`
 
 - Fix: Register an existing class that extends Doctrine\DBAL\Types\Type; a quick fix offers known type classes.
 
@@ -2358,17 +2470,17 @@ Languages: php, xml, yaml. Domain: `symfony.services`.
 | `symfony.route.duplicate` | warning | yes |
 | `symfony.service.duplicate` | warning | yes |
 
-**`symfony.parameter.duplicate`**
+### Rule `symfony.parameter.duplicate`
 
 - Fix: Remove or rename one of the two parameters; the later one replaces the earlier.
 - Exceptions: Only repeats within one file are reported.
 
-**`symfony.route.duplicate`**
+### Rule `symfony.route.duplicate`
 
 - Fix: Give each route its own name; the later one replaces the earlier.
 - Exceptions: Only repeats within one file are reported. A name on a class-level #[Route] is a prefix, not a route.
 
-**`symfony.service.duplicate`**
+### Rule `symfony.service.duplicate`
 
 - Fix: Remove or rename one of the two definitions; the later one replaces the earlier without warning.
 - Exceptions: Only repeats within one file are reported.
@@ -2385,17 +2497,17 @@ Languages: php. Domain: `symfony`.
 | `symfony.php.embedded_json.invalid` | warning | yes |
 | `symfony.php.embedded_xpath.invalid` | warning | yes |
 
-**`symfony.php.embedded_css.invalid`**
+### Rule `symfony.php.embedded_css.invalid`
 
 - Fix: Correct the CSS selector; the message carries the parser's error.
 - Exceptions: Strings with interpolation are not checked.
 
-**`symfony.php.embedded_json.invalid`**
+### Rule `symfony.php.embedded_json.invalid`
 
 - Fix: Correct the JSON, or build the response from an array with new JsonResponse($data).
 - Exceptions: Strings with interpolation are not checked.
 
-**`symfony.php.embedded_xpath.invalid`**
+### Rule `symfony.php.embedded_xpath.invalid`
 
 - Fix: Correct the XPath expression; the message carries the parser's error.
 - Exceptions: Strings with interpolation are not checked.
@@ -2411,11 +2523,11 @@ Languages: php, xml, yaml. Domain: `symfony.events`.
 | `symfony.event.listener_method.missing` | warning | yes |
 | `symfony.event.missing` | warning | yes |
 
-**`symfony.event.listener_method.missing`**
+### Rule `symfony.event.listener_method.missing`
 
 - Fix: Add the method to the listener class or correct its name; quick fixes create the method or offer close names.
 
-**`symfony.event.missing`**
+### Rule `symfony.event.missing`
 
 - Fix: Check the event name: nothing listens to it. A quick fix offers names that have listeners. An event dispatched for other extensions to use needs no listener.
 - Exceptions: Only dispatch sites are checked, and only once the project has listeners indexed.
@@ -2430,7 +2542,7 @@ Languages: php. Domain: `symfony.events`.
 |---|---|---|
 | `symfony.event.name_literal` | hint | yes |
 
-**`symfony.event.name_literal`**
+### Rule `symfony.event.name_literal`
 
 - Fix: Name the event by its constant, such as KernelEvents::REQUEST, or by its class with ::class; a quick fix replaces the string and imports the class.
 - Exceptions: Reported in getSubscribedEvents() and #[AsEventListener] for a name that is the value of a string constant of a class named …Events or …Event, or the name of an existing class. A name several such classes hold is left alone, unless exactly one of them is an …Events class.
@@ -2446,11 +2558,11 @@ Languages: php, xml, yaml. Domain: `symfony.messenger`.
 | `symfony.messenger.handler_method.missing` | warning | yes |
 | `symfony.messenger.message.missing` | warning | yes |
 
-**`symfony.messenger.handler_method.missing`**
+### Rule `symfony.messenger.handler_method.missing`
 
 - Fix: Name a public method of the handler class; a quick fix offers close names.
 
-**`symfony.messenger.message.missing`**
+### Rule `symfony.messenger.message.missing`
 
 - Fix: Name an existing message class in `handles`; a quick fix offers close names.
 
@@ -2464,7 +2576,7 @@ Languages: php. Domain: `symfony`.
 |---|---|---|
 | `symfony.request.get` | warning | yes |
 
-**`symfony.request.get`**
+### Rule `symfony.request.get`
 
 - Fix: Read the value from where it comes from: $request->attributes->get() for a route parameter, $request->query->get() for the query string, $request->request->get() for the body. Quick fixes offer the three; for a key the route has in its path the attributes one keeps the behaviour and is applied by check --fix.
 - Exceptions: Reported on every Symfony version, since the three bags exist on all of them. Calls on the bags themselves and on other classes with a get() method are not reported.
@@ -2479,7 +2591,7 @@ Languages: php, xml, yaml. Domain: `symfony`.
 |---|---|---|
 | `symfony.route.redefined` | warning | yes |
 
-**`symfony.route.redefined`**
+### Rule `symfony.route.redefined`
 
 - Fix: Rename one of the routes. If replacing a route of a bundle is intended, keep the name and suppress the finding.
 - Exceptions: Definitions in vendor and test directories neither count nor are reported: redefining a bundle's route by name is the documented way to override it.
@@ -2499,31 +2611,31 @@ Languages: php, yaml, xml, twig. Domain: `symfony`.
 | `symfony.route.parameter-missing` | error | yes |
 | `symfony.route.parameter-typo` | warning | yes |
 
-**`symfony.controller.deprecated`**
+### Rule `symfony.controller.deprecated`
 
 - Fix: Route to the replacement the controller's @deprecated note names.
 
-**`symfony.controller.method.missing`**
+### Rule `symfony.controller.method.missing`
 
 - Fix: Add the action to the controller or correct its name; a quick fix creates the method with the route's placeholders as parameters.
 
-**`symfony.controller.target.missing`**
+### Rule `symfony.controller.target.missing`
 
 - Fix: Point the route at an existing controller class or service (App\Controller\Foo::action).
 - Exceptions: Values with parameters or placeholders are not checked.
 
-**`symfony.route.missing`**
+### Rule `symfony.route.missing`
 
 - Fix: Use the name of an existing route; a quick fix offers close names.
 - Exceptions: Names built at runtime are not checked.
 
-**`symfony.route.parameter-missing`**
+### Rule `symfony.route.parameter-missing`
 
 - Fix: Supply the required path parameters in the Twig hash or PHP array. The quick fix inserts variables named after the missing parameters. Check their values before using the fix.
 - Exceptions: Only static keys on a single known route are checked. Defaults, dynamic maps, extra query keys and route comparisons are skipped.
 - Opt out: Suppress the error on the call if a custom router provides the parameters at runtime.
 
-**`symfony.route.parameter-typo`**
+### Rule `symfony.route.parameter-typo`
 
 - Fix: Rename the key to the missing route parameter. The quick fix keeps the current value.
 - Exceptions: A warning requires one close match to a missing required parameter. Additional query parameters are allowed.
@@ -2539,7 +2651,7 @@ Languages: php. Domain: `symfony.serializer`.
 |---|---|---|
 | `symfony.serializer.class.missing` | warning | yes |
 
-**`symfony.serializer.class.missing`**
+### Rule `symfony.serializer.class.missing`
 
 - Fix: Pass an existing class name, preferably as Foo::class; a quick fix offers close names.
 - Exceptions: Only string class names are checked.
@@ -2558,25 +2670,25 @@ Languages: php, xml, yaml. Domain: `symfony.services`.
 | `symfony.service.deprecated` | warning | yes |
 | `symfony.service.missing` | warning | yes |
 
-**`symfony.class.deprecated`**
+### Rule `symfony.class.deprecated`
 
 - Fix: Use the replacement the class's @deprecated note names.
 
-**`symfony.class.missing`**
+### Rule `symfony.class.missing`
 
 - Fix: Correct the class name; a quick fix offers close names.
 
-**`symfony.parameter.missing`**
+### Rule `symfony.parameter.missing`
 
 - Fix: Use the name of an existing parameter; a quick fix offers close names.
 - Exceptions: Missing services and parameters are judged only against a compiled container (var/cache/*/…DebugContainer.xml): without one nothing is reported. Run bin/console cache:warmup once.
 - Opt out: A getParameter('name') guarded by hasParameter('name') in the same file is not reported.
 
-**`symfony.service.deprecated`**
+### Rule `symfony.service.deprecated`
 
 - Fix: Use the replacement the deprecation message names.
 
-**`symfony.service.missing`**
+### Rule `symfony.service.missing`
 
 - Fix: Use the ID of an existing service; a quick fix offers close names. A service of the extension must be defined in its services configuration.
 - Exceptions: Missing services and parameters are judged only against a compiled container (var/cache/*/…DebugContainer.xml): without one nothing is reported. Run bin/console cache:warmup once.
@@ -2595,21 +2707,21 @@ Languages: php, xml, yaml. Domain: `symfony.services`.
 | `symfony.service.method.missing` | warning | yes |
 | `symfony.service.named_argument.unknown` | warning | yes |
 
-**`symfony.service.argument.type`**
+### Rule `symfony.service.argument.type`
 
 - Fix: Pass a service whose class is the type the parameter expects; a quick fix offers compatible services.
 - Exceptions: Parameters without an object type are not checked.
 
-**`symfony.service.arguments.missing`**
+### Rule `symfony.service.arguments.missing`
 
 - Fix: Add the missing constructor arguments, or enable autowiring for the service; a quick fix adds them, using the service of the matching type where there is exactly one.
 - Exceptions: Autowired, abstract, aliased and factory-built services, and services with a parent, are not checked.
 
-**`symfony.service.method.missing`**
+### Rule `symfony.service.method.missing`
 
 - Fix: Add the method to the service class or correct its name; quick fixes create the method or offer close names.
 
-**`symfony.service.named_argument.unknown`**
+### Rule `symfony.service.named_argument.unknown`
 
 - Fix: Use the name of a constructor parameter ($name); a quick fix offers them.
 - Exceptions: Services built by a factory are not checked.
@@ -2624,7 +2736,7 @@ Languages: xml, yaml. Domain: `symfony.services`.
 |---|---|---|
 | `symfony.service.tag_type` | warning | yes |
 
-**`symfony.service.tag_type`**
+### Rule `symfony.service.tag_type`
 
 - Fix: Make the class implement the interface, or extend the base class, the tag requires; or remove the tag.
 - Exceptions: Tags without a known contract are not checked.
@@ -2640,12 +2752,12 @@ Languages: xml, php. Domain: `symfony.services`.
 | `symfony.routes_xml.deprecated` | warning | yes |
 | `symfony.services_xml.deprecated` | warning | yes |
 
-**`symfony.routes_xml.deprecated`**
+### Rule `symfony.routes_xml.deprecated`
 
 - Fix: Convert the XML route configuration to YAML. A quick fix converts Resources/config/routes.xml and the route files it imports; for an XML file imported from Resources/config/routes.php a quick fix converts it and points the import() call at the YAML file.
 - Exceptions: Reported for Resources/config/routes.xml and for import('file.xml') calls in Resources/config/routes.php. Imports with a glob, a bundle path or a path built at runtime, and XML loaded from elsewhere, are not reported. A file with an element or attribute the conversion does not know is reported without a quick fix.
 
-**`symfony.services_xml.deprecated`**
+### Rule `symfony.services_xml.deprecated`
 
 - Fix: Convert the XML service configuration to YAML. A quick fix converts Resources/config/services.xml and the XML files it imports; for an XML file imported from Resources/config/services.php a quick fix converts it and points the import() call at the YAML file. A file with a construct YAML cannot express (on-invalid="null" in a method call, a property or a collection) has to be changed first.
 - Exceptions: Reported for Resources/config/services.xml and for import('file.xml') calls in Resources/config/services.php. Imports with a glob, a bundle path or a path built at runtime, and XML loaded from elsewhere, are not reported.
@@ -2661,11 +2773,11 @@ Languages: php, twig. Domain: `symfony`.
 | `symfony.translation.domain.missing` | warning | yes |
 | `symfony.translation.key.missing` | warning | yes |
 
-**`symfony.translation.domain.missing`**
+### Rule `symfony.translation.domain.missing`
 
 - Fix: Use an existing translation domain; a quick fix offers close names.
 
-**`symfony.translation.key.missing`**
+### Rule `symfony.translation.key.missing`
 
 - Fix: Add the key to a translation file of the domain; quick fixes add it to an existing catalogue or offer close keys.
 - Exceptions: Keys built at runtime are not checked. In the messages domain a Shopware Storefront snippet with the key counts. Missing Storefront messages in Twig are reported once by `frontend.snippet.missing`. In the validators domain a storefront snippet with the key or with `error.<key>` counts, as the storefront shows violations. A validator message written as a sentence (with spaces) is shown as it is and not reported.
@@ -2680,7 +2792,7 @@ Languages: php. Domain: `symfony.validation`.
 |---|---|---|
 | `symfony.validation.option.missing` | warning | yes |
 
-**`symfony.validation.option.missing`**
+### Rule `symfony.validation.option.missing`
 
 - Fix: Use an option the constraint declares; a quick fix offers them.
 - Exceptions: Only the array form new Constraint([...]) is checked.
@@ -2700,28 +2812,28 @@ Languages: twig. Domain: `symfony.twigComponents`.
 | `twig.component.mixed_syntax` | warning | yes |
 | `twig.component.self_macro_import` | warning | yes |
 
-**`twig.component.block.missing`**
+### Rule `twig.component.block.missing`
 
 - Fix: Use a block the component's template defines; a quick fix offers close names.
 
-**`twig.component.live_action.missing`**
+### Rule `twig.component.live_action.missing`
 
 - Fix: Use an action the live component declares with #[LiveAction]; a quick fix offers close names.
 
-**`twig.component.live_argument.missing`**
+### Rule `twig.component.live_argument.missing`
 
 - Fix: Use a parameter name of the live action; a quick fix offers close names.
 
-**`twig.component.missing`**
+### Rule `twig.component.missing`
 
 - Fix: Use the name of a registered Twig component; a quick fix offers close names.
 
-**`twig.component.mixed_syntax`**
+### Rule `twig.component.mixed_syntax`
 
 - Fix: Inside <twig:Component> write <twig:block name="..."> in place of {% block %}.
 - Exceptions: {% block %} inside the {% component %} tag syntax is valid and not reported.
 
-**`twig.component.self_macro_import`**
+### Rule `twig.component.self_macro_import`
 
 - Fix: Import the macros by the template's full path; _self refers to the component's template inside a component.
 
@@ -2736,11 +2848,11 @@ Languages: php, twig. Domain: `symfony.twigComponents`.
 | `twig.component.live_event.missing` | warning | yes |
 | `twig.component.live_event_argument.missing` | warning | yes |
 
-**`twig.component.live_event.missing`**
+### Rule `twig.component.live_event.missing`
 
 - Fix: Emit an event a #[LiveListener] listens to, or add the listener; a quick fix offers close names.
 
-**`twig.component.live_event_argument.missing`**
+### Rule `twig.component.live_event_argument.missing`
 
 - Fix: Use an argument the listener declares with #[LiveArg]; a quick fix offers close names.
 
@@ -2756,19 +2868,19 @@ Languages: twig. Domain: `symfony.twigComponents`.
 | `twig.component.prop.type` | warning | yes |
 | `twig.component.prop.typo` | warning | yes |
 
-**`twig.component.prop.missing`**
+### Rule `twig.component.prop.missing`
 
 - Fix: Pass the missing prop. The quick fix can forward a compatible variable of the same name.
 - Exceptions: Checks Twig props without defaults and required PHP mount parameters. Dynamic prop maps and inputs provided by the embedded template context are skipped.
 - Opt out: Give an optional prop a default value in the props tag or mount signature.
 
-**`twig.component.prop.type`**
+### Rule `twig.component.prop.type`
 
 - Fix: Pass a value matching the declared type. Use a colon before a bound HTML prop or remove quotes around a boolean or integer in a prop map.
 - Exceptions: Only clearly incompatible values are reported. Unknown types and complex bound HTML expressions are skipped.
 - Opt out: If the component accepts more types, reflect them in the prop annotation or PHP declaration.
 
-**`twig.component.prop.typo`**
+### Rule `twig.component.prop.typo`
 
 - Fix: Check the suggested spelling and rename the prop if appropriate.
 - Exceptions: Only a unique close match to an unsupplied prop is reported. Common HTML attributes and data-* and aria-* keys are ignored.
@@ -2787,19 +2899,19 @@ Languages: twig. Domain: `twig`.
 | `twig.tag.deprecated` | warning | yes |
 | `twig.test.deprecated` | warning | yes |
 
-**`twig.filter.deprecated`**
+### Rule `twig.filter.deprecated`
 
 - Fix: Use the replacement the deprecation message names.
 
-**`twig.function.deprecated`**
+### Rule `twig.function.deprecated`
 
 - Fix: Use the replacement the deprecation message names.
 
-**`twig.tag.deprecated`**
+### Rule `twig.tag.deprecated`
 
 - Fix: Use the replacement the deprecation message names.
 
-**`twig.test.deprecated`**
+### Rule `twig.test.deprecated`
 
 - Fix: Use the replacement the deprecation message names.
 
@@ -2813,7 +2925,7 @@ Languages: twig. Domain: `twig`.
 |---|---|---|
 | `twig.type.dumped` | information | yes |
 
-**`twig.type.dumped`**
+### Rule `twig.type.dumped`
 
 - Fix: Remove the {% dump_type %} tag once the type is clear; Twig itself does not know the tag.
 - Exceptions: Takes a variable or an attribute path (product.name); without an argument it lists the variables known at that position.
@@ -2829,11 +2941,11 @@ Languages: twig. Domain: `twig`.
 | `twig.enum.invalid` | warning | yes |
 | `twig.enum.missing` | warning | yes |
 
-**`twig.enum.invalid`**
+### Rule `twig.enum.invalid`
 
 - Fix: Pass an enum: enum() and enum_cases() do not accept other classes. For a class constant use constant().
 
-**`twig.enum.missing`**
+### Rule `twig.enum.missing`
 
 - Fix: Pass the fully qualified name of an existing PHP enum; a quick fix offers close names.
 
@@ -2849,19 +2961,19 @@ Languages: twig. Domain: `twig`.
 | `twig.include.type` | warning | yes |
 | `twig.include.typo` | warning | yes |
 
-**`twig.include.missing`**
+### Rule `twig.include.missing`
 
 - Fix: Pass the required input in the variables map. The quick fix can forward a compatible variable of the same name.
 - Exceptions: Only isolated calls to a single template with a types tag are checked. Calls with dynamic maps and known globals are skipped.
 - Opt out: Mark an optional input with ? after its name in the types tag.
 
-**`twig.include.type`**
+### Rule `twig.include.type`
 
 - Fix: Pass a value compatible with the declared input type. A quick fix removes quotes from simple boolean and integer literals.
 - Exceptions: Unknown types and unions with a compatible alternative are skipped.
 - Opt out: Use a union in the types tag if the template accepts several types.
 
-**`twig.include.typo`**
+### Rule `twig.include.typo`
 
 - Fix: Check the argument name against the target's types tag. The quick fix corrects a likely typo and preserves the value.
 - Exceptions: Only an unambiguous one-edit match is reported. Templates can accept additional inputs.
@@ -2877,7 +2989,7 @@ Languages: twig. Domain: `twig`.
 |---|---|---|
 | `twig.macro.missing` | warning | yes |
 
-**`twig.macro.missing`**
+### Rule `twig.macro.missing`
 
 - Fix: Use a macro the imported template defines; a quick fix offers close names.
 - Exceptions: Calls through a namespace that resolves to no template are not checked.
@@ -2898,40 +3010,47 @@ Languages: twig. Domain: `twig`.
 | `twig.raw.translation` | warning | yes |
 | `twig.sanitize.attribute` | warning | yes |
 
-**`twig.html.button_type`**
+### Rule `twig.html.button_type`
 
 - Fix: Add type="button" for a button that runs a script, type="submit" for one that submits its form.
 - Exceptions: A tag with Twig between its attributes is not judged; it may add the type.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md
 
-**`twig.html.duplicate_attribute`**
+### Rule `twig.html.duplicate_attribute`
 
 - Fix: Remove one of the two; browsers ignore the second. Merge class values into one attribute.
 - Exceptions: Attributes in different branches of an if are not duplicates.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md
 
-**`twig.html.img_alt`**
+### Rule `twig.html.img_alt`
 
 - Fix: Add alt text that says what the image shows, from a snippet; use alt="" for a decorative image.
 - Exceptions: A tag with Twig between its attributes is not judged.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md
 
-**`twig.html.target_blank`**
+### Rule `twig.html.target_blank`
 
 - Fix: Add rel="noopener" to the link (rel="noopener noreferrer" to also hide the referrer).
 - Exceptions: A rel or target built with Twig is not judged.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md
 
-**`twig.raw.attribute`**
+### Rule `twig.raw.attribute`
 
 - Fix: Remove |raw so Twig escapes the value, or use |escape('html_attr') for a value that is not quoted. For JSON in an attribute use |json_encode without raw.
 - Exceptions: raw in element content is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md
 
-**`twig.raw.translation`**
+### Rule `twig.raw.translation`
 
 - Fix: Replace |raw with |sw_sanitize: it keeps the allowed formatting of the snippet and removes scripts.
 - Exceptions: json_encode|raw and raw on a plain variable are not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md
 
-**`twig.sanitize.attribute`**
+### Rule `twig.sanitize.attribute`
 
 - Fix: Remove |sw_sanitize so Twig escapes the value; to drop markup from the text use |striptags.
 - Exceptions: sw_sanitize in element content is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/twig-markup-rules.md
 
 ## `twig.member.call`
 
@@ -2944,12 +3063,12 @@ Languages: twig. Domain: `twig`.
 | `twig.member.arguments` | warning | yes |
 | `twig.member.not-callable` | warning | yes |
 
-**`twig.member.arguments`**
+### Rule `twig.member.arguments`
 
 - Fix: Pass the arguments the PHP method expects; the message names the mismatch.
 - Exceptions: Arguments of unknown type match anything. Calls with named or spread arguments, and classes with __call, are not checked.
 
-**`twig.member.not-callable`**
+### Rule `twig.member.not-callable`
 
 - Fix: Drop the parentheses to read the property, or call a method that exists: with parentheses Twig only calls methods.
 
@@ -2963,7 +3082,7 @@ Languages: twig. Domain: `twig`.
 |---|---|---|
 | `twig.member.deprecated` | warning | yes |
 
-**`twig.member.deprecated`**
+### Rule `twig.member.deprecated`
 
 - Fix: Use the replacement named in the PHP declaration. In app scripts, the quick fix moves deprecated `EntitySearchResult` reads such as `ids`, `count` and `get(id)` through `entities` when both methods accept the arguments. Writes and calls that return a new search result require manual review.
 
@@ -2977,7 +3096,7 @@ Languages: twig. Domain: `twig`.
 |---|---|---|
 | `twig.member.missing` | warning | yes |
 
-**`twig.member.missing`**
+### Rule `twig.member.missing`
 
 - Fix: Use a property or method the PHP class has (Twig also tries getX(), isX() and hasX()), or correct the declared type of the variable.
 - Exceptions: Checks definite object types and likely typos in indexed Shopware translated fields. Other arrays, values of unknown type, ArrayAccess and Traversable objects, stdClass and classes with __get or __call are not checked; neither is a member a known subclass of the type has, nor any member when a known subclass has array or magic access.
@@ -2992,7 +3111,7 @@ Languages: twig. Domain: `twig`.
 |---|---|---|
 | `twig.member.null` | warning | no |
 
-**`twig.member.null`**
+### Rule `twig.member.null`
 
 - Fix: Rule null out before the access: wrap it in {% if value %}, use the null-safe accessor (value?.member, Twig 3.23), or give a fallback with ?? or |default.
 - Exceptions: Off by default: Twig yields null for an attribute of null unless strict_variables is on. Accesses inside `is defined`, the left side of ??, the input of |default and a ?. chain are not reported; neither are values of unknown type.
@@ -3008,7 +3127,7 @@ Languages: php. Domain: `twig`.
 |---|---|---|
 | `twig.template.block.missing` | warning | yes |
 
-**`twig.template.block.missing`**
+### Rule `twig.template.block.missing`
 
 - Fix: Use a block the template or one of its parents defines; a quick fix offers close names.
 - Exceptions: Only renderBlock() and renderBlockView() on a controller are checked.
@@ -3024,12 +3143,12 @@ Languages: php, twig. Domain: `twig`.
 | `twig.template.abstract` | error | yes |
 | `twig.template.missing` | error | yes |
 
-**`twig.template.abstract`**
+### Rule `twig.template.abstract`
 
 - Fix: Render a template that extends the abstract one, or remove the {# @twigstan-abstract #} comment when the template is meant to be rendered.
 - Exceptions: Only PHP render calls are checked; extending, including and embedding an abstract template is allowed.
 
-**`twig.template.missing`**
+### Rule `twig.template.missing`
 
 - Fix: Correct the template name, or create the template; quick fixes offer close names and, for a name below templates/, create the file.
 - Exceptions: Skips computed names, includes marked `ignore missing` and response views in app scripts outside scanned directories.
@@ -3045,7 +3164,7 @@ Languages: twig. Domain: `twig`.
 |---|---|---|
 | `twig.variable.undefined` | warning | no |
 
-**`twig.variable.undefined`**
+### Rule `twig.variable.undefined`
 
 - Fix: Pass the variable from the render call or the including template, assign it with {% set %}, or declare an optional one with {% types { name?: 'type' } %} and test it with `is defined`.
 - Exceptions: Off by default. Reported only when a PHP render call passes variables to the template or to one that includes or extends it. Variables added at render time by event listeners or extensions are not seen; templates rendered with a context held in a variable, and templates used by too many others, are not checked.

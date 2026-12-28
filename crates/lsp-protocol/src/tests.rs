@@ -190,6 +190,19 @@ fn diagnostics_serialize_to_protocol_shape() {
         encode(&diagnostic),
         json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "severity": 2, "code": "php.arguments", "source": "shopware", "message": "m"})
     );
+    let described = Diagnostic {
+        code_description: Some(CodeDescription {
+            href: "https://example.com/docs".to_owned(),
+        }),
+        ..diagnostic
+    };
+    let encoded_described = encode(&described);
+    assert_eq!(
+        encoded_described["codeDescription"],
+        json!({"href": "https://example.com/docs"})
+    );
+    let decoded_described: Diagnostic = serde_json::from_value(encoded_described).unwrap();
+    assert_eq!(decoded_described, described);
     let params: CodeActionParams = serde_json::from_value(json!({
         "textDocument": {"uri": "file:///x"},
         "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}},
