@@ -1,6 +1,7 @@
 //! The SCSS domain: style classes, variables, mixins and functions.
 
 mod callables;
+mod classes;
 pub mod color;
 pub mod completion;
 pub mod definition;
@@ -113,6 +114,20 @@ fn register(server: &Registrar<'_>, s: &Services) {
                 opt_out: "",
             },
             swlsp_lsp::RuleHelp {
+                code: "scss.extend.missing",
+                fix: "Correct the name, or declare the class or placeholder. Add !optional when \
+                  it may be missing.",
+                exceptions: "Only Administration and Storefront styles are checked, and only when \
+                             Shopware's own styles (in the Storefront, its copy of Bootstrap) \
+                             are part of the workspace. A class that an interpolated selector \
+                             (.btn-#{$color}), Bootstrap's utilities or a mixin's & can produce \
+                             counts as declared. Elements, pseudo-classes and interpolated \
+                             names are not checked. Styles of a package in node_modules are not \
+                             indexed: mark an @extend of their classes with a @noinspection \
+                             comment.",
+                opt_out: "",
+            },
+            swlsp_lsp::RuleHelp {
                 code: "scss.import.missing",
                 fix: "Correct the path, or create the stylesheet. The underscore of a partial \
                   and the .scss extension can be left out.",
@@ -153,12 +168,19 @@ fn register(server: &Registrar<'_>, s: &Services) {
         styles.clone(),
         Some(s.symbols.clone()),
     ));
+    server.inspection(inspections::new_scss_extend(
+        styles.clone(),
+        Some(s.symbols.clone()),
+    ));
     if !server.domain_enabled("scss") {
         return;
     }
     server.completion(Arc::new(
         crate::completion::CallableCompletionProvider::new(styles.clone()),
     ));
+    server.completion(Arc::new(crate::completion::ExtendCompletionProvider::new(
+        styles.clone(),
+    )));
     server.completion(Arc::new(crate::completion::ImportCompletionProvider::new(
         s.root.clone(),
     )));

@@ -6,6 +6,7 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_style::{ClassOccurrence, ClassOccurrenceKind, Index};
 use swlsp_syntax::LineIndex;
 
+use crate::classes::{ExtendedClass, declarations, is_extended};
 use crate::definition::common::{ext_lower, protocol_range, request_offset, request_uri};
 
 pub struct StyleClassDefinitionProvider {
@@ -47,18 +48,14 @@ impl GotoDefinitionProvider for StyleClassDefinitionProvider {
         if current.kind != ClassOccurrenceKind::Usage || current.name.is_empty() {
             return Vec::new();
         }
-        let Ok(declarations) = index.declarations(&current.name) else {
+        let declarations = if is_extended(&path, root, &current) {
+            ExtendedClass::find(index, &path, root, &current.name).map(ExtendedClass::best)
+        } else {
+            declarations(index, &path, root, &current.name)
+        };
+        let Ok(declarations) = declarations else {
             return Vec::new();
         };
-        let mut declarations: Vec<ClassOccurrence> = declarations
-            .into_iter()
-            .filter(|declaration| declaration.file != path)
-            .collect();
-        declarations.extend(
-            swlsp_style::class_declarations(&path, root)
-                .into_iter()
-                .filter(|declaration| declaration.name == current.name),
-        );
         let mut seen = HashSet::new();
         let mut result = Vec::new();
         for declaration in &declarations {

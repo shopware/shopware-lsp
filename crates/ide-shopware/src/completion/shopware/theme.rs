@@ -36,6 +36,16 @@ fn typed_variable(request: &CompletionRequest) -> Option<protocol::Range> {
     Some(protocol_range(typed.text_range(), lines))
 }
 
+/// Whether the name of a mixin or an extended class is being typed.
+fn names_rule_target(request: &CompletionRequest) -> bool {
+    let (Some(root), Some(lines)) = (&request.root, request.line_index()) else {
+        return false;
+    };
+    let position = request.params.position;
+    let offset = lines.offset_utf16(position.line, position.character);
+    swlsp_parser_scss::query::is_rule_target(root, offset.into())
+}
+
 impl CompletionProvider for ThemeCompletionProvider {
     fn get_completions(
         &self,
@@ -48,6 +58,7 @@ impl CompletionProvider for ThemeCompletionProvider {
         match lower_ext(&request.params.text_document.uri).as_str() {
             // The path of an import holds no variable.
             ".scss" if swlsp_parser_scss::query::is_import_url(node) => Vec::new(),
+            ".scss" if names_rule_target(request) => Vec::new(),
             ".scss" => {
                 let Ok(fields) = self.index.all_theme_config_fields() else {
                     return Vec::new();

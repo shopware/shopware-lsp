@@ -6,7 +6,10 @@ use swlsp_lsp_protocol as protocol;
 use swlsp_style::Index;
 
 use super::test_support::request_with_cursor;
-use super::{CallableCompletionProvider, ImportCompletionProvider, VariableCompletionProvider};
+use super::{
+    CallableCompletionProvider, ExtendCompletionProvider, ImportCompletionProvider,
+    VariableCompletionProvider,
+};
 
 const STOREFRONT: &str = "/project/src/Resources/app/storefront/src/scss";
 
@@ -358,4 +361,54 @@ fn import_paths_are_completed_part_by_part() {
     let items = complete(&base, "@import 'layout/he|ad';");
     assert_eq!(inserted(&items[0]), ("header", 16, 20));
     assert_eq!(items[0].detail, "_header.scss");
+}
+
+#[test]
+fn classes_and_placeholders_are_offered_after_extend() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(Index::new(dir.path(), None).unwrap());
+    for (path, source) in [
+        (
+            format!("{STOREFRONT}/_a.scss"),
+            ".btn { &-sm {} } %card {} .sm\\:up {} .x-#{$i} {}",
+        ),
+        (
+            "/project/src/Resources/app/administration/src/a.scss".to_owned(),
+            ".admin {}",
+        ),
+    ] {
+        index
+            .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+            .unwrap();
+    }
+    let provider = ExtendCompletionProvider::new(Some(index));
+    let complete = |source: &str| {
+        provider.get_completions(
+            &Context::background(),
+            &request_with_cursor(&format!("file://{STOREFRONT}/base.scss"), source),
+        )
+    };
+    let labels = |source: &str| -> Vec<String> {
+        complete(source)
+            .into_iter()
+            .map(|item| item.label)
+            .collect()
+    };
+    let classes = [".btn", ".btn-sm", ".own", ".sm\\:up"];
+    assert_eq!(labels(".own { @extend .| }"), classes);
+    assert_eq!(labels(".own {\n  @extend .|\n  color: red;\n}"), classes);
+    assert_eq!(labels(".own { @extend .bt|n; }"), classes);
+    assert_eq!(labels(".own { @extend %|; }"), ["%card"]);
+    assert_eq!(labels(".own { @extend |; }").len(), 5);
+    let item = &complete(".own { @extend .bt|n; }")[0];
+    assert_eq!(inserted(item), (".btn", 15, 19));
+    for source in [
+        ".own { @extend| }",
+        ".own { color: .| }",
+        ".own { @include .| }",
+        ".|",
+        ".own { width: 10%| }",
+    ] {
+        assert!(labels(source).is_empty(), "{source}");
+    }
 }

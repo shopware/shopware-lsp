@@ -5,6 +5,7 @@ mod callables;
 mod classes;
 mod index;
 mod model;
+mod selectors;
 mod variable_scopes;
 mod variables;
 
@@ -16,6 +17,9 @@ pub use callables::{
 pub use classes::{class_at, class_declarations, class_usages};
 pub use index::Index;
 pub use model::{ByteRange, ClassCatalog, ClassOccurrence, ClassOccurrenceKind, SourcePosition};
+pub use selectors::{
+    ExtendTarget, extend_targets, generated_classes, literal_length, matches_generated,
+};
 pub use variable_scopes::{
     LocalVariable, ResolvedVariable, VariableResolution, VariableTarget, resolve_variables,
 };

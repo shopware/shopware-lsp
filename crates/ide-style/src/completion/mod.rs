@@ -1,10 +1,12 @@
 //! Completion providers.
 
 mod callable;
+mod extend;
 mod import;
 mod variable;
 
 pub use callable::CallableCompletionProvider;
+pub use extend::ExtendCompletionProvider;
 pub use import::ImportCompletionProvider;
 pub use variable::VariableCompletionProvider;
 // What the completion providers of all domains share.

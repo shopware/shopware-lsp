@@ -55,6 +55,58 @@ fn style_class_definition_uses_live_vue_template_and_style() {
     assert_eq!(locations[0].range.start.line, 1);
 }
 
+#[test]
+fn extend_definition_finds_declared_and_generated_classes() {
+    let root = tempfile::tempdir().unwrap();
+    let storefront = root.path().join("src/Resources/app/storefront/src/scss");
+    let styles = p(&storefront.join("_a.scss"));
+    let administration = p(&root
+        .path()
+        .join("src/Resources/app/administration/src/a.scss"));
+    let index = Arc::new(swlsp_style::Index::new(cache(root.path()), None).unwrap());
+    index_file(
+        &*index,
+        &styles,
+        "%card { }
+.btn { }
+.btn-#{$color} { }
+.col#{$infix} { }
+.col#{$infix}-#{$i} { }
+.x .col-12 { }
+@mixin m { &-12 { } }
+.x .row { }",
+    );
+    index_file(&*index, &administration, ".btn { }");
+    let provider = StyleClassDefinitionProvider::new(Some(index));
+    let path = file_uri(&p(&storefront.join("base.scss")));
+    for (target, expected) in [
+        ("%card", vec![0]),
+        (".btn", vec![1]),
+        (".btn-primary", vec![2]),
+        (".col-12", vec![4]),
+        (".row", vec![7]),
+        (".gap-12", vec![6]),
+        (".none", vec![]),
+    ] {
+        let source = format!(".a {{ @extend {target}; }}");
+        let document = document(&path, &source);
+        let locations = definitions(
+            &provider,
+            &request_at(&document, index_of(&source, target) + 2),
+        );
+        let lines: Vec<u32> = locations
+            .iter()
+            .map(|location| location.range.start.line)
+            .collect();
+        assert_eq!(lines, expected, "{target}");
+        assert!(
+            locations
+                .iter()
+                .all(|location| location.uri == file_uri(&styles))
+        );
+    }
+}
+
 // -- mixins -------------------------------------------------------------------
 
 #[test]

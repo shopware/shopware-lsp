@@ -273,7 +273,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     write_file(
         root,
         "src/Resources/app/storefront/src/scss/base.scss",
-        "@import 'created';\n.acme { color: $acme-color; @include acme-badge; gap: acme-gap(); }\n",
+        "@import 'created';\n@mixin media-breakpoint-up($name) {}\n.acme { @extend .acme-created; color: $acme-color; @include acme-badge; gap: acme-gap(); }\n",
     );
     write_file(root, "src/Resources/views/storefront/page.html.twig", PAGE);
     write_file(
@@ -397,6 +397,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "scss.mixin",
         "scss.function",
         "scss.import",
+        "scss.extend",
     ] {
         assert!(
             changed_inspections.contains(id),

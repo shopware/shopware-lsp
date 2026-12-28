@@ -64,6 +64,9 @@ pub struct ClassOccurrence {
     pub start: SourcePosition,
     pub end: SourcePosition,
     pub kind: ClassOccurrenceKind,
+    /// Whether a declaration's selector is the class alone, so the rule
+    /// styles it everywhere: `.btn`, but not `.modal .btn`.
+    pub is_alone: bool,
 }
 
 /// All occurrences of one class name in one file.
