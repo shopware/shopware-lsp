@@ -431,3 +431,35 @@ fn snippets_hold_every_text_in_sorted_order() {
     let english = content(&files, "generated/snippet/en-GB.json");
     assert!(english.find("\"detail\"").unwrap() < english.find("\"general\"").unwrap());
 }
+
+#[test]
+fn cells_show_booleans_and_times_readably() {
+    let source = "modules:\n  acme-review:\n    entity: acme_review\n";
+    for (style, icon) in [(Style::Meteor, "<mt-icon"), (Style::Classic, "<sw-icon")] {
+        let list = content(
+            &rendered(source, style),
+            "generated/page/acme-review-list/acme-review-list.html.twig",
+        );
+        for expected in [
+            "{% block acme_review_list_grid_columns_active %}",
+            "#column-active=\"{ item }\"",
+            icon,
+            "{% block acme_review_list_grid_columns_published_at %}",
+            "#column-publishedAt=\"{ item }\"",
+            ":date=\"item.publishedAt\"",
+        ] {
+            assert!(list.contains(expected), "{expected} in {list}");
+        }
+        assert!(!list.contains("#column-title"), "{list}");
+    }
+    // The search bar of the list names the entity.
+    let snippets = content(
+        &rendered(source, Style::Meteor),
+        "generated/snippet/en-GB.json",
+    );
+    let snippets: serde_json::Value = serde_json::from_str(&snippets).unwrap();
+    assert_eq!(
+        snippets["global"]["entities"]["acme_review"],
+        snippets["acme-review"]["general"]["title"]
+    );
+}

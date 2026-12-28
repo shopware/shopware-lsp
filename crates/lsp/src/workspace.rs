@@ -485,6 +485,41 @@ impl Server {
         Ok(())
     }
 
+    /// Indexes files a client has just written or deleted and answers when
+    /// that is done, so that its next request sees them. The file watcher
+    /// reports the same files a little later and finds them unchanged.
+    pub(crate) fn handle_index_files(
+        &self,
+        ctx: &Context,
+        params: Value,
+    ) -> Result<Value, RpcError> {
+        #[derive(serde::Deserialize)]
+        struct Params {
+            uris: Vec<String>,
+        }
+        let params: Params = serde_json::from_value(params)
+            .map_err(|error| RpcError::new(codes::INVALID_PARAMS, error.to_string()))?;
+        if !self.effective_configuration().indexing.enabled {
+            return Ok(Value::Null);
+        }
+        let Some(scanner) = self.scanner() else {
+            return Err(RpcError::internal("workspace is not initialized"));
+        };
+        let root = self.root_path();
+        let (written, deleted): (Vec<String>, Vec<String>) = params
+            .uris
+            .iter()
+            .filter_map(|uri| swlsp_uriutil::path(uri).ok())
+            .filter(|path| crate::code_action::path_within_root(&root, path))
+            .partition(|path| std::path::Path::new(path).exists());
+        let token = ctx.token().indexer_token();
+        scanner
+            .index_files(&token, &written)
+            .and_then(|()| scanner.remove_files(&token, &deleted))
+            .map_err(|error| RpcError::internal(error.to_string()))?;
+        Ok(Value::Null)
+    }
+
     /// Tracked resource paths below `directory` from the persisted index.
     pub fn resource_paths(&self, directory: &str, limit: usize) -> Result<Vec<String>, BoxError> {
         if !crate::code_action::path_within_root(&self.root_path(), directory) {

@@ -31,6 +31,7 @@ impl Provider {
             .map_err(|error| errorf!("resolve scaffold directory: {error}"))?;
         let directory = self.validated_directory(&directory)?;
         let kind = params.kind.trim().to_lowercase();
+        let directory = self.artifact_directory(directory, &kind);
         if !is_php_scaffold(&kind) && !is_service_scaffold(&kind) {
             return Err(errorf!("unsupported Symfony scaffold kind {:?}", kind));
         }
@@ -73,9 +74,24 @@ impl Provider {
         match paths::stat(&directory) {
             Stat::Exists(metadata) if metadata.is_dir() => Ok(directory),
             Stat::Exists(_) => Err(errorf!("scaffold target is not a directory")),
+            // A new directory below the sources of a plugin is created with
+            // the files. Anywhere else a missing directory is a typo.
+            Stat::Missing if self.is_plugin_source_directory(&directory) => Ok(directory),
             Stat::Missing => Err(errorf!("scaffold directory {directory} does not exist")),
             Stat::Failed(error) => Err(FileError::new("inspect", &directory, error).into()),
         }
+    }
+
+    fn is_plugin_source_directory(&self, directory: &str) -> bool {
+        swlsp_shopware_entityschema::find_plugin_context(&self.root, directory).is_ok_and(
+            |plugin| {
+                paths::rel_within(
+                    &paths::resolved_directory_path(&plugin.source_root),
+                    &paths::resolved_directory_path(directory),
+                )
+                .is_some()
+            },
+        )
     }
 
     fn php_scaffold(&self, kind: &str, namespace: &str, class_name: &str) -> Result<String> {

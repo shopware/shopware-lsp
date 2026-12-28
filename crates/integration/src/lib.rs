@@ -435,7 +435,7 @@ pub fn scaffolds() -> Vec<ScaffoldDefinition> {
             vec![
                 default_field("type", "Extension type", "string", "plugin"),
                 default_field("color", "Module color", "string", "#189EFF"),
-                default_field("icon", "Module icon", "string", "regular-cube"),
+                default_field("icon", "Module icon", "string", "regular-database"),
             ],
         ),
         scaffold_with_options(

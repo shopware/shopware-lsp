@@ -50,8 +50,17 @@ fn register(server: &Registrar<'_>, s: &Services) {
     ));
 
     server.completion(Arc::new(admin_module::AdminModuleCompletionProvider::new(
-        admin_module::Generator::new(Arc::new(entity_catalog(s)), dal.clone(), supported_versions),
+        admin_module::Generator::new(
+            Arc::new(entity_catalog(s)),
+            dal.clone(),
+            supported_versions.clone(),
+        ),
         Arc::new(admin_module::AdminIcons::new(s.root.clone())),
+    )));
+    server.command(Arc::new(admin_module::AdminModuleGenerateProvider::new(
+        s.root.clone(),
+        admin_module::Generator::new(Arc::new(entity_catalog(s)), dal.clone(), supported_versions),
+        Arc::new(server.server.downgrade()),
     )));
 
     if let Some(services) = &services {

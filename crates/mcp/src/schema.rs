@@ -1,7 +1,10 @@
 //! Tool definitions and input validation.
 //!
 //! `tools.json` holds the advertised `tools` array: names, descriptions and
-//! input and output schemas. The validator implements the keywords those
+//! input and output schemas. Clients put all of it into the context of a
+//! model, so it stays small: of the entity spec it holds only the common
+//! part, and `entity-spec.schema.json` is what arguments are validated
+//! against. The validator implements the keywords those
 //! schemas use (`type`, `properties`, `required`, `additionalProperties`,
 //! `items`).
 
@@ -11,11 +14,51 @@ use rmcp::model::Tool;
 use serde_json::Value;
 
 const TOOLS_JSON: &str = include_str!("tools.json");
+const ENTITY_SPEC_JSON: &str = include_str!("entity-spec.schema.json");
+/// The tools that take an entity spec as `spec`.
+const ENTITY_SPEC_TOOLS: [&str; 2] = [
+    "shopware_entity_schema_preview",
+    "shopware_entity_schema_apply",
+];
 
 pub struct ToolDefinition {
     pub name: String,
     pub tool: Tool,
+    /// What arguments are validated against.
     pub input_schema: Value,
+}
+
+/// The complete schema of an entity spec.
+fn entity_spec_schema() -> Value {
+    let mut schema: Value =
+        serde_json::from_str(ENTITY_SPEC_JSON).expect("embedded entity spec schema is valid JSON");
+    let definitions = schema["$defs"].take();
+    resolve_references(&mut schema, &definitions);
+    schema
+}
+
+/// Replaces every `$ref` to one of `definitions` by the definition.
+fn resolve_references(schema: &mut Value, definitions: &Value) {
+    let target = schema["$ref"]
+        .as_str()
+        .and_then(|reference| reference.strip_prefix("#/$defs/"))
+        .map(|name| definitions[name].clone());
+    if let Some(target) = target {
+        *schema = target;
+    }
+    match schema {
+        Value::Object(members) => {
+            for member in members.values_mut() {
+                resolve_references(member, definitions);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                resolve_references(item, definitions);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn tool_definitions() -> &'static [ToolDefinition] {
@@ -25,10 +68,17 @@ pub fn tool_definitions() -> &'static [ToolDefinition] {
             serde_json::from_str(TOOLS_JSON).expect("embedded MCP tools are valid JSON");
         tools
             .into_iter()
-            .map(|value| ToolDefinition {
-                name: value["name"].as_str().unwrap_or_default().to_owned(),
-                input_schema: value["inputSchema"].clone(),
-                tool: serde_json::from_value(value).expect("embedded MCP tool is valid"),
+            .map(|value| {
+                let name = value["name"].as_str().unwrap_or_default().to_owned();
+                let mut input_schema = value["inputSchema"].clone();
+                if ENTITY_SPEC_TOOLS.contains(&name.as_str()) {
+                    input_schema["properties"]["spec"] = entity_spec_schema();
+                }
+                ToolDefinition {
+                    name,
+                    input_schema,
+                    tool: serde_json::from_value(value).expect("embedded MCP tool is valid"),
+                }
             })
             .collect()
     })
@@ -45,8 +95,12 @@ pub enum SchemaError {
         expected: String,
         value: String,
     },
-    #[error("{path}: unexpected properties: {}", .names.join(", "))]
-    UnexpectedProperties { path: String, names: Vec<String> },
+    #[error("{path}: unexpected properties: {}; known are: {}", .names.join(", "), .known.join(", "))]
+    UnexpectedProperties {
+        path: String,
+        names: Vec<String>,
+        known: Vec<String>,
+    },
     #[error("{path}: missing required properties: {}", .names.join(", "))]
     MissingProperties { path: String, names: Vec<String> },
 }
@@ -141,6 +195,10 @@ fn validate_at(instance: Option<&Value>, schema: &Value, path: &str) -> Result<(
                         return Err(SchemaError::UnexpectedProperties {
                             path: display_path(path),
                             names,
+                            known: schema["properties"]
+                                .as_object()
+                                .map(|properties| properties.keys().cloned().collect())
+                                .unwrap_or_default(),
                         });
                     }
                 }
@@ -210,7 +268,7 @@ mod tests {
             validate(&json!({"path": "a", "line": 1, "zzz": 1}), &schema)
                 .unwrap_err()
                 .to_string(),
-            "/: unexpected properties: zzz"
+            "/: unexpected properties: zzz; known are: column, line, path"
         );
         assert_eq!(
             validate(&json!({"path": null, "line": 1}), &schema)
@@ -219,5 +277,100 @@ mod tests {
             "/path: expected string, found null"
         );
         assert!(validate(&json!({"path": "a", "line": 1.0}), &schema).is_ok());
+    }
+
+    #[test]
+    fn advertised_tools_stay_small() {
+        let bytes: usize = tool_definitions()
+            .iter()
+            .map(|tool| serde_json::to_string(&tool.tool).unwrap().len())
+            .sum();
+        assert!(bytes < 70_000, "the tool list is {bytes} bytes");
+    }
+
+    fn property_names(schema: &Value) -> Vec<&String> {
+        schema["properties"].as_object().unwrap().keys().collect()
+    }
+
+    #[test]
+    fn the_advertised_spec_is_a_part_of_the_validated_one() {
+        for name in ENTITY_SPEC_TOOLS {
+            let tool = tool_definitions()
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap();
+            let advertised = serde_json::to_value(&tool.tool).unwrap();
+            let advertised = &advertised["inputSchema"]["properties"]["spec"];
+            let validated = &tool.input_schema["properties"]["spec"];
+            for path in [
+                "",
+                "/properties/fields/items",
+                "/properties/fields/items/properties/metadata",
+                "/properties/indexes/items",
+            ] {
+                let advertised = advertised.pointer(path).unwrap();
+                let validated = validated.pointer(path).unwrap();
+                for property in property_names(advertised) {
+                    assert_eq!(
+                        advertised["properties"][property]["type"],
+                        validated["properties"][property]["type"],
+                        "{path} {property}"
+                    );
+                }
+                assert_eq!(advertised["required"], validated["required"], "{path}");
+                // What it leaves out is still accepted.
+                assert!(advertised.get("additionalProperties").is_none(), "{path}");
+            }
+            assert!(!validated.to_string().contains("$ref"));
+        }
+    }
+
+    /// Every key the server writes into a spec is one it reads back.
+    #[test]
+    fn the_validated_spec_knows_every_kind_of_definition() {
+        let schema = entity_spec_schema().to_string();
+        for key in [
+            "inheritanceAware",
+            "associationInherited",
+            "associationAutoload",
+            "writeProtected",
+            "writeProtectedScopes",
+            "associationWriteProtected",
+            "translationWriteProtected",
+            "translationInherited",
+            "reverseInheritedProperty",
+            "jsonPropertyMappingExpression",
+            "apiAwareSources",
+            "conditionalAssociation",
+            "minimumAdditionalArguments",
+            "bulkExtensions",
+            "definitionBehavior",
+            "definitionMetadata",
+            "parentDefinitionClass",
+            "overrideDefaultFields",
+            "overrideBaseFields",
+            "hydratorClass",
+        ] {
+            assert!(schema.contains(&format!("\"{key}\"")), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_short_spec_is_valid_and_a_wrong_key_names_the_right_ones() {
+        let spec = |field: Value| json!({"pluginRootUri": "p", "className": "Post", "entityName": "acme_post", "fields": [field]});
+        let schema = entity_spec_schema();
+        validate(
+            &spec(json!({"kind": "string", "propertyName": "name"})),
+            &schema,
+        )
+        .unwrap();
+        let error = validate(
+            &spec(json!({"kind": "many-to-one", "onDelete": "cascade"})),
+            &schema,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("/fields/0: unexpected properties: onDelete"));
+        assert!(error.contains("deleteBehavior"), "{error}");
     }
 }

@@ -13,8 +13,8 @@ use swlsp_shopware_entityschema::{self as es, EntitySpec, FieldSpec, RelationTar
 use swlsp_syntax::{TextRange, TextSize};
 use swlsp_uriutil::file_uri;
 
-use crate::scaffold::paths;
 use crate::scaffold::{Provider, Result, errorf, pascal_name, snake_case};
+use crate::scaffold::{entity_spec_completion, paths};
 
 pub use swlsp_scaffold_protocol::{
     ENTITY_SCHEMA_APPLY_COMMAND, ENTITY_SCHEMA_BOOTSTRAP_COMMAND, ENTITY_SCHEMA_LOAD_COMMAND,
@@ -81,9 +81,22 @@ pub(crate) struct History {
 pub(crate) struct Lookup(HashMap<String, RelationTarget>);
 
 impl Lookup {
-    fn get(&self, class: &str) -> Option<RelationTarget> {
+    pub(crate) fn get(&self, class: &str) -> Option<RelationTarget> {
         self.0.get(class).cloned()
     }
+
+    /// The definition of the entity with the technical name `name`.
+    pub(crate) fn entity(&self, name: &str) -> Option<RelationTarget> {
+        self.get(name)
+    }
+}
+
+/// Whether a definition is a fixture. Tests define entities under the names
+/// of real ones, such as `media`.
+fn is_test_definition(class: &str) -> bool {
+    class
+        .split('\\')
+        .any(|segment| segment == "Test" || segment == "Tests")
 }
 
 fn now_unix() -> i64 {
@@ -204,6 +217,15 @@ impl Provider {
         let request: EntitySchemaSearchRequest = decode(args)?;
         ctx.check()?;
         let mut results = self.relation_targets(&request.query)?;
+        // The entity asked for by name comes first, fixtures come last.
+        let query = request.query.trim().to_lowercase();
+        results.sort_by_key(|target| {
+            (
+                is_test_definition(&target.definition_class),
+                target.entity_name.to_lowercase() != query,
+                target.definition_kind != es::DEFINITION_ENTITY,
+            )
+        });
         let mut limit = request.limit;
         if limit <= 0 || limit > 200 {
             limit = 50;
@@ -426,6 +448,7 @@ impl Provider {
         let snapshots = es::read_snapshots(&plugin.root)?;
         let graph = es::build_snapshot_graph(&snapshots)?;
         if graph.leaves.len() == 1 {
+            es::restore_spec_cascades_from_entities(&mut spec, &graph.leaves[0].snapshot.schema);
             es::restore_spec_indexes_from_entities(&mut spec, &graph.leaves[0].snapshot.schema);
         }
         for leaf in &graph.leaves {
@@ -462,7 +485,17 @@ impl Provider {
                 inheritance_aware: target.inheritance_aware,
             };
             map.insert(target.definition_class, relation.clone());
-            if !target.entity_name.is_empty() {
+            if target.entity_name.is_empty() {
+                continue;
+            }
+            // A fixture never hides the entity it is named after.
+            let hides = is_test_definition(&relation.definition_class)
+                && map
+                    .get(&target.entity_name)
+                    .is_some_and(|known: &RelationTarget| {
+                        !is_test_definition(&known.definition_class)
+                    });
+            if !hides {
                 map.insert(target.entity_name, relation);
             }
         }
@@ -545,7 +578,7 @@ impl Provider {
         request: EntitySchemaPreviewRequest,
     ) -> Result<Prepared> {
         ctx.check()?;
-        let mut spec = es::complete_spec(request.spec.clone());
+        let mut spec = request.spec.clone();
         let generated_timestamp = spec.migration_timestamp <= 0;
         if generated_timestamp {
             spec.migration_timestamp = now_unix();
@@ -554,9 +587,8 @@ impl Provider {
             migration_timestamp: spec.migration_timestamp,
             ..EntitySchemaPreviewResponse::default()
         };
-        let directory = swlsp_uriutil::path(&spec.directory_uri)
-            .map_err(|error| errorf!("resolve entity directory: {error}"))?;
-        let directory = self.validated_directory(&directory)?;
+        let directory = self.entity_directory(&spec)?;
+        spec.directory_uri = file_uri(&directory);
         let plugin = es::find_plugin_context(&self.root, &directory)?;
         if !safe_plugin_target(&plugin.source_root, &directory) {
             return Err(errorf!(
@@ -569,6 +601,7 @@ impl Provider {
                 "entity plugin root changed since the designer was opened"
             ));
         }
+        entity_spec_completion::complete_identity(&mut spec, &plugin);
         if spec.namespace.trim_matches('\\') != plugin.namespace.trim_matches('\\') {
             return Err(errorf!(
                 "entity namespace {} does not match the Composer PSR-4 directory namespace {}",
@@ -582,8 +615,11 @@ impl Provider {
                 available_migration_timestamp(&plugin.source_root, spec.migration_timestamp);
             response.migration_timestamp = spec.migration_timestamp;
         }
-        let sources = entity_schema_sources_for(&directory, &spec, &request.documents)?;
         let relation_lookup = self.entity_relation_lookup()?;
+        entity_spec_completion::complete_fields(&mut spec, &relation_lookup);
+        spec = es::complete_spec(spec);
+        response.next_specs = entity_spec_completion::missing_mappings(&spec, &relation_lookup);
+        let sources = entity_schema_sources_for(&directory, &spec, &request.documents)?;
         let resolve = |class: &str| relation_lookup.get(class);
         let mut previous_spec = import_previous_entity_spec(&spec, &sources, &resolve)?;
         if let Some(entities) = &self.entities {
@@ -682,6 +718,7 @@ impl Provider {
             ..
         } = history;
         if let Some(previous_spec) = previous_spec.as_mut() {
+            es::restore_spec_cascades_from_entities(previous_spec, &previous);
             es::restore_spec_indexes_from_entities(previous_spec, &previous);
         }
         let mut next = scanned.clone();
@@ -733,6 +770,28 @@ impl Provider {
             next,
             response,
         )
+    }
+
+    /// The directory of the definition: the one the spec names, else the
+    /// conventional one below the plugin root it names.
+    fn entity_directory(&self, spec: &EntitySpec) -> Result<String> {
+        let resolve = |uri: &str| {
+            swlsp_uriutil::path(uri).map_err(|error| errorf!("resolve entity directory: {error}"))
+        };
+        if !spec.directory_uri.is_empty() {
+            return self.validated_directory(&resolve(&spec.directory_uri)?);
+        }
+        if !spec.definition_uri.is_empty() {
+            return self.validated_directory(&paths::dir(&resolve(&spec.definition_uri)?));
+        }
+        if spec.plugin_root_uri.is_empty() || spec.class_name.is_empty() {
+            return Err(errorf!(
+                "an entity needs a directory, or a plugin root and a class name"
+            ));
+        }
+        let root = self.validated_directory(&resolve(&spec.plugin_root_uri)?)?;
+        let plugin = es::find_plugin_context(&self.root, &root)?;
+        self.validated_directory(&entity_spec_completion::default_directory(&plugin, spec))
     }
 
     fn scan_entity_schema(
@@ -953,7 +1012,12 @@ fn finalize_entity_schema_preview(
     if !statements.is_empty() {
         let mut name = pascal_name(&spec.migration_name);
         if name.is_empty() {
-            name = format!("Update{}", pascal_name(&spec.class_name));
+            let verb = if previous_spec.is_none() {
+                "Create"
+            } else {
+                "Update"
+            };
+            name = format!("{verb}{}", pascal_name(&spec.class_name));
         }
         let class_name = format!("Migration{timestamp}{name}");
         let migration_path = paths::join(&[

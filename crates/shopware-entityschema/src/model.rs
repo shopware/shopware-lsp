@@ -156,11 +156,7 @@ fn schema_from_completed_spec(spec: &EntitySpec) -> Result<Entity> {
             };
             let mut on_delete = field.delete_behavior.clone();
             if on_delete.is_empty() {
-                on_delete = if field.required {
-                    DELETE_RESTRICT.to_owned()
-                } else {
-                    DELETE_SET_NULL.to_owned()
-                };
+                on_delete = default_delete_rule(field.required).to_owned();
             }
             let fk_name =
                 generated_database_object_name("fk", &spec.entity_name, &field.storage_name);
@@ -558,7 +554,9 @@ fn translation_schema_from_spec(spec: &EntitySpec) -> Result<Entity> {
             Column {
                 name: field.storage_name.clone(),
                 sql_type,
-                not_null: field.required,
+                // `Required` holds for the system language only: a row of
+                // another language may leave the value out and inherit it.
+                not_null: false,
                 backfill_sql: field.migration_default.trim().to_owned(),
                 ..Column::default()
             },
@@ -769,7 +767,34 @@ fn extension_owned_columns(spec: &EntitySpec) -> HashSet<&str> {
     owned
 }
 
-/// Overlays indexes a DAL EntityDefinition cannot represent. Foreign-key
+/// Reads back the cascade of many-to-one foreign keys. The definition does
+/// not declare it (see `render_delete_flag`), only the table has it.
+pub fn restore_spec_cascades_from_entities(spec: &mut EntitySpec, schema: &Schema) {
+    let Some(entity) = schema.entities.get(&spec.entity_name) else {
+        return;
+    };
+    for field in &mut spec.fields {
+        if field.kind == FIELD_MANY_TO_ONE
+            && field.delete_behavior.is_empty()
+            && entity.foreign_keys.values().any(|foreign_key| {
+                foreign_key.column == field.storage_name && foreign_key.on_delete == DELETE_CASCADE
+            })
+        {
+            field.delete_behavior = DELETE_CASCADE.to_owned();
+        }
+    }
+}
+
+/// The delete rule of a foreign key whose definition names none.
+fn default_delete_rule(required: bool) -> &'static str {
+    if required {
+        DELETE_RESTRICT
+    } else {
+        DELETE_SET_NULL
+    }
+}
+
+/// Overlays indexes and foreign-key cascades a DAL EntityDefinition cannot represent. Foreign-key
 /// indexes stay derived from the current PHP relation fields.
 pub fn restore_snapshot_only_indexes(scanned: &Schema, snapshot: &Schema) -> Schema {
     let mut scanned = scanned.clone();
@@ -782,6 +807,21 @@ pub fn restore_snapshot_only_indexes(scanned: &Schema, snapshot: &Schema) -> Sch
                 continue;
             }
             current.indexes.insert(name.clone(), index.clone());
+        }
+        for (name, foreign_key) in &mut current.foreign_keys {
+            let required = current
+                .columns
+                .get(&foreign_key.column)
+                .is_some_and(|column| column.not_null);
+            if foreign_key.on_delete == default_delete_rule(required)
+                && committed.foreign_keys.get(name).is_some_and(|before| {
+                    before.on_delete == DELETE_CASCADE
+                        && before.column == foreign_key.column
+                        && before.reference_entity == foreign_key.reference_entity
+                })
+            {
+                foreign_key.on_delete = DELETE_CASCADE.to_owned();
+            }
         }
     }
     scanned

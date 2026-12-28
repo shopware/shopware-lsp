@@ -652,6 +652,7 @@ Beyond standard LSP the server exposes Shopware-specific methods:
 | `shopware/configuration/reload` | Re-read configuration from disk |
 | `shopware/forceReindex` | Clear hashes and reindex |
 | `shopware/index/stats` | Indexing statistics |
+| `shopware/index/files` | Index the files in `uris` now instead of when the watcher reports them |
 | `shopware/cache/list` | The workspace caches of this machine |
 | `shopware/cache/clear` | Delete stale or all caches of other projects |
 | `shopware/commands` | Enumerate available custom commands |

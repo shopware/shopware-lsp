@@ -573,6 +573,7 @@ pub static MCP_TOOL_CATALOG: &[CatalogEntry] = &[
         "shopware_admin_api_service",
         "Generate Administration API Service",
     ),
+    entry("shopware_admin_module", "Generate Administration Modules"),
     entry(
         "shopware_entity_schema_bootstrap",
         "Entity Schema Bootstrap",

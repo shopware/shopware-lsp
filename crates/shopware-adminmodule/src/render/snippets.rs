@@ -75,6 +75,12 @@ pub(super) fn snippets(names: &Names, locale: &str) -> String {
         &[name, "general", "description"],
         &pick(&module.description),
     );
+    // Names the entity in the search bar of the list.
+    set(
+        &mut root,
+        &["global", "entities", &module.entity],
+        &pick(&module.title),
+    );
     set(
         &mut root,
         &[name, "list", "buttonCreate"],

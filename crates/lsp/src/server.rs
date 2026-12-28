@@ -855,6 +855,7 @@ impl Server {
             "codeAction/resolve" => value_handler(params, |p| self.resolve_code_action(ctx, p)),
             "shopware/forceReindex" => self.handle_force_reindex(),
             "shopware/index/stats" => self.handle_index_stats(),
+            "shopware/index/files" => self.handle_index_files(ctx, params),
             "shopware/commands" => to_value(&self.registry().commands.keys().collect::<Vec<_>>()),
             "workspace/executeCommand" => self.handle_execute_command(ctx, params),
             "workspace/willRenameFiles" => {

@@ -16,7 +16,6 @@ use super::{
     McpRuntime, ToolCall, admin_components, dal_entities, extension_points, output, run_order,
     scaffold,
 };
-use swlsp_cli_core::edit::{EditMode, apply_workspace_edit};
 use swlsp_cli_core::features_write::{action_kind, matches_code_action_kind};
 use swlsp_cli_core::session::{
     CliDocument, CliSession, DiagnosticOutput, position_params, text_document_params,
@@ -476,6 +475,17 @@ fn code_actions(
     })
 }
 
+/// The tool that does what an editor command does.
+fn command_tool(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "shopware.addAdminModule" => "shopware_admin_module",
+        "shopware.generateAdminApiService" => "shopware_admin_api_service",
+        "shopware.showExtensionPoints" => "shopware_extension_points",
+        "shopware.showRunOrder" => "shopware_run_order",
+        _ => return None,
+    })
+}
+
 fn apply_code_action(
     runtime: &ToolCall<'_>,
     input: ApplyCodeActionInput,
@@ -525,31 +535,28 @@ fn apply_code_action(
             }
             let Some(edit) = action.edit.as_ref() else {
                 if let Some(command) = &action.command {
-                    return Err(CliError::fail(format!(
-                        "code action {:?} requires unsupported editor command {:?}",
-                        action.title, command.command
-                    )));
+                    return Err(CliError::fail(match command_tool(&command.command) {
+                        Some(tool) => format!(
+                            "code action {:?} opens a dialog of the editor; call {tool} instead",
+                            action.title
+                        ),
+                        None => format!(
+                            "code action {:?} requires unsupported editor command {:?}",
+                            action.title, command.command
+                        ),
+                    }));
                 }
                 return Err(CliError::fail(format!(
                     "code action {:?} returned no edits",
                     action.title
                 )));
             };
-            runtime.validate_workspace_edit(edit)?;
-            let mut diff = Vec::new();
-            apply_workspace_edit(
-                &mut diff,
-                Some(edit),
-                EditMode {
-                    write: true,
-                    diff: true,
-                },
-            )?;
+            let (files, diff) = scaffold::write_edit(runtime, session, edit, true, |_| true)?;
             Ok(ApplyCodeActionOutput {
                 applied: true,
                 title: action.title.clone(),
-                files: runtime.workspace_edit_paths(edit),
-                diff: String::from_utf8_lossy(&diff).into_owned(),
+                files,
+                diff,
             })
         })
     })

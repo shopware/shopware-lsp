@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{Names, Style, attribute, capitalized, kebab, options_name, snake};
 use crate::config::NumberType;
-use crate::resolve::{Card, Field, Input};
+use crate::resolve::{Card, Cell, Column, Field, Input};
 
 /// Lines of a template: Twig blocks around Vue markup.
 #[derive(Default)]
@@ -202,7 +202,11 @@ pub(super) fn list_twig(names: &Names) -> String {
                     "@page-change=\"onPageChange\"".to_owned(),
                 ],
             );
-            template.block(&format!("{block}_grid_columns"), |_| {});
+            template.block(&format!("{block}_grid_columns"), |template| {
+                for column in &module.listing.columns {
+                    column_markup(template, names.style, &block, column);
+                }
+            });
             template.close("sw-entity-listing");
         });
         template.close("template");
@@ -211,6 +215,49 @@ pub(super) fn list_twig(names: &Names) -> String {
     template.close("sw-page");
     template.line("{% endblock %}");
     template.finish()
+}
+
+/// The slot of a column whose value is not shown as it is stored.
+fn column_markup(template: &mut Template, style: Style, block: &str, column: &Column) {
+    let property = &column.property;
+    let value = format!("item.{property}");
+    let icon = |condition: &str, name: &str, color: &str| {
+        vec![
+            condition.to_owned(),
+            plain("name", name),
+            plain("color", color),
+            match style {
+                Style::Meteor => plain("size", "12"),
+                Style::Classic => "small".to_owned(),
+            },
+        ]
+    };
+    if column.cell == Cell::Text {
+        return;
+    }
+    template.block(
+        &format!("{block}_grid_columns_{}", snake(property)),
+        |template| {
+            template.open("template", &[format!("#column-{property}=\"{{ item }}\"")]);
+            if column.cell == Cell::Time {
+                template.element(
+                    "sw-time-ago",
+                    &[plain("v-if", &value), bound("date", &value)],
+                );
+            } else {
+                let tag = match style {
+                    Style::Meteor => "mt-icon",
+                    Style::Classic => "sw-icon",
+                };
+                template.element(
+                    tag,
+                    &icon(&plain("v-if", &value), "regular-checkmark-xs", "#37d046"),
+                );
+                template.element(tag, &icon("v-else", "regular-times-s", "#de294c"));
+            }
+            template.close("template");
+        },
+    );
 }
 
 /// The computed property that holds the validation error of a property.

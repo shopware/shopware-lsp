@@ -10,6 +10,7 @@ use swlsp_php_resolver::{ImportKind, parse_use_declaration};
 use swlsp_php_rewrite::Editor;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
+use crate::definition_behavior::dedent_preserved_member;
 use crate::definition_behavior::{imported_definition_fields, imported_restrict_delete_properties};
 use crate::definition_metadata::imported_definition_defaults;
 use crate::import::{
@@ -899,7 +900,12 @@ fn rewrite_entity_source(
         .iter()
         .map(trimmed)
         .collect();
-    declarations.extend(phpquery::methods(&desired_class).iter().map(trimmed));
+    // Their first line lost its indentation, the others still have theirs.
+    declarations.extend(
+        phpquery::methods(&desired_class)
+            .iter()
+            .map(|method| dedent_preserved_member(&text(method))),
+    );
     if !declarations.is_empty() {
         editor.insert_class_member(&class, &declarations.join("\n\n"))?;
     }
@@ -1029,6 +1035,9 @@ fn managed_entity_members(spec: &EntitySpec) -> (HashSet<String>, HashSet<String
             continue;
         }
         managed_field_names(field, &mut names);
+    }
+    if let Some(translation) = spec.translation.as_ref().filter(|found| found.enabled) {
+        names.push(translation.association_property.clone());
     }
     let mut properties = HashSet::new();
     let mut methods = HashSet::new();

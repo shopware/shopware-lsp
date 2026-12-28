@@ -16,11 +16,11 @@ use crate::scaffold::entity_schema::{
 };
 use crate::scaffold::*;
 
-fn uri(path: impl AsRef<Path>) -> String {
+pub(super) fn uri(path: impl AsRef<Path>) -> String {
     file_uri(&path_string(path))
 }
 
-fn composer(root: &Path, name: &str, namespace: &str, version: Option<&str>) {
+pub(super) fn composer(root: &Path, name: &str, namespace: &str, version: Option<&str>) {
     let require = version
         .map(|version| format!(r#""require":{{"shopware/core":"{version}"}},"#))
         .unwrap_or_default();
@@ -73,7 +73,7 @@ fn new_spec(
     }
 }
 
-fn preview(
+pub(super) fn preview(
     provider: &Provider,
     request: &EntitySchemaPreviewRequest,
 ) -> EntitySchemaPreviewResponse {
@@ -96,7 +96,7 @@ fn try_apply(
     provider.entity_schema_apply(&ctx(), Some(&raw(&apply)))
 }
 
-fn apply(
+pub(super) fn apply(
     provider: &Provider,
     request: &EntitySchemaPreviewRequest,
     revision: &str,
@@ -112,7 +112,7 @@ fn load(provider: &Provider, request: &EntitySchemaLoadRequest) -> EntitySpec {
         .unwrap()
 }
 
-fn load_path(provider: &Provider, path: &Path) -> EntitySpec {
+pub(super) fn load_path(provider: &Provider, path: &Path) -> EntitySpec {
     load(
         provider,
         &EntitySchemaLoadRequest {
@@ -135,14 +135,17 @@ fn issue_codes(issues: &[es::ValidationIssue]) -> Vec<String> {
     issues.iter().map(|issue| issue.code.clone()).collect()
 }
 
-fn file_after(files: &[EntitySchemaFilePreview], predicate: impl Fn(&str) -> bool) -> &str {
+pub(super) fn file_after(
+    files: &[EntitySchemaFilePreview],
+    predicate: impl Fn(&str) -> bool,
+) -> &str {
     files
         .iter()
         .find(|file| predicate(&file.uri))
         .map_or("", |file| file.after.as_str())
 }
 
-fn migration_after(files: &[EntitySchemaFilePreview]) -> &str {
+pub(super) fn migration_after(files: &[EntitySchemaFilePreview]) -> &str {
     file_after(files, |uri| uri.contains("/Migration/Migration"))
 }
 
@@ -171,11 +174,11 @@ fn apply_workspace_edit(edit: &swlsp_lsp_protocol::WorkspaceEdit) {
     }
 }
 
-fn dal_index(cache: &Path) -> Arc<swlsp_shopware_dal::Index> {
+pub(super) fn dal_index(cache: &Path) -> Arc<swlsp_shopware_dal::Index> {
     Arc::new(swlsp_shopware_dal::Index::new(cache, None).unwrap())
 }
 
-fn index_dal_definition(
+pub(super) fn index_dal_definition(
     dal: &swlsp_shopware_dal::Index,
     path: impl AsRef<Path>,
     namespace: &str,
