@@ -882,6 +882,104 @@ fn mcp_creates_related_entities_in_one_call() {
     assert!(migrations[1].contains("`acme_blog_comment`"));
 }
 
+/// Entities outside of the plugin get their side of an association from the
+/// extension class the supported Shopware versions have.
+#[test]
+fn mcp_new_entities_extend_the_entities_they_refer_to() {
+    for (constraint, bulk) in [("~6.7.0", true), ("~6.5.0 || ~6.6.0", false)] {
+        let root = temp_dir();
+        for (directory, class, entity) in [
+            ("Content\\Product", "ProductDefinition", "product"),
+            ("Content\\Media", "MediaDefinition", "media"),
+            ("System\\Language", "LanguageDefinition", "language"),
+        ] {
+            write_definition(
+                &root
+                    .path()
+                    .join("vendor/shopware/core")
+                    .join(directory.replace('\\', "/")),
+                &format!("Shopware\\Core\\{directory}"),
+                class,
+                entity,
+            );
+        }
+        let plugin = root.path().join("custom/plugins/AcmeBlog");
+        std::fs::create_dir_all(plugin.join("src")).unwrap();
+        write(
+            plugin.join("composer.json").to_str().unwrap(),
+            &json!({
+                "name": "acme/blog",
+                "type": "shopware-platform-plugin",
+                "require": {"shopware/core": constraint},
+                "autoload": {"psr-4": {"Acme\\Blog\\": "src/"}},
+                "extra": {"shopware-plugin-class": "Acme\\Blog\\AcmeBlog"},
+            })
+            .to_string(),
+        );
+        let mut client = McpClient::connect(root.path());
+        let post = |class: &str, entity: &str| {
+            json!({"className": class, "entityName": entity, "fields": [
+                {"kind": "string", "propertyName": "title", "translated": true, "required": true},
+                {"kind": "many-to-one", "propertyName": "cover", "targetEntityName": "media"},
+                {"kind": "many-to-one", "propertyName": "video", "targetEntityName": "media"},
+                {"kind": "one-to-one", "propertyName": "product", "targetEntityName": "product"},
+                {"kind": "many-to-many", "propertyName": "products", "targetEntityName": "product"},
+                {"kind": "many-to-one", "propertyName": "parent", "targetEntityName": entity},
+            ]})
+        };
+        let create = |client: &mut McpClient, spec: Value| {
+            client.call_ok(
+                "shopware_entity_schema_create",
+                json!({"directory": "custom/plugins/AcmeBlog", "entities": [spec]}),
+            )
+        };
+        let created = create(&mut client, post("BlogPost", "acme_blog_post"));
+        assert!(
+            created["notes"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("acme_blog_post has no one-to-many back to acme_blog_post.parent"),
+            "{created}"
+        );
+        // A second call adds to the classes of the first.
+        create(&mut client, post("BlogStory", "acme_blog_story"));
+
+        let directory = plugin.join("src/Extension");
+        let mut files: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        if bulk {
+            assert_eq!(files, ["AcmeBlogBulkEntityExtension.php"]);
+        } else {
+            assert_eq!(
+                files,
+                [
+                    "LanguageExtension.php",
+                    "MediaExtension.php",
+                    "ProductExtension.php"
+                ]
+            );
+        }
+        let source: String = files
+            .iter()
+            .map(|file| std::fs::read_to_string(directory.join(file)).unwrap())
+            .collect();
+        for needle in [
+            "OneToManyAssociationField('acmeBlogPostTranslations', BlogPostTranslationDefinition::class, 'language_id')",
+            "OneToManyAssociationField('acmeBlogPosts', BlogPostDefinition::class, 'cover_id')",
+            "OneToManyAssociationField('acmeBlogPostsAsVideo', BlogPostDefinition::class, 'video_id')",
+            "OneToOneAssociationField('acmeBlogPost', 'id', 'product_id', BlogPostDefinition::class, false)",
+            "ManyToManyAssociationField('acmeBlogPosts', BlogPostDefinition::class, BlogPostProductDefinition::class, 'product_id', 'acme_blog_post_id'",
+            "OneToManyAssociationField('acmeBlogStories', BlogStoryDefinition::class, 'cover_id')",
+        ] {
+            assert!(source.contains(needle), "{needle}\n{source}");
+        }
+        assert_eq!(source.matches("'acmeBlogPosts'").count(), 2, "{source}");
+    }
+}
+
 #[test]
 fn mcp_entity_schema_creates_mapping_definition() {
     let root = temp_dir();

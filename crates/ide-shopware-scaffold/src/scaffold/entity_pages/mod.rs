@@ -388,12 +388,3 @@ fn configurations(directory: &str, name: &str) -> Vec<(String, String)> {
     found.sort();
     found
 }
-
-/// `Blog post` as `Blog posts`.
-fn plural(label: &str) -> String {
-    match label.strip_suffix('y') {
-        Some(stem) if !stem.ends_with(['a', 'e', 'i', 'o', 'u']) => format!("{stem}ies"),
-        _ if label.ends_with(['s', 'x']) || label.ends_with("ch") => format!("{label}es"),
-        _ => format!("{label}s"),
-    }
-}

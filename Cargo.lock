@@ -4200,6 +4200,7 @@ dependencies = [
  "swlsp-parser-yaml",
  "swlsp-projectconfig",
  "swlsp-scaffold-protocol",
+ "swlsp-textutil",
  "swlsp-uriutil",
  "tempfile",
  "thiserror",

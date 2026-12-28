@@ -74,6 +74,15 @@ pub fn snake_to_camel(value: &str) -> String {
     result
 }
 
+/// The English plural by its spelling: `Blog post` as `Blog posts`.
+pub fn plural(label: &str) -> String {
+    match label.strip_suffix('y') {
+        Some(stem) if !stem.ends_with(['a', 'e', 'i', 'o', 'u']) => format!("{stem}ies"),
+        _ if label.ends_with(['s', 'x']) || label.ends_with("ch") => format!("{label}es"),
+        _ => format!("{label}s"),
+    }
+}
+
 /// Whether `left` and `right` are equal ignoring case, comparing character
 /// by character through simple case folding (`ſ` matches `s`, `K` (Kelvin)
 /// matches `k`).
