@@ -21,6 +21,7 @@ use crate::variables::DocumentVariables;
 use variables::VariableColors;
 
 mod names;
+mod value;
 mod variables;
 
 pub(crate) use names::named_color;
@@ -257,17 +258,6 @@ fn color_function_text<'s>(node: &SyntaxNode, source: &'s str) -> Option<(TextRa
     }
     let range = TextRange::new(start, end);
     Some((range, source.get(range.start().into()..range.end().into())?))
-}
-
-/// The color a whole value spells out.
-fn parse_color(value: &str) -> Option<protocol::Color> {
-    if let Some(hex) = value.strip_prefix('#') {
-        return parse_hex_color(hex);
-    }
-    if let Some(color) = named_color(&value.to_lowercase()) {
-        return parse_hex_color(&format!("{color:06x}"));
-    }
-    parse_color_function(value)
 }
 
 fn parse_hex_color(value: &str) -> Option<protocol::Color> {

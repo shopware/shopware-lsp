@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use serde_json::Value;
 use swlsp_lsp_protocol::Color;
 use swlsp_store::Result;
 use swlsp_style::{
@@ -12,10 +11,10 @@ use swlsp_style::{
 };
 use swlsp_uriutil::filepath;
 
-use super::parse_color;
+use super::value::{Expression, Value};
 use crate::imports::{is_storefront_file, theme_file};
 use crate::modules::{ModuleSource, is_same_file};
-use crate::variables::{DocumentVariables, from_module, variable_name};
+use crate::variables::{DocumentVariables, from_module};
 
 /// How many variables a value is followed through.
 const MAX_ALIASES: usize = 10;
@@ -28,7 +27,7 @@ pub(super) struct VariableColors<'a> {
     /// Whether the theme builds on no other theme than the Storefront.
     is_independent: bool,
     /// By module and normalized name.
-    globals: HashMap<(ModuleSource, String), Option<Color>>,
+    globals: HashMap<(ModuleSource, String), Option<Value>>,
 }
 
 impl<'a> VariableColors<'a> {
@@ -43,13 +42,13 @@ impl<'a> VariableColors<'a> {
         }
     }
 
-    /// The color `variable` has, `None` when it is none, when only Sass can
-    /// compute it, or when its declarations disagree.
+    /// The color `variable` has, `None` when it is none, when it takes more of
+    /// Sass to compute it, or when its declarations disagree.
     pub fn color(&mut self, variable: &ResolvedVariable) -> Result<Option<Color>> {
-        self.resolve(variable, 0)
+        Ok(self.resolve(variable, 0)?.and_then(Value::color))
     }
 
-    fn resolve(&mut self, variable: &ResolvedVariable, depth: usize) -> Result<Option<Color>> {
+    fn resolve(&mut self, variable: &ResolvedVariable, depth: usize) -> Result<Option<Value>> {
         if depth > MAX_ALIASES {
             return Ok(None);
         }
@@ -59,7 +58,7 @@ impl<'a> VariableColors<'a> {
         }
     }
 
-    fn local(&mut self, target: &VariableTarget, depth: usize) -> Result<Option<Color>> {
+    fn local(&mut self, target: &VariableTarget, depth: usize) -> Result<Option<Value>> {
         let VariableTarget::Local(index) = target else {
             return Ok(None);
         };
@@ -72,46 +71,79 @@ impl<'a> VariableColors<'a> {
         {
             return Ok(None);
         }
-        let mut colors = Vec::new();
+        let mut values = Vec::new();
         for (position, binding) in resolution.variables.iter().enumerate() {
             if binding.target != *target
                 || binding.occurrence.kind != VariableOccurrenceKind::LocalBinding
             {
                 continue;
             }
-            let value = &binding.occurrence.value;
-            colors.push(match variable_name(value) {
-                // The value may name another local variable, so follow the
-                // variable written there instead of its name.
-                Some(_) => match resolution.variables.get(position + 1) {
-                    Some(alias) => self.resolve(alias, depth + 1)?,
-                    None => None,
-                },
-                None => parse_color(value),
-            });
+            // The value may name another local variable, so follow the
+            // variables written there instead of their names.
+            let mut written = resolution.variables[position + 1..].iter();
+            values.push(self.evaluate(&binding.occurrence.value, |colors, name| {
+                match written.next() {
+                    Some(variable) if variable.occurrence.name == name => {
+                        colors.resolve(variable, depth + 1)
+                    }
+                    _ => Ok(None),
+                }
+            })?);
         }
-        Ok(common(colors))
+        Ok(common(values))
     }
 
-    fn global(&mut self, source: ModuleSource, name: &str, depth: usize) -> Result<Option<Color>> {
+    fn global(&mut self, source: ModuleSource, name: &str, depth: usize) -> Result<Option<Value>> {
         if depth > MAX_ALIASES || source == ModuleSource::BuiltIn {
             return Ok(None);
         }
         let key = (source, normalize_variable_name(name));
-        if let Some(color) = self.globals.get(&key) {
-            return Ok(*color);
+        if let Some(value) = self.globals.get(&key) {
+            return Ok(*value);
         }
         let declarations = from_module(&key.0, self.variables.declarations(name)?);
-        let mut colors = Vec::new();
+        let mut values = Vec::new();
         for value in self.closest(&declarations) {
-            colors.push(match variable_name(value) {
-                Some(alias) => self.global(ModuleSource::Global, alias, depth + 1)?,
-                None => parse_color(value),
-            });
+            values.push(self.evaluate(value, |colors, name| {
+                colors.global(ModuleSource::Global, name, depth + 1)
+            })?);
         }
-        let color = common(colors);
-        self.globals.insert(key, color);
-        Ok(color)
+        let value = common(values);
+        self.globals.insert(key, value);
+        Ok(value)
+    }
+
+    /// What the text of a value stands for. `variable` looks up those in it,
+    /// in source order.
+    fn evaluate(
+        &mut self,
+        text: &str,
+        mut variable: impl FnMut(&mut Self, &str) -> Result<Option<Value>>,
+    ) -> Result<Option<Value>> {
+        let Some(expression) = Expression::parse(text) else {
+            return Ok(None);
+        };
+        for function in expression.functions() {
+            if self.is_own_function(function)? {
+                return Ok(None);
+            }
+        }
+        let mut values = Vec::new();
+        for name in expression.variables() {
+            let Some(value) = variable(self, name)? else {
+                return Ok(None);
+            };
+            values.push(value);
+        }
+        Ok(expression.evaluate(&mut values.into_iter()))
+    }
+
+    /// Whether the project defines the function `name` itself, which then
+    /// need not do what the one of Sass or Bootstrap does.
+    fn is_own_function(&self, name: &str) -> Result<bool> {
+        Ok(self.variables.functions(name)?.iter().any(|function| {
+            !filepath::to_slash(&function.file).ends_with("/bootstrap/scss/_functions.scss")
+        }))
     }
 
     /// The values of the declarations closest to the open file: its own,
@@ -165,7 +197,7 @@ impl<'a> VariableColors<'a> {
 fn is_independent_theme(path: &str) -> bool {
     let Some(theme) = std::fs::read(path)
         .ok()
-        .and_then(|source| serde_json::from_slice::<Value>(&source).ok())
+        .and_then(|source| serde_json::from_slice::<serde_json::Value>(&source).ok())
     else {
         return false;
     };
@@ -185,9 +217,9 @@ fn is_bootstrap(file: &str) -> bool {
     filepath::to_slash(file).contains("/app/storefront/vendor/")
 }
 
-/// The color all declarations agree on.
-fn common(colors: Vec<Option<Color>>) -> Option<Color> {
-    let mut colors = colors.into_iter();
-    let first = colors.next()??;
-    colors.all(|color| color == Some(first)).then_some(first)
+/// The value all declarations agree on.
+fn common(values: Vec<Option<Value>>) -> Option<Value> {
+    let mut values = values.into_iter();
+    let first = values.next()??;
+    values.all(|value| value == Some(first)).then_some(first)
 }
