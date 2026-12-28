@@ -6,6 +6,7 @@ mod app_script;
 mod app_script_writer;
 mod choice;
 pub(crate) mod snippet_files;
+mod theme_texts;
 
 #[cfg(test)]
 mod tests;
@@ -18,3 +19,4 @@ pub(crate) use choice::{
     CHANGE_FILTER_CHOICE, CHANGE_WRITER_CHOICE, ChoiceCorrection, filter_inspection,
 };
 pub use snippet_files::{ADD_MISSING_SNIPPETS_FIX_ID, new_snippet_files};
+pub use theme_texts::{MOVE_THEME_TEXTS_FIX_ID, new_theme_texts};

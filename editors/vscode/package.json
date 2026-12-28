@@ -27,6 +27,7 @@
     "onLanguage:twig",
     "onLanguage:vue",
     "onLanguage:yaml",
+    "onLanguage:json",
     "onLanguage:dotenv",
     "onLanguage:dockerfile",
     "workspaceContains:.env",

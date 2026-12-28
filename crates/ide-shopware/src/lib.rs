@@ -17,6 +17,7 @@ mod script_criteria;
 mod script_writer;
 mod script_xml;
 pub mod symbol;
+mod theme_texts;
 
 use std::sync::Arc;
 

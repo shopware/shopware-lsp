@@ -2089,6 +2089,13 @@ Some things are not known without a running shop:
   and SCSS-enabled `theme.json` fields
 - Twig `theme_config()` function key completion
 - Go-to-definition for theme config fields
+- `label` and `helpText` in a `theme.json` are reported
+  (`shopware.theme.deprecated-text`), because Shopware 6.8 no longer shows them.
+  A quick fix moves all of them into the theme's Administration snippet files
+  under the keys the theme manager builds, with the same result as
+  `bin/console theme:migrate-translations <theme> --strip`, but without a
+  running shop. The formatting of `theme.json` is kept. Themes that support a
+  version older than 6.7.1 still need the texts, so nothing is reported there.
 
 ### SCSS Variables
 - Completion after `$` of the variables a stylesheet can use: those declared in
@@ -2786,6 +2793,7 @@ whose name `ApiService` uses already gets the HTTP method appended
 | Diagnostic | Severity | File Types |
 |---|---|---|
 | Missing snippet keys | Error | Twig, JS/TS |
+| Labels and help texts in theme.json | Warning | JSON |
 | Missing Symfony route | Error | PHP, Twig |
 | Missing icons in `sw_icon` | Error | Twig |
 | Missing required component props | Warning | Twig (admin) |

@@ -51,6 +51,12 @@ impl ThemeConfigIndexer {
     }
 }
 
+impl swlsp_store::Revisioned for ThemeConfigIndexer {
+    fn revision(&self) -> u64 {
+        self.repository.revision()
+    }
+}
+
 struct PreparedThemeFields(BTreeMap<String, ThemeConfigField>);
 
 impl ThemeConfigIndexer {

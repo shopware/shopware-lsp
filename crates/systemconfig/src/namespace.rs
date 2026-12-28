@@ -60,6 +60,24 @@ fn namespace_from_composer_json(composer_path: &Path, stem: &str) -> Result<Stri
     Ok(format!("{plugin_name}.config"))
 }
 
+/// The technical name of the extension around `directory`: the name in its
+/// app manifest or the short name of its plugin class. `None` without either.
+pub fn extension_name(directory: &Path) -> Option<String> {
+    let name = directory.ancestors().find_map(|directory| {
+        let manifest = directory.join("manifest.xml");
+        if manifest.is_file() {
+            return Some(namespace_from_manifest_xml(&manifest).ok());
+        }
+        let composer = std::fs::read(directory.join("composer.json")).ok()?;
+        let composer = serde_json::from_slice(&composer).ok();
+        Some(composer.and_then(|composer: Value| {
+            let class = composer_plugin_class(&composer).ok()?;
+            Some(class.rsplit('\\').next().unwrap_or(class).to_owned())
+        }))
+    })?;
+    name.filter(|name| !name.is_empty())
+}
+
 /// Validates the composer.json shape: `name` and `extra.shopware-plugin-class` must
 /// be strings (or null), `extra` an object (or null).
 fn composer_plugin_class(composer: &Value) -> Result<&str> {

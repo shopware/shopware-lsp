@@ -43,6 +43,10 @@ pub(crate) fn register(
         Some(dal.clone()),
     )));
     add(new_snippet_files());
+    add(new_theme_texts(crate::theme_texts::Themes {
+        index: s.require::<swlsp_theme::ThemeConfigIndexer>(),
+        versions: s.value::<swlsp_shopware::SupportedVersions>().clone(),
+    }));
     add(hint_inspection(diagnostics::Project::new(
         diagnostics::CoreSnippets(snippets),
     )));
