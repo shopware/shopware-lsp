@@ -31,7 +31,7 @@ domain). The list covers every release target.
 
 | License | Crates |
 |---|---:|
-| MIT License | 347 |
+| MIT License | 349 |
 | Unicode License v3 | 20 |
 | Apache License 2.0 | 7 |
 | ISC License | 5 |
@@ -4398,6 +4398,7 @@ Used by:
 - [swlsp-ide-twig-diagnostics 0.1.0](https://crates.io/crates/swlsp-ide-twig-diagnostics)
 - [swlsp-indexer 0.1.0](https://crates.io/crates/swlsp-indexer)
 - [swlsp-integration 0.1.0](https://crates.io/crates/swlsp-integration)
+- [swlsp-js-rewrite 0.1.0](https://crates.io/crates/swlsp-js-rewrite)
 - [swlsp-language 0.1.0](https://crates.io/crates/swlsp-language)
 - [swlsp-lsp 0.1.0](https://crates.io/crates/swlsp-lsp)
 - [swlsp-lsp-phpanalysis 0.1.0](https://crates.io/crates/swlsp-lsp-phpanalysis)
@@ -4457,6 +4458,7 @@ Used by:
 - [swlsp-translation 0.1.0](https://crates.io/crates/swlsp-translation)
 - [swlsp-twig 0.1.0](https://crates.io/crates/swlsp-twig)
 - [swlsp-twig-model 0.1.0](https://crates.io/crates/swlsp-twig-model)
+- [swlsp-twig-rewrite 0.1.0](https://crates.io/crates/swlsp-twig-rewrite)
 - [swlsp-twigcomponent 0.1.0](https://crates.io/crates/swlsp-twigcomponent)
 - [swlsp-uriutil 0.1.0](https://crates.io/crates/swlsp-uriutil)
 - [swlsp-validation 0.1.0](https://crates.io/crates/swlsp-validation)
