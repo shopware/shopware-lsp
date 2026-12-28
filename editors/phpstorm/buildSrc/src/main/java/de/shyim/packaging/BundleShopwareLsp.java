@@ -17,7 +17,7 @@ public abstract class BundleShopwareLsp extends DefaultTask {
     @InputFile public abstract RegularFileProperty getManifest();
     @OutputDirectory public abstract DirectoryProperty getOutputDirectory();
     @LocalState public abstract DirectoryProperty getDownloadDirectory();
-    @Input @Optional public abstract Property<Boolean> getAllowDownload();
+    @Input @org.gradle.api.tasks.Optional public abstract Property<Boolean> getAllowDownload();
 
     @TaskAction public void bundle() throws Exception {
         Properties manifest = new Properties();
