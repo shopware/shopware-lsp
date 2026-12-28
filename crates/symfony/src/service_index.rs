@@ -20,6 +20,7 @@ use crate::model::{
     ContainerTwigComponent, ContainerTwigGlobal, Location, Parameter, Service, ServicePrototype,
 };
 use crate::path_match::path_matches_config_pattern;
+use crate::tag_name::resolve_service_tags;
 use crate::util::Lowercase;
 use crate::workspace_symbols::add_service_workspace_symbols;
 
@@ -512,6 +513,7 @@ impl ServiceIndex {
         if self.container_exists() {
             append(&mut self.container.get_all_service_definitions().into_iter());
         }
+        self.resolve_tags(&mut result);
         result.sort_by(|left, right| left.id.cmp(&right.id));
         Ok(result)
     }
@@ -520,14 +522,14 @@ impl ServiceIndex {
     pub fn get_service_by_id(&self, id: &str) -> Result<Option<Service>> {
         let services = self.services.get_values_view(id)?;
         if let Some(service) = services.first() {
-            return Ok(Some(self.with_resolved_instanceof_tags(service.clone())));
+            return Ok(Some(self.with_resolved_tags(service.clone())));
         }
         if let Some(service) = self
             .expanded_prototype_services()?
             .iter()
             .find(|service| service.id == id)
         {
-            return Ok(Some(self.with_resolved_instanceof_tags(service.clone())));
+            return Ok(Some(self.with_resolved_tags(service.clone())));
         }
         if self.container_exists() {
             return Ok(self.container.get_service_by_id(id));
@@ -620,11 +622,21 @@ impl ServiceIndex {
             }
             result.push(service.clone());
         }
+        self.resolve_tags(&mut result);
         result.sort_by_cached_key(|service| service.id.lowercase());
         Ok(result)
     }
 
-    fn with_resolved_instanceof_tags(&self, mut service: Service) -> Service {
+    /// Replaces the tags named by a constant by their names.
+    pub(crate) fn resolve_tags(&self, services: &mut [Service]) {
+        let php = self.php_index();
+        for service in services {
+            resolve_service_tags(service, php.as_ref());
+        }
+    }
+
+    fn with_resolved_tags(&self, mut service: Service) -> Service {
+        self.resolve_tags(std::slice::from_mut(&mut service));
         if service.instanceof_tags.is_empty() || service.class.is_empty() {
             return service;
         }
@@ -715,6 +727,7 @@ impl ServiceIndex {
             }
         }
         let mut services: Vec<Service> = expanded.into_values().collect();
+        self.resolve_tags(&mut services);
         services.sort_by(|left, right| left.id.cmp(&right.id));
         let services = Arc::new(tags::ExpandedPrototypes::new(services));
         cache.expanded = Some(services.clone());

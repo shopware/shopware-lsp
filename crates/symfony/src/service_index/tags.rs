@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use swlsp_php::PhpIndex;
 use swlsp_store::Result;
 
+use crate::tag_name::resolve_tag_name;
+
 use super::{PathWrites, Service, ServiceIndex, ServicePrototype};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -110,13 +112,29 @@ impl ExpandedPrototypes {
 impl ServiceIndex {
     /// All declared tag names, including conditional and prototype tags.
     pub fn get_all_tags(&self) -> Result<Vec<String>> {
-        self.tags.get_all_keys()
+        let php = self.php_index();
+        let mut names: Vec<String> = self
+            .tags
+            .get_all_keys_view()?
+            .iter()
+            .filter_map(|tag| resolve_tag_name(tag, php.as_ref()))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        Ok(names)
     }
 
     /// Service IDs with this tag, in bytewise order.
     pub fn get_services_by_tag(&self, tag_name: &str) -> Result<Vec<String>> {
-        let candidates = self.tags.get_values_view(tag_name)?;
         let php = self.php_index();
+        let mut candidates = self.tags.get_values_view(tag_name)?.to_vec();
+        for constant in self.tags.get_all_keys_view()?.iter() {
+            if constant != tag_name
+                && resolve_tag_name(constant, php.as_ref()).as_deref() == Some(tag_name)
+            {
+                candidates.extend(self.tags.get_values_view(constant)?.iter().cloned());
+            }
+        }
         let mut ids: Vec<_> = candidates
             .iter()
             .flat_map(|group| group.matching_ids(php.as_ref()))

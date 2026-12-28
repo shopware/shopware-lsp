@@ -24,6 +24,7 @@ use crate::php_service_method_reference::{
     unique_service_method_references,
 };
 use crate::reference::parse_service_reference;
+use crate::tag_name::php_tag_name;
 use crate::util::numeric_index;
 use crate::util::{clean_path, configured_service_bool, dir_path, join_path, line_at};
 
@@ -479,7 +480,7 @@ impl PhpServiceEvaluator<'_> {
             if !self.call_targets_service_configurator(&call, "load") {
                 continue;
             }
-            if let Some(tag) = self.argument_value(&call, 0) {
+            if let Some(tag) = self.tag_name(&call) {
                 self.add_tag_priority(&mut prototype.tag_priorities, &tag, &call);
                 prototype.tags.insert(tag, String::new());
             }
@@ -592,6 +593,12 @@ impl PhpServiceEvaluator<'_> {
             return None;
         }
         static_php_value(&expression, self.resolver, self.path)
+    }
+
+    /// The tag of `->tag('name')` or `->tag(Contract::TAG)`.
+    pub(crate) fn tag_name(&self, call: &SyntaxNode) -> Option<String> {
+        let expression = phpquery::argument_value_text(call, 0);
+        php_tag_name(&expression, self.resolver, self.path)
     }
 
     pub(crate) fn line(&self, node: &SyntaxNode) -> u32 {
@@ -1163,12 +1170,12 @@ fn wrapped_by_parentheses(expression: &str) -> bool {
     depth == 0
 }
 
-fn is_php_name(value: &str) -> bool {
+pub(crate) fn is_php_name(value: &str) -> bool {
     let value = value.strip_prefix('\\').unwrap_or(value);
     !value.is_empty() && value.split('\\').all(is_php_identifier)
 }
 
-fn is_php_identifier(value: &str) -> bool {
+pub(crate) fn is_php_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.char_indices().all(|(index, character)| {
             character == '_'

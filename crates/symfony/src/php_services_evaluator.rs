@@ -120,7 +120,7 @@ impl PhpServiceEvaluator<'_> {
             if !self.call_has_configurator(&phpquery::call_name(&call), "defaults") {
                 continue;
             }
-            if let Some(tag) = self.argument_value(&call, 0) {
+            if let Some(tag) = self.tag_name(&call) {
                 let mut priorities = std::mem::take(&mut self.default_priorities);
                 self.add_tag_priority(&mut priorities, &tag, &call);
                 self.default_priorities = priorities;
@@ -142,7 +142,7 @@ impl PhpServiceEvaluator<'_> {
             if !self.call_has_configurator(&phpquery::call_name(&call), "instanceof") {
                 continue;
             }
-            if let Some(tag) = self.argument_value(&call, 0) {
+            if let Some(tag) = self.tag_name(&call) {
                 self.instanceof_tags.insert(tag, type_name.clone());
             }
         }
@@ -209,7 +209,7 @@ impl PhpServiceEvaluator<'_> {
         }
         for call in method_calls(calls, "tag") {
             if targets(&call)
-                && let Some(tag) = self.argument_value(&call, 0)
+                && let Some(tag) = self.tag_name(&call)
             {
                 self.add_tag_priority(&mut service.tag_priorities, &tag, &call);
                 service.tags.insert(tag, String::new());

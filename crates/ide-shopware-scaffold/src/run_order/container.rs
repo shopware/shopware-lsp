@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 
+use swlsp_extension::ExtensionIndexer;
 use swlsp_lsp::{BoxError, Context, DocumentResolver};
 use swlsp_parser_php::query as phpquery;
 use swlsp_php::{NameResolver, PhpIndex};
@@ -10,10 +11,11 @@ use swlsp_php_resolver::MemberResolver;
 use swlsp_php_semantic::{Attribute, AttributeValue, AttributeValueKind, Snapshot};
 use swlsp_php_types::Kind;
 use swlsp_shopware_dal::in_test_directory;
-use swlsp_symfony::{Service, ServiceIndex};
+use swlsp_symfony::{Service, ServiceIndex, resolve_tag_name};
 use swlsp_textutil::{eq_ignore_case, lowercase};
 use swlsp_uriutil::file_uri;
 
+use super::activity::Activity;
 use crate::extension_points::contract::vendor;
 use crate::extension_points::cursor::is_own;
 
@@ -59,7 +61,11 @@ struct Autoconfigured {
 }
 
 pub(super) struct Container {
+    pub activity: Activity,
+    /// Also those of inactive plugins, which only `disabled` leads to.
     pub services: Vec<Service>,
+    /// The services of inactive plugins.
+    disabled: BTreeSet<usize>,
     by_id: HashMap<String, usize>,
     by_class: HashMap<String, Vec<usize>>,
     /// By the ID of the decorated service.
@@ -80,17 +86,21 @@ impl Container {
     pub(super) fn read(
         ctx: &Context,
         index: &ServiceIndex,
+        extensions: &ExtensionIndexer,
         php: &PhpIndex,
         documents: &dyn DocumentResolver,
     ) -> Result<Container, BoxError> {
         let mut result = Container {
+            activity: Activity::read(index, extensions, php),
             services: Vec::new(),
+            disabled: BTreeSet::new(),
             by_id: HashMap::new(),
             by_class: HashMap::new(),
             decorators: HashMap::new(),
             autoconfigured: autoconfigured(ctx, php, documents),
         };
         let compiled = index.get_all_service_definitions()?;
+        let mut switched_off = BTreeSet::new();
         for mut service in index.service_definitions()?.into_iter().chain(compiled) {
             ctx.check()?;
             // The compiled container adds IDs of its own.
@@ -128,6 +138,14 @@ impl Container {
                 decorator_attribute(php, &mut service);
             }
             let position = result.services.len();
+            if result.activity.inactive_plugin(&service.path).is_some() {
+                // The second list repeats the services of the first.
+                if switched_off.insert((lowercase(&service.id), service.path.clone())) {
+                    result.disabled.insert(position);
+                    result.services.push(service);
+                }
+                continue;
+            }
             result.by_id.insert(lowercase(&service.id), position);
             if !service.class.is_empty() {
                 let class = lowercase(&service.class);
@@ -164,6 +182,25 @@ impl Container {
         self.by_class
             .get(&lowercase(class))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// The services the container has, without those of inactive plugins.
+    pub(super) fn active(&self) -> impl Iterator<Item = (usize, &Service)> {
+        self.services
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !self.disabled.contains(position))
+    }
+
+    /// The services of inactive plugins.
+    pub(super) fn disabled(&self) -> impl Iterator<Item = usize> {
+        self.disabled.iter().copied()
+    }
+
+    pub(super) fn disabled_of_class(&self, class: &str) -> Vec<usize> {
+        self.disabled()
+            .filter(|service| eq_ignore_case(&self.services[*service].class, class))
+            .collect()
     }
 
     pub(super) fn rank(&self, service: usize) -> Rank {
@@ -219,7 +256,7 @@ impl Container {
     /// an alias wraps the calls made through the alias.
     pub(super) fn widest_stack(&self, id: &str, php: &PhpIndex) -> Vec<usize> {
         let mut widest = self.stack(id, php);
-        for alias in &self.services {
+        for (_, alias) in self.active() {
             if !alias.alias_target.is_empty()
                 && eq_ignore_case(&alias.alias_target, id)
                 && self.decorators.contains_key(&lowercase(&alias.id))
@@ -251,7 +288,9 @@ impl Container {
                     if is_attribute(attribute, "AutowireIterator")
                         || is_attribute(attribute, "TaggedIterator")
                     {
-                        let tag = argument(attribute, "tag", 0).map(text).unwrap_or_default();
+                        let tag = argument(attribute, "tag", 0)
+                            .map(|tag| tag_name(tag, &service.class, php))
+                            .unwrap_or_default();
                         if !tag.is_empty() {
                             result.push((tag, parameter.name.to_string()));
                         }
@@ -270,9 +309,8 @@ impl Container {
 
     /// Whether the configuration of any service iterates over `tag`.
     pub(super) fn is_iterated(&self, tag: &str) -> bool {
-        self.services
-            .iter()
-            .any(|service| service.iterates.iter().any(|iterated| iterated.tag == tag))
+        self.active()
+            .any(|(_, service)| service.iterates.iter().any(|iterated| iterated.tag == tag))
     }
 
     /// The tags of a service and their configured priorities.
@@ -301,7 +339,7 @@ impl Container {
         }
         // Tags of the class itself come before those of its parents.
         let snapshot = php.semantic_snapshot();
-        for attribute in inherited_attributes(&snapshot, &service.class, !decorator) {
+        for (owner, attribute) in inherited_attributes(&snapshot, &service.class, !decorator) {
             if !is_attribute(&attribute, "AutoconfigureTag") {
                 continue;
             }
@@ -309,9 +347,9 @@ impl Container {
                 .into_iter()
                 .flat_map(|attributes| &attributes.items)
                 .find(|item| item.key.value.as_str() == "priority")
-                .map(|item| text(&item.value))
+                .map(|item| text_in(&item.value, &owner))
                 .unwrap_or_default();
-            let tag = argument(&attribute, "name", 0).map(text);
+            let tag = argument(&attribute, "name", 0).map(|name| tag_name(name, &owner, php));
             add(&tag.unwrap_or_default(), &priority);
         }
         for rule in &self.autoconfigured {
@@ -332,7 +370,7 @@ impl Container {
         php: &PhpIndex,
     ) -> Result<Vec<Tagged>, BoxError> {
         let mut result: Vec<Tagged> = Vec::new();
-        for (position, service) in self.services.iter().enumerate() {
+        for (position, service) in self.active() {
             ctx.check()?;
             if !service.alias_target.is_empty()
                 || !(service.autoconfigure
@@ -362,17 +400,33 @@ impl Container {
             result.push(Tagged {
                 service: *outermost,
                 wraps: wraps.to_vec(),
-                priority: if configured.is_empty() {
-                    default_priority(php, &self.services[owner])
-                } else {
-                    priority(&configured, php)
-                },
+                priority: self.tag_priority(owner, &configured, php),
             });
         }
         result.sort_by_cached_key(|tagged| {
             (Reverse(tagged.priority.value), self.rank(tagged.service))
         });
         Ok(result)
+    }
+
+    /// The services of inactive plugins that would have `tag`.
+    pub(super) fn disabled_with_tag(&self, tag: &str, php: &PhpIndex) -> Vec<(usize, Priority)> {
+        self.disabled()
+            .filter(|service| self.services[*service].alias_target.is_empty())
+            .filter_map(|service| {
+                let tags = self.tags(service, php);
+                let (_, configured) = tags.into_iter().find(|(name, _)| name == tag)?;
+                Some((service, self.tag_priority(service, &configured, php)))
+            })
+            .collect()
+    }
+
+    fn tag_priority(&self, service: usize, configured: &str, php: &PhpIndex) -> Priority {
+        if configured.is_empty() {
+            default_priority(php, &self.services[service])
+        } else {
+            priority(configured, php)
+        }
     }
 }
 
@@ -504,9 +558,30 @@ fn text(value: &AttributeValue) -> String {
     }
 }
 
-/// The attributes of a class, with `parents` also those of everything it
-/// extends or implements.
-fn inherited_attributes(snapshot: &Snapshot, class: &str, parents: bool) -> Vec<Attribute> {
+/// The `text` of a value in an attribute of the class `owner`.
+fn text_in(value: &AttributeValue, owner: &str) -> String {
+    let text = text(value);
+    match text.split_once("::") {
+        Some((class, constant)) if matches!(lowercase(class).as_str(), "self" | "static") => {
+            format!("{owner}::{constant}")
+        }
+        _ => text,
+    }
+}
+
+/// A tag in an attribute of the class `owner`: a string or a constant.
+fn tag_name(value: &AttributeValue, owner: &str, php: &PhpIndex) -> String {
+    let name = text_in(value, owner);
+    resolve_tag_name(&name, Some(php)).unwrap_or(name)
+}
+
+/// The attributes of a class, each with the class it stands at. With
+/// `parents` also those of everything the class extends or implements.
+fn inherited_attributes(
+    snapshot: &Snapshot,
+    class: &str,
+    parents: bool,
+) -> Vec<(String, Attribute)> {
     let Some(view) = snapshot.class_views(class).into_iter().next() else {
         return Vec::new();
     };
@@ -514,7 +589,14 @@ fn inherited_attributes(snapshot: &Snapshot, class: &str, parents: bool) -> Vec<
         .hierarchy_views(view)
         .into_iter()
         .take(if parents { usize::MAX } else { 1 })
-        .flat_map(|owner| owner.materialize_stored().attributes().to_vec())
+        .flat_map(|owner| {
+            let owner = owner.materialize_stored();
+            let name = owner.fully_qualified.to_string();
+            let attributes = owner.attributes().to_vec();
+            attributes
+                .into_iter()
+                .map(move |attribute| (name.clone(), attribute))
+        })
         .collect()
 }
 
@@ -565,7 +647,14 @@ fn autoconfigured(
                 .unwrap_or_default();
             result.push(Autoconfigured {
                 ty: ty.clone(),
-                tag: phpquery::string_value(&tag),
+                tag: match tag.text().to_string().trim().split_once("::") {
+                    Some((class, constant)) => {
+                        let class = resolver.resolve(class);
+                        let tag = format!("{}::{constant}", class.trim_start_matches('\\'));
+                        resolve_tag_name(&tag, Some(php)).unwrap_or(tag)
+                    }
+                    None => phpquery::string_value(&tag),
+                },
                 priority,
             });
         }

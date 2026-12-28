@@ -16,6 +16,7 @@ use crate::php_services::{
     sort_services, static_php_value,
 };
 use crate::reference::parse_service_reference;
+use crate::tag_name::php_tag_name;
 use crate::util::{configured_service_bool, line_at};
 
 pub(crate) fn parse_php_array_service_config(
@@ -412,20 +413,26 @@ fn php_array_tags(array: Option<&SyntaxNode>, resolver: &NameResolver, path: &st
         let value = phpquery::array_item_value(&item);
         if let Some(config) = php_array_node(value.clone()) {
             let name_node = php_array_option_value(Some(&config), "name", resolver, path);
-            let name = php_array_static_value(name_node.as_ref(), resolver, path);
-            if !name.is_empty() {
+            if let Some(name) = php_array_tag_name(name_node.as_ref(), resolver, path) {
                 let priority = php_array_priority(Some(&config), resolver, path);
                 add_priority(&mut result.priorities, &name, priority);
                 result.names.insert(name, String::new());
             }
             continue;
         }
-        let name = php_array_static_value(value.as_ref(), resolver, path);
-        if !name.is_empty() {
+        if let Some(name) = php_array_tag_name(value.as_ref(), resolver, path) {
             result.names.insert(name, String::new());
         }
     }
     result
+}
+
+fn php_array_tag_name(
+    node: Option<&SyntaxNode>,
+    resolver: &NameResolver,
+    path: &str,
+) -> Option<String> {
+    php_tag_name(&node?.text_string(), resolver, path)
 }
 
 fn php_array_options(
