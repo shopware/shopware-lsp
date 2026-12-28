@@ -8,9 +8,9 @@
 use std::path::Path;
 
 use swlsp_parser_scss::query;
-use swlsp_parser_scss::syntax::{SCSS_AT_RULE, TK_AT_KEYWORD};
+use swlsp_parser_scss::syntax::{SCSS_STRING, TK_COMMA, TK_SEMICOLON};
 use swlsp_style::StyleArea;
-use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, SyntaxToken, TextSize};
+use swlsp_syntax::{SyntaxNode, SyntaxToken, TextSize};
 use swlsp_textutil::eq_ignore_case;
 use swlsp_uriutil::filepath;
 
@@ -30,36 +30,99 @@ const CORE_DIRECTORIES: [(&str, &str); 3] = [
 
 /// The URL of the import at `offset`.
 pub(crate) fn import_at(root: &SyntaxNode, offset: u32) -> Option<String> {
+    file_url(&import_string_at(root, offset)?.0)
+}
+
+/// The string of the import at `offset`, with its token.
+pub(crate) fn import_string_at(
+    root: &SyntaxNode,
+    offset: u32,
+) -> Option<(SyntaxNode, SyntaxToken)> {
     let string = root
         .token_at_offset(TextSize::from(offset))
         .find_map(|token: SyntaxToken| query::string_at(&token.parent()?))?;
     // Not on the space in front of it, which belongs to the same node.
     let token = query::string_token(&string)?;
-    if !token
+    (token
         .text_range()
         .contains_inclusive(TextSize::from(offset))
-    {
-        return None;
-    }
-    let parent = string.parent()?;
-    let is_import = parent.kind() == SCSS_AT_RULE
-        && parent
-            .child_token_of_kind(TK_AT_KEYWORD)
-            .is_some_and(|keyword| {
-                ["@import", "@use", "@forward"]
-                    .iter()
-                    .any(|name| eq_ignore_case(keyword.text(), name))
-            });
-    if !is_import && !query::string_in_function(&string, &["load-css"]) {
-        return None;
-    }
-    query::string_value(&string).filter(|url| {
+        && query::is_import_url(&string))
+    .then_some((string, token))
+}
+
+/// The URL in `string` when it names a file that can be looked up.
+fn file_url(string: &SyntaxNode) -> Option<String> {
+    query::string_value(string).filter(|url| {
         !url.is_empty()
             && !url.contains("#{")
             // Another origin, or a module of Sass itself (`sass:math`).
             && !url.contains(':')
-            && !url.starts_with("//")
+            && !url.starts_with('/')
     })
+}
+
+/// The URLs Sass has to find a stylesheet for, each with its string.
+pub(crate) fn loaded_urls(root: &SyntaxNode) -> Vec<(SyntaxToken, String)> {
+    query::nodes(root, &[SCSS_STRING])
+        .into_iter()
+        .filter(|string| query::is_import_url(string) && !stays_css_import(string))
+        .filter_map(|string| Some((query::string_token(&string)?, file_url(&string)?)))
+        .collect()
+}
+
+/// Whether Sass writes the `@import` of `string` to the CSS instead of
+/// loading a file: one of a `.css` file or with a media query.
+fn stays_css_import(string: &SyntaxNode) -> bool {
+    let Some(keyword) = query::import_keyword(string) else {
+        return false;
+    };
+    if !eq_ignore_case(keyword.text(), "@import") {
+        return false;
+    }
+    let next = std::iter::successors(string.next_sibling_or_token(), |element| {
+        element.next_sibling_or_token()
+    })
+    .find(|element| !element.kind().is_trivia());
+    query::string_value(string).is_some_and(|url| url.ends_with(".css"))
+        || next.is_some_and(|next| !matches!(next.kind(), TK_COMMA | TK_SEMICOLON))
+}
+
+/// Whether the build certainly fails to find `url`, which does not resolve.
+///
+/// A URL can lead to a place that is not known here, such as a package that
+/// is not installed. So where it is not relative, a directory it can start
+/// from must at least contain the first directory it names.
+pub(crate) fn is_missing(project_root: &str, path: &str, url: &str) -> bool {
+    let directory = filepath::dir(path);
+    if url.starts_with('.') {
+        // Generated and installed files may not be there yet.
+        let generated = url.split('/').any(|part| {
+            matches!(
+                part,
+                "node_modules" | "vendor" | "dist" | "build" | "public"
+            )
+        });
+        return !generated || Path::new(&filepath::dir(&join(&directory, url))).is_dir();
+    }
+    let Some(area) = StyleArea::of(path) else {
+        return false;
+    };
+    let aliased = aliases(project_root, path).iter().any(|alias| {
+        alias
+            .below(url)
+            .is_some_and(|rest| contains_first_directory(&alias.directory, rest))
+    });
+    if aliased || url.starts_with('~') {
+        return aliased;
+    }
+    // The Administration also finds the main stylesheet of a package.
+    (url.contains('/') || area == StyleArea::Storefront)
+        && contains_first_directory(&directory, url)
+}
+
+fn contains_first_directory(directory: &str, url: &str) -> bool {
+    let first = url.split_once('/').map_or("", |(first, _)| first);
+    Path::new(&join(directory, first)).is_dir()
 }
 
 /// The file `url` loads in the stylesheet at `path`.
@@ -71,52 +134,112 @@ pub(crate) fn resolve_import(project_root: &str, path: &str, url: &str) -> Optio
         return Some(file);
     }
     let name = url.strip_prefix('~').unwrap_or(url);
-    let in_shopware = match StyleArea::of(path) {
-        Some(StyleArea::Administration) => administration_file(project_root, path, name),
-        _ => storefront_file(project_root, path, url, name),
-    };
-    in_shopware.or_else(|| package_file(project_root, &directory, name))
-}
-
-/// The aliases of the Administration's Vite configuration: `~scss/` for its
-/// shared styles and `src/` for its sources.
-fn administration_file(project_root: &str, path: &str, name: &str) -> Option<String> {
-    let (alias, rest) = name.split_once('/')?;
-    let below = match alias {
-        "scss" => "Resources/app/administration/src/app/assets/scss",
-        "src" => "Resources/app/administration/src",
-        _ => return None,
-    };
-    core_directories(project_root, path, |(administration, _)| administration)
-        .find_map(|core| stylesheet(&join(&core, below), rest))
-}
-
-/// The `resolve` aliases of the extension's own and the Storefront's
-/// `theme.json`, then the load paths of Storefront component styles.
-fn storefront_file(project_root: &str, path: &str, url: &str, name: &str) -> Option<String> {
-    let resources = resources_directory(path);
-    let cores: Vec<String> =
-        core_directories(project_root, path, |(_, storefront)| storefront).collect();
-    if url.starts_with('~') {
-        return resources
-            .into_iter()
-            .chain(cores.iter().map(|core| join(core, "Resources")))
-            .find_map(|resources| {
-                let theme = std::fs::read(join(&resources, "theme.json")).ok()?;
-                swlsp_theme::style_aliases(&String::from_utf8_lossy(&theme))
-                    .into_iter()
-                    .find_map(|(alias, target)| {
-                        let rest = name.strip_prefix(&alias)?.strip_prefix('/')?;
-                        stylesheet(&join(&resources, &target), rest)
-                    })
-            });
-    }
-    cores.iter().find_map(|core| {
-        ["vendor", "src/scss"].iter().find_map(|load_path| {
-            let directory = join(&join(core, "Resources/app/storefront"), load_path);
-            stylesheet(&directory, name)
+    let aliased = aliases(project_root, path)
+        .iter()
+        .find_map(|alias| stylesheet(&alias.directory, alias.below(url)?));
+    aliased
+        .or_else(|| {
+            if url.starts_with('~') {
+                return None;
+            }
+            load_paths(project_root, path)
+                .iter()
+                .find_map(|load_path| stylesheet(load_path, name))
         })
-    })
+        .or_else(|| package_file(project_root, &directory, name))
+}
+
+/// A first part of a URL that stands for a directory.
+pub(crate) struct Alias {
+    /// `~scss`, or `src` without a tilde.
+    pub name: String,
+    pub directory: String,
+}
+
+impl Alias {
+    /// The rest of `url` when it starts with this alias.
+    fn below<'a>(&self, url: &'a str) -> Option<&'a str> {
+        url.strip_prefix(&self.name)?.strip_prefix('/')
+    }
+}
+
+/// The aliases the build of the stylesheet at `path` knows.
+///
+/// In the Administration, its Vite configuration has `~scss/` for the shared
+/// styles and `src/` for the sources. In the Storefront, they are the
+/// `resolve` entries in the `theme.json` of the extension and the Storefront.
+pub(crate) fn aliases(project_root: &str, path: &str) -> Vec<Alias> {
+    if StyleArea::of(path) == Some(StyleArea::Administration) {
+        const SOURCES: &str = "Resources/app/administration/src";
+        return core_directories(project_root, path, |(administration, _)| administration)
+            .flat_map(|core| {
+                let sources = join(&core, SOURCES);
+                let shared = join(&sources, "app/assets/scss");
+                [
+                    ("~scss", shared),
+                    ("src", sources.clone()),
+                    ("~src", sources),
+                ]
+            })
+            .map(|(name, directory)| Alias {
+                name: name.to_owned(),
+                directory,
+            })
+            .collect();
+    }
+    let cores = core_directories(project_root, path, |(_, storefront)| storefront);
+    let mut result = Vec::new();
+    for resources in resources_directory(path)
+        .into_iter()
+        .chain(cores.map(|core| join(&core, "Resources")))
+    {
+        let Ok(theme) = std::fs::read(join(&resources, "theme.json")) else {
+            continue;
+        };
+        for (alias, target) in swlsp_theme::style_aliases(&String::from_utf8_lossy(&theme)) {
+            result.push(Alias {
+                name: format!("~{alias}"),
+                directory: join(&resources, &target),
+            });
+        }
+    }
+    result
+}
+
+/// The directories in which the next part of a URL starting with `prefix`,
+/// which is empty or ends with a slash, is looked up.
+pub(crate) fn search_directories(project_root: &str, path: &str, prefix: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    if !prefix.starts_with('~') {
+        result.push(join(&filepath::dir(path), prefix));
+    }
+    result.extend(
+        aliases(project_root, path)
+            .iter()
+            .filter_map(|alias| Some(join(&alias.directory, alias.below(prefix)?))),
+    );
+    // Offered once a directory of them is typed: they hold whole libraries.
+    if !prefix.is_empty() && !prefix.starts_with(['.', '~']) {
+        result.extend(
+            load_paths(project_root, path)
+                .iter()
+                .map(|load_path| join(load_path, prefix)),
+        );
+    }
+    result
+}
+
+/// Where Storefront component styles find what is not next to them.
+pub(crate) fn load_paths(project_root: &str, path: &str) -> Vec<String> {
+    if StyleArea::of(path) == Some(StyleArea::Administration) {
+        return Vec::new();
+    }
+    core_directories(project_root, path, |(_, storefront)| storefront)
+        .flat_map(|core| {
+            ["vendor", "src/scss"]
+                .map(|load_path| join(&join(&core, "Resources/app/storefront"), load_path))
+        })
+        .collect()
 }
 
 /// A stylesheet of an npm package, from the closest `node_modules` up to the
@@ -186,6 +309,6 @@ fn stylesheet(directory: &str, url: &str) -> Option<String> {
         .find(|file| Path::new(file).is_file())
 }
 
-fn join(directory: &str, path: &str) -> String {
+pub(crate) fn join(directory: &str, path: &str) -> String {
     filepath::join(&[directory, &filepath::from_slash(path)])
 }

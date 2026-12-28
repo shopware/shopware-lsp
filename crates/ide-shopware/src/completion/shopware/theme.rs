@@ -46,6 +46,8 @@ impl CompletionProvider for ThemeCompletionProvider {
             return Vec::new();
         };
         match lower_ext(&request.params.text_document.uri).as_str() {
+            // The path of an import holds no variable.
+            ".scss" if swlsp_parser_scss::query::is_import_url(node) => Vec::new(),
             ".scss" => {
                 let Ok(fields) = self.index.all_theme_config_fields() else {
                     return Vec::new();

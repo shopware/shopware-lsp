@@ -13,7 +13,10 @@ pub use scss_callable::{
 pub use scss_css_variable::{
     SCSS_PREFER_CSS_VARIABLE_CODE, ScssCssVariableAnalyzer, ScssVariableSource,
 };
-pub use scss_import::{SCSS_IMPORT_EXTENSION_CODE, ScssImportExtensionAnalyzer};
+pub use scss_import::{
+    SCSS_IMPORT_EXTENSION_CODE, SCSS_IMPORT_MISSING_CODE, ScssImportExtensionAnalyzer,
+    ScssImportMissingAnalyzer,
+};
 pub use scss_variable::{
     SCSS_VARIABLE_UNKNOWN_CODE, ScssVariableAnalyzer, ScssVariableDeclarationProvider,
     ScssVariableIndexReadiness,

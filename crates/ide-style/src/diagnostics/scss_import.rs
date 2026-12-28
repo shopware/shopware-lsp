@@ -1,7 +1,9 @@
 //! `@import "~scss/…​.scss"` in the Administration: the shared SCSS
 //! resources are imported without their file extension (Shopware's
-//! `admin-stylelint-rules/wrong-scss-import`).
+//! `admin-stylelint-rules/wrong-scss-import`). And imports that lead to no
+//! file, for which Sass stops the build.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -9,11 +11,69 @@ use swlsp_lsp::{BoxError, Context, Problem, TextDocument};
 use swlsp_lsp_protocol::DiagnosticSeverity;
 use swlsp_parser_scss::query as scssquery;
 use swlsp_parser_scss::syntax::{SCSS_AT_RULE, SCSS_STRING, TK_AT_KEYWORD};
-use swlsp_syntax::SyntaxElement;
+use swlsp_syntax::{SyntaxElement, SyntaxToken};
 
-use crate::diagnostics::ProblemAnalyzer;
+use crate::diagnostics::{LookupError, ProblemAnalyzer};
+use crate::imports::{is_missing, loaded_urls, resolve_import};
 
 pub const SCSS_IMPORT_EXTENSION_CODE: &str = "scss.import.extension";
+
+pub const SCSS_IMPORT_MISSING_CODE: &str = "scss.import.missing";
+
+pub struct ScssImportMissingAnalyzer {
+    project_root: String,
+}
+
+impl ScssImportMissingAnalyzer {
+    pub fn new(project_root: impl Into<String>) -> Self {
+        Self {
+            project_root: project_root.into(),
+        }
+    }
+
+    /// The imports of `document` that lead to no file.
+    fn missing(&self, document: &TextDocument) -> Result<Vec<(SyntaxToken, String)>, BoxError> {
+        let Some(root) = document.root() else {
+            return Ok(Vec::new());
+        };
+        let path = swlsp_uriutil::path(&document.uri)
+            .map_err(|error| LookupError::new("resolve SCSS document path", error))?;
+        let mut urls = loaded_urls(&root);
+        urls.retain(|(_, url)| {
+            resolve_import(&self.project_root, &path, url).is_none()
+                && is_missing(&self.project_root, &path, url)
+        });
+        Ok(urls)
+    }
+}
+
+impl ProblemAnalyzer for ScssImportMissingAnalyzer {
+    /// The file system has no revision, so the outcome stands for it.
+    fn input_revision(&self, document: &TextDocument) -> Option<u64> {
+        let mut revision = DefaultHasher::new();
+        for (_, url) in self.missing(document).ok()? {
+            url.hash(&mut revision);
+        }
+        Some(revision.finish())
+    }
+
+    fn analyze(
+        &self,
+        ctx: &Context,
+        document: &Arc<TextDocument>,
+    ) -> Result<Vec<Problem>, BoxError> {
+        ctx.check()?;
+        let missing = self.missing(document)?.into_iter();
+        Ok(missing
+            .map(|(token, url)| Problem {
+                id: SCSS_IMPORT_MISSING_CODE.into(),
+                range: token.text_range(),
+                message: format!("Stylesheet '{url}' does not exist"),
+                ..Problem::default()
+            })
+            .collect())
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScssImportExtensionAnalyzer;

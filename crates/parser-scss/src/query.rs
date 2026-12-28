@@ -135,6 +135,26 @@ pub fn string_argument_in_function(node: &SyntaxNode, names: &[&str]) -> Option<
     string_at(node)
 }
 
+/// The keyword of the `@import`, `@use` or `@forward` that loads the URL in
+/// the string at `node`.
+pub fn import_keyword(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let rule = string_at(node)?.parent()?;
+    if rule.kind() != SCSS_AT_RULE {
+        return None;
+    }
+    child_token(&rule, |kind| kind == TK_AT_KEYWORD).filter(|keyword| {
+        ["@import", "@use", "@forward"]
+            .iter()
+            .any(|name| keyword.text().eq_ignore_ascii_case(name))
+    })
+}
+
+/// Whether the string at `node` is the URL of a stylesheet to load, in one of
+/// those rules or in `meta.load-css`.
+pub fn is_import_url(node: &SyntaxNode) -> bool {
+    import_keyword(node).is_some() || string_in_function(node, &["load-css"])
+}
+
 fn ancestor_or_self(node: &SyntaxNode, kind: Kind) -> Option<SyntaxNode> {
     node.ancestors().find(|current| current.kind() == kind)
 }
@@ -209,6 +229,19 @@ mod tests {
         let parse = parse("a: f(\"FLAG");
         let string = &nodes(&parse.root(), &[SCSS_STRING])[0];
         assert_eq!(string_value(string).as_deref(), Some("FLAG"));
+    }
+
+    #[test]
+    fn urls_of_stylesheets_to_load() {
+        let parse = parse(
+            "@import 'a', 'b'; @USE \"c\" with ($x: 'no'); @include meta.load-css('d'); .e { f: 'no'; }",
+        );
+        let urls: Vec<_> = nodes(&parse.root(), &[SCSS_STRING])
+            .iter()
+            .filter(|string| is_import_url(string))
+            .filter_map(string_value)
+            .collect();
+        assert_eq!(urls, ["a", "b", "c", "d"]);
     }
 
     #[test]
