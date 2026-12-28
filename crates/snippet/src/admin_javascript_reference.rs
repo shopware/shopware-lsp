@@ -18,7 +18,7 @@ pub fn admin_javascript_string_reference(node: &SyntaxNode) -> bool {
     {
         return is_whole_argument(&string);
     }
-    is_admin_module_snippet_property(&string)
+    is_admin_module_snippet_property(&string, false)
 }
 
 /// Complete static keys from every supported Administration JavaScript
@@ -38,7 +38,9 @@ pub fn admin_javascript_string_references(root: &SyntaxNode) -> Vec<SyntaxNode> 
         }
     }
     for string in root.descendants().filter(|node| node.kind() == JS_STRING) {
-        if is_static_admin_javascript_string(&string) && is_admin_module_snippet_property(&string) {
+        if is_static_admin_javascript_string(&string)
+            && is_admin_module_snippet_property(&string, true)
+        {
             result.push(string);
         }
     }
@@ -59,15 +61,20 @@ fn is_whole_argument(string: &SyntaxNode) -> bool {
         == 1
 }
 
-/// Module manifests often carry plain English descriptions instead of
-/// snippet keys; a snippet key never contains whitespace.
-fn looks_like_snippet_key(string: &SyntaxNode) -> bool {
+/// Module manifests often carry plain-text titles or brand names instead of
+/// snippet keys. Complete Administration snippet keys are always dot-separated
+/// without whitespace; cursor-position checks (e.g. completion) still allow a
+/// single-segment prefix while typing.
+fn looks_like_snippet_key(string: &SyntaxNode, require_dot: bool) -> bool {
     let value = query::string_value(string);
-    !value.is_empty() && !value.contains(char::is_whitespace)
+    if value.is_empty() || value.contains(char::is_whitespace) {
+        return false;
+    }
+    !require_dot || (value.contains('.') && !value.starts_with('.') && !value.ends_with('.'))
 }
 
-fn is_admin_module_snippet_property(string: &SyntaxNode) -> bool {
-    if !looks_like_snippet_key(string) {
+fn is_admin_module_snippet_property(string: &SyntaxNode, require_dot: bool) -> bool {
+    if !looks_like_snippet_key(string, require_dot) {
         return false;
     }
     let Some(property) = query::property_at(string) else {
@@ -210,12 +217,18 @@ Module.register('sw-demo', {
 Shopware.Module.register('sw-second', {
     title: 'sw-second.general.title',
 });
+Shopware.Module.register('mb-brand', {
+    title: 'mbDESIGN',
+    description: 'Brand.',
+    navigation: [{ label: 'mbDESIGN' }],
+});
 const unrelated = {
     title: 'ordinary.title',
     navigation: [{ label: 'ordinary.label' }],
 };
 "#;
-        let references = admin_javascript_string_references(&root(source));
+        let parsed = root(source);
+        let references = admin_javascript_string_references(&parsed);
         for reference in &references {
             assert!(admin_javascript_string_reference(reference));
         }
@@ -228,6 +241,13 @@ const unrelated = {
                 "sw-second.general.title"
             ]
         );
+        // Single-segment module title still acts as a cursor context (e.g. completion)
+        // while not being reported as a complete snippet reference.
+        let brand_title = parsed
+            .descendants()
+            .find(|node| node.kind() == JS_STRING && query::string_value(node) == "mbDESIGN")
+            .unwrap();
+        assert!(admin_javascript_string_reference(&brand_title));
     }
 
     #[test]

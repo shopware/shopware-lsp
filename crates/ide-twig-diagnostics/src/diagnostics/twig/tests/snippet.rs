@@ -113,8 +113,9 @@ this.$t(
 );
 this.$t({|admin.snippet.missing:'admin.missing'|}, { count: 1 });
 Module.register('demo', {
+    title: 'mbDESIGN',
     description: 'The module for creating content.',
-    navigation: [{ label: 'plain navigation text' }],
+    navigation: [{ label: 'plain navigation text' }, { label: 'mbDESIGN' }],
 });
 ",
     );
