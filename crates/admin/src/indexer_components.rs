@@ -4,6 +4,23 @@ use std::sync::Arc;
 
 use crate::*;
 
+/// The overrides sharing a component with one template.
+#[derive(Clone, Debug, Default)]
+pub struct ComponentOverrides {
+    /// The template belongs to an override, not to the component itself.
+    pub is_override: bool,
+    pub others: Vec<ComponentOverride>,
+}
+
+/// One `Component.override` registration with a template.
+#[derive(Clone, Debug, Default)]
+pub struct ComponentOverride {
+    /// The registering script.
+    pub file_path: String,
+    pub template_path: String,
+    pub blocks: Vec<OverrideBlock>,
+}
+
 fn sort_registrations(components: &mut [VueComponent], by_line: bool) {
     components.sort_by(|left, right| {
         let left_override = left.kind == ComponentRegistrationKind::Override;
@@ -214,6 +231,53 @@ impl AdminComponentIndexer {
                 .then_with(|| left.name.cmp(&right.name))
         });
         Ok(matches.into_iter().next())
+    }
+
+    /// The registrations `Component.override` adds to the component
+    /// `template_path` belongs to, without the one using that template, and
+    /// whether the template is such an override too.
+    pub fn get_component_overrides_for_template(
+        &self,
+        template_path: &str,
+    ) -> IndexResult<Option<ComponentOverrides>> {
+        let normalized_path = normalize_definition_path(template_path);
+        // The effective component has the template of its last override, so
+        // look the template up in the registrations.
+        self.ensure_template_component_catalog(&self.get_all_components_view()?)?;
+        let mut name = self.cached_template_component(&normalized_path);
+        if name.is_empty() {
+            let Some(owner) = self.get_component_registration_by_template_path(template_path)?
+            else {
+                return Ok(None);
+            };
+            name = owner.name;
+        }
+        let mut result = ComponentOverrides::default();
+        for component in self.get_component(&name)? {
+            let is_override = component.kind == ComponentRegistrationKind::Override;
+            let own_path = self.registration_template_path(&component)?;
+            if normalize_definition_path(&own_path) == normalized_path {
+                result.is_override |= is_override;
+            } else if is_override && !own_path.is_empty() {
+                let template_path = filepath::clean(&own_path);
+                result.others.push(ComponentOverride {
+                    blocks: self.override_blocks_of_template(&template_path)?,
+                    file_path: component.file_path,
+                    template_path,
+                });
+            }
+        }
+        result
+            .others
+            .sort_by(|left, right| left.template_path.cmp(&right.template_path));
+        Ok(Some(result))
+    }
+
+    fn override_blocks_of_template(&self, path: &str) -> IndexResult<Vec<OverrideBlock>> {
+        if let Some(template) = read_lock(&self.live).twig_templates.get(path) {
+            return Ok(template.override_blocks.clone());
+        }
+        Ok(self.override_blocks.get_values_by_path_view(path)?.to_vec())
     }
 
     /// The effective contract immediately before the registration owning

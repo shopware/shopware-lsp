@@ -101,22 +101,33 @@ impl ExtensionIndexer {
 
     /// The app whose root contains `path` most specifically.
     pub fn find_app_for_file(&self, path: &str) -> Result<Option<ShopwareExtension>> {
+        self.find_for_file(path, |extension| {
+            extension.kind == ShopwareExtensionType::App
+        })
+    }
+
+    /// The bundle or app whose root contains `path` most specifically.
+    pub fn find_extension_for_file(&self, path: &str) -> Result<Option<ShopwareExtension>> {
+        self.find_for_file(path, |_| true)
+    }
+
+    fn find_for_file(
+        &self,
+        path: &str,
+        accepts: impl Fn(&ShopwareExtension) -> bool,
+    ) -> Result<Option<ShopwareExtension>> {
         let extensions = self.get_all()?;
         let path = filepath::clean(path);
-        let mut best: Option<&ShopwareExtension> = None;
-        for current in extensions.iter() {
-            if current.kind != ShopwareExtensionType::App {
-                continue;
-            }
-            let root = filepath::clean(&current.path);
-            if filepath::rel_within(&root, &path).is_none() {
-                continue;
-            }
-            if best.is_none_or(|best| root.len() > best.path.len()) {
-                best = Some(current);
+        let mut best: Option<(usize, &ShopwareExtension)> = None;
+        for current in extensions.iter().filter(|extension| accepts(extension)) {
+            let root = filepath::clean(&current.root_path());
+            if filepath::rel_within(&root, &path).is_some()
+                && best.is_none_or(|(length, _)| root.len() > length)
+            {
+                best = Some((root.len(), current));
             }
         }
-        Ok(best.cloned())
+        Ok(best.map(|(_, extension)| extension.clone()))
     }
 
     pub fn find_by_name(&self, name: &str) -> Result<Option<ShopwareExtension>> {

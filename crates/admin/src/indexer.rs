@@ -20,6 +20,7 @@ const REPO_PRIVILEGE: u16 = 1 << 10;
 const REPO_USAGE: u16 = 1 << 11;
 const REPO_TYPE: u16 = 1 << 12;
 const REPO_CMS_CONSTANT: u16 = 1 << 13;
+const REPO_OVERRIDE_BLOCK: u16 = 1 << 14;
 
 /// Indexes Administration components, registries, usages and TypeScript
 /// types into namespaced repositories of the workspace store.
@@ -38,6 +39,8 @@ pub struct AdminComponentIndexer {
     pub(crate) privilege_index: DataIndexer<AdminPrivilege>,
     pub(crate) usage_index: DataIndexer<CompactAdminUsages>,
     pub(crate) type_index: DataIndexer<AdminTypeFile>,
+    /// Per template file, keyed by block name.
+    pub(crate) override_blocks: DataIndexer<OverrideBlock>,
     /// Per-file bitmask of repositories currently holding rows for that path,
     /// so empty writes to untouched repositories skip SQLite on cold indexing.
     indexed_repos: Arc<RwLock<HashMap<u128, u16>>>,
@@ -158,6 +161,12 @@ impl AdminComponentIndexer {
             usage_index: open(config_dir, store, "admin_usage.db", "admin.usages")?
                 .without_value_compression(),
             type_index: open(config_dir, store, "admin_type.db", "admin.types")?,
+            override_blocks: open(
+                config_dir,
+                store,
+                "admin_override_block.db",
+                "admin.override_blocks",
+            )?,
             indexed_repos: Arc::default(),
             template_cache: RwLock::default(),
             effective_cache: RwLock::default(),
@@ -195,6 +204,7 @@ impl AdminComponentIndexer {
         hydrate(&mut repos, &indexer.privilege_index, REPO_PRIVILEGE)?;
         hydrate(&mut repos, &indexer.usage_index, REPO_USAGE)?;
         hydrate(&mut repos, &indexer.type_index, REPO_TYPE)?;
+        hydrate(&mut repos, &indexer.override_blocks, REPO_OVERRIDE_BLOCK)?;
         *crate::indexer_components::write_lock(&indexer.indexed_repos) = repos;
         Ok(indexer)
     }
@@ -330,8 +340,13 @@ impl AdminComponentIndexer {
             prepared.invalidate_caches = true;
             let Some(tree) = file.syntax_tree() else {
                 self.save_usages(&mut prepared, Vec::new());
+                prepared.override_blocks = Some(BTreeMap::new());
                 return prepared;
             };
+            prepared.override_blocks = Some(keyed(
+                &parse_override_blocks(&tree.root(), file.line_index()),
+                |block| block.name.clone(),
+            ));
             let usages = parse_admin_twig_usages_with_source(
                 &tree.root(),
                 Some(file.source()),
@@ -645,6 +660,8 @@ impl AdminComponentIndexer {
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.type_index
                 .batch_delete_by_file_paths_in(mutation, paths),
+            self.override_blocks
+                .batch_delete_by_file_paths_in(mutation, paths),
         ])?;
         let removed: Vec<u128> = paths
             .iter()
@@ -674,6 +691,7 @@ impl AdminComponentIndexer {
             self.privilege_index.clear_in(mutation),
             self.usage_index.clear_in(mutation),
             self.type_index.clear_in(mutation),
+            self.override_blocks.clear_in(mutation),
         ])?;
         self.publish_repo_mask(mutation, HashMap::clear)
     }
@@ -694,6 +712,7 @@ impl AdminComponentIndexer {
             self.privilege_index.close(),
             self.usage_index.close(),
             self.type_index.close(),
+            self.override_blocks.close(),
         ])
     }
 }
@@ -862,6 +881,7 @@ pub(crate) struct PreparedAdminFile {
     privileges: Option<BTreeMap<String, AdminPrivilege>>,
     usages: Option<Vec<(String, Vec<u8>)>>,
     types: Option<Vec<(String, Vec<u8>)>>,
+    override_blocks: Option<BTreeMap<String, OverrideBlock>>,
 }
 
 impl PreparedAdminFile {
@@ -882,6 +902,7 @@ impl PreparedAdminFile {
             && self.privileges.is_none()
             && self.usages.is_none()
             && self.types.is_none()
+            && self.override_blocks.is_none()
     }
 
     /// Records workspace symbols published when this file is persisted.
@@ -987,6 +1008,15 @@ impl PreparedAdminFile {
             Ok(())
         }
 
+        save_map(
+            &indexer.override_blocks,
+            mutation,
+            path,
+            self.override_blocks.as_ref(),
+            REPO_OVERRIDE_BLOCK,
+            prev_mask,
+            &mut next_mask,
+        )?;
         save_encoded(
             &indexer.type_index,
             mutation,
@@ -1345,6 +1375,7 @@ impl swlsp_store::Revisioned for AdminComponentIndexer {
             self.privilege_index.revision(),
             self.usage_index.revision(),
             self.type_index.revision(),
+            self.override_blocks.revision(),
         ]
         .iter()
         .sum::<u64>()

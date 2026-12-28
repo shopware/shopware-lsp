@@ -68,6 +68,12 @@ fn register(server: &Registrar<'_>, s: &Services) {
     server.code_lens(Arc::new(codelens::AdminComponentCodeLensProvider::new(
         Some(index()),
     )));
+    server.code_lens(Arc::new(
+        codelens::AdminBlockCollisionCodeLensProvider::new(
+            index(),
+            s.get::<swlsp_extension::ExtensionIndexer>(),
+        ),
+    ));
     server.workspace_symbol_source(Arc::new(crate::symbol::AdminWorkspaceSymbolProvider::new(
         Some(index()),
     )));

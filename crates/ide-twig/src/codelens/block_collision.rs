@@ -5,15 +5,13 @@
 //! installed and on the theme, so the lenses claim no order.
 
 use swlsp_ide::codelens::{
-    related_lens, related_protocol_range, related_target, same_path, unique_related_targets,
+    block_overrides_title, related_lens, related_protocol_range, related_target, same_path,
+    unique_related_targets,
 };
 use swlsp_lsp::ProviderResult;
 use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::LineIndex;
 use swlsp_twig::{TwigBlock, TwigFile, TwigIndexer, without_bundle};
-
-/// More extensions than this are counted instead of named.
-const NAMED_EXTENSIONS: usize = 3;
 
 pub(super) struct BlockCollisions<'a> {
     /// The templates of other extensions that extend the view path of the
@@ -79,47 +77,16 @@ impl<'a> BlockCollisions<'a> {
                     .collect();
                 Some(related_lens(
                     related_protocol_range(block.name_range, lines),
-                    self.title(block, &others),
+                    block_overrides_title(
+                        self.is_override.then_some(block.calls_parent),
+                        others
+                            .iter()
+                            .map(|(file, block)| (block.calls_parent, file.bundle_name.as_str()))
+                            .collect(),
+                    ),
                     unique_related_targets(targets),
                 ))
             })
             .collect()
-    }
-
-    fn title(&self, block: &TwigBlock, others: &[(&TwigFile, &TwigBlock)]) -> String {
-        let mut extensions: Vec<(bool, &str)> = others
-            .iter()
-            .map(|(file, block)| (block.calls_parent, file.bundle_name.as_str()))
-            .collect();
-        // Overrides without parent() first: they must not end up uncounted.
-        extensions.sort_unstable();
-        extensions.dedup_by(|left, right| left.1 == right.1);
-        let mut named: Vec<String> = extensions
-            .iter()
-            .take(NAMED_EXTENSIONS)
-            .map(|(calls_parent, name)| {
-                if *calls_parent {
-                    (*name).to_owned()
-                } else {
-                    format!("{name} (without parent())")
-                }
-            })
-            .collect();
-        if extensions.len() > NAMED_EXTENSIONS {
-            named.push(format!("{} more", extensions.len() - NAMED_EXTENSIONS));
-        }
-        let last = named.pop().unwrap_or_default();
-        let list = if named.is_empty() {
-            last
-        } else {
-            format!("{} and {last}", named.join(", "))
-        };
-        if !self.is_override {
-            format!("Overridden by {list}")
-        } else if block.calls_parent {
-            format!("Also overridden by {list}")
-        } else {
-            format!("Also overridden by {list}, no parent() here")
-        }
     }
 }

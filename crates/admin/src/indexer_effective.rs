@@ -319,10 +319,7 @@ impl AdminComponentIndexer {
         }
         if definition.is_none() {
             let definitions = self.definition_index.get_values_view(&component.name)?;
-            let found = definitions
-                .iter()
-                .find(|definition| definition.file_path == component.file_path)
-                .or_else(|| (definitions.len() == 1).then(|| &definitions[0]));
+            let found = named_definition(component, &definitions);
             if let Some(found) = found {
                 definition = Some(self.definition_with_live_template(found)?);
             }
@@ -358,10 +355,7 @@ impl AdminComponentIndexer {
             }
         }
         let definitions = self.definition_index.get_values_view(&component.name)?;
-        let found = definitions
-            .iter()
-            .find(|definition| definition.file_path == component.file_path)
-            .or_else(|| (definitions.len() == 1).then(|| &definitions[0]));
+        let found = named_definition(component, &definitions);
         Ok(match found {
             Some(found) => Cow::Owned(found.template_path.clone()),
             None => Cow::Borrowed(component.template_path.as_str()),
@@ -438,6 +432,30 @@ impl AdminComponentIndexer {
             [(component.name.as_str(), component)],
         )])
     }
+}
+
+/// The definition stored under the name of `component`: its own, or the only
+/// one there is. An override never takes the latter, which belongs to the
+/// component it overrides or to another override.
+fn named_definition<'a>(
+    component: &VueComponent,
+    definitions: &'a [ComponentDefinition],
+) -> Option<&'a ComponentDefinition> {
+    let definition_path = normalize_definition_path(&component.definition_path);
+    definitions
+        .iter()
+        .find(|definition| definition.file_path == component.file_path)
+        .or_else(|| {
+            // `wrapComponentConfig` files are stored under the derived name.
+            definitions.iter().find(|definition| {
+                !definition_path.is_empty()
+                    && normalize_definition_path(&definition.file_path) == definition_path
+            })
+        })
+        .or_else(|| match definitions {
+            [only] if component.kind != ComponentRegistrationKind::Override => Some(only),
+            _ => None,
+        })
 }
 
 pub(crate) fn apply_definition(component: &mut VueComponent, definition: &ComponentDefinition) {

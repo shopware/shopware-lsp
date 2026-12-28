@@ -1618,7 +1618,9 @@ but an editor may still move the file without updating references.
   open their overrides. An override without `parent()` can drop what other
   extensions add to the block. Every extension in the workspace counts, active
   or not. The lenses claim no order: it depends on the template priorities, the
-  installed extensions and the theme. Administration blocks are not covered
+  installed extensions and the theme. In the Administration, the lenses compare
+  the `Component.override` templates of one component; `<sw-block extends>`
+  overrides are not covered
 - Twig filter and function completion with snippet support
 - Deprecated Twig function/filter metadata from callable options and callback
   deprecation triggers, plus typed PHP member deprecations from PHPDoc or
