@@ -1,25 +1,70 @@
 //! Document color provider for SCSS.
 //!
 //! Supplies editor swatches and color-picker edits for statically known SCSS
-//! colors. Dynamic Sass expressions are intentionally omitted because reporting
+//! colors, and swatches for the variables that hold one. Dynamic Sass expressions are intentionally omitted because reporting
 //! a guessed color is worse than reporting none.
+
+use std::sync::Arc;
 
 use swlsp_language::LanguageId;
 use swlsp_lsp::{
     ColorPresentationRequest, Context, DocumentColorProvider, DocumentColorRequest, ProviderResult,
-    protocol_range,
+    TextDocument, protocol_range,
 };
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_scss::{query, syntax as scss};
+use swlsp_style::{Index, VariableOccurrenceKind};
 use swlsp_syntax::rowan::NodeOrToken;
 use swlsp_syntax::{SyntaxNode, SyntaxToken, TextRange};
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct AdminScssColorProvider;
+use crate::variables::DocumentVariables;
+use variables::VariableColors;
+
+mod names;
+mod variables;
+
+pub(crate) use names::named_color;
+
+pub struct AdminScssColorProvider {
+    index: Option<Arc<Index>>,
+}
 
 impl AdminScssColorProvider {
-    pub fn new() -> Self {
-        Self
+    pub fn new(index: Option<Arc<Index>>) -> Self {
+        Self { index }
+    }
+
+    /// The variables that stand for a color where they are used. A
+    /// declaration has the swatch at its value.
+    fn variable_colors(
+        &self,
+        ctx: &Context,
+        document: &TextDocument,
+        root: &SyntaxNode,
+    ) -> ProviderResult<Vec<protocol::ColorInformation>> {
+        let (Some(index), Ok(path)) = (&self.index, swlsp_uriutil::path(&document.uri)) else {
+            return Ok(Vec::new());
+        };
+        let variables = DocumentVariables::new(index, &path, root);
+        let mut colors = VariableColors::new(&variables, &path);
+        let mut result = Vec::new();
+        for variable in &variables.resolution.variables {
+            ctx.check()?;
+            if variable.occurrence.kind != VariableOccurrenceKind::Reference {
+                continue;
+            }
+            if let Some(color) = colors.color(variable)? {
+                let range = variable.occurrence.range;
+                result.push(protocol::ColorInformation {
+                    range: protocol_range(
+                        document.line_index(),
+                        TextRange::new(range.start.into(), range.end.into()),
+                    ),
+                    color,
+                });
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -89,6 +134,7 @@ impl DocumentColorProvider for AdminScssColorProvider {
                 color,
             });
         }
+        result.extend(self.variable_colors(ctx, document, &root)?);
         Ok(result)
     }
 
@@ -100,6 +146,18 @@ impl DocumentColorProvider for AdminScssColorProvider {
         ctx.check()?;
         if !is_scss_document(request.document.language) {
             return Ok(Vec::new());
+        }
+        if let Some(variable) = variable_text(&request.document, request.params.range) {
+            // The picker shows the color of a variable. Writing the picked one
+            // over it would lose the variable, so it stays as it is.
+            return Ok(vec![protocol::ColorPresentation {
+                text_edit: Some(protocol::TextEdit::new(
+                    request.params.range,
+                    variable.to_owned(),
+                )),
+                label: variable.to_owned(),
+                ..Default::default()
+            }]);
         }
         let requested = request.params.color;
         let color = protocol::Color {
@@ -117,6 +175,17 @@ impl DocumentColorProvider for AdminScssColorProvider {
             })
             .collect())
     }
+}
+
+/// The text at `range` when it is a variable.
+fn variable_text(document: &TextDocument, range: protocol::Range) -> Option<&str> {
+    let lines = document.line_index();
+    let start = lines.offset_utf16(range.start.line, range.start.character) as usize;
+    let end = lines.offset_utf16(range.end.line, range.end.character) as usize;
+    document
+        .source()
+        .get(start..end)
+        .filter(|text| text.starts_with('$'))
 }
 
 /// Hex, `rgb()` and `hsl()` spellings (with alpha variants when the color is
@@ -188,6 +257,17 @@ fn color_function_text<'s>(node: &SyntaxNode, source: &'s str) -> Option<(TextRa
     }
     let range = TextRange::new(start, end);
     Some((range, source.get(range.start().into()..range.end().into())?))
+}
+
+/// The color a whole value spells out.
+fn parse_color(value: &str) -> Option<protocol::Color> {
+    if let Some(hex) = value.strip_prefix('#') {
+        return parse_hex_color(hex);
+    }
+    if let Some(color) = named_color(&value.to_lowercase()) {
+        return parse_hex_color(&format!("{color:06x}"));
+    }
+    parse_color_function(value)
 }
 
 fn parse_hex_color(value: &str) -> Option<protocol::Color> {

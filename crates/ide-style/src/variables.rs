@@ -164,3 +164,13 @@ pub(crate) fn from_module(
     }
     declarations
 }
+
+/// The name in a value that is a single variable.
+pub(crate) fn variable_name(value: &str) -> Option<&str> {
+    let name = value.strip_prefix('$')?;
+    (!name.is_empty()
+        && normalize_variable_name(name)
+            .chars()
+            .all(|char| char == '-' || char.is_alphanumeric()))
+    .then_some(name)
+}

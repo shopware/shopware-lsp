@@ -231,10 +231,10 @@ fn register(server: &Registrar<'_>, s: &Services) {
     )));
     server.rename(Arc::new(crate::refactor::ScssRenameProvider::new(
         s.root.clone(),
-        styles,
+        styles.clone(),
         Some(server.server.downgrade()),
     )));
     if !server.framework_presentation() {
-        server.document_color(Arc::new(crate::color::AdminScssColorProvider::new()));
+        server.document_color(Arc::new(crate::color::AdminScssColorProvider::new(styles)));
     }
 }
