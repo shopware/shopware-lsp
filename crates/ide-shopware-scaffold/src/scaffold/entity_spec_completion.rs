@@ -177,7 +177,6 @@ fn complete_field(field: &mut FieldSpec, owner: &EntitySpec, lookup: &Lookup) {
         | es::FIELD_CREATED_AT
         | es::FIELD_UPDATED_AT
         | es::FIELD_HIERARCHY => {}
-        _ if field.implementation.is_some() => {}
         _ => {
             let property = &field.property_name;
             fill(&mut field.storage_name, || snake_case(property));

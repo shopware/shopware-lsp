@@ -18,7 +18,7 @@ use swlsp_entityschema_model::{self as es, Decision, EntitySpec, FieldSpec, Sche
 use swlsp_scaffold_protocol::{
     self as scaffold, EntitySchemaApplyRequest, EntitySchemaApplyResponse,
     EntitySchemaBootstrapRequest, EntitySchemaBootstrapResponse, EntitySchemaEditableTarget,
-    EntitySchemaLoadRequest, EntitySchemaPreviewResponse,
+    EntitySchemaFieldType, EntitySchemaLoadRequest, EntitySchemaPreviewResponse,
 };
 
 use super::scaffold::{call_command, write_edit};
@@ -83,7 +83,7 @@ enum Action {
     Unchanged,
 }
 
-pub(crate) fn write(runtime: &ToolCall<'_>, input: Input) -> Result<Output, CliError> {
+pub(crate) fn write(runtime: &ToolCall<'_>, mut input: Input) -> Result<Output, CliError> {
     let directory_uri = swlsp_uriutil::file_uri(&runtime.resolve_path(&input.directory)?);
     if input.entities.is_empty() {
         return Err(CliError::fail("entities is required"));
@@ -99,6 +99,9 @@ pub(crate) fn write(runtime: &ToolCall<'_>, input: Input) -> Result<Output, CliE
                 directory_uri: directory_uri.clone(),
             },
         )?;
+        for patch in &mut input.entities {
+            expand_kinds(patch, &plugin.field_types)?;
+        }
         let mut batch = Batch {
             runtime,
             session,
@@ -137,6 +140,50 @@ pub(crate) fn write(runtime: &ToolCall<'_>, input: Input) -> Result<Output, CliE
 }
 
 type Patch = Map<String, Value>;
+
+/// Replaces the ids of specialized field types (`specialized:EmailField`) by
+/// what their template says, below what the field itself says.
+fn expand_kinds(patch: &mut Patch, types: &[EntitySchemaFieldType]) -> Result<(), CliError> {
+    let entity = text(patch, "entityName").to_owned();
+    let Some(fields) = patch.get_mut("fields").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for field in fields.iter_mut().filter_map(Value::as_object_mut) {
+        let kind = text(field, "kind").to_owned();
+        if !kind.contains(':') {
+            continue;
+        }
+        let template = types
+            .iter()
+            .find(|known| known.id.eq_ignore_ascii_case(&kind))
+            .and_then(|known| known.template.as_ref())
+            .ok_or_else(|| {
+                CliError::fail(format!(
+                    "{entity}: field type {kind:?} is unavailable; shopware_entity_schema_field_types lists the ids"
+                ))
+            })?;
+        let mut expanded = match super::output(template) {
+            Ok(Value::Object(template)) => template,
+            _ => Map::new(),
+        };
+        // The column follows the property, unless the field class fixes both.
+        let fixed = template
+            .implementation
+            .as_ref()
+            .is_some_and(|field| !field.fixed_property_name.is_empty());
+        if !fixed && field.contains_key("propertyName") {
+            expanded.remove("propertyName");
+            expanded.remove("storageName");
+        }
+        for key in ["id", "raw", "editable"] {
+            expanded.remove(key);
+        }
+        field.remove("kind");
+        expanded.append(field);
+        *field = expanded;
+    }
+    Ok(())
+}
 
 /// A new entity: a spec that does not say so creates its migration.
 fn new_entity(directory: &str, mut patch: Patch) -> Result<EntitySpec, CliError> {
