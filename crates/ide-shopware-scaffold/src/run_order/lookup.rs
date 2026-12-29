@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use swlsp_event::{Index as EventIndex, Occurrence, SourceKind};
-use swlsp_extension::ExtensionIndexer;
+use swlsp_extension::{ExtensionIndexer, ShopwareExtension};
 use swlsp_ide::analytics::{SourceLineResolver, is_zero, optional_file_uri};
 use swlsp_lsp::{BoxError, Context, DocumentResolver};
 use swlsp_php::NameResolver;
-use swlsp_php_semantic::{Symbol, SymbolKind};
+use swlsp_php_semantic::{Snapshot, Symbol, SymbolKind};
 use swlsp_shopware_dal::in_test_directory;
 use swlsp_symfony::{ServiceIndex, resolve_tag_name};
 use swlsp_textutil::{eq_ignore_case, lowercase};
@@ -187,8 +187,12 @@ pub(super) struct Request<'a> {
     ctx: &'a Context,
     lookup: &'a RunOrderLookup,
     container: Arc<Container>,
+    snapshot: Arc<Snapshot>,
+    extensions: Option<Arc<[ShopwareExtension]>>,
     /// The class the target names.
     class: String,
+    /// Code lenses only need chain positions, not source locations or origins.
+    positions_only: bool,
     lines: SourceLineResolver,
 }
 
@@ -242,12 +246,16 @@ impl RunOrderLookup {
         &'a self,
         ctx: &'a Context,
         class: &str,
+        positions_only: bool,
     ) -> Result<Request<'a>, BoxError> {
         Ok(Request {
             ctx,
             lookup: self,
             container: self.container(ctx)?,
+            snapshot: self.targets.php.semantic_snapshot(),
+            extensions: None,
             class: class.to_owned(),
+            positions_only,
             lines: SourceLineResolver::default(),
         })
     }
@@ -259,7 +267,7 @@ impl RunOrderLookup {
         if target.is_empty() {
             return Err("an event, service tag, route, service or class is required".into());
         }
-        let mut request = self.request(ctx, "")?;
+        let mut request = self.request(ctx, "", false)?;
         let container = request.container.clone();
         // Any string constant could name an event, so tags come first.
         let tag = resolve_tag_name(target, Some(&self.targets.php));
@@ -304,26 +312,6 @@ impl RunOrderLookup {
                 format!("unknown event, service tag, route, service or class {target:?}");
         }
         Box::new(unknown)
-    }
-
-    /// The extension around `path`, the Composer package, or the namespace.
-    fn origin(&self, class: &str, path: &str) -> String {
-        let slashed = path.replace('\\', "/");
-        if vendor(class) == "Shopware" {
-            return "Shopware".to_owned();
-        }
-        let extensions = self.extensions.get_all().unwrap_or_default();
-        let extension = extensions
-            .iter()
-            .filter(|extension| filepath::rel_within(&extension.root_path(), path).is_some())
-            .max_by_key(|extension| extension.root_path().len());
-        if let Some(extension) = extension {
-            return extension.name.clone();
-        }
-        if let Some((_, package)) = slashed.rsplit_once("/vendor/") {
-            return package.split('/').take(2).collect::<Vec<_>>().join("/");
-        }
-        vendor(class).to_owned()
     }
 }
 
@@ -841,16 +829,15 @@ impl Request<'_> {
         let php = self.lookup.targets.php.clone();
         let priority = self.listener_priority(occurrence);
         let start = u32::from(occurrence.range.start());
-        let registered_line = self.lines.line(&occurrence.file, start) as u32;
         let subscriber = occurrence.source == SourceKind::Subscriber;
         let own = is_own(&occurrence.class, &occurrence.file);
         let mut services: Vec<usize> = container.of_class(&occurrence.class).to_vec();
-        let class_path = php
-            .find_class(&occurrence.class)
-            .map(|class| class.path.to_string())
-            .unwrap_or_default();
+        let class_symbol = php.find_class(&occurrence.class);
+        let class_path = class_symbol
+            .as_ref()
+            .map_or("", |class| class.path.as_str());
         // An older compiled container may still register the class.
-        if let Some(plugin) = [occurrence.file.as_str(), &class_path]
+        if let Some(plugin) = [occurrence.file.as_str(), class_path]
             .into_iter()
             .find_map(|path| container.activity.inactive_plugin(path))
         {
@@ -898,8 +885,10 @@ impl Request<'_> {
                 }
                 let mut entry = self.entry(&class, &occurrence.method);
                 entry.service = id.to_owned();
-                entry.registered_uri = optional_file_uri(&occurrence.file);
-                entry.registered_line = registered_line;
+                if !self.positions_only {
+                    entry.registered_uri = optional_file_uri(&occurrence.file);
+                    entry.registered_line = self.lines.line(&occurrence.file, start) as u32;
+                }
                 listeners.push(Listener {
                     priority,
                     subscriber,
@@ -912,19 +901,34 @@ impl Request<'_> {
             SourceKind::Subscriber => {
                 // A subclass inherits the events of its parent, and any class
                 // those of a trait.
-                let shared = php
-                    .find_class(&occurrence.class)
+                let shared = class_symbol
+                    .as_ref()
                     .is_some_and(|class| class.kind == SymbolKind::Trait);
-                for (position, service) in container.active() {
-                    if !service.class.is_empty()
-                        && !eq_ignore_case(&service.class, &occurrence.class)
-                        && (shared || php.is_subtype_of(&service.class, &occurrence.class))
-                        && php
-                            .find_methods(&service.class, "getSubscribedEvents")
+                if shared {
+                    for (position, service) in container.active() {
+                        if !service.class.is_empty()
+                            && !eq_ignore_case(&service.class, &occurrence.class)
+                            && php
+                                .find_methods(&service.class, "getSubscribedEvents")
+                                .first()
+                                .is_some_and(|method| method.path.as_str() == occurrence.file)
+                        {
+                            services.push(position);
+                        }
+                    }
+                } else {
+                    for subtype in self.snapshot.subtype_names(&occurrence.class) {
+                        let inherited = container.of_class(&subtype);
+                        if inherited.is_empty() {
+                            continue;
+                        }
+                        if php
+                            .find_methods(&subtype, "getSubscribedEvents")
                             .first()
                             .is_some_and(|method| method.path.as_str() == occurrence.file)
-                    {
-                        services.push(position);
+                        {
+                            services.extend_from_slice(inherited);
+                        }
                     }
                 }
             }
@@ -1032,7 +1036,37 @@ impl Request<'_> {
         }
     }
 
+    fn origin(&mut self, class: &str, path: &str) -> String {
+        let slashed = path.replace('\\', "/");
+        if vendor(class) == "Shopware" {
+            return "Shopware".to_owned();
+        }
+        let extensions = self
+            .extensions
+            .get_or_insert_with(|| self.lookup.extensions.get_all().unwrap_or_default());
+        let extension = extensions
+            .iter()
+            .filter(|extension| filepath::rel_within(&extension.root_path(), path).is_some())
+            .max_by_key(|extension| extension.root_path().len());
+        if let Some(extension) = extension {
+            return extension.name.clone();
+        }
+        if let Some((_, package)) = slashed.rsplit_once("/vendor/") {
+            return package.split('/').take(2).collect::<Vec<_>>().join("/");
+        }
+        vendor(class).to_owned()
+    }
+
     fn entry(&mut self, class_name: &str, method: &str) -> Entry {
+        let target = !class_name.is_empty() && eq_ignore_case(class_name, &self.class);
+        if self.positions_only {
+            return Entry {
+                class_name: class_name.to_owned(),
+                method: method.to_owned(),
+                target,
+                ..Entry::default()
+            };
+        }
         let php = &self.lookup.targets.php;
         let class = php.find_class(class_name);
         let path = class
@@ -1047,9 +1081,9 @@ impl Request<'_> {
         let mut entry = Entry {
             class_name: class_name.to_owned(),
             method: method.to_owned(),
-            origin: self.lookup.origin(class_name, &path),
+            origin: self.origin(class_name, &path),
             own: is_own(class_name, &path),
-            target: !class_name.is_empty() && eq_ignore_case(class_name, &self.class),
+            target,
             ..Entry::default()
         };
         if let Some(declaration) = declaration {
