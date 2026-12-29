@@ -90,6 +90,10 @@ services:
       - '@?app.optional'
   app.class_check:
     class: {|symfony.class.missing:App\Missing|}
+  Http\Message\MessageFactory: '@app.existing'
+  Http\Message\RequestFactory:
+    alias: app.existing
+  {|symfony.class.missing:App\MissingDirect|}: ~
 ",
         ),
         (

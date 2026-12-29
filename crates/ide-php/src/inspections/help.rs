@@ -167,9 +167,9 @@ pub(crate) const PHP: &[RuleHelp] = &[
     help(
         "php.version",
         "Use syntax supported by the minimum PHP version in the nearest composer.json. \
-         The check uses require.php first, then the PHP minimum for the required Shopware \
-         package (shopware/core, platform, administration, or storefront), then \
-         config.platform.php.",
+         The check uses require.php first, then config.platform.php, then the PHP \
+         minimum for the required Shopware package (shopware/core, platform, \
+         administration, or storefront).",
         "Packages without a known minimum are skipped. Only syntax is checked.",
         "Use @noinspection PhpVersionInspection for an intentional exception.",
     ),

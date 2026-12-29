@@ -114,8 +114,9 @@ pub(crate) const STORE_REVIEW: &[RuleHelp] = &[
         "shopware.php.repository.in_loop",
         "Collect the IDs first and run one search or one write with all of them outside the \
          loop; for writes pass all payloads to a single upsert().",
-        "The expression a foreach iterates over and the initializer of a for loop run once \
-         and are not reported.",
+        "The expression a foreach iterates over, the initializer of a for loop, and chunked \
+         batch writes (iterating over array_chunk() or flushing on a count($batch) threshold \
+         and resetting $batch = []) are not reported.",
         "",
     ),
     preflight_help(
