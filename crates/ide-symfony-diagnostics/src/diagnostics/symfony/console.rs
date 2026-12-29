@@ -65,6 +65,7 @@ impl ProblemAnalyzer for ConsoleAnalyzer {
             return Ok(Vec::new());
         }
         let context = swlsp_lsp_phpanalysis::context_for_document(php_index, document)?;
+        let mut command_names: Option<Vec<String>> = None;
         let mut result = Vec::new();
         for literal in phpquery::nodes(&root, &[PHP_STRING]) {
             let Some(reference) = reference_at(&literal) else {
@@ -78,16 +79,21 @@ impl ProblemAnalyzer for ConsoleAnalyzer {
                     if !index.get_command(&reference.name)?.is_empty() {
                         continue;
                     }
-                    let names: Vec<String> = index
-                        .get_commands()?
-                        .into_iter()
-                        .map(|command| command.name)
-                        .collect();
+                    let names = match &command_names {
+                        Some(names) => names,
+                        None => command_names.insert(
+                            index
+                                .get_commands()?
+                                .into_iter()
+                                .map(|command| command.name)
+                                .collect(),
+                        ),
+                    };
                     result.push(symfony_warning(
                         MISSING_CONSOLE_COMMAND_CODE,
                         value_node_text_range(Some(&reference.node), &reference.name),
                         format!("Console command '{}' not found", reference.name),
-                        swlsp_suggestion::similar(&reference.name, &names),
+                        swlsp_suggestion::similar(&reference.name, names),
                     ));
                 }
                 ReferenceRole::Argument | ReferenceRole::Option => {
