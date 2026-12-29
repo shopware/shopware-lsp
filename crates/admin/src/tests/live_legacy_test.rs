@@ -13,7 +13,7 @@ fn s(path: &Path) -> String {
 }
 
 /// Publishes `source` as the open document at `path`.
-fn update_live(index: &AdminComponentIndexer, path: &str, source: &str) {
+pub(super) fn update_live(index: &AdminComponentIndexer, path: &str, source: &str) {
     let file = ParsedFile::new(path, source.as_bytes().to_vec());
     let root = file.syntax_tree().expect("syntax tree").root();
     index.update_live_document(path, Some(&root), source, Some(file.line_index()));

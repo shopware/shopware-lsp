@@ -211,7 +211,7 @@ impl AdminComponentCatalogProvider {
 
     fn summary(&self, name: String) -> Result<AdminComponentSummary> {
         let registrations = self.registrations(&name)?;
-        let component = self.index.get_effective_component(&name)?;
+        let component = self.index.get_component_for_template_tag("", &name, None)?;
         // The file may be gone since the names were read.
         let (Some(component), Some(base)) = (component, registrations.first()) else {
             return Ok(AdminComponentSummary {
@@ -238,7 +238,7 @@ impl AdminComponentCatalogProvider {
         })
     }
 
-    /// The effective contract of `name`, which must match exactly.
+    /// The contract a template sees of `name`, which must match exactly.
     pub fn get(&self, ctx: &Context, name: &str) -> Result<AdminComponentLookup> {
         check(ctx)?;
         let name = name.trim();
@@ -246,7 +246,7 @@ impl AdminComponentCatalogProvider {
             return Err(errorf!("component name is required"));
         }
         let registrations = self.registrations(name)?;
-        let component = self.index.get_effective_component(name)?;
+        let component = self.index.get_component_for_template_tag("", name, None)?;
         let (Some(component), Some(base)) = (component, registrations.first()) else {
             return Ok(AdminComponentLookup {
                 component: None,
@@ -382,7 +382,7 @@ fn is_override(component: &VueComponent) -> bool {
     component.kind == ComponentRegistrationKind::Override
 }
 
-/// The parts of the entry the effective component alone provides.
+/// The parts of the entry the component alone provides.
 fn contract(component: &VueComponent, definition: &str, template: &str) -> AdminComponentEntry {
     let props = component.props.iter().map(|prop| AdminComponentPropEntry {
         item: AdminComponentItem {

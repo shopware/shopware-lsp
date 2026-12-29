@@ -253,6 +253,7 @@ impl AdminComponentIndexer {
             template_path: file_path.to_owned(),
             slots: template.slots,
             blocks: template.blocks,
+            attrs_targets: template.attrs_targets,
             ..Default::default()
         };
         Ok(Some(overlay_components(&result, &live)))
@@ -269,6 +270,7 @@ impl AdminComponentIndexer {
         };
         definition.slots = template.slots.clone();
         definition.blocks = template.blocks.clone();
+        definition.attrs_targets = template.attrs_targets.clone();
     }
 
     /// The live legacy definition for `file_path` and whether an open
@@ -607,6 +609,7 @@ pub(crate) fn parse_live_legacy_document(
     {
         definition.slots = template.slots;
         definition.blocks = template.blocks;
+        definition.attrs_targets = template.attrs_targets;
     }
     result.definition = definition.clone();
     result.has_definition = true;
@@ -692,6 +695,9 @@ pub(crate) fn strip_component_template_source(component: &mut VueComponent, file
     component
         .blocks
         .retain(|block| normalize_definition_path(&block.file_path) != normalized);
+    if normalize_definition_path(&component.template_path) == normalized {
+        component.attrs_targets.clear();
+    }
 }
 
 /// Applies editor snapshots as file replacements: an open source file
@@ -780,6 +786,9 @@ pub(crate) fn strip_component_definition(
         filter_component_slots(&component.slots, &slot_identity_set(&definition.slots));
     component.blocks =
         filter_component_blocks(&component.blocks, &string_set_blocks(&definition.blocks));
+    component
+        .attrs_targets
+        .retain(|target| !definition.attrs_targets.contains(target));
     if !definition.model_prop.is_empty() || !definition.model_event.is_empty() {
         component.model_prop.clear();
         component.model_event.clear();

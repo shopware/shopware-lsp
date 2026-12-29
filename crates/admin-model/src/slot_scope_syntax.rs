@@ -531,7 +531,7 @@ fn first_non_space_byte(node: &SyntaxNode) -> Option<u8> {
 
 /// The node text up to and including the first `>` outside quotes (the end
 /// of the opening tag), without materializing the rest of the subtree.
-fn slot_opening_tag_prefix(node: &SyntaxNode) -> Option<String> {
+pub(crate) fn slot_opening_tag_prefix(node: &SyntaxNode) -> Option<String> {
     let mut result = String::new();
     let mut quote = 0u8;
     let mut escaped = false;

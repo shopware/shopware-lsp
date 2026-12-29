@@ -89,6 +89,8 @@ pub(crate) struct TemplateComponentCache {
 #[derive(Debug, Default)]
 pub(crate) struct EffectiveComponentCache {
     pub components: HashMap<String, std::sync::Arc<VueComponent>>,
+    /// The components as template tags see them.
+    pub tags: HashMap<String, std::sync::Arc<VueComponent>>,
     pub epoch: u64,
 }
 
@@ -532,6 +534,7 @@ impl AdminComponentIndexer {
                     if let Some(result) = template_from_file(&template_abs_path) {
                         definition.slots = result.slots;
                         definition.blocks = result.blocks;
+                        definition.attrs_targets = result.attrs_targets;
                     }
                 }
                 definitions.clear();
@@ -591,6 +594,7 @@ impl AdminComponentIndexer {
                 if let Some(result) = template_from_file(&template_abs_path) {
                     definition.slots = result.slots;
                     definition.blocks = result.blocks;
+                    definition.attrs_targets = result.attrs_targets;
                 }
             }
         }
@@ -620,6 +624,7 @@ impl AdminComponentIndexer {
             component.members = definition.members.clone();
             component.slots = definition.slots.clone();
             component.blocks = definition.blocks.clone();
+            component.attrs_targets = definition.attrs_targets.clone();
             component.template_path = definition.template_path.clone();
             component.inline_definition = Some(Box::new(definition.clone()));
         }
@@ -800,6 +805,7 @@ fn parse_vue_definition_with_base(
         set_template_source_paths(&mut template, file_path);
         definition.slots = template.slots;
         definition.blocks = template.blocks;
+        definition.attrs_targets = template.attrs_targets;
         if !is_vue_override_path(file_path) {
             let mut native = TemplateParseResult {
                 blocks: parse_native_blocks(root, line_index),

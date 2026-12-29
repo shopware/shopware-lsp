@@ -848,6 +848,7 @@ pub fn parse_inline_definition(
         if let Ok(result) = parse_template_from_file(&definition.template_path) {
             definition.slots = result.slots;
             definition.blocks = result.blocks;
+            definition.attrs_targets = result.attrs_targets;
         }
     }
     Some(definition)
