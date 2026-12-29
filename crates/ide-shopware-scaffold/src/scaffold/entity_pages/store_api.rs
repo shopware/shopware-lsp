@@ -59,7 +59,7 @@ class %Class%ListRoute extends Abstract%Class%ListRoute
     #[Route(
         path: '/store-api/%route%',
         name: 'store-api.%route%.list',
-        defaults: ['_entity' => '%entity_name%'],
+        defaults: ['_entity' => '%entity_name%'%login%],
         methods: ['GET', 'POST'],
     )]
     public function load(Criteria $criteria, SalesChannelContext $context): %Class%ListRouteResponse
@@ -148,7 +148,7 @@ class %Class%DetailRoute extends Abstract%Class%DetailRoute
         path: '/store-api/%route%/{%property%Id}',
         name: 'store-api.%route%.detail',
         requirements: ['%property%Id' => '[0-9a-f]{32}'],
-        defaults: ['_entity' => '%entity_name%'],
+        defaults: ['_entity' => '%entity_name%'%login%],
         methods: ['GET', 'POST'],
     )]
     public function load(string $%property%Id, Criteria $criteria, SalesChannelContext $context): %Class%DetailRouteResponse
@@ -192,13 +192,25 @@ fn filters(target: &Target) -> (String, String) {
         .iter()
         .chain(target.guarded.iter().flat_map(|(_, conditions)| conditions))
         .collect();
-    if used.is_empty() {
-        return (String::new(), String::new());
-    }
-    let mut imports =
-        "\nuse Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\EqualsFilter;"
-            .to_owned();
+    let mut imports = String::new();
     let mut statements = String::new();
+    if !used.is_empty() || target.owner.is_some() {
+        imports.push_str(
+            "\nuse Shopware\\Core\\Framework\\DataAbstractionLayer\\Search\\Filter\\EqualsFilter;",
+        );
+    }
+    if let Some(path) = &target.owner {
+        imports.push_str("\nuse Shopware\\Core\\Checkout\\Customer\\CustomerException;");
+        statements.push_str(&format!(
+            "
+        // Nobody may read the records of someone else.
+        $customerId = $context->getCustomer()?->getId();
+        if ($customerId === null) {{
+            throw CustomerException::customerNotLoggedIn();
+        }}
+        $criteria->addFilter(new EqualsFilter('{path}', $customerId));"
+        ));
+    }
     let moments: BTreeSet<&str> = used.iter().filter_map(|used| used.moment()).collect();
     if !moments.is_empty() {
         imports.push_str(
@@ -232,7 +244,15 @@ use Shopware\\Core\\Defaults;",
         }
         statements.push_str("\n        }");
     }
-    (imports, statements + "\n")
+    for association in &target.personal {
+        statements.push_str(&format!(
+            "\n        // Its records belong to one customer each.\n        $criteria->removeAssociation('{association}');"
+        ));
+    }
+    if !statements.is_empty() {
+        statements.push('\n');
+    }
+    (imports, statements)
 }
 
 /// The files of both routes, the list route first.
@@ -242,6 +262,7 @@ pub(super) fn files(target: &Target, route_attribute: &str) -> Vec<GeneratedFile
     let (import, filter) = filters(target);
     placeholders.insert("filter_import", import);
     placeholders.insert("filter", filter);
+    placeholders.insert("login", target.login());
     let class = target.class();
     [
         (format!("{class}ListRoute"), LIST),

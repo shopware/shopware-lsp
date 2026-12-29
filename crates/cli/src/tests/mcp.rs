@@ -1682,3 +1682,36 @@ class Builder implements Factory {
         );
     }
 }
+
+/// `apiAware` of a relation is not only about its foreign key.
+#[test]
+fn mcp_exposes_the_association_of_an_api_aware_relation() {
+    let root = temp_dir();
+    let plugin = shop_with_plugin(root.path(), "~6.7.0");
+    let mut client = McpClient::connect(root.path());
+    write_entities(
+        &mut client,
+        "AcmeBlog",
+        json!([
+            {"className": "Author", "entityName": "acme_author", "fields": [{"kind": "string", "propertyName": "name"}]},
+            {"className": "Guide", "entityName": "acme_guide", "fields": [
+                {"kind": "many-to-one", "propertyName": "author", "targetEntityName": "acme_author", "apiAware": true},
+                {"kind": "many-to-one", "propertyName": "editor", "targetEntityName": "acme_author", "apiAware": true, "associationApiAware": false},
+            ]},
+        ]),
+    );
+    let source =
+        std::fs::read_to_string(plugin.join("src/Content/Guide/GuideDefinition.php")).unwrap();
+    let flagged = |start: &str| {
+        let line = source.lines().find(|line| line.contains(start)).unwrap();
+        line.contains("new ApiAware()")
+    };
+    assert!(
+        flagged("FkField('author_id'") && flagged("AssociationField('author'"),
+        "{source}"
+    );
+    assert!(
+        flagged("FkField('editor_id'") && !flagged("AssociationField('editor'"),
+        "{source}"
+    );
+}

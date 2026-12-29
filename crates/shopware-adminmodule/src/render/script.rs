@@ -450,6 +450,11 @@ pub(super) fn detail_js(names: &Names) -> String {
         ),
         None => "return !!this.item;".to_owned(),
     };
+    // A switch shows an empty value as off, so that is what gets saved.
+    let switched_off: String = fields()
+        .filter(|field| matches!(field.input, Input::Switch))
+        .map(|field| format!("                this.item.{} = false;\n", field.name))
+        .collect();
     let reset_language = match (module.translated, names.style) {
         (false, _) => "",
         (true, Style::Meteor) => {
@@ -549,7 +554,7 @@ export default {{
         loadEntity() {{
             if (!this.entityId) {{
 {reset_language}                this.item = this.repository.create();
-
+{switched_off}
                 return Promise.resolve();
             }}
 

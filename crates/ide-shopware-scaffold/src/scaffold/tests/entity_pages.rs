@@ -354,6 +354,76 @@ fn an_entity_without_texts_shows_its_fields() {
     );
 }
 
+/// The records of a customer are for that customer only, also when they lead
+/// there through another entity.
+#[test]
+fn records_of_a_customer_need_the_login() {
+    let registration = "\
+(new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required()),
+(new FkField('customer_id', 'customerId', \\Shopware\\Core\\Checkout\\Customer\\CustomerDefinition::class))->addFlags(new Required()),
+(new ManyToOneAssociationField('customer', 'customer_id', \\Shopware\\Core\\Checkout\\Customer\\CustomerDefinition::class, 'id', false)),
+(new FkField('post_id', 'postId', \\Acme\\Blog\\Content\\BlogPost\\BlogPostDefinition::class)),";
+    let service_case = "\
+(new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required()),
+(new FkField('registration_id', 'registrationId', \\Acme\\Blog\\Content\\Registration\\RegistrationDefinition::class))->addFlags(new Required()),
+(new ManyToOneAssociationField('registration', 'registration_id', \\Acme\\Blog\\Content\\Registration\\RegistrationDefinition::class, 'id', false)),";
+    let repair = "\
+(new IdField('id', 'id'))->addFlags(new PrimaryKey(), new Required()),
+(new FkField('order_id', 'orderId', \\Shopware\\Core\\Checkout\\Order\\OrderDefinition::class)),
+(new ManyToOneAssociationField('order', 'order_id', \\Shopware\\Core\\Checkout\\Order\\OrderDefinition::class, 'id', false)),";
+    let registrations = format!(
+        "{POST_FIELDS}\n(new \\{DAL}\\Field\\OneToManyAssociationField('registrations', \\Acme\\Blog\\Content\\Registration\\RegistrationDefinition::class, 'post_id')),"
+    );
+    let plugin = plugin_with(
+        &registrations,
+        &[
+            ("Registration", "acme_registration", registration),
+            ("ServiceCase", "acme_service_case", service_case),
+            ("Repair", "acme_repair", repair),
+        ],
+    );
+    for (class, entity, path) in [
+        ("Registration", "acme_registration", "customerId"),
+        (
+            "ServiceCase",
+            "acme_service_case",
+            "registration.customerId",
+        ),
+        ("Repair", "acme_repair", "order.orderCustomer.customerId"),
+    ] {
+        let response = plugin.create("storefront-page", entity).unwrap();
+        let texts = plugin.texts(&response);
+        for route in ["ListRoute", "DetailRoute"] {
+            assert_contains(
+                &texts[&format!("src/Content/{class}/SalesChannel/{class}{route}.php")],
+                &[
+                    "throw CustomerException::customerNotLoggedIn();",
+                    &format!("new EqualsFilter('{path}', $customerId)"),
+                    &format!("defaults: ['_entity' => '{entity}', '_loginRequired' => true],"),
+                ],
+            );
+        }
+        assert_contains(
+            &texts[&format!("src/Storefront/Controller/{class}Controller.php")],
+            &["['_routeScope' => ['storefront'], '_loginRequired' => true]"],
+        );
+        let notes = response.notes.join("\n");
+        assert_contains(&notes, &[&format!("belongs to a customer ({path})")]);
+        assert!(!notes.contains("is public"), "{notes}");
+    }
+
+    // The post itself is public, the registrations for it are not.
+    let response = plugin.create("store-api-route", "acme_blog_post").unwrap();
+    assert_contains(
+        &plugin.texts(&response)["src/Content/BlogPost/SalesChannel/BlogPostListRoute.php"],
+        &["$criteria->removeAssociation('registrations');"],
+    );
+    assert_contains(
+        &response.notes.join("\n"),
+        &["The routes never return registrations"],
+    );
+}
+
 /// A comment waits for its approval, also when a caller of the Store API
 /// loads it with the post.
 #[test]
