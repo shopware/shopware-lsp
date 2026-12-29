@@ -231,14 +231,30 @@ impl Inner {
         }
         if result.is_ok() && finish_errors.is_empty() && !cancel.is_cancelled() {
             let workers = self.configured_workers();
-            for indexer in &batch_indexers {
-                if let Err(error) = indexer
-                    .as_batch()
-                    .expect("filtered batch indexer")
-                    .settle_indexing_batch(cancel, workers)
-                {
-                    finish_errors.push(error);
+            let symbols = full.then_some(self.symbols.as_ref()).flatten();
+            // Settling spends most of its time reanalyzing PHP files on worker
+            // threads without writing to SQLite, so rebuild the workspace
+            // symbol priority index and FTS concurrently.
+            let bulk_result = std::thread::scope(|scope| {
+                let bulk_handle =
+                    symbols.map(|catalog| scope.spawn(move || catalog.end_bulk_population(cancel)));
+                for indexer in &batch_indexers {
+                    if let Err(error) = indexer
+                        .as_batch()
+                        .expect("filtered batch indexer")
+                        .settle_indexing_batch(cancel, workers)
+                    {
+                        finish_errors.push(error);
+                    }
                 }
+                bulk_handle.map(|handle| {
+                    handle.join().unwrap_or_else(|_| {
+                        Err(Error::msg("workspace symbol FTS rebuild panicked"))
+                    })
+                })
+            });
+            if let Some(Err(error)) = bulk_result {
+                finish_errors.push(error);
             }
         }
         if result.is_ok() && finish_errors.is_empty() && !cancel.is_cancelled() {
