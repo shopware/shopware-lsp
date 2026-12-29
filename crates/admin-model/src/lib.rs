@@ -105,6 +105,7 @@ mod shopware_utils_syntax;
 mod slot_parser;
 mod slot_scope_syntax;
 mod static_member;
+mod template_refs;
 mod twig_reference;
 mod twig_vue_helpers;
 mod type_syntax;
@@ -183,6 +184,8 @@ pub use slot_scope_syntax::*;
 pub use static_member::*;
 #[allow(unused_imports)]
 pub(crate) use swlsp_parser_twig::query::block_deprecation;
+#[allow(unused_imports)]
+pub use template_refs::*;
 #[allow(unused_imports)]
 pub use twig_reference::*;
 #[allow(unused_imports)]

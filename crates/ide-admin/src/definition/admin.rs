@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use swlsp_admin::{
     self as admin, AdminCMSRegistrationKind, AdminComponentIndexer, AdminSourceRange,
-    AdminSymbolKind, AdminSymbolTarget, ResolvedTwigSlotBinding, TwigBlock, TwigVueBinding,
-    VueComponent, VueComponentEvent, VueComponentMember, VueComponentMemberKind, VueComponentProp,
-    VueComponentSlot, VueComponentSlotMember, VueDynamicComponentCandidate,
+    AdminSymbolKind, AdminSymbolTarget, RefAccess, ResolvedTwigSlotBinding, TwigBlock,
+    TwigVueBinding, VueComponent, VueComponentEvent, VueComponentMember, VueComponentMemberKind,
+    VueComponentProp, VueComponentSlot, VueComponentSlotMember, VueDynamicComponentCandidate,
 };
 use swlsp_language::LanguageId;
 use swlsp_lsp::{Context, DefinitionRequest, GotoDefinitionProvider, effective_syntax_language};
@@ -120,6 +120,15 @@ impl AdminDefinitionProvider {
                     &template_path,
                     owner,
                 );
+            }
+            if let Some(owner) = owner {
+                let owners = std::slice::from_ref(owner);
+                if let Some(access) = admin::twig_ref_access(root, content, offset) {
+                    return self.ref_definition(owners, &access);
+                }
+                if let Some((event, _)) = admin::twig_emitted_event_at(node, content, offset) {
+                    return emitted_event_definition(owners, &event);
+                }
             }
             if let Some(locations) = self.twig_vue_member_definition(request, root, node, offset) {
                 return locations;
@@ -636,6 +645,9 @@ impl AdminDefinitionProvider {
         {
             return self.this_member_definition(uri, &member);
         }
+        if let Some(locations) = self.js_instance_definition(uri, node) {
+            return locations;
+        }
         if admin::is_service_reference(node) {
             return self.service_definition(&jsquery::string_value(node));
         }
@@ -848,6 +860,65 @@ impl AdminDefinitionProvider {
             locations.push(location);
             if member.kind == VueComponentMemberKind::Inject {
                 locations.extend(self.service_definition(&member.name));
+            }
+        }
+        locations
+    }
+
+    /// Definitions below `this.$refs` and of the names passed to `$emit`
+    /// and `$super`; `None` anywhere else.
+    fn js_instance_definition(&self, uri: &str, node: &SyntaxNode) -> Option<Vec<Location>> {
+        let owners = || {
+            let path = swlsp_uriutil::path(uri).ok()?;
+            self.admin.get_components_by_definition_path(&path).ok()
+        };
+        if let Some(access) = admin::javascript_ref_access(node) {
+            return Some(self.ref_definition(&owners()?, &access));
+        }
+        if let Some(name) = admin::javascript_emitted_event_at(node) {
+            return Some(emitted_event_definition(
+                &owners()?,
+                &jsquery::string_value(&name),
+            ));
+        }
+        let name = admin::javascript_super_member_at(node)?;
+        let path = swlsp_uriutil::path(uri).ok()?;
+        let members = self.admin.super_members_at(&path, &name).ok()??;
+        let name = jsquery::string_value(&name);
+        Some(
+            members
+                .member(&name)
+                .filter(|member| !member.file_path.is_empty())
+                .map(component_member_location)
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    fn ref_definition(&self, owners: &[VueComponent], access: &RefAccess) -> Vec<Location> {
+        let mut locations = Vec::new();
+        for owner in owners {
+            let (RefAccess::Ref(name) | RefAccess::Member(name, _)) = access;
+            let Ok(references) = self.admin.resolve_template_ref(owner, name) else {
+                continue;
+            };
+            for resolved in references {
+                let location = match access {
+                    RefAccess::Ref(_) => Some(source_range_location(
+                        &resolved.reference.file_path,
+                        &resolved.reference.name_range,
+                    )),
+                    RefAccess::Member(_, member) => resolved
+                        .members()
+                        .iter()
+                        .find(|found| found.name == *member && !found.file_path.is_empty())
+                        .map(component_member_location),
+                };
+                if let Some(location) = location
+                    && !locations.contains(&location)
+                {
+                    locations.push(location);
+                }
             }
         }
         locations
@@ -1089,6 +1160,23 @@ fn shape_member_location(members: &[admin::TwigVueMember], member_name: &str) ->
         .find(|member| member.name == member_name && !member.definition_path.is_empty())
         .map(|member| vec![member_definition_location(member)])
         .unwrap_or_default()
+}
+
+fn emitted_event_definition(owners: &[VueComponent], name: &str) -> Vec<Location> {
+    let mut locations = Vec::new();
+    for owner in owners {
+        let Some(event) = owner.component_event(name) else {
+            continue;
+        };
+        if event.file_path.is_empty() {
+            continue;
+        }
+        let location = component_event_location(&event.file_path, &event);
+        if !locations.contains(&location) {
+            locations.push(location);
+        }
+    }
+    locations
 }
 
 fn member_definition_location(member: &admin::TwigVueMember) -> Location {

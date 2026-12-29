@@ -1,6 +1,7 @@
 //! Tests for the Administration completion provider.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use swlsp_uriutil::filepath::join;
 
@@ -2505,4 +2506,163 @@ fn completion_offers_the_blocks_a_vue_override_can_extend() {
         "extends=\"",
     ));
     assert!(!has(&items, "sw_card_content"));
+}
+
+/// Writes and indexes `files` below an Administration source folder and
+/// returns that folder.
+fn index_admin_files(fixture: &Fixture, root: &Path, files: &[(&str, &str)]) -> String {
+    let source_root = root.join("Resources/app/administration/src");
+    let path =
+        |file: &str| swlsp_uriutil::filepath::from_slash(&source_root.join(file).to_string_lossy());
+    for (file, source) in files {
+        let path = source_root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    for (file, source) in files {
+        fixture.index(&path(file), source);
+    }
+    path("")
+}
+
+#[test]
+fn instance_api_completions() {
+    let fixture = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let list = "import template from './list.html.twig';
+Shopware.Component.register('sw-list', {
+    template,
+    emits: ['save'],
+    methods: {
+        load() { this.$emit('page-change'); },
+    },
+});
+";
+    let root = index_admin_files(
+        &fixture,
+        dir.path(),
+        &[
+            (
+                "grid/index.js",
+                "Shopware.Component.register('sw-grid', {
+    props: { items: Array },
+    methods: { resetSelection() {} },
+});
+",
+            ),
+            (
+                "list/list.html.twig",
+                r#"<sw-grid ref="grid" /><input ref="search"><p v-for="x in y"><sw-grid ref="rows" /></p><i ref="not-dotted"></i>"#,
+            ),
+            ("list/index.js", list),
+        ],
+    );
+    let provider = fixture.provider();
+    let script = format!("{root}/list/index.js");
+    let template = format!("{root}/list/list.html.twig");
+    let in_load = |code: &str| {
+        let source = list.replace("this.$emit('page-change');", code);
+        fixture.update_live(&script, &source.replacen('|', "", 1));
+        complete_at_cursor(&provider, &script, &source)
+    };
+
+    for source in [
+        "this.$refs.|;",
+        "this.$refs.|",
+        "this.$refs?.gr|id.reload();",
+    ] {
+        assert_eq!(
+            labels(&in_load(source)),
+            ["grid", "rows", "search"],
+            "{source}"
+        );
+    }
+    for (source, offered) in [
+        ("this.$refs.grid.|;", true),
+        ("this.$refs.grid?.res|et();", true),
+        ("this.$refs.rows.|;", false),
+        ("this.$refs.search.|;", false),
+    ] {
+        let items = labels(&in_load(source));
+        assert_eq!(
+            has(&items, "resetSelection"),
+            offered,
+            "{source}: {items:?}"
+        );
+        assert_eq!(has(&items, "items"), offered, "{source}: {items:?}");
+    }
+
+    assert_eq!(labels(&in_load("this.$emit('|');")), ["save"]);
+    // The unfinished name is not an event yet.
+    assert_eq!(labels(&in_load("this.$emit('sa|');")), ["save"]);
+    assert_eq!(
+        labels(&in_load("this.$emit('page|'); this.$emit('page-change');")),
+        ["page-change", "save"]
+    );
+    fixture.index.remove_live_document(&script);
+
+    for (source, expected) in [
+        (r#"<a ref="new" @click="$refs.|"></a>"#, vec!["new"]),
+        (
+            r#"<a @click="$emit('|')"></a>"#,
+            vec!["page-change", "save"],
+        ),
+        (
+            r#"<a @click="open = 1; $emit('page|', 1)"></a>"#,
+            vec!["page-change", "save"],
+        ),
+    ] {
+        let items = complete_at_cursor(&provider, &template, source);
+        assert_eq!(labels(&items), expected, "{source}");
+    }
+}
+
+#[test]
+fn super_completions() {
+    let fixture = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let child = "Shopware.Component.override('sw-base', {
+    methods: {
+        onSave() { CODE },
+        own() {},
+    },
+});
+";
+    let root = index_admin_files(
+        &fixture,
+        dir.path(),
+        &[
+            (
+                "base/index.js",
+                "Shopware.Component.register('sw-base', {
+    props: { title: String },
+    data() { return { open: false }; },
+    computed: { label() { return ''; } },
+    methods: { load() {}, onSave() {} },
+});
+",
+            ),
+            ("child/index.js", &child.replace("CODE", "")),
+        ],
+    );
+    let script = format!("{root}/child/index.js");
+    let items = complete_at_cursor(
+        &fixture.provider(),
+        &script,
+        &child.replace("CODE", "this.$super('on|');"),
+    );
+    assert_eq!(labels(&items), ["label", "load", "onSave"]);
+    let preselected: Vec<_> = items.iter().filter(|item| item.preselect).collect();
+    assert_eq!(preselected.len(), 1);
+    assert_eq!(preselected[0].label, "onSave");
+    let edit = preselected[0].text_edit.as_ref().unwrap();
+    assert_eq!(edit.range.end.character - edit.range.start.character, 2);
+
+    let base = format!("{root}/base/index.js");
+    let items = complete_at_cursor(
+        &fixture.provider(),
+        &base,
+        "Shopware.Component.register('sw-base', { methods: { load() { this.$super('|'); } } });",
+    );
+    assert!(items.is_empty(), "{:?}", labels(&items));
 }

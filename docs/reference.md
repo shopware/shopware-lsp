@@ -2319,6 +2319,13 @@ own use of a variable is only known when its styles are in the workspace.
   wrapper. Navigation leads to the real declaration. Attributes that Vue passes
   to the root element on its own, and computed copies of `$attrs`, are not
   followed.
+- `this.$refs.` and `$refs.` offer the `ref="…"` names of the component's
+  template, and `$refs.grid.` the members of the referenced component. A ref
+  inside a `v-for` is an array and offers none. `$emit('')` offers the events
+  the component declares or emits, and `this.$super('')` the methods and
+  computed properties of the overridden or extended component, starting with
+  the method the call stands in. Go-to-definition works on all of these names,
+  hover on refs, their members and `$super` names.
 - Template-local PascalCase or kebab-case component imports resolve directly to
   their indexed `.vue` definition even when they are not globally registered.
   Unsaved imports immediately drive tag/prop/slot completion, navigation,

@@ -48,6 +48,7 @@ mod script_setup_contract;
 mod shopware_context;
 mod shopware_utils;
 mod slot_scope;
+mod template_refs;
 mod type_index;
 mod type_resolver;
 mod workspace_symbols;
@@ -87,6 +88,8 @@ pub use shopware_context::*;
 pub use shopware_utils::*;
 #[allow(unused_imports)]
 pub use slot_scope::*;
+#[allow(unused_imports)]
+pub use template_refs::*;
 #[allow(unused_imports)]
 pub use type_index::*;
 #[allow(unused_imports)]

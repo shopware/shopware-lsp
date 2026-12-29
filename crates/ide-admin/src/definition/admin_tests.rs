@@ -1772,3 +1772,160 @@ fn vue_override_block_definition_navigates_to_the_component() {
         }
     );
 }
+
+#[test]
+fn instance_api_definitions_and_hover() {
+    use swlsp_lsp::{HoverProvider, HoverRequest};
+
+    let dir = tempfile::tempdir().unwrap();
+    let index = new_index(&dir.path().join("cache"));
+    let root = dir.path().join("Resources/app/administration/src");
+    let grid = "Shopware.Component.register('sw-grid', {
+    methods: { reload() {} },
+});
+";
+    let template = r#"<sw-grid ref="grid" @change="$refs.grid.reload()" @x="$emit('save')" />"#;
+    let list = "import template from './list.html.twig';
+Shopware.Component.register('sw-list', {
+    template,
+    emits: ['save'],
+    methods: { load() { this.$refs.grid.reload(); this.$emit('save'); } },
+});
+";
+    let child = "Shopware.Component.extend('sw-child', 'sw-list', {
+    methods: { load() { this.$super('load'); this.$refs.grid; } },
+});
+";
+    let files = [
+        ("list/list.html.twig", template),
+        ("grid/index.js", grid),
+        ("list/index.js", list),
+        ("child/index.js", child),
+    ];
+    for (file, source) in files {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, source).unwrap();
+        index_file(&index, &path, source);
+    }
+    let provider = AdminDefinitionProvider::new(index.clone());
+    let hover = crate::hover::AdminHoverProvider::new(p(dir.path()), index);
+    let ref_start = find(template, "grid\"");
+    for (file, source, needle, target, target_source, start) in [
+        (
+            "list/index.js",
+            list,
+            "grid.reload",
+            "list/list.html.twig",
+            template,
+            ref_start,
+        ),
+        (
+            "list/index.js",
+            list,
+            "reload()",
+            "grid/index.js",
+            grid,
+            find(grid, "reload"),
+        ),
+        (
+            "list/index.js",
+            list,
+            "save');",
+            "list/index.js",
+            list,
+            find(list, "'save'],"),
+        ),
+        (
+            "child/index.js",
+            child,
+            "load');",
+            "list/index.js",
+            list,
+            find(list, "load()"),
+        ),
+        (
+            "child/index.js",
+            child,
+            "grid;",
+            "list/list.html.twig",
+            template,
+            ref_start,
+        ),
+        (
+            "list/list.html.twig",
+            template,
+            "grid.reload",
+            "list/list.html.twig",
+            template,
+            ref_start,
+        ),
+        (
+            "list/list.html.twig",
+            template,
+            "reload()",
+            "grid/index.js",
+            grid,
+            find(grid, "reload"),
+        ),
+        (
+            "list/list.html.twig",
+            template,
+            "save'",
+            "list/index.js",
+            list,
+            find(list, "'save'],"),
+        ),
+    ] {
+        let path = root.join(file);
+        let offset = find(source, needle) + 1;
+        let locations = at(&provider, &path, source, offset);
+        let label = format!("{file} {needle}: {locations:?}");
+        assert_eq!(locations.len(), 1, "{label}");
+        assert_eq!(
+            locations[0].uri,
+            file_uri(&p(&root.join(target))),
+            "{label}"
+        );
+        let line_index = LineIndex::new(target_source);
+        let (line, character) = line_index.position_utf16(start);
+        let found = locations[0].range.start;
+        assert_eq!(found.line, line, "{label}");
+        assert!(found.character.abs_diff(character) <= 1, "{label}");
+
+        if needle.starts_with("save") {
+            continue;
+        }
+        let definition = request(
+            &path,
+            source,
+            1,
+            offset,
+            Shape {
+                position: Some(offset),
+                ..FULL
+            },
+        );
+        let mut params = swlsp_lsp_protocol::HoverParams::default();
+        params.text_document = definition.params.text_document.clone();
+        params.position = definition.params.position;
+        let shown = hover
+            .get_hover(
+                &Context::background(),
+                &HoverRequest {
+                    params,
+                    syntax: definition.syntax,
+                },
+            )
+            .unwrap()
+            .expect("hover")
+            .contents
+            .value;
+        let expected = if needle.starts_with("grid") {
+            "**ref** `grid`: `<sw-grid>`"
+        } else {
+            "**method**"
+        };
+        assert!(shown.contains(expected), "{label}: {shown}");
+    }
+}

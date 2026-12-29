@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use crate::*;
 
+const OVERRIDE_CALLS: &[&str] = &["Component.override", "Shopware.Component.override"];
+const EXTEND_CALLS: &[&str] = &["Component.extend", "Shopware.Component.extend"];
+
 /// The methods and computed properties `this.$super` can call from a
 /// component override or extension.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,9 +14,28 @@ pub struct SuperMembers {
     /// The component the names come from.
     pub component: String,
     pub names: BTreeSet<String>,
+    /// The same members with their declarations.
+    pub members: Vec<VueComponentMember>,
     /// False when the list may miss names: an unresolved parent or mixin, a
     /// spread in the configuration, or a base that is not indexed.
     pub complete: bool,
+}
+
+impl SuperMembers {
+    /// The member `written` addresses. A computed getter or setter is
+    /// written as `name.get` or `name.set`.
+    pub fn member(&self, written: &str) -> Option<&VueComponentMember> {
+        let name = super_member_name(written);
+        self.members.iter().find(|member| member.name == name)
+    }
+}
+
+/// The member name in the argument of a `this.$super` call.
+pub fn super_member_name(written: &str) -> &str {
+    written
+        .strip_suffix(".get")
+        .or_else(|| written.strip_suffix(".set"))
+        .unwrap_or(written)
 }
 
 impl AdminComponentIndexer {
@@ -73,25 +95,44 @@ impl AdminComponentIndexer {
             } else {
                 return Ok(None);
             };
+        let members: Vec<VueComponentMember> = base
+            .template_members()
+            .into_iter()
+            .filter(|member| {
+                matches!(
+                    member.kind,
+                    VueComponentMemberKind::Method | VueComponentMemberKind::Computed
+                )
+            })
+            .collect();
         let mut names: BTreeSet<String> =
             base.methods.iter().chain(&base.computed).cloned().collect();
-        names.extend(
-            base.members
-                .iter()
-                .filter(|member| {
-                    matches!(
-                        member.kind,
-                        VueComponentMemberKind::Method | VueComponentMemberKind::Computed
-                    )
-                })
-                .map(|member| member.name.clone()),
-        );
+        names.extend(members.iter().map(|member| member.name.clone()));
         complete = complete && !base.open_callables && !names.is_empty();
         Ok(Some(SuperMembers {
             component,
             names,
+            members,
             complete,
         }))
+    }
+
+    /// What `this.$super` reaches at `node` of the document `file_path`.
+    pub fn super_members_at(
+        &self,
+        file_path: &str,
+        node: &SyntaxNode,
+    ) -> IndexResult<Option<SuperMembers>> {
+        let registrations = self.get_derived_registrations_by_definition_path(file_path)?;
+        if registrations.is_empty() {
+            return Ok(None);
+        }
+        let root = node.ancestors().last().unwrap_or_else(|| node.clone());
+        let inline = inline_component_registrations(&JavaScriptDocumentAnalysis::new(&root));
+        match owning_component_registration(node, &inline, &registrations) {
+            Some(registration) => self.get_super_members(registration),
+            None => Ok(None),
+        }
     }
 
     /// Every registration of the overridden component except `registration`
@@ -127,5 +168,66 @@ impl AdminComponentIndexer {
         }
         resolving.remove(&registration.name);
         Ok((result, registered && parents))
+    }
+}
+
+/// An inline `Component.override('name', …)` or `Component.extend('name',
+/// 'parent', …)` call of the document.
+pub struct InlineRegistration {
+    range: TextRange,
+    name: String,
+    kind: ComponentRegistrationKind,
+}
+
+/// The inline override and extend registrations of a document.
+pub fn inline_component_registrations(
+    analysis: &JavaScriptDocumentAnalysis,
+) -> Vec<InlineRegistration> {
+    let collect = |names: &[&str], kind: ComponentRegistrationKind| {
+        analysis
+            .calls(names)
+            .into_iter()
+            .filter_map(move |call| {
+                let name = jsquery::string_value(&jsquery::string_argument(&call, 0)?);
+                Some(InlineRegistration {
+                    range: call.range_trimmed_trivia(),
+                    name,
+                    kind,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut result = collect(OVERRIDE_CALLS, ComponentRegistrationKind::Override);
+    result.extend(collect(EXTEND_CALLS, ComponentRegistrationKind::Extend));
+    result
+}
+
+/// The registration whose configuration holds `call`: the innermost inline
+/// registration around it, otherwise the only one the file owns.
+pub fn owning_component_registration<'a>(
+    call: &SyntaxNode,
+    inline: &[InlineRegistration],
+    registrations: &'a [VueComponent],
+) -> Option<&'a VueComponent> {
+    let range = call.range_trimmed_trivia();
+    let enclosing = inline
+        .iter()
+        .filter(|registration| registration.range.contains_range(range))
+        .min_by_key(|registration| registration.range.len());
+    match enclosing {
+        Some(enclosing) => {
+            let mut matching = registrations.iter().filter(|registration| {
+                registration.name == enclosing.name
+                    && (registration.kind == ComponentRegistrationKind::Override)
+                        == (enclosing.kind == ComponentRegistrationKind::Override)
+            });
+            let found = matching.next()?;
+            // Two registrations of one name in a file cannot be told apart.
+            matching.next().is_none().then_some(found)
+        }
+        None => match registrations {
+            [only] => Some(only),
+            _ => None,
+        },
     }
 }

@@ -11,6 +11,7 @@ pub struct TemplateParseResult {
     pub blocks: Vec<TwigBlock>,
     pub override_blocks: Vec<OverrideBlock>,
     pub attrs_targets: Vec<VueAttrsTarget>,
+    pub template_refs: Vec<VueTemplateRef>,
 }
 
 /// Slot definitions of a Twig template file.
@@ -33,6 +34,9 @@ pub fn set_template_source_paths(result: &mut TemplateParseResult, template_path
         for member in &mut slot.members {
             member.file_path = template_path.to_owned();
         }
+    }
+    for reference in &mut result.template_refs {
+        reference.file_path = template_path.to_owned();
     }
     for block in &mut result.blocks {
         block.file_path = template_path.to_owned();
@@ -207,6 +211,7 @@ pub fn parse_template_tree(
     }
     result.override_blocks = parse_override_blocks(root, line_index);
     result.attrs_targets = parse_attrs_targets(root);
+    result.template_refs = parse_template_refs(root, line_index);
     result
 }
 

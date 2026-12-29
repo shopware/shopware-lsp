@@ -254,6 +254,7 @@ impl AdminComponentIndexer {
             slots: template.slots,
             blocks: template.blocks,
             attrs_targets: template.attrs_targets,
+            template_refs: template.template_refs,
             ..Default::default()
         };
         Ok(Some(overlay_components(&result, &live)))
@@ -271,6 +272,7 @@ impl AdminComponentIndexer {
         definition.slots = template.slots.clone();
         definition.blocks = template.blocks.clone();
         definition.attrs_targets = template.attrs_targets.clone();
+        definition.template_refs = template.template_refs.clone();
     }
 
     /// The live legacy definition for `file_path` and whether an open
@@ -610,6 +612,7 @@ pub(crate) fn parse_live_legacy_document(
         definition.slots = template.slots;
         definition.blocks = template.blocks;
         definition.attrs_targets = template.attrs_targets;
+        definition.template_refs = template.template_refs;
     }
     result.definition = definition.clone();
     result.has_definition = true;
@@ -695,6 +698,9 @@ pub(crate) fn strip_component_template_source(component: &mut VueComponent, file
     component
         .blocks
         .retain(|block| normalize_definition_path(&block.file_path) != normalized);
+    component
+        .template_refs
+        .retain(|reference| normalize_definition_path(&reference.file_path) != normalized);
     if normalize_definition_path(&component.template_path) == normalized {
         component.attrs_targets.clear();
     }
@@ -789,6 +795,9 @@ pub(crate) fn strip_component_definition(
     component
         .attrs_targets
         .retain(|target| !definition.attrs_targets.contains(target));
+    component
+        .template_refs
+        .retain(|reference| !definition.template_refs.contains(reference));
     if !definition.model_prop.is_empty() || !definition.model_event.is_empty() {
         component.model_prop.clear();
         component.model_event.clear();

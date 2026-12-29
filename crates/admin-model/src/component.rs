@@ -57,6 +57,8 @@ pub struct VueComponent {
     pub blocks: Vec<TwigBlock>,
     /// Wrapped components that receive the `$attrs` of this one.
     pub attrs_targets: Vec<VueAttrsTarget>,
+    /// What the template exposes through `$refs`.
+    pub template_refs: Vec<VueTemplateRef>,
     pub template_path: String,
     /// Inline registration definition; only populated while indexing.
     #[serde(skip)]
