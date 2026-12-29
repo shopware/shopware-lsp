@@ -2526,6 +2526,43 @@ fn index_admin_files(fixture: &Fixture, root: &Path, files: &[(&str, &str)]) -> 
 }
 
 #[test]
+fn template_expression_strings_offer_no_members() {
+    let fixture = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let root = index_admin_files(
+        &fixture,
+        dir.path(),
+        &[
+            ("view/view.html.twig", "<p></p>"),
+            (
+                "view/index.js",
+                "import template from './view.html.twig';
+Shopware.Component.register('sw-view', { template, data() { return { isLoading: false }; } });
+",
+            ),
+        ],
+    );
+    let path = format!("{root}/view/view.html.twig");
+    for (source, expected) in [
+        ("{{ | }}", true),
+        ("{{ $tc('a', |) }}", true),
+        ("{{ `a ${|}` }}", true),
+        ("{{ $tc('|') }}", false),
+        ("{{ `a |` }}", false),
+        (r#"<p :title="$tc('|')"></p>"#, false),
+        (r#"<p :title="$tc('a') + |"></p>"#, true),
+    ] {
+        let items = labels(&complete_at_cursor(&fixture.provider(), &path, source));
+        assert_eq!(
+            items.contains(&"isLoading".to_owned()),
+            expected,
+            "{source}"
+        );
+        assert_eq!(items.is_empty(), !expected, "{source}");
+    }
+}
+
+#[test]
 fn builtin_directive_completions() {
     let fixture = Fixture::new(false);
     let dir = tempfile::tempdir().unwrap();

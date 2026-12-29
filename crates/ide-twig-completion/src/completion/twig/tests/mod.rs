@@ -1,5 +1,6 @@
 //! Twig completion provider tests.
 
+mod administration;
 mod component_variable;
 mod constant;
 mod container_constant;

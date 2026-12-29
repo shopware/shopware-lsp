@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use swlsp_lsp::CompletionRequest;
 use swlsp_lsp_protocol::{self as protocol, CompletionItemKind};
 
+use super::administration::is_administration_twig;
 use super::completion::{
     TwigCallableCompletionDeprecation, TwigCompletionProvider,
     apply_twig_callable_completion_deprecation,
@@ -30,6 +31,18 @@ const TWIG_BUILTIN_TESTS: [&str; 15] = [
     "true",
 ];
 
+/// The tests of Twig.js, which renders Administration templates.
+const TWIG_JS_TESTS: [&str; 8] = [
+    "defined",
+    "divisible by",
+    "empty",
+    "even",
+    "iterable",
+    "none",
+    "odd",
+    "same as",
+];
+
 impl TwigCompletionProvider {
     pub(crate) fn twig_test_completions(
         &self,
@@ -41,7 +54,12 @@ impl TwigCompletionProvider {
         let prefix = lowercase(&position.name);
         let mut items_by_name: HashMap<String, protocol::CompletionItem> = HashMap::new();
         if self.include_builtin_completions {
-            for name in TWIG_BUILTIN_TESTS {
+            let names: &[&str] = if is_administration_twig(request) {
+                &TWIG_JS_TESTS
+            } else {
+                &TWIG_BUILTIN_TESTS
+            };
+            for &name in names {
                 if name.starts_with(&prefix) {
                     items_by_name.insert(
                         name.to_string(),
@@ -56,7 +74,9 @@ impl TwigCompletionProvider {
                 }
             }
         }
-        if let Some(index) = &self.twig_indexer {
+        if let Some(index) = &self.twig_indexer
+            && !is_administration_twig(request)
+        {
             struct Entry {
                 status: TwigCallableCompletionDeprecation,
                 name: String,
