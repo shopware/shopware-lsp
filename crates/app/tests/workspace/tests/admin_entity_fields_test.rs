@@ -479,3 +479,116 @@ fn repositories_of_associations_know_their_entity() {
     }
     client.shutdown().unwrap();
 }
+
+#[test]
+fn object_props_have_the_type_parent_templates_pass() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    write_file(root, "src/Definitions.php", DEFINITIONS);
+    let admin = "src/Resources/app/administration/src";
+    let component = |name: &str, props: &str, template: &str| {
+        write_file(
+            root,
+            &format!("{admin}/{name}/index.js"),
+            &format!(
+                "import template from './{name}.html.twig';
+Shopware.Component.register('{name}', {{
+    template,
+    props: {{ {props} }},
+    computed: {{ makerOfProp() {{ return this.product.maker; }} }},
+}});
+"
+            ),
+        );
+        write_file(root, &format!("{admin}/{name}/{name}.html.twig"), template)
+    };
+    write_file(
+        root,
+        &format!("{admin}/sw-page/index.js"),
+        "import template from './sw-page.html.twig';
+Shopware.Component.register('sw-page', {
+    template,
+    data() { return { product: null, maker: null }; },
+    computed: {
+        products() { return this.repositoryFactory.create('product'); },
+        makers() { return this.repositoryFactory.create('maker'); },
+    },
+    methods: {
+        async load() {
+            this.product = await this.products.get('1');
+            this.maker = await this.makers.get('1');
+        },
+    },
+});
+",
+    );
+    write_file(
+        root,
+        &format!("{admin}/sw-page/sw-page.html.twig"),
+        r#"<sw-tab :product="product" />
+<sw-media v-for="entry in product.media" :medium="entry" />
+<sw-mixed :value="product" /><sw-mixed :value="maker" />
+<sw-guess :value="product" /><sw-guess :value="load(1)" />
+<sw-other #default="{ entry }"><sw-guess v-for="part in entry.parts" :value="part" /></sw-other>
+<sw-ping :product="product" />"#,
+    );
+    let open = "product: { type: Object, required: true }";
+    let tab = component("sw-tab", open, r#"<sw-form :product="product" />"#);
+    let form = component("sw-form", open, "");
+    let medium = component("sw-media", "medium: { type: Object }", "");
+    let mixed = component("sw-mixed", "value: { type: Object }", "");
+    let guess = component("sw-guess", "value: { type: Object }", "");
+    // Two components that render each other, and one that renders itself.
+    let ping = component(
+        "sw-ping",
+        open,
+        r#"<sw-ping :product="product" /><sw-pong :product="product" />"#,
+    );
+    let pong = component("sw-pong", open, r#"<sw-pong :product="product" />"#);
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+
+    let labels = |path: &std::path::Path, source: &'static str, expression: &str| {
+        let uri = file_uri(path);
+        client.open(&uri, 1, &source.replace('%', "1"));
+        Editor {
+            client: &client,
+            uri,
+            source,
+            version: std::cell::Cell::new(1),
+        }
+        .labels(expression)
+    };
+    for (path, expression, present) in [
+        (&tab, "product.|", "price"),
+        (&tab, "makerOfProp.|", "link"),
+        (&form, "product.|", "price"),
+        (&form, "product.maker.|", "link"),
+        (&medium, "medium.|", "position"),
+        (&ping, "product.|", "price"),
+        (&pong, "product.|", "price"),
+    ] {
+        let labels = labels(path, "<p>{{ % }}</p>", expression);
+        assert!(
+            labels.iter().any(|label| label == present),
+            "{path:?} {expression}: {labels:?}"
+        );
+    }
+    for path in [&mixed, &guess] {
+        let labels = labels(path, "<p>{{ % }}</p>", "value.|");
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label == "price" || label == "link"),
+            "{path:?}: {labels:?}"
+        );
+    }
+}

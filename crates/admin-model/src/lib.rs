@@ -95,6 +95,7 @@ mod javascript_analysis;
 mod meteor_declaration;
 mod native_block;
 mod object_binding;
+mod passed_props;
 mod patterns;
 mod privilege;
 mod runtime_context;
@@ -160,6 +161,7 @@ pub use javascript_analysis::*;
 pub use meteor_declaration::*;
 #[allow(unused_imports)]
 pub use native_block::*;
+pub use passed_props::*;
 
 pub use object_binding::*;
 #[allow(unused_imports)]

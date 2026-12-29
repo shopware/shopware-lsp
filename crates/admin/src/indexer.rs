@@ -21,6 +21,7 @@ const REPO_USAGE: u16 = 1 << 11;
 const REPO_TYPE: u16 = 1 << 12;
 const REPO_CMS_CONSTANT: u16 = 1 << 13;
 const REPO_OVERRIDE_BLOCK: u16 = 1 << 14;
+const REPO_PASSED_PROPS: u16 = 1 << 15;
 
 /// Indexes Administration components, registries, usages and TypeScript
 /// types into namespaced repositories of the workspace store.
@@ -41,6 +42,8 @@ pub struct AdminComponentIndexer {
     pub(crate) type_index: DataIndexer<AdminTypeFile>,
     /// Per template file, keyed by block name.
     pub(crate) override_blocks: DataIndexer<OverrideBlock>,
+    /// Per template file, keyed by the component that receives the props.
+    pub(crate) passed_props: DataIndexer<VuePassedProps>,
     /// Per-file bitmask of repositories currently holding rows for that path,
     /// so empty writes to untouched repositories skip SQLite on cold indexing.
     indexed_repos: Arc<RwLock<HashMap<u128, u16>>>,
@@ -89,7 +92,8 @@ pub(crate) struct TemplateComponentCache {
 
 #[derive(Debug, Default)]
 pub(crate) struct EffectiveComponentCache {
-    pub components: HashMap<String, std::sync::Arc<VueComponent>>,
+    /// By how many levels of parent templates typed the props, then by name.
+    pub components: [HashMap<String, std::sync::Arc<VueComponent>>; PASSED_PROP_LEVELS + 1],
     /// The components as template tags see them.
     pub tags: HashMap<String, std::sync::Arc<VueComponent>>,
     pub epoch: u64,
@@ -172,6 +176,12 @@ impl AdminComponentIndexer {
                 "admin_override_block.db",
                 "admin.override_blocks",
             )?,
+            passed_props: open(
+                config_dir,
+                store,
+                "admin_passed_props.db",
+                "admin.passed_props",
+            )?,
             indexed_repos: Arc::default(),
             template_cache: RwLock::default(),
             effective_cache: RwLock::default(),
@@ -211,6 +221,7 @@ impl AdminComponentIndexer {
         hydrate(&mut repos, &indexer.usage_index, REPO_USAGE)?;
         hydrate(&mut repos, &indexer.type_index, REPO_TYPE)?;
         hydrate(&mut repos, &indexer.override_blocks, REPO_OVERRIDE_BLOCK)?;
+        hydrate(&mut repos, &indexer.passed_props, REPO_PASSED_PROPS)?;
         *crate::indexer_components::write_lock(&indexer.indexed_repos) = repos;
         Ok(indexer)
     }
@@ -347,12 +358,14 @@ impl AdminComponentIndexer {
             let Some(tree) = file.syntax_tree() else {
                 self.save_usages(&mut prepared, Vec::new());
                 prepared.override_blocks = Some(BTreeMap::new());
+                prepared.passed_props = Some(BTreeMap::new());
                 return prepared;
             };
             prepared.override_blocks = Some(keyed(
                 &parse_override_blocks(&tree.root(), file.line_index()),
                 |block| block.name.clone(),
             ));
+            prepared.passed_props = Some(parse_passed_props(&tree.root(), file.source()));
             let usages = parse_admin_twig_usages_with_source(
                 &tree.root(),
                 Some(file.source()),
@@ -680,6 +693,8 @@ impl AdminComponentIndexer {
                 .batch_delete_by_file_paths_in(mutation, paths),
             self.override_blocks
                 .batch_delete_by_file_paths_in(mutation, paths),
+            self.passed_props
+                .batch_delete_by_file_paths_in(mutation, paths),
         ])?;
         let removed: Vec<u128> = paths
             .iter()
@@ -710,6 +725,7 @@ impl AdminComponentIndexer {
             self.usage_index.clear_in(mutation),
             self.type_index.clear_in(mutation),
             self.override_blocks.clear_in(mutation),
+            self.passed_props.clear_in(mutation),
         ])?;
         self.publish_repo_mask(mutation, HashMap::clear)
     }
@@ -731,6 +747,7 @@ impl AdminComponentIndexer {
             self.usage_index.close(),
             self.type_index.close(),
             self.override_blocks.close(),
+            self.passed_props.close(),
         ])
     }
 }
@@ -910,6 +927,7 @@ pub(crate) struct PreparedAdminFile {
     usages: Option<Vec<(String, Vec<u8>)>>,
     types: Option<Vec<(String, Vec<u8>)>>,
     override_blocks: Option<BTreeMap<String, OverrideBlock>>,
+    passed_props: Option<BTreeMap<String, VuePassedProps>>,
 }
 
 impl PreparedAdminFile {
@@ -931,6 +949,7 @@ impl PreparedAdminFile {
             && self.usages.is_none()
             && self.types.is_none()
             && self.override_blocks.is_none()
+            && self.passed_props.is_none()
     }
 
     /// Records workspace symbols published when this file is persisted.
@@ -1042,6 +1061,15 @@ impl PreparedAdminFile {
             path,
             self.override_blocks.as_ref(),
             REPO_OVERRIDE_BLOCK,
+            prev_mask,
+            &mut next_mask,
+        )?;
+        save_map(
+            &indexer.passed_props,
+            mutation,
+            path,
+            self.passed_props.as_ref(),
+            REPO_PASSED_PROPS,
             prev_mask,
             &mut next_mask,
         )?;
@@ -1407,6 +1435,7 @@ impl swlsp_store::Revisioned for AdminComponentIndexer {
             self.usage_index.revision(),
             self.type_index.revision(),
             self.override_blocks.revision(),
+            self.passed_props.revision(),
         ]
         .iter()
         .sum::<u64>()

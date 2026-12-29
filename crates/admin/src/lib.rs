@@ -46,6 +46,7 @@ mod indexer_usage;
 mod indexer_usage_symbol;
 mod javascript_member;
 mod live_vue;
+mod passed_props;
 mod script_setup_contract;
 mod shopware_context;
 mod shopware_utils;
@@ -85,6 +86,7 @@ pub use indexer_usage_symbol::*;
 pub use javascript_member::*;
 #[allow(unused_imports)]
 pub use live_vue::*;
+pub(crate) use passed_props::PASSED_PROP_LEVELS;
 #[allow(unused_imports)]
 pub use script_setup_contract::*;
 #[allow(unused_imports)]
