@@ -19,6 +19,7 @@ pub use call_contracts::CallContracts;
 pub use faker::FakerTypes;
 pub use phpunit::PhpUnitTypes;
 
+pub(crate) use attribute_contracts::no_return_fact_for_attributes;
 pub(crate) use call_contracts::normalize_contract_expression;
 
 use crate::syntax::range_text;
