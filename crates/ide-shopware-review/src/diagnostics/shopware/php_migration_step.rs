@@ -55,9 +55,9 @@ const MIGRATION_STEP_RULES: &[RuleSpec] = &[
     )
     .exceptions(
         "Not reported when the method, or every caller of the helper method, calls \
-         something named …exist…, reads the schema (SHOW …, information_schema, the \
-         schema manager) before the statement, or runs it in a try block; and not for a \
-         table the migration creates itself.",
+         something named …exist…, checks the return value of addColumn(), reads the \
+         schema (SHOW …, information_schema, the schema manager) before the statement, \
+         or runs it in a try block; and not for a table the migration creates itself.",
     )
     .opt_out("Suppress a migration that already ran everywhere with a comment on the line."),
     RuleSpec::warning(
@@ -243,6 +243,20 @@ impl Method {
     }
 }
 
+/// Whether a call's return value is consumed (for example in an `if`
+/// condition or an assignment) rather than discarded as a bare statement.
+fn call_result_is_used(call: &SyntaxNode) -> bool {
+    let mut parent = call.parent();
+    while let Some(node) = parent {
+        if node.kind() == PHP_PARENTHESIZED {
+            parent = node.parent();
+            continue;
+        }
+        return node.kind() != PHP_EXPRESSION_STATEMENT;
+    }
+    false
+}
+
 /// The SQL text of a string literal and its offset in the token.
 fn string_content(token: &str) -> Option<(usize, &str)> {
     if let Some(rest) = token.strip_prefix("<<<") {
@@ -285,7 +299,12 @@ fn check_migration(source: &str, class: &SyntaxNode, problems: &mut Vec<Problem>
             let offset = usize::from(call.range_trimmed_trivia().start());
             let name = lowercase(name.text().to_string().trim());
             let name = name.rsplit('\\').next().unwrap_or(&name).to_owned();
-            if name.contains("exist") || INTROSPECTION_CALLS.contains(&name.as_str()) {
+            if name.contains("exist")
+                || INTROSPECTION_CALLS.contains(&name.as_str())
+                || (name == "addcolumn"
+                    && call.kind() == PHP_MEMBER_CALL
+                    && call_result_is_used(&call))
+            {
                 method.schema_guards.push(offset);
             } else if FETCH_CALLS.contains(&name.as_str()) {
                 method.row_reads.push(offset);
