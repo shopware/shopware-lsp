@@ -7,7 +7,7 @@ use regex::Regex;
 use crate::*;
 
 static VUE_REPOSITORY_CREATE_EXPRESSION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^this\.repositoryFactory\.create(?:\?\.)?\(['"]([^'"]+)['"]"#)
+    Regex::new(r"^this\s*\.\s*repositoryFactory\s*\.\s*create\s*(?:\?\.\s*)?\(")
         .expect("valid regex")
 });
 
@@ -156,18 +156,20 @@ pub fn merge_vue_types(values: &[&str]) -> String {
     result.join(" | ")
 }
 
-pub fn vue_repository_expression_type(expression: &str) -> String {
-    let compact = compact_vue_expression(expression);
-    let Some(captures) = VUE_REPOSITORY_CREATE_EXPRESSION_PATTERN.captures(&compact) else {
-        return String::new();
-    };
-    let Some(open) = compact.find('(') else {
-        return String::new();
-    };
-    if matching_slot_delimiter(&compact, open, b'(', b')') != Some(compact.len() - 1) {
-        return String::new();
+/// The entity argument of `this.repositoryFactory.create(…)`, when the
+/// expression is nothing but that call.
+pub fn vue_repository_entity_argument(expression: &str) -> Option<&str> {
+    let expression = expression.trim();
+    let open = VUE_REPOSITORY_CREATE_EXPRESSION_PATTERN
+        .find(expression)?
+        .end()
+        - 1;
+    if matching_slot_delimiter(expression, open, b'(', b')')? != expression.len() - 1 {
+        return None;
     }
-    format!("Repository<'{}'>", &captures[1])
+    let arguments = &expression[open + 1..expression.len() - 1];
+    let argument = split_slot_top_level(arguments, b',').first()?.trim();
+    (!argument.is_empty()).then_some(argument)
 }
 
 pub fn vue_static_this_expression(expression: &str) -> Option<Vec<VueStaticExpressionSegment>> {

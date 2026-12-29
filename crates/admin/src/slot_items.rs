@@ -227,13 +227,7 @@ fn repository_entity_type(type_: &str) -> String {
 
 /// `Entity<'x'>` for the string literal type `'x'`.
 fn entity_type_of_name(type_: &str) -> String {
-    let name = type_.trim().trim_matches(['\'', '"']);
-    let quoted = name.len() + 2 == type_.trim().len();
-    let valid = name
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-    if !quoted || name.is_empty() || !valid {
-        return String::new();
-    }
-    format!("Entity<'{name}'>")
+    entity_name_literal(type_)
+        .map(|name| format!("Entity<'{name}'>"))
+        .unwrap_or_default()
 }

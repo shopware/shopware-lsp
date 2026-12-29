@@ -2470,8 +2470,9 @@ own use of a variable is only known when its styles are in the workspace.
   the generated `EntitySchema` types when the project has them, otherwise from
   the PHP entity definitions, including `translated`, collections and the fields
   other extensions add under `extensions`. The type of the member has to be
-  known, for example from a repository call; a prop declared only as `Object`
-  offers nothing
+  known, for example from a repository created with a name (`create('product')`)
+  or from an association (`create(this.product.media.entity)`); a prop declared
+  only as `Object` offers nothing
 - The slot prop `item` of a list component (`sw-data-grid`, `sw-entity-listing`,
   `sw-entity-single-select`, your own) has the type of what the template passes
   to it: the entries of `data-source`, `items`, `collection`, `entity-collection`

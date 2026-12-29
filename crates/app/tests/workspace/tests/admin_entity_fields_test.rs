@@ -51,7 +51,7 @@ Shopware.Component.register('sw-view', {
     computed: { productRepository() { return this.repositoryFactory.create('product'); } },
     methods: {
         async load() { this.product = await this.productRepository.get('1'); },
-        show() { return |; },
+        show() { return %; },
     },
 });
 ";
@@ -64,11 +64,13 @@ struct Editor<'a> {
 }
 
 impl Editor<'_> {
-    /// Opens the file with `expression` in place of the `|` and asks for
+    /// Opens the file with `expression` in place of the `%` and asks for
     /// `method` at the `|` of the expression.
     fn ask(&self, method: &str, expression: &str) -> Value {
-        let marked = self.source.replace('|', expression);
-        let (before, after) = marked.split_once('|').unwrap();
+        let (head, tail) = self.source.split_once('%').unwrap();
+        let (left, right) = expression.split_once('|').unwrap();
+        let before = format!("{head}{left}");
+        let after = format!("{right}{tail}");
         self.version.set(self.version.get() + 1);
         self.client
             .change(&self.uri, self.version.get(), &format!("{before}{after}"));
@@ -110,7 +112,7 @@ fn entity_fields_come_from_php_definitions() {
     let script = write_file(
         root,
         &format!("{admin}/index.js"),
-        &SCRIPT.replace('|', "1"),
+        &SCRIPT.replace('%', "1"),
     );
     let template = write_file(root, &format!("{admin}/view.html.twig"), "");
     let server = workspace_server(root, cache.path());
@@ -120,7 +122,7 @@ fn entity_fields_come_from_php_definitions() {
 
     let editor = |path: &std::path::Path, source: &'static str| {
         let uri = file_uri(path);
-        client.open(&uri, 1, &source.replace('|', "1"));
+        client.open(&uri, 1, &source.replace('%', "1"));
         Editor {
             client: &client,
             uri,
@@ -128,7 +130,7 @@ fn entity_fields_come_from_php_definitions() {
             version: std::cell::Cell::new(1),
         }
     };
-    let twig = editor(&template, "<p>{{ | }}</p>");
+    let twig = editor(&template, "<p>{{ % }}</p>");
     let js = editor(&script, SCRIPT);
     for (editor, this) in [(&twig, ""), (&js, "this.")] {
         for (expression, present, absent) in [
@@ -259,7 +261,7 @@ Shopware.Component.register('{name}', {{ template, props: {{ {props} }} }});"
     let editor = Editor {
         client: &client,
         uri,
-        source: "|",
+        source: "%",
         version: std::cell::Cell::new(1),
     };
     let slot = |tag: &str, scope: &str, body: &str| {
@@ -380,6 +382,100 @@ Shopware.Component.register('{name}', {{ template, props: {{ {props} }} }});"
         assert!(text.contains("`string`"), "{body}: {text}");
         let definition = editor.ask("definition", &slot(grid, scope, body));
         assert_eq!(definition[0]["uri"], file_uri(&definitions), "{body}");
+    }
+    client.shutdown().unwrap();
+}
+
+const REPOSITORIES: &str = "Shopware.Component.register('sw-repositories', {
+    props: { customer: { type: Object } },
+    data() { return { product: null, list: null, loaded: null }; },
+    computed: {
+        productRepository() { return this.repositoryFactory.create('product'); },
+        guarded() {
+            if (this.product) {
+                return this.repositoryFactory.create(
+                    this.product.media.entity,
+                    this.product.media.source,
+                );
+            }
+            return null;
+        },
+        optional() { return this.repositoryFactory.create(this.product?.media?.entity); },
+        collection() { return this.repositoryFactory.create(this.list.entity); },
+        fallback() { return this.repositoryFactory.create(this.customer?.x?.entity ?? 'maker'); },
+        either() { return this.repositoryFactory.create(this.product.media.entity || this.list.entity); },
+        conflict() { return this.repositoryFactory.create(this.product.media.entity || this.product.entity); },
+        unknown() { return this.repositoryFactory.create(this.customer.x.entity); },
+        id() { return this.repositoryFactory.create(this.product.id); },
+    },
+    methods: {
+        async load() {
+            this.product = await this.productRepository.get('1');
+            this.list = await this.guarded.search(this.criteria);
+            this.loaded = await this.guarded.get('1');
+        },
+        show() { return %; },
+    },
+});
+";
+
+/// `create(this.product.media.entity, …)` names the entity as well as a
+/// literal does.
+#[test]
+fn repositories_of_associations_know_their_entity() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    write_file(root, "src/Definitions.php", DEFINITIONS);
+    let script = write_file(
+        root,
+        "src/Resources/app/administration/src/repositories.js",
+        &REPOSITORIES.replace('%', "1"),
+    );
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+
+    let uri = file_uri(&script);
+    client.open(&uri, 1, &REPOSITORIES.replace('%', "1"));
+    let editor = Editor {
+        client: &client,
+        uri,
+        source: REPOSITORIES,
+        version: std::cell::Cell::new(1),
+    };
+    for (member, entity) in [
+        ("guarded", Some("media")),
+        ("optional", Some("media")),
+        ("collection", Some("media")),
+        ("fallback", Some("maker")),
+        ("either", Some("media")),
+        ("conflict", None),
+        ("unknown", None),
+        ("id", None),
+    ] {
+        let hover = editor.ask("hover", &format!("this.{member}.sea|rch"));
+        let text = hover["contents"]["value"].as_str().unwrap_or_default();
+        match entity {
+            Some(entity) => assert!(
+                text.contains(&format!("Repository<'{entity}'>")),
+                "{member}: {text}"
+            ),
+            None => assert!(!text.contains("Repository<"), "{member}: {text}"),
+        }
+    }
+    for expression in ["this.loaded.|", "this.list.first().|"] {
+        let labels = editor.labels(expression);
+        assert!(
+            labels.contains(&"position".to_owned()),
+            "{expression}: {labels:?}"
+        );
     }
     client.shutdown().unwrap();
 }
