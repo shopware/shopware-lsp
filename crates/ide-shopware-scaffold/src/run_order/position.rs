@@ -26,7 +26,7 @@ impl RunOrderLookup {
     /// The places `class` runs at together with others, and the listeners of
     /// it that never run.
     pub(super) fn positions(&self, ctx: &Context, class: &str) -> Result<Vec<Position>, BoxError> {
-        let mut request = self.request(ctx, class)?;
+        let mut request = self.request(ctx, class, true)?;
         let mut result: Vec<Position> = Vec::new();
         for chain in request.decorations_of_class() {
             result.extend(decoration(&chain));
