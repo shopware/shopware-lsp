@@ -29,6 +29,7 @@ swlsp_syntax::language! {
         TK_ARROW = ("JS_ARROW", "=>"),
         TK_OPERATOR = ("JS_OPERATOR", "operator"),
         TK_UNKNOWN = ("JS_UNKNOWN", "unknown token"),
+        TK_REGEX = ("JS_REGEX_TOKEN", "regular expression"),
     },
     nodes: {
         JS_PROGRAM = "JS_PROGRAM",
@@ -58,5 +59,6 @@ swlsp_syntax::language! {
         JS_UNARY_EXPRESSION = "JS_UNARY_EXPRESSION",
         ERROR = "JS_ERROR",
         JS_TYPE_DECLARATION = "JS_TYPE_DECLARATION",
+        JS_REGEX = "JS_REGEX",
     },
 }
