@@ -536,7 +536,7 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "theme.icon.missing",
         "Use the name of an icon the pack contains, or name the pack that has it: \
          {% sw_icon 'name' style {'pack': 'solid'} %}.",
-        "A pack given by a variable is not checked.",
+        "A pack given by a variable or declared in theme.json whose directory has no SVG icons yet is not checked.",
         "",
     ),
 ];

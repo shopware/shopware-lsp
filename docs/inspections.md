@@ -2271,7 +2271,7 @@ Languages: twig. Domain: `shopware.theme`.
 ### Rule `theme.icon.missing`
 
 - Fix: Use the name of an icon the pack contains, or name the pack that has it: {% sw_icon 'name' style {'pack': 'solid'} %}.
-- Exceptions: A pack given by a variable is not checked.
+- Exceptions: A pack given by a variable or declared in theme.json whose directory has no SVG icons yet is not checked.
 
 ## `shopware.theme_texts`
 
