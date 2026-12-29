@@ -13,6 +13,7 @@ impl AdminComponentIndexer {
     /// The component's own code never sees the latter, so `this` must not be
     /// resolved against the result.
     pub(crate) fn tag_component(&self, name: &str) -> IndexResult<Option<Arc<VueComponent>>> {
+        self.follow_entity_schema();
         let epoch = {
             let cache = read_lock(&self.effective_cache);
             if let Some(cached) = cache.tags.get(name) {

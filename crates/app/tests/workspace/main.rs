@@ -11,6 +11,7 @@ mod precedence {
 mod tests {
     mod support;
 
+    mod admin_entity_fields_test;
     mod client_profile_test;
     mod diagnostics_refresh_test;
     mod doctrine_dbal_test;

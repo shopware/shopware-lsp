@@ -71,6 +71,9 @@ impl AdminCompletionProvider {
         if let Some(items) = self.js_instance_completions(request, node) {
             return items;
         }
+        if let Some(items) = self.component_member_access_completions(uri, node) {
+            return items;
+        }
         let mut items = Vec::new();
         if is_service_reference(node) {
             items.extend(self.get_service_completions());
@@ -396,6 +399,29 @@ impl AdminCompletionProvider {
             items_by_name.insert(member.name.clone(), completion);
         }
         Some(sorted(items_by_name))
+    }
+
+    /// Members behind a component member, such as `this.product.`.
+    fn component_member_access_completions(
+        &self,
+        uri: &str,
+        node: &SyntaxNode,
+    ) -> Option<Vec<protocol::CompletionItem>> {
+        let path = swlsp_uriutil::path(uri).ok()?;
+        let access = self
+            .index
+            .as_ref()?
+            .resolve_this_member_access(&path, node)
+            .ok()??;
+        let shape = VueTypeShape {
+            members: access.members,
+            ..Default::default()
+        };
+        Some(shape_member_items(
+            &shape,
+            &access.receiver_type,
+            arrow_or_parenthesized,
+        ))
     }
 
     fn get_mixin_completions(&self) -> Vec<protocol::CompletionItem> {

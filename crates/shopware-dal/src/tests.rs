@@ -1269,6 +1269,7 @@ class ItemDefinition extends EntityDefinition {
             new IdField('id', 'id'),
             new LockedField(),
             new BreadcrumbField(),
+            new CustomFields(),
             new CreatedByField(),
             new UpdatedByField(),
             new WasModifiedByUserField(),
@@ -1295,6 +1296,7 @@ class AttrItem {
     for expected in [
         "locked",
         "breadcrumb",
+        "customFields",
         "createdById",
         "updatedById",
         "wasModifiedByUser",

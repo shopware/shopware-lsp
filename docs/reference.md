@@ -2464,6 +2464,14 @@ own use of a variable is only known when its styles are in the workspace.
   navigation to the declaration, and source-owned Find References across
   inherited component listeners; conflict-checked rename preserves camelCase
   JavaScript declarations and kebab-case Twig listeners
+- Entity fields complete behind a component member in Administration Twig
+  (`product.manufacturer.name`) and JavaScript (`this.product.manufacturer.name`),
+  with their type on hover and navigation to the PHP definition. They come from
+  the generated `EntitySchema` types when the project has them, otherwise from
+  the PHP entity definitions, including `translated`, collections and the fields
+  other extensions add under `extensions`. The type of the member has to be
+  known, for example from a repository call; a prop declared only as `Object`
+  offers nothing
 - `{{ }}` in an Administration template belongs to Vue and offers only names of
   the component and JavaScript. Functions, filters, tags, variables and
   templates that PHP registers for the Storefront are left out, because Twig.js

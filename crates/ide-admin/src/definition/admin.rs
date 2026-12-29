@@ -648,6 +648,14 @@ impl AdminDefinitionProvider {
         if let Some(locations) = self.js_instance_definition(uri, node) {
             return locations;
         }
+        if let Ok(path) = swlsp_uriutil::path(uri)
+            && let Ok(Some(access)) = self.admin.resolve_this_member_access(&path, node)
+            && let Some(member) = access.member()
+            && !member.definition_path.is_empty()
+            && member.definition_line > 0
+        {
+            return vec![member_definition_location(member)];
+        }
         if admin::is_service_reference(node) {
             return self.service_definition(&jsquery::string_value(node));
         }

@@ -9,6 +9,7 @@ use swlsp_indexer::{FileScanner, Indexer, Store, WorkspaceSymbolCatalog};
 use swlsp_lsp::{BoxError, Context, Server, WorkspaceFactory, WorkspaceRuntime};
 use swlsp_php::PhpIndex;
 
+use crate::admin_entities::AdminEntities;
 use crate::cache_manage;
 use crate::services::WorkspaceServices;
 use swlsp_ide::{Registrar, Registration};
@@ -428,6 +429,9 @@ fn build(
     doctrine.set_dal_index(dal.clone());
     if configuration.domain_enabled("shopware.dal") {
         twig.set_dal_provider(Arc::new(TwigDal(dal.clone())));
+        if let Some(admin) = &admin {
+            admin.set_entity_schema(Arc::new(AdminEntities::new(dal.clone())));
+        }
     }
     let entity_schema_sources = partial.push(
         swlsp_shopware_entityschema::SourceIndex::new(cache_dir, store_ref)

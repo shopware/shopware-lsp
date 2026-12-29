@@ -1193,7 +1193,7 @@ fn parse_fields_with_versions(
     for creation in phpquery::object_creations(method, &[]) {
         let field_type = phpquery::object_class_name(&creation);
         let short_type = short_name(&field_type);
-        if !short_type.ends_with("Field") {
+        if !short_type.ends_with("Field") && short_type != "CustomFields" {
             continue;
         }
         let association = short_type.contains("AssociationField");
@@ -1295,6 +1295,15 @@ fn parse_fields_with_versions(
             "UpdatedByField" => {
                 name = "updatedById".to_owned();
                 storage_name = "updated_by_id".to_owned();
+            }
+            "CustomFields" => {
+                name = string_argument_value(1);
+                if name.is_empty() {
+                    name = "customFields".to_owned();
+                }
+                if storage_name.is_empty() {
+                    storage_name = "custom_fields".to_owned();
+                }
             }
             "AutoIncrementField" => {
                 name = "autoIncrement".to_owned();

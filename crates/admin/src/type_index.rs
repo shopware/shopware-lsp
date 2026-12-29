@@ -285,17 +285,35 @@ pub(crate) fn admin_javascript_builtin_shape(
             };
             vec![
                 member("at", &format!("(index: number) => {element} | undefined")),
+                member("concat", &format!("(...items: unknown[]) => {t}")),
+                member("every", "(predicate: Function) => boolean"),
                 member("filter", &format!("(predicate: Function) => {t}")),
                 member(
                     "find",
                     &format!("(predicate: Function) => {element} | undefined"),
                 ),
+                member("findIndex", "(predicate: Function) => number"),
                 member("forEach", "(callback: Function) => void"),
+                member("indexOf", &format!("(value: {element}) => number")),
                 member("includes", &format!("(value: {element}) => boolean")),
                 member("join", "(separator?: string) => string"),
                 member("length", "number"),
                 member("map", "(callback: Function) => Array<unknown>"),
+                member("pop", &format!("() => {element} | undefined")),
+                member("push", &format!("(...items: {element}[]) => number")),
+                member(
+                    "reduce",
+                    "(callback: Function, initialValue?: unknown) => unknown",
+                ),
+                member("shift", &format!("() => {element} | undefined")),
                 member("slice", &format!("(start?: number, end?: number) => {t}")),
+                member("some", "(predicate: Function) => boolean"),
+                member("sort", &format!("(compare?: Function) => {t}")),
+                member(
+                    "splice",
+                    &format!("(start: number, deleteCount?: number, ...items: {element}[]) => {t}"),
+                ),
+                member("unshift", &format!("(...items: {element}[]) => number")),
             ]
         }
         // Record keys are dynamic: no safe named completion members.
@@ -504,7 +522,8 @@ pub(crate) fn admin_entity_generic(name: &str, arguments: &[String]) -> Option<(
 
 impl AdminComponentIndexer {
     /// Maps `Entity<'technical_name'>` to the generated EntitySchema
-    /// interface, merged across augmenting files.
+    /// interface, merged across augmenting files, or to the PHP definition
+    /// when nothing was generated.
     pub(crate) fn resolve_admin_entity_type(
         &self,
         type_expression: &str,
@@ -547,7 +566,11 @@ impl AdminComponentIndexer {
             }
         }
         if !found {
-            return Ok(result);
+            result.members = self.schema_entity_members(entity_name)?;
+            if result.members.is_empty() {
+                return Ok(result);
+            }
+            complete = false;
         }
         result.members = merge_twig_vue_members(
             &result.members,

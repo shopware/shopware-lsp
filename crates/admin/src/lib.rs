@@ -35,6 +35,7 @@ mod attrs_fallthrough;
 mod cms_config;
 mod component_type_inference;
 mod dynamic_component_resolution;
+mod entity_schema;
 mod indexer;
 mod indexer_catalog;
 mod indexer_components;
@@ -43,6 +44,7 @@ mod indexer_super;
 mod indexer_twig_vue;
 mod indexer_usage;
 mod indexer_usage_symbol;
+mod javascript_member;
 mod live_vue;
 mod script_setup_contract;
 mod shopware_context;
@@ -63,6 +65,7 @@ pub use cms_config::*;
 pub use component_type_inference::*;
 #[allow(unused_imports)]
 pub use dynamic_component_resolution::*;
+pub use entity_schema::*;
 #[allow(unused_imports)]
 pub use indexer::*;
 #[allow(unused_imports)]
@@ -78,6 +81,7 @@ pub use indexer_twig_vue::*;
 pub use indexer_usage::*;
 #[allow(unused_imports)]
 pub use indexer_usage_symbol::*;
+pub use javascript_member::*;
 #[allow(unused_imports)]
 pub use live_vue::*;
 #[allow(unused_imports)]
