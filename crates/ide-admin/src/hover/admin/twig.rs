@@ -82,6 +82,11 @@ impl AdminHoverProvider {
                     owner,
                 );
             }
+            if let Some(owner) = owner
+                && let Some(access) = swlsp_admin::twig_ref_access(root, request.source(), offset)
+            {
+                return self.ref_hover(std::slice::from_ref(owner), &access);
+            }
             let (member_hover, handled) =
                 self.twig_vue_member_hover(request, root, node, offset)?;
             if handled {

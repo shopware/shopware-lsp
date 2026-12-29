@@ -68,6 +68,9 @@ impl AdminCompletionProvider {
         {
             return items;
         }
+        if let Some(items) = self.js_instance_completions(request, node) {
+            return items;
+        }
         let mut items = Vec::new();
         if is_service_reference(node) {
             items.extend(self.get_service_completions());

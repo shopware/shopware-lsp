@@ -535,6 +535,7 @@ impl AdminComponentIndexer {
                         definition.slots = result.slots;
                         definition.blocks = result.blocks;
                         definition.attrs_targets = result.attrs_targets;
+                        definition.template_refs = result.template_refs;
                     }
                 }
                 definitions.clear();
@@ -595,6 +596,7 @@ impl AdminComponentIndexer {
                     definition.slots = result.slots;
                     definition.blocks = result.blocks;
                     definition.attrs_targets = result.attrs_targets;
+                    definition.template_refs = result.template_refs;
                 }
             }
         }
@@ -625,6 +627,7 @@ impl AdminComponentIndexer {
             component.slots = definition.slots.clone();
             component.blocks = definition.blocks.clone();
             component.attrs_targets = definition.attrs_targets.clone();
+            component.template_refs = definition.template_refs.clone();
             component.template_path = definition.template_path.clone();
             component.inline_definition = Some(Box::new(definition.clone()));
         }
@@ -806,6 +809,7 @@ fn parse_vue_definition_with_base(
         definition.slots = template.slots;
         definition.blocks = template.blocks;
         definition.attrs_targets = template.attrs_targets;
+        definition.template_refs = template.template_refs;
         if !is_vue_override_path(file_path) {
             let mut native = TemplateParseResult {
                 blocks: parse_native_blocks(root, line_index),

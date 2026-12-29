@@ -31,7 +31,7 @@ impl AdminComponentIndexer {
         Ok(Some(component))
     }
 
-    fn own_tag_component(&self, name: &str) -> IndexResult<Option<Arc<VueComponent>>> {
+    pub(crate) fn own_tag_component(&self, name: &str) -> IndexResult<Option<Arc<VueComponent>>> {
         match self.effective_component(name, &mut HashSet::new())? {
             Some(component) => self
                 .shared_component_with_live_vue_document(component)

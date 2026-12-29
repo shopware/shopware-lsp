@@ -2,6 +2,7 @@
 //! template expressions in JavaScript and Twig.
 
 mod component;
+mod instance;
 mod javascript;
 mod registry;
 mod scope;

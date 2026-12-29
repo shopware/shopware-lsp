@@ -61,6 +61,14 @@ impl AdminHoverProvider {
         {
             return self.this_member_hover(uri, &member);
         }
+        if let Some(access) = swlsp_admin::javascript_ref_access(node) {
+            let path = swlsp_uriutil::path(uri)?;
+            let owners = self.index.get_components_by_definition_path(&path)?;
+            return self.ref_hover(&owners, &access);
+        }
+        if let Some(hover) = self.super_member_hover(uri, node) {
+            return hover;
+        }
         if swlsp_admin::is_service_reference(node) {
             return self.service_hover(&jsquery::string_value(node));
         }

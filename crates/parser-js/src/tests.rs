@@ -35,6 +35,18 @@ fn text_string_matches_the_node_text() {
 }
 
 #[test]
+fn regular_expressions_keep_the_component_intact() {
+    let root = parse_clean(
+        "export default { methods: {
+            first() { return /}}/.test(this.text) && text.replace(/[`'\"]/g, ''); },
+            second() {},
+        } };",
+    );
+    assert_eq!(nodes(&root, JS_REGEX).len(), 2);
+    assert_eq!(nodes(&root, JS_METHOD).len(), 2);
+}
+
+#[test]
 fn administration_component() {
     let root = parse_clean(
         "import template from './sw-card.html.twig';

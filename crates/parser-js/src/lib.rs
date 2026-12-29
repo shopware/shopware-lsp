@@ -514,6 +514,7 @@ fn parse_primary(p: &mut P<'_>) -> Option<CompletedMarker> {
     Some(match kind {
         TK_STRING | TK_TEMPLATE => parse_string(p),
         TK_NUMBER => parse_leaf(p, JS_NUMBER),
+        TK_REGEX => parse_leaf(p, JS_REGEX),
         TK_IDENTIFIER => parse_leaf(p, JS_IDENTIFIER),
         TK_KEYWORD => match peek_text(p) {
             "true" | "false" => parse_leaf(p, JS_BOOLEAN),

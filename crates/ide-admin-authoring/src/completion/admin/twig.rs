@@ -65,6 +65,9 @@ impl AdminCompletionProvider {
                 _ => {}
             }
         }
+        if let Some(items) = self.twig_instance_completions(request, live_owner) {
+            return items;
+        }
         if let Some(offset) = offset
             && let Some(items) =
                 self.component_prop_value_completions(request, offset, &template_path, live_owner)

@@ -482,6 +482,7 @@ pub(crate) fn apply_definition(component: &mut VueComponent, definition: &Compon
     component.slots = definition.slots.clone();
     component.blocks = definition.blocks.clone();
     component.attrs_targets = definition.attrs_targets.clone();
+    component.template_refs = definition.template_refs.clone();
     component.template_path = definition.template_path.clone();
 }
 
@@ -545,6 +546,7 @@ pub(crate) fn merge_components(fallback: &VueComponent, preferred: &VueComponent
     fill_vec(&mut result.slots, &fallback.slots);
     fill_vec(&mut result.blocks, &fallback.blocks);
     fill_vec(&mut result.attrs_targets, &fallback.attrs_targets);
+    fill_vec(&mut result.template_refs, &fallback.template_refs);
     fill(&mut result.template_path, &fallback.template_path);
     result
 }
@@ -602,6 +604,11 @@ pub(crate) fn overlay_components(base: &VueComponent, overlay: &VueComponent) ->
     for target in &overlay.attrs_targets {
         if !result.attrs_targets.contains(target) {
             result.attrs_targets.push(target.clone());
+        }
+    }
+    for reference in &overlay.template_refs {
+        if !result.template_refs.contains(reference) {
+            result.template_refs.push(reference.clone());
         }
     }
     result

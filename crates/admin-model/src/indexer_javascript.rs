@@ -849,6 +849,7 @@ pub fn parse_inline_definition(
             definition.slots = result.slots;
             definition.blocks = result.blocks;
             definition.attrs_targets = result.attrs_targets;
+            definition.template_refs = result.template_refs;
         }
     }
     Some(definition)

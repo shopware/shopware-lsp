@@ -17,9 +17,20 @@ pub fn lex_into<'a>(source: &'a str, tokens: &mut Tokens<'a>) {
     let bytes = source.as_bytes();
     tokens.reset(source, source.len() / 3 + 1);
     let mut position = 0;
+    // Whether a `/` would start a regular expression instead of a division.
+    let mut expects_operand = true;
     while position < bytes.len() {
-        let (kind, length) = next(bytes, position);
+        let (kind, length) = match expects_operand.then(|| scan_regex(bytes, position)) {
+            Some(Some(length)) => (TK_REGEX, length),
+            _ => next(bytes, position),
+        };
         let end = position + length;
+        if !matches!(
+            kind,
+            TK_WHITESPACE | TK_LINE_BREAK | TK_LINE_COMMENT | TK_BLOCK_COMMENT
+        ) {
+            expects_operand = precedes_operand(kind, &bytes[position..end]);
+        }
         tokens.push(kind, end);
         position = end;
     }
@@ -71,6 +82,56 @@ fn next(source: &[u8], position: usize) -> (Kind, usize) {
         byte if byte.is_ascii_digit() => (TK_NUMBER, scan_number(source, position) - position),
         byte if is_operator_byte(byte) => (TK_OPERATOR, scan_operator(source, position)),
         _ => (TK_UNKNOWN, 1),
+    }
+}
+
+/// Whether an operand follows the token, so that a `/` after it starts a
+/// regular expression. A closing brace or parenthesis counts as the end of a
+/// value.
+fn precedes_operand(kind: Kind, text: &[u8]) -> bool {
+    match kind {
+        TK_OPERATOR => !matches!(text, b"++" | b"--"),
+        TK_KEYWORD => matches!(
+            text,
+            b"await"
+                | b"case"
+                | b"delete"
+                | b"do"
+                | b"else"
+                | b"in"
+                | b"instanceof"
+                | b"new"
+                | b"of"
+                | b"return"
+                | b"throw"
+                | b"typeof"
+                | b"void"
+                | b"yield"
+        ),
+        TK_OPEN_PAREN | TK_OPEN_BRACE | TK_OPEN_BRACKET | TK_COMMA | TK_COLON | TK_SEMICOLON
+        | TK_QUESTION | TK_ARROW => true,
+        _ => false,
+    }
+}
+
+/// The length of the regular expression literal at `position`, with its flags.
+/// `None` when it isn't closed on its line.
+fn scan_regex(source: &[u8], position: usize) -> Option<usize> {
+    if source[position] != b'/' || matches!(source.get(position + 1), Some(b'/' | b'*')) {
+        return None;
+    }
+    let mut end = position + 1;
+    let mut in_class = false;
+    loop {
+        match *source.get(end)? {
+            b'\r' | b'\n' => return None,
+            b'\\' if !matches!(source.get(end + 1), Some(b'\r' | b'\n')) => end += 1,
+            b'[' => in_class = true,
+            b']' => in_class = false,
+            b'/' if !in_class => return Some(scan_identifier(source, end) - position),
+            _ => {}
+        }
+        end += 1;
     }
 }
 
@@ -233,6 +294,41 @@ mod tests {
         let last = tokens.last().unwrap();
         assert_eq!(last.kind, TK_STRING);
         assert_eq!(last.text, "'sw-parent");
+    }
+
+    #[test]
+    fn regular_expressions() {
+        let regexes = |source: &str| {
+            let tokens = lex(source);
+            let rebuilt: String = tokens.iter().map(|token| token.text).collect();
+            assert_eq!(rebuilt, source);
+            tokens
+                .iter()
+                .filter(|token| token.kind == TK_REGEX)
+                .map(|token| token.text.to_owned())
+                .collect::<Vec<_>>()
+        };
+        for (source, expected) in [
+            ("/}}/.test(value)", "/}}/"),
+            ("value.match(/^(\"|'|`)[/{]\\//gi)", "/^(\"|'|`)[/{]\\//gi"),
+            ("return /* why */ /`ü/u;", "/`ü/u"),
+            ("a = b ? /{/ : c", "/{/"),
+        ] {
+            assert_eq!(regexes(source), [expected], "{source}");
+        }
+        for source in [
+            "a / b / c",
+            "(a) / 2 / b",
+            "list[0] / 2 / b",
+            "i++ / 2 / b",
+            "this / 2 / b",
+            "return /open\n/ 2",
+            "// a / b /",
+            "= /",
+            "= /\\",
+        ] {
+            assert!(regexes(source).is_empty(), "{source}");
+        }
     }
 
     #[test]
