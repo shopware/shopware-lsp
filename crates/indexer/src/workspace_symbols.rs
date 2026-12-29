@@ -824,7 +824,8 @@ const WORKSPACE_SYMBOL_FTS_DELETE: &str = "INSERT INTO workspace_symbols_fts(wor
 fn rebuild_fts(connection: &Connection) -> Result<()> {
     connection
         .execute_batch(
-            "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('delete-all')",
+            "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('delete-all');
+             INSERT INTO workspace_symbols_fts(workspace_symbols_fts, rank) VALUES('automerge', 0);",
         )
         .context("clear workspace symbol FTS")?;
     let containers = ContainerLeafIndex::load(connection)?;
@@ -847,7 +848,8 @@ fn rebuild_fts(connection: &Connection) -> Result<()> {
     }
     connection
         .execute_batch(
-            "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('optimize')",
+            "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('optimize');
+             INSERT INTO workspace_symbols_fts(workspace_symbols_fts, rank) VALUES('automerge', 4);",
         )
         .context("optimize workspace symbol FTS")?;
     Ok(())
