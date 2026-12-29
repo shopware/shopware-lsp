@@ -1,6 +1,7 @@
 //! Twig completion providers, plus `!php/const` / `!php/enum` completion in
 //! Symfony YAML.
 
+mod administration;
 mod completion;
 mod component_variable;
 mod constant;

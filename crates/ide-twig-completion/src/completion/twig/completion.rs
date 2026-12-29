@@ -22,6 +22,7 @@ use swlsp_textutil::eq_ignore_case;
 use swlsp_theme::IconProvider;
 use swlsp_twig::{Global, PhpAccessResolver, TwigIndexer};
 
+use super::administration::is_administration_twig;
 use super::{append_documentation, is_identifier_digit, lower_ext, markdown, request_offset};
 use crate::completion::common::{php_context, protocol_range, text_edit};
 use swlsp_textutil::lowercase;
@@ -380,7 +381,7 @@ impl TwigCompletionProvider {
             .collect()
     }
 
-    fn twig_operator_completions(
+    pub(crate) fn twig_operator_completions(
         &self,
         request: &CompletionRequest,
     ) -> Option<Vec<protocol::CompletionItem>> {
@@ -401,7 +402,9 @@ impl TwigCompletionProvider {
                 );
             }
         }
-        if let Some(index) = &self.twig_indexer {
+        if let Some(index) = &self.twig_indexer
+            && !is_administration_twig(request)
+        {
             for operator in index.get_all_twig_operators().unwrap_or_default() {
                 if operator.name.trim().is_empty() {
                     continue;
@@ -707,6 +710,7 @@ impl CompletionProvider for TwigCompletionProvider {
                 }
                 self.php_completions(request)
             }
+            ".twig" if is_administration_twig(request) => self.administration_completions(request),
             ".twig" => {
                 if let Some(items) = self.include_expression_completions(ctx, request) {
                     return items;

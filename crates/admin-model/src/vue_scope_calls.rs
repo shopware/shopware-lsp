@@ -442,6 +442,17 @@ pub fn twig_vue_expression_range(node: &SyntaxNode) -> Option<TextRange> {
         .map(|variable| variable.range_trimmed_trivia())
 }
 
+/// Whether `offset` lies in a string, comment or template literal text of a
+/// template expression.
+pub fn is_twig_vue_literal_at(root: &SyntaxNode, content: &str, offset: u32) -> bool {
+    twig_vue_expression_range_at(root, content, offset).is_some_and(|range| {
+        content
+            .as_bytes()
+            .get(u32::from(range.start()) as usize..offset as usize)
+            .is_some_and(vue_expression_position_in_literal_or_comment)
+    })
+}
+
 /// Whether the end of `prefix` lies inside a string, comment or template
 /// literal text.
 pub fn vue_expression_position_in_literal_or_comment(prefix: &[u8]) -> bool {

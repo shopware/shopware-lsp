@@ -2464,6 +2464,11 @@ own use of a variable is only known when its styles are in the workspace.
   navigation to the declaration, and source-owned Find References across
   inherited component listeners; conflict-checked rename preserves camelCase
   JavaScript declarations and kebab-case Twig listeners
+- `{{ }}` in an Administration template belongs to Vue and offers only names of
+  the component and JavaScript. Functions, filters, tags, variables and
+  templates that PHP registers for the Storefront are left out, because Twig.js
+  renders these files. Product export templates such as `body.xml.twig` keep
+  them. Strings such as snippet keys offer no component members
 - Vue's own directives (`v-if`, `v-else`, `v-for`, `v-show`, …) complete in
   Administration Twig and explain themselves on hover. Directives that cannot
   apply are left out: a second condition on one element, `v-model` on a plain

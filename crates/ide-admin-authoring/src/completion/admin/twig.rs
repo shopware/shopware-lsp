@@ -2,7 +2,7 @@
 
 use swlsp_admin::{
     AdminSymbolKind, is_twig_block_name_completion_at, is_twig_vue_expression_at,
-    is_vue_override_path, native_block_reference_at,
+    is_twig_vue_literal_at, is_vue_override_path, native_block_reference_at,
     twig_component_object_binding_key_context_at_offset,
 };
 use swlsp_lsp::CompletionRequest;
@@ -93,6 +93,13 @@ impl AdminCompletionProvider {
                 &template_path,
                 live_owner,
             );
+        }
+
+        // No name can start inside a string such as a snippet key.
+        if let (Some(root), Some(offset)) = (request.root.as_ref(), offset)
+            && is_twig_vue_literal_at(root, content, offset)
+        {
+            return Vec::new();
         }
 
         let resolved_slots = self.scoped_slots_at_completion(request);
