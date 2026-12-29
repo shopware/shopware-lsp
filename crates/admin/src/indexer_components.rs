@@ -156,7 +156,9 @@ impl AdminComponentIndexer {
             let Some(component) = self.get_effective_component(&name)? else {
                 return Ok(Some(None));
             };
-            if normalize_definition_path(&component.template_path) == normalized_path {
+            if normalize_definition_path(&component.template_path) == normalized_path
+                || self.registers_template(&name, &normalized_path)?
+            {
                 return Ok(Some(Some(component)));
             }
             Ok(None)
@@ -202,6 +204,18 @@ impl AdminComponentIndexer {
             return Ok(Some(Arc::unwrap_or_clone(component)));
         }
         Ok(None)
+    }
+
+    /// Whether the component or one of its overrides has this template. The
+    /// effective component only knows the template of its last override.
+    fn registers_template(&self, name: &str, normalized_path: &str) -> IndexResult<bool> {
+        for component in self.get_component(name)? {
+            let template_path = self.registration_template_path(&component)?;
+            if normalize_definition_path(&template_path) == normalized_path {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The source registration owning `template_path`, without sibling
@@ -619,42 +633,29 @@ impl AdminComponentIndexer {
         &self,
         components: &[VueComponent],
     ) -> IndexResult<()> {
-        let mut cache = write_lock(&self.template_cache);
-        if cache.catalog_built {
+        if read_lock(&self.template_cache).catalog_built {
             return Ok(());
         }
-        let definitions = self.definition_index.get_all_values_view()?;
-        let mut templates_by_definition: HashMap<String, String> =
-            HashMap::with_capacity(definitions.len());
-        for definition in definitions.iter() {
-            let definition_path = normalize_definition_path(&definition.file_path);
-            let template_path = normalize_definition_path(&definition.template_path);
-            if definition_path.is_empty() || template_path.is_empty() {
-                continue;
+        let epoch = read_lock(&self.effective_cache).epoch;
+        let mut templates = Vec::with_capacity(components.len());
+        for component in components {
+            let registered = self.registration_template_path(component)?;
+            for path in [component.template_path.as_str(), registered.as_ref()] {
+                let path = normalize_definition_path(path);
+                if !path.is_empty() && !component.name.is_empty() {
+                    templates.push((path, &component.name));
+                }
             }
-            templates_by_definition
-                .entry(definition_path)
-                .or_insert(template_path);
         }
-        let mut add = |template_path: &str, name: &str| {
-            let template_path = normalize_definition_path(template_path);
-            if template_path.is_empty() || name.is_empty() {
-                return;
-            }
+        let mut cache = write_lock(&self.template_cache);
+        if read_lock(&self.effective_cache).epoch != epoch {
+            return Ok(());
+        }
+        for (path, name) in templates {
             cache
                 .components
-                .entry(template_path)
+                .entry(path)
                 .or_insert_with(|| name.to_owned());
-        };
-        for component in components {
-            add(&component.template_path, &component.name);
-            let definition_path = normalize_definition_path(&component.definition_path);
-            if let Some(template) = templates_by_definition.get(&definition_path) {
-                add(template, &component.name);
-            }
-            if let Some(inline) = &component.inline_definition {
-                add(&inline.template_path, &component.name);
-            }
         }
         cache.catalog_built = true;
         Ok(())

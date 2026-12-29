@@ -2563,6 +2563,38 @@ Shopware.Component.register('sw-view', { template, data() { return { isLoading: 
 }
 
 #[test]
+fn templates_of_an_overridden_component_offer_its_members() {
+    let fixture = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let component = |call: &str, data: &str| {
+        format!(
+            "import template from './view.html.twig';
+Shopware.Component.{call}('sw-view', {{ template, data() {{ return {{ {data}: false }}; }} }});
+"
+        )
+    };
+    let root = index_admin_files(
+        &fixture,
+        dir.path(),
+        &[
+            ("core/view.html.twig", "<p></p>"),
+            ("core/index.js", &component("register", "coreData")),
+            ("one/view.html.twig", "<p></p>"),
+            ("one/index.js", &component("override", "firstData")),
+            ("two/view.html.twig", "<p></p>"),
+            ("two/index.js", &component("override", "secondData")),
+        ],
+    );
+    for template in ["core", "one", "two"] {
+        let path = format!("{root}/{template}/view.html.twig");
+        let items = labels(&complete_at_cursor(&fixture.provider(), &path, "{{ | }}"));
+        for name in ["coreData", "firstData", "secondData"] {
+            assert!(items.contains(&name.to_owned()), "{template}: {name}");
+        }
+    }
+}
+
+#[test]
 fn builtin_directive_completions() {
     let fixture = Fixture::new(false);
     let dir = tempfile::tempdir().unwrap();
