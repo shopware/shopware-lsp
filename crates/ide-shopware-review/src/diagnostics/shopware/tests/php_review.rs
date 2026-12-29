@@ -397,7 +397,7 @@ function responses(string $content, array $arguments): void
 fn files_are_written_through_flysystem_or_to_the_temporary_directory() {
     let messages = check(
         "file:///project/src/Files.php",
-        r"<?php
+        r#"<?php
 namespace Acme;
 
 use Symfony\Component\Filesystem\Filesystem;
@@ -430,8 +430,44 @@ function files(Filesystem $filesystem, \ZipArchive $zip, string $path, string $t
     $zip->open($path);
     $zip->open($tempFile, \ZipArchive::CREATE);
     $other->open($path, 1);
+
+    $directory = sys_get_temp_dir() . '/export-' . bin2hex(random_bytes(8));
+    mkdir($directory, 0o700);
+    file_put_contents($directory . '/data.txt', 'data');
+    file_put_contents("$directory/other.txt", 'data');
+
+    $zipFilename = tempnam(sys_get_temp_dir(), 'export_') . '.zip';
+    $zip->open($zipFilename, \ZipArchive::CREATE);
+    unlink($zipFilename);
+
+    $mixed = __DIR__ . '/local';
+    if ($path !== '') {
+        $mixed = tempnam(sys_get_temp_dir(), 'mixed_');
+    }
+    {|shopware.php.filesystem.local_write:file_put_contents|}($mixed, 'data');
 }
-",
+
+class PdfExporter {
+    public function export(Filesystem $filesystem, string $pdf): void {
+        $directory = $this->createPrivateDirectory();
+        $filesystem->dumpFile($directory . '/document.pdf', $pdf);
+        $filesystem->remove($directory);
+
+        $persistent = $this->persistentDirectory();
+        $filesystem->{|shopware.php.filesystem.local_write:dumpFile|}($persistent . '/document.pdf', $pdf);
+    }
+
+    private function createPrivateDirectory(): string {
+        $directory = sys_get_temp_dir() . '/pdf-' . bin2hex(random_bytes(16));
+        mkdir($directory, 0o700);
+        return $directory;
+    }
+
+    private function persistentDirectory(): string {
+        return __DIR__ . '/persistent';
+    }
+}
+"#,
     );
     assert_eq!(
         messages[0],
