@@ -12,6 +12,13 @@ pub(crate) struct VueTypeResolver<'a> {
 
 impl VueTypeResolver<'_> {
     pub(crate) fn resolve(&self, type_expression: &str) -> IndexResult<VueTypeShape> {
+        let mut shape = self.resolve_shape(type_expression)?;
+        // An index signature such as `[key: string]: Slot` names no member.
+        shape.members.retain(|member| !member.name.starts_with('['));
+        Ok(shape)
+    }
+
+    fn resolve_shape(&self, type_expression: &str) -> IndexResult<VueTypeShape> {
         let substituted = substitute_admin_type(type_expression, &self.substitutions);
         let mut value = substituted.trim().to_owned();
         let mut result = VueTypeShape {
@@ -154,6 +161,9 @@ impl VueTypeResolver<'_> {
         }
         if let Some(store_name) = admin_named_string_generic(name, arguments, "AdminStore") {
             return Some(self.index.resolve_admin_store_type(value, &store_name));
+        }
+        if let Some(shape) = self.index.entity_extensions_shape(value, name, arguments) {
+            return Some(shape);
         }
         if let Some((entity_name, collection)) = admin_entity_generic(name, arguments) {
             if collection {

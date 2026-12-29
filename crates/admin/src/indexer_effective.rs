@@ -242,6 +242,7 @@ impl AdminComponentIndexer {
         if name.is_empty() || resolving.contains(name) {
             return Ok(None);
         }
+        self.follow_entity_schema();
         let epoch = {
             let cache = read_lock(&self.effective_cache);
             if let Some(cached) = cache.components.get(name) {

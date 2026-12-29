@@ -69,6 +69,15 @@ impl AdminHoverProvider {
         if let Some(hover) = self.super_member_hover(uri, node) {
             return hover;
         }
+        if let Some(access) = self
+            .index
+            .resolve_this_member_access(&swlsp_uriutil::path(uri)?, node)?
+            && let Some(member) = access.member()
+        {
+            return Ok(Some(
+                self.member_access_hover(&access.receiver_type, member),
+            ));
+        }
         if swlsp_admin::is_service_reference(node) {
             return self.service_hover(&jsquery::string_value(node));
         }
@@ -213,6 +222,27 @@ impl AdminHoverProvider {
             let _ = write!(
                 value,
                 "\n\n{location_label} `{}:{}`.",
+                self.make_relative_path(&member.definition_path),
+                member.definition_line
+            );
+        }
+        markdown_hover(value, None)
+    }
+
+    fn member_access_hover(
+        &self,
+        receiver_type: &str,
+        member: &TwigVueMember,
+    ) -> swlsp_lsp_protocol::Hover {
+        let mut value = format!("**property** `{}`", member.name);
+        if !member.type_.is_empty() {
+            let _ = write!(value, ": `{}`", member.type_);
+        }
+        let _ = write!(value, "\n\nMember of `{receiver_type}`.");
+        if !member.definition_path.is_empty() && member.definition_line > 0 {
+            let _ = write!(
+                value,
+                "\n\nDefined in `{}:{}`.",
                 self.make_relative_path(&member.definition_path),
                 member.definition_line
             );

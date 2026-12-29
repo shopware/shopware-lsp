@@ -58,6 +58,7 @@ pub struct AdminComponentIndexer {
     pub(crate) merged_components: std::sync::Mutex<Option<MergedComponents>>,
     /// Component names by normalized definition path for one catalog view.
     pub(crate) definition_paths: std::sync::Mutex<Option<DefinitionPathIndex>>,
+    pub(crate) entity_schema: EntitySchemaSource,
 }
 
 #[derive(Debug)]
@@ -178,6 +179,7 @@ impl AdminComponentIndexer {
             live_revision: std::sync::atomic::AtomicU64::new(0),
             merged_components: std::sync::Mutex::default(),
             definition_paths: std::sync::Mutex::default(),
+            entity_schema: EntitySchemaSource::default(),
         };
         let mut repos: HashMap<u128, u16> = HashMap::new();
         fn hydrate<T>(
@@ -1386,7 +1388,7 @@ pub(crate) fn normalize_definition_path(file_path: &str) -> String {
 }
 
 /// Advanced by every committed change to the Administration repositories and
-/// by every change to the open-document overlays.
+/// the entity definitions, and by every change to the open-document overlays.
 impl swlsp_store::Revisioned for AdminComponentIndexer {
     fn revision(&self) -> u64 {
         [
@@ -1408,6 +1410,7 @@ impl swlsp_store::Revisioned for AdminComponentIndexer {
         ]
         .iter()
         .sum::<u64>()
+            + self.entity_schema_revision()
             + self
                 .live_revision
                 .load(std::sync::atomic::Ordering::Acquire)
