@@ -145,22 +145,26 @@ impl AdminCompletionProvider {
         if let Some(items) =
             self.dynamic_component_attribute_completions(node, &template_path, live_owner)
         {
-            return items;
+            return merge_admin_completions(
+                self.markup_directive_completions(request, &template_path),
+                items,
+            );
         }
 
-        // Custom directives are valid on native elements and components; on
+        // Directives are valid on native elements and components; on
         // a component they merge with its prop/event/model contract.
         if self.is_in_html_attribute_completion_position(node) {
-            let directives = self.get_directive_completions(true, &template_path);
+            let directives = self.markup_directive_completions(request, &template_path);
             let component_name = self.get_component_name_for_attribute_completion(node);
             if !component_name.is_empty() {
+                // The component's own `v-model` contract wins.
                 return merge_admin_completions(
+                    directives,
                     self.get_component_prop_completions_for_owner(
                         &component_name,
                         &template_path,
                         live_owner,
                     ),
-                    directives,
                 );
             }
             return directives;

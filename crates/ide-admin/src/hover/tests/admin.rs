@@ -597,6 +597,35 @@ fn admin_template_prop_hover() {
 }
 
 #[test]
+fn builtin_directive_hover() {
+    let fixture = Fixture::new();
+    let path = fixture.path("src/Resources/app/administration/src/card/card.html.twig");
+    let source = r#"<div v-if="open"></div><div v-else></div><input v-model.trim="name"><p v-for="a in b"></p>"#;
+    let value = |needle: &str| {
+        hover(
+            &fixture.provider(),
+            &path,
+            source,
+            Probe::at(index_of(source, needle) + 1),
+        )
+        .map(|hover| hover.contents.value)
+    };
+    for (needle, name) in [
+        ("v-if", "v-if"),
+        ("else>", "v-else"),
+        ("v-model", "v-model"),
+        ("v-for", "v-for"),
+    ] {
+        assert_contains(
+            &value(needle).unwrap(),
+            &format!("**Vue directive** `{name}`"),
+        );
+    }
+    assert_eq!(value("open"), None);
+    assert_eq!(value("trim"), None);
+}
+
+#[test]
 fn admin_scoped_slot_binding_hover() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("src/Resources/app/administration/src");

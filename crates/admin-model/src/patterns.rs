@@ -62,28 +62,6 @@ pub fn vue_directive_reference_for_attribute(
     })
 }
 
-/// Vue's language-level directives.
-pub fn is_vue_builtin_directive(name: &str) -> bool {
-    matches!(
-        name.trim().to_lowercase().as_str(),
-        "bind"
-            | "cloak"
-            | "else"
-            | "else-if"
-            | "for"
-            | "html"
-            | "if"
-            | "memo"
-            | "model"
-            | "on"
-            | "once"
-            | "pre"
-            | "show"
-            | "slot"
-            | "text"
-    )
-}
-
 /// Normalizes an attribute name to a prop name; empty for listeners, slot
 /// shorthands and directives.
 pub fn normalize_prop_name(attr_name: &str) -> String {
