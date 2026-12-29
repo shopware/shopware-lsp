@@ -228,3 +228,282 @@ missing();
     assert!(set.suppresses(offset(source, "'inline'"), "php.phpunitDataProvider"));
     assert!(set.suppresses(offset(source, "missing"), "php.undefined"));
 }
+
+#[test]
+fn phpstan_shopware_identifiers_map_to_lsp_codes() {
+    let cases = [
+        (
+            "shopware.class.extends.abstract",
+            "shopware.php.decorator.concrete_extension",
+        ),
+        (
+            "shopware.disallow.default.context.creation",
+            "shopware.php.context.default",
+        ),
+        (
+            "shopware.disallowFunctions",
+            "shopware.php.function.disallowed",
+        ),
+        (
+            "shopware.disallowSessionFunctions",
+            "shopware.php.session.function",
+        ),
+        ("shopware.forbidGlobBrace", "shopware.php.glob_brace"),
+        (
+            "shopware.internalClassExtends",
+            "shopware.php.internal.class_extension",
+        ),
+        (
+            "shopware.internalFunctionCall",
+            "shopware.php.internal.function_call",
+        ),
+        (
+            "shopware.internalMethodCall",
+            "shopware.php.internal.method_call",
+        ),
+        ("shopware.dal.filterById", "shopware.criteria.id-filter"),
+        (
+            "shopware.sessionUsageInPaymentHandler",
+            "shopware.php.session.payment_handler",
+        ),
+        (
+            "shopware.sessionUsageInStoreApi",
+            "shopware.php.session.store_api",
+        ),
+        (
+            "shopware.sessionUsageInConstructor",
+            "shopware.php.session.constructor",
+        ),
+        (
+            "shopware.noUserEntityGetStoreToken",
+            "shopware.php.user.store_token",
+        ),
+        (
+            "shopware.scheduledTaskLowInterval",
+            "shopware.php.scheduled_task.interval",
+        ),
+        (
+            "shopware.foreign.key.checks",
+            "shopware.php.foreign_key_checks.disabled",
+        ),
+        (
+            "shopware.noEntityRepositoryInLoop",
+            "shopware.php.repository.in_loop",
+        ),
+        ("shopware.noSuperGlobals", "shopware.php.superglobal"),
+        (
+            "shopware.forbidLocalDiskWrite",
+            "shopware.php.filesystem.local_write",
+        ),
+        (
+            "shopware.bestPractise.preferRouteEventListener",
+            "shopware.php.listener.route_condition",
+        ),
+        (
+            "shopware.bestPractise.dal.propertyMissing",
+            "shopware.dal.entity_property.missing",
+        ),
+        (
+            "shopware.bestPractise.dal.propertyReadonly",
+            "shopware.dal.entity_property.readonly",
+        ),
+        (
+            "shopware.bestPractise.dal.propertyPrivate",
+            "shopware.dal.entity_property.private",
+        ),
+        (
+            "shopware.bestPractise.dal.noGetter",
+            "shopware.dal.entity_property.getter_missing",
+        ),
+        (
+            "shopware.bestPractise.dal.noSetter",
+            "shopware.dal.entity_property.setter_missing",
+        ),
+        (
+            "shopware.forwardSalesChannelContext",
+            "shopware.php.system_config.sales_channel",
+        ),
+        (
+            "shopware.forbidPredictableSalt",
+            "shopware.php.crypto.predictable_salt",
+        ),
+        (
+            "shopware.forbidWeakCryptoKey",
+            "shopware.php.crypto.weak_key",
+        ),
+        (
+            "shopware.forbidInsecureCookie",
+            "shopware.php.cookie.insecure",
+        ),
+        (
+            "shopware.forbidInsecureSymfonyCookie",
+            "shopware.php.cookie.symfony_insecure",
+        ),
+        (
+            "shopware.forbidDisabledSslVerification",
+            "shopware.php.tls.verification_disabled",
+        ),
+        ("shopware.noEmptyResponse", "shopware.php.response.empty"),
+        (
+            "shopware.method.becomes.abstract",
+            "shopware.migration.announced.abstract",
+        ),
+        (
+            "shopware.futureIncompatibility.methodBecomesInternal",
+            "shopware.migration.announced.internal",
+        ),
+        (
+            "shopware.futureIncompatibility.classBecomesInternal",
+            "shopware.migration.announced.internal",
+        ),
+        (
+            "shopware.futureIncompatibility.extendsClassBecomingInternal",
+            "shopware.migration.announced.internal",
+        ),
+        (
+            "shopware.futureIncompatibility.extendsClassBecomingFinal",
+            "shopware.migration.announced.final",
+        ),
+        (
+            "shopware.futureIncompatibility.missingBecomesAbstractMethodImplementation",
+            "shopware.migration.announced.abstract",
+        ),
+        (
+            "shopware.futureIncompatibility.methodVisibilityChange",
+            "shopware.migration.announced.visibility",
+        ),
+        (
+            "shopware.futureIncompatibility.propertyVisibilityChange",
+            "shopware.migration.announced.visibility",
+        ),
+        (
+            "shopware.futureIncompatibility.parameterRemoval",
+            "shopware.migration.announced.parameter.removed",
+        ),
+        (
+            "shopware.futureIncompatibility.parameterNameChange",
+            "shopware.migration.announced.parameter.renamed",
+        ),
+        (
+            "shopware.futureIncompatibility.newRequiredParameter",
+            "shopware.migration.announced.parameter.required",
+        ),
+        (
+            "shopware.futureIncompatibility.newParameterType",
+            "shopware.migration.announced.parameter.type",
+        ),
+        (
+            "shopware.futureIncompatibility.parameterTypeNarrowing",
+            "shopware.migration.announced.parameter.type",
+        ),
+        (
+            "shopware.futureIncompatibility.propertyBecomesReadonly",
+            "shopware.migration.announced.property.readonly",
+        ),
+        (
+            "shopware.futureIncompatibility.propertyTypeNarrowing",
+            "shopware.migration.announced.property.type",
+        ),
+        (
+            "shopware.futureIncompatibility.propertyRedeclaration",
+            "shopware.migration.announced.property.redeclared",
+        ),
+        (
+            "shopware.futureIncompatibility.missingNewOptionalParameterInOverride",
+            "shopware.migration.declaration.parameter.add",
+        ),
+        (
+            "shopware.futureIncompatibility.parameterTypeWideningInOverride",
+            "shopware.migration.declaration.type",
+        ),
+        (
+            "shopware.futureIncompatibility.returnTypeNarrowingInOverride",
+            "shopware.migration.declaration.type",
+        ),
+        (
+            "shopware.futureIncompatibility.parameterDefaultValueChange",
+            "shopware.migration.arguments.add_default",
+        ),
+        (
+            "shopware.futureIncompatibility.classMoved",
+            "shopware.migration.api.class.rename",
+        ),
+    ];
+    for (phpstan_id, lsp_code) in cases {
+        let source =
+            format!("<?php\n// @phpstan-ignore {phpstan_id} (documented reason)\ntarget();\n");
+        let set = parse(&source);
+        let pos = offset(&source, "target");
+        assert!(
+            set.suppresses(pos, lsp_code),
+            "expected {phpstan_id} to suppress {lsp_code}"
+        );
+        assert!(
+            !set.suppresses(pos, "php.undefined"),
+            "{phpstan_id} must not suppress unrelated php.undefined"
+        );
+    }
+}
+
+#[test]
+fn phpstan_ignore_above_attributes_reaches_declaration_header() {
+    let source = "<?php
+// @phpstan-ignore shopware.internalClassExtends (subclassing required)
+#[AsDecorator(decorates: CriteriaParser::class, priority: -100)]
+#[WithMonologChannel('elasticsearch')]
+class MbCoreCriteriaParser extends ProductCriteriaParser
+{
+    public function insideBody(): void {}
+}
+
+// @phpstan-ignore shopware.internalClassExtends
+#[Route(
+    path: '/api/[id]',
+    methods: ['POST', 'GET'], // ] inside comment
+)]
+/* note between attribute and class */
+class MultiLineAttributed extends ProductCriteriaParser {}
+
+#[DataProvider('inline')] // @phpstan-ignore shopware.internalClassExtends
+class InlineAttrDoesNotBleed extends ProductCriteriaParser {}
+";
+    let set = parse(source);
+    assert!(set.suppresses(
+        offset(source, "AsDecorator"),
+        "shopware.php.internal.class_extension"
+    ));
+    assert!(set.suppresses(
+        offset(source, "MbCoreCriteriaParser"),
+        "shopware.php.internal.class_extension"
+    ));
+    assert!(!set.suppresses(
+        offset(source, "insideBody"),
+        "shopware.php.internal.class_extension"
+    ));
+    assert!(set.suppresses(
+        offset(source, "MultiLineAttributed"),
+        "shopware.php.internal.class_extension"
+    ));
+    assert!(!set.suppresses(
+        offset(source, "InlineAttrDoesNotBleed"),
+        "shopware.php.internal.class_extension"
+    ));
+}
+
+#[test]
+fn unclosed_attribute_does_not_suppress_following_lines() {
+    let source = "<?php
+// @phpstan-ignore shopware.internalClassExtends
+#[AsDecorator(
+class Incomplete extends ProductCriteriaParser {}
+";
+    let set = parse(source);
+    assert!(set.suppresses(
+        offset(source, "AsDecorator"),
+        "shopware.php.internal.class_extension"
+    ));
+    assert!(!set.suppresses(
+        offset(source, "Incomplete"),
+        "shopware.php.internal.class_extension"
+    ));
+}

@@ -173,6 +173,26 @@ function run(EntityRepository $repository, InternalService $internal): void
         foreach ($repository->{|shopware.php.repository.in_loop:search|}('nested source') as $entity) {
         }
     }
+    $updates = [];
+    foreach ([1, 2, 3] as $id) {
+        $updates[] = ['id' => $id];
+        if (\count($updates) >= self::CHUNK_SIZE) {
+            $repository->update($updates);
+            $updates = [];
+        }
+        if (count($updates) > 0) {
+            $repository->{|shopware.php.repository.in_loop:update|}($updates);
+            $updates = [];
+        }
+    }
+    foreach (array_chunk([1, 2, 3], 100) as $chunk) {
+        $repository->upsert($chunk);
+    }
+    foreach ([1, 2] as $outer) {
+        foreach (array_chunk([1, 2, 3], 100) as $chunk) {
+            $repository->{|shopware.php.repository.in_loop:upsert|}($chunk);
+        }
+    }
 
     {|shopware.php.internal.function_call:\Shopware\Core\Internal\internal_helper|}();
     $internal->{|shopware.php.internal.method_call:secret|}();

@@ -507,44 +507,55 @@ impl Index {
         }
     }
 
-    /// Whether `path` is a bundle's `Resources/app/storefront/src/assets`
+    /// Whether `path` is a bundle's `Resources/app/storefront/{src,dist}/assets`
     /// directory, something below it, or one of its parents up to
     /// `Resources`.
     fn is_theme_source_directory(&self, path: &str) -> bool {
-        const SOURCE: &str = "/Resources/app/storefront/src/assets";
+        const SOURCES: [&str; 2] = [
+            "/Resources/app/storefront/src/assets",
+            "/Resources/app/storefront/dist/assets",
+        ];
         let normalized = to_slash(&clean(path));
         if !slash_path_within(&self.normalized_root, &normalized) {
             return false;
         }
-        if normalized.contains(&format!("{SOURCE}/")) || normalized.ends_with(SOURCE) {
-            return true;
-        }
-        let mut prefix = SOURCE;
-        while let Some(position) = prefix.rfind('/') {
-            prefix = &prefix[..position];
-            if prefix.is_empty() {
-                break;
-            }
-            if normalized.ends_with(prefix) {
+        for source in SOURCES {
+            if normalized.contains(&format!("{source}/")) || normalized.ends_with(source) {
                 return true;
+            }
+            let mut prefix = source;
+            while let Some(position) = prefix.rfind('/') {
+                prefix = &prefix[..position];
+                if prefix.is_empty() {
+                    break;
+                }
+                if normalized.ends_with(prefix) {
+                    return true;
+                }
             }
         }
         false
     }
 
     /// `theme/<bundle>/assets/<rest>` for a file below a bundle's
-    /// `Resources/app/storefront/src/assets`: the theme compiler copies it
-    /// there, so `asset('assets/<rest>', 'theme')` finds it.
+    /// `Resources/app/storefront/{src,dist}/assets`: the theme compiler copies
+    /// it there, so `asset('assets/<rest>', 'theme')` finds it.
     fn theme_source_name(&self, path: &str) -> Option<String> {
-        const MARKER: &str = "/Resources/app/storefront/src/assets/";
+        const MARKERS: [&str; 2] = [
+            "/Resources/app/storefront/src/assets/",
+            "/Resources/app/storefront/dist/assets/",
+        ];
         let normalized = to_slash(&clean(path));
-        let position = normalized.rfind(MARKER)?;
+        let (position, marker_len) = MARKERS
+            .iter()
+            .filter_map(|marker| normalized.rfind(marker).map(|pos| (pos, marker.len())))
+            .max_by_key(|(pos, _)| *pos)?;
         let bundle_dir = &normalized[..position];
         if !slash_path_within(&self.normalized_root, bundle_dir) {
             return None;
         }
         let bundle = lowercase(&slash_base(bundle_dir));
-        let rest = &normalized[position + MARKER.len()..];
+        let rest = &normalized[position + marker_len..];
         if bundle.is_empty() || rest.is_empty() {
             return None;
         }

@@ -158,6 +158,11 @@ fn index_resolves_named_bundle_base_path_and_theme_packages() {
             root.join("src/SwagTheme/Resources/app/storefront/src/assets/pin.png"),
             "png",
         ),
+        // Built Storefront assets live under dist/assets and are inherited via @Storefront.
+        (
+            root.join("vendor/shopware/storefront/Resources/app/storefront/dist/assets/illustration/wishlist_empty.svg"),
+            "<svg/>",
+        ),
         (
             root.join("src/Administration/Resources/config/routes.xml"),
             "<routes/>",
@@ -203,6 +208,25 @@ fn index_resolves_named_bundle_base_path_and_theme_packages() {
             .len(),
         1
     );
+    assert_eq!(
+        index
+            .find_assets_for_package("assets/illustration/wishlist_empty.svg", "theme")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(index.should_enter_directory(&s(
+        &root.join("vendor/shopware/storefront/Resources/app/storefront/dist")
+    )));
+    assert!(index.should_enter_directory(&s(
+        &root.join("vendor/shopware/storefront/Resources/app/storefront/dist/assets")
+    )));
+    assert!(index.should_index_path(&s(
+        &root.join("vendor/shopware/storefront/Resources/app/storefront/dist/assets/illustration/wishlist_empty.svg")
+    )));
+    assert!(!index.should_enter_directory(&s(
+        &root.join("vendor/shopware/storefront/Resources/app/storefront/dist/storefront")
+    )));
     index.close().unwrap();
 
     let restored = Index::new(&s(root), cache.path(), None).unwrap();

@@ -1600,7 +1600,7 @@ Languages: php. Domain: `shopware`.
 ### Rule `shopware.migration_step.add_unguarded`
 
 - Fix: Check first: if (!$this->columnExists($connection, 'table', 'column')) for a column, indexExists() or a query on information_schema for a key. MySQL has no ADD COLUMN IF NOT EXISTS.
-- Exceptions: Not reported when the method, or every caller of the helper method, calls something named …exist…, reads the schema (SHOW …, information_schema, the schema manager) before the statement, or runs it in a try block; and not for a table the migration creates itself.
+- Exceptions: Not reported when the method, or every caller of the helper method, calls something named …exist…, checks the return value of addColumn(), reads the schema (SHOW …, information_schema, the schema manager) before the statement, or runs it in a try block; and not for a table the migration creates itself.
 - Opt out: Suppress a migration that already ran everywhere with a comment on the line.
 
 ### Rule `shopware.migration_step.create_unguarded`
@@ -1903,7 +1903,7 @@ Languages: php. Domain: `shopware`.
 ### Rule `shopware.php.repository.in_loop`
 
 - Fix: Collect the IDs first and run one search or one write with all of them outside the loop; for writes pass all payloads to a single upsert().
-- Exceptions: The expression a foreach iterates over and the initializer of a for loop run once and are not reported.
+- Exceptions: The expression a foreach iterates over, the initializer of a for loop, and chunked batch writes (iterating over array_chunk() or flushing on a count($batch) threshold and resetting $batch = []) are not reported.
 - Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/store-review-rules.md
 
 ### Rule `shopware.php.repository.unbounded_search`
