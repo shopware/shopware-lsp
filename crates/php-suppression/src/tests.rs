@@ -451,7 +451,7 @@ fn phpstan_ignore_above_attributes_reaches_declaration_header() {
 // @phpstan-ignore shopware.internalClassExtends (subclassing required)
 #[AsDecorator(decorates: CriteriaParser::class, priority: -100)]
 #[WithMonologChannel('elasticsearch')]
-class MbCoreCriteriaParser extends ProductCriteriaParser
+class CustomCriteriaParser extends ProductCriteriaParser
 {
     public function insideBody(): void {}
 }
@@ -473,7 +473,7 @@ class InlineAttrDoesNotBleed extends ProductCriteriaParser {}
         "shopware.php.internal.class_extension"
     ));
     assert!(set.suppresses(
-        offset(source, "MbCoreCriteriaParser"),
+        offset(source, "CustomCriteriaParser"),
         "shopware.php.internal.class_extension"
     ));
     assert!(!set.suppresses(
