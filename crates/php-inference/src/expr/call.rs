@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::*;
 use swlsp_php_resolver::resolve_signature;
-use swlsp_php_semantic::{Flags, Symbol};
+use swlsp_php_semantic::{Flags, Symbol, node_identity};
 use swlsp_php_types::{Kind, Type};
 use swlsp_syntax::SyntaxNode;
 use swlsp_textutil::{eq_ignore_case, lowercase};
@@ -12,7 +12,7 @@ use swlsp_textutil::{eq_ignore_case, lowercase};
 use super::partial::{PartialArguments, partial_callable};
 use crate::analyzer::Fs;
 use crate::env::Env;
-use crate::extensions::CallArgument;
+use crate::extensions::{CallArgument, no_return_fact_for_attributes};
 use crate::syntax::{
     direct_nodes, has_direct_token, last_node, start, trim_backslash, trim_quotes,
 };
@@ -57,10 +57,23 @@ impl Fs<'_, '_, '_> {
             let mut generated_fallbacks = Vec::new();
             let mut mismatches = Vec::new();
             let mut candidate_count = 0usize;
+            let mut no_return = None;
+            let source = self.src().0;
             context.visit_function_names(&name, |candidate_name| {
                 snapshot.visit_function_views(candidate_name, |candidate| {
                     candidate_count += 1;
                     let symbol = candidate.materialize();
+                    if no_return.is_none()
+                        && let Some(fact) = no_return_fact_for_attributes(
+                            symbol.attributes(),
+                            node,
+                            source,
+                            &arguments,
+                        )
+                    {
+                        no_return = Some(fact);
+                        return false;
+                    }
                     let resolved = resolve_signature(relations, symbol.clone(), &arguments);
                     if resolved.compatible {
                         self.apply_by_reference_arguments(node, &symbol, &arguments, env);
@@ -77,8 +90,13 @@ impl Fs<'_, '_, '_> {
                     }
                     true
                 });
-                results.is_empty() && inferred_results.is_empty()
+                no_return.is_none() && results.is_empty() && inferred_results.is_empty()
             });
+            if let Some(fact) = no_return {
+                let value = fact.ty.clone();
+                self.st.document.set_type_fact(node_identity(node), fact);
+                return value;
+            }
             // Several declarations of one function are conditional
             // alternatives (polyfills behind `function_exists`); the ones
             // that declare their return type outweigh body-inferred ones.
@@ -136,9 +154,22 @@ impl Fs<'_, '_, '_> {
         let mut results = Vec::new();
         let mut generated_fallbacks = Vec::new();
         let mut mismatches = Vec::new();
+        let mut no_return = None;
+        let source = self.src().0;
         let members = self.members();
         members.visit_methods(&receiver, &name, |member| {
             has_members = true;
+            if no_return.is_none()
+                && let Some(fact) = no_return_fact_for_attributes(
+                    member.symbol.attributes(),
+                    node,
+                    source,
+                    &arguments,
+                )
+            {
+                no_return = Some(fact);
+                return false;
+            }
             let self_type = self.member_self_type(&member.symbol, &receiver);
             let symbol = resolve_member_special_types(
                 member.symbol.clone(),
@@ -157,6 +188,11 @@ impl Fs<'_, '_, '_> {
             }
             true
         });
+        if let Some(fact) = no_return {
+            let value = fact.ty.clone();
+            self.st.document.set_type_fact(node_identity(node), fact);
+            return value;
+        }
         if results.is_empty() && !generated_fallbacks.is_empty() {
             results = generated_fallbacks;
         }

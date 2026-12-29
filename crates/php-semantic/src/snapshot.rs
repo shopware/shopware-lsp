@@ -1091,6 +1091,12 @@ impl Snapshot {
         name: &str,
         mut visit: impl FnMut(&CallContract) -> bool,
     ) -> bool {
+        if self
+            .chain()
+            .all(|current| current.layer.function_contracts.is_empty())
+        {
+            return true;
+        }
         let key = function_contract_key(name);
         self.visit_call_contracts(|layer| layer.function_contracts.get(&key), &mut visit)
     }
@@ -1102,7 +1108,11 @@ impl Snapshot {
         name: &str,
         mut visit: impl FnMut(&CallContract) -> bool,
     ) -> bool {
-        if receiver.is_unknown() {
+        if receiver.is_unknown()
+            || self
+                .chain()
+                .all(|current| current.layer.method_contracts.is_empty())
+        {
             return true;
         }
         let key = method_contract_key(name);
