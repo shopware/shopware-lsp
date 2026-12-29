@@ -199,7 +199,7 @@ impl Override<'_> {
 fn changed_default_problems(ctx: &Context, root: &SyntaxNode, snapshot: &Snapshot) -> Vec<Problem> {
     let resolver = scan::resolver(root);
     let mut result = Vec::new();
-    for creation in phpquery::object_creations(root, &[]) {
+    for creation in scan::object_creations(root) {
         if ctx.is_cancelled() {
             return result;
         }
