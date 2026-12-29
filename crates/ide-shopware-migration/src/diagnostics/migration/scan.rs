@@ -19,6 +19,7 @@ struct Scan {
     resolver: Option<Rc<NameResolver>>,
     classes: Option<Vec<SyntaxNode>>,
     member_calls: Option<Vec<SyntaxNode>>,
+    object_creations: Option<Vec<SyntaxNode>>,
     namespace: Option<String>,
 }
 
@@ -38,6 +39,7 @@ impl ScanScope {
             resolver: None,
             classes: None,
             member_calls: None,
+            object_creations: None,
             namespace: None,
         };
         Self {
@@ -99,6 +101,15 @@ pub(crate) fn member_calls(root: &SyntaxNode) -> Vec<SyntaxNode> {
         root,
         |scan| &mut scan.member_calls,
         || phpquery::nodes(root, &[PHP_MEMBER_CALL]),
+    )
+}
+
+/// `phpquery::object_creations(root, &[])`.
+pub(crate) fn object_creations(root: &SyntaxNode) -> Vec<SyntaxNode> {
+    cached(
+        root,
+        |scan| &mut scan.object_creations,
+        || phpquery::object_creations(root, &[]),
     )
 }
 

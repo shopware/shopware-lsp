@@ -628,6 +628,22 @@ static API_PROPERTY_MIGRATIONS_BY_NAME: LazyLock<MemberIndex> =
     LazyLock::new(|| index_api_member_migrations(API_PROPERTY_MIGRATIONS));
 static API_CONSTANT_MIGRATIONS_BY_NAME: LazyLock<MemberIndex> =
     LazyLock::new(|| index_api_member_migrations(&API_CONSTANT_MIGRATIONS));
+static API_CLASS_MIGRATIONS_BY_NAME: LazyLock<HashMap<String, ApiClassMigration>> =
+    LazyLock::new(|| {
+        let mut result = HashMap::with_capacity(API_CLASS_MIGRATIONS.len());
+        for &rule in API_CLASS_MIGRATIONS {
+            result.insert(lowercase(rule.from), rule);
+        }
+        result
+    });
+static API_FACTORY_MIGRATIONS_BY_NAME: LazyLock<HashMap<String, ApiFactoryMigration>> =
+    LazyLock::new(|| {
+        let mut result = HashMap::with_capacity(API_FACTORY_MIGRATIONS.len());
+        for &rule in API_FACTORY_MIGRATIONS {
+            result.entry(lowercase(rule.from)).or_insert(rule);
+        }
+        result
+    });
 
 /// A class that moved to another name, from the table or announced by the
 /// indexed Shopware source.
@@ -641,6 +657,7 @@ pub(crate) struct ClassMove {
 /// The moves that apply to this document: the active table rules, and the
 /// announced ones looked up once per class name.
 struct ClassMoves<'a> {
+    analyzer: &'a ShopwareMigrationAnalyzer,
     snapshot: Option<&'a Snapshot>,
     known: HashMap<String, Option<ClassMove>>,
 }
@@ -648,9 +665,20 @@ struct ClassMoves<'a> {
 impl ClassMoves<'_> {
     fn get(&mut self, name: &str) -> Option<ClassMove> {
         let name = trim_backslashes(name);
+        let key = lowercase(name);
+        if let Some(rule) = API_CLASS_MIGRATIONS_BY_NAME
+            .get(&key)
+            .filter(|rule| rule.since.active(self.analyzer))
+        {
+            return Some(ClassMove {
+                label: rule.since.label(),
+                from: rule.from.to_owned(),
+                to: rule.to.to_owned(),
+            });
+        }
         let snapshot = self.snapshot;
         self.known
-            .entry(lowercase(name))
+            .entry(key)
             .or_insert_with(|| snapshot.and_then(|snapshot| announced_class_move(snapshot, name)))
             .clone()
     }
@@ -703,21 +731,10 @@ impl ShopwareMigrationAnalyzer {
         source: &str,
     ) -> Vec<Problem> {
         let mut active = ClassMoves {
+            analyzer: self,
             snapshot,
             known: HashMap::new(),
         };
-        for rule in API_CLASS_MIGRATIONS {
-            if rule.since.active(self) {
-                active.known.insert(
-                    lowercase(rule.from),
-                    Some(ClassMove {
-                        label: rule.since.label(),
-                        from: rule.from.to_owned(),
-                        to: rule.to.to_owned(),
-                    }),
-                );
-            }
-        }
         let mut occurrences = Vec::new();
         let mut imports: HashMap<String, bool> = HashMap::new();
         for declaration in phpquery::use_declarations(root) {
@@ -814,38 +831,38 @@ impl ShopwareMigrationAnalyzer {
     ) -> Vec<Problem> {
         let resolver = scan::resolver(root);
         let mut result = Vec::new();
-        for creation in phpquery::object_creations(root, &[]) {
+        for creation in scan::object_creations(root) {
             if ctx.is_cancelled() {
                 return result;
             }
             let resolved = resolver.resolve(&phpquery::object_class_name(&creation));
             let class = trim_backslashes(&resolved);
-            for rule in API_FACTORY_MIGRATIONS {
-                if !rule.since.active(self) || !eq_ignore_case(class, rule.from) {
-                    continue;
-                }
-                let Some(arguments) = phpquery::direct_child(&creation, PHP_ARGUMENT_LIST) else {
-                    break;
-                };
-                let range = creation.range_trimmed_trivia();
-                if !valid_source_range(range.start().into(), range.end().into(), source) {
-                    break;
-                }
-                result.push(api_migration_problem(
-                    API_EXCEPTION_FACTORY_CODE,
-                    range,
-                    &creation,
-                    &rule.since.label(),
-                    "exception-factory",
-                    &format!("new {}", rule.from),
-                    &format!("{}::{}", rule.to, rule.method),
-                    slice(source, range),
-                    format!("\\{}::{}{}", rule.to, rule.method, node_text(&arguments)),
-                    true,
-                    Vec::new(),
-                ));
-                break;
+            let Some(rule) = API_FACTORY_MIGRATIONS_BY_NAME
+                .get(&lowercase(class))
+                .filter(|rule| rule.since.active(self))
+            else {
+                continue;
+            };
+            let Some(arguments) = phpquery::direct_child(&creation, PHP_ARGUMENT_LIST) else {
+                continue;
+            };
+            let range = creation.range_trimmed_trivia();
+            if !valid_source_range(range.start().into(), range.end().into(), source) {
+                continue;
             }
+            result.push(api_migration_problem(
+                API_EXCEPTION_FACTORY_CODE,
+                range,
+                &creation,
+                &rule.since.label(),
+                "exception-factory",
+                &format!("new {}", rule.from),
+                &format!("{}::{}", rule.to, rule.method),
+                slice(source, range),
+                format!("\\{}::{}{}", rule.to, rule.method, node_text(&arguments)),
+                true,
+                Vec::new(),
+            ));
         }
         result
     }
@@ -870,16 +887,14 @@ impl ShopwareMigrationAnalyzer {
             {
                 continue;
             }
-            let Some(node) = root.node_at(range.start()) else {
-                continue;
-            };
             let target = reference.target_kind;
             if target == SymbolKind::Property && !reference.is_static() {
                 if let Some(rule) = self.match_api_member_rule(
                     reference,
                     snapshot,
                     &API_PROPERTY_MIGRATIONS_BY_NAME,
-                ) {
+                ) && let Some(node) = root.node_at(range.start())
+                {
                     result.push(api_migration_problem(
                         API_PROPERTY_MIGRATION_CODE,
                         range,
@@ -899,6 +914,7 @@ impl ShopwareMigrationAnalyzer {
             if target == SymbolKind::Method && !reference.is_static() {
                 if let Some(rule) =
                     self.match_api_member_rule(reference, snapshot, &API_METHOD_MIGRATIONS_BY_NAME)
+                    && let Some(node) = root.node_at(range.start())
                 {
                     result.push(api_migration_problem(
                         API_METHOD_RENAME_CODE,
@@ -921,7 +937,8 @@ impl ShopwareMigrationAnalyzer {
                     reference,
                     snapshot,
                     &API_STATIC_METHOD_MIGRATIONS_BY_NAME,
-                ) {
+                ) && let Some(node) = root.node_at(range.start())
+                {
                     let Some(call) = ancestor_php_kind(&node, PHP_SCOPED_CALL) else {
                         continue;
                     };
@@ -952,6 +969,7 @@ impl ShopwareMigrationAnalyzer {
                     snapshot,
                     &API_CONSTANT_MIGRATIONS_BY_NAME,
                 )
+                && let Some(node) = root.node_at(range.start())
             {
                 let Some(access) = ancestor_php_scoped_access(&node) else {
                     continue;
