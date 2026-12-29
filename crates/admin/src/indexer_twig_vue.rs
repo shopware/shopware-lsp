@@ -351,11 +351,12 @@ impl AdminComponentIndexer {
                 if !matched {
                     continue;
                 }
-                let Some(resolved) =
+                let Some(mut resolved) =
                     self.resolve_twig_scoped_slot_impl(root, scope, template_path, owner)?
                 else {
                     return Ok(None);
                 };
+                self.type_twig_slot_item_at(root, content, &mut resolved, template_path, owner)?;
                 let member = resolved.slot.member(&binding.member_name).cloned();
                 let members =
                     resolved_twig_slot_contract_members(&resolved.contracts, &binding.member_name);
@@ -419,11 +420,18 @@ impl AdminComponentIndexer {
                 if !binding.whole_object || binding.local_name != access.root {
                     continue;
                 }
-                let Some(resolved) =
+                let Some(mut resolved) =
                     self.resolve_twig_scoped_slot_impl(root, scope, template_path, owner)?
                 else {
                     return Ok(None);
                 };
+                let item_context = self.type_twig_slot_item_at(
+                    root,
+                    content,
+                    &mut resolved,
+                    template_path,
+                    owner,
+                )?;
                 let mut result = ResolvedTwigSlotMember {
                     binding: binding.clone(),
                     access: access.clone(),
@@ -434,7 +442,9 @@ impl AdminComponentIndexer {
                     scoped: resolved,
                     ..Default::default()
                 };
-                let mut context_path = result.scoped.slot.file_path.clone();
+                let inferred_item = item_context.is_some();
+                let mut context_path =
+                    item_context.unwrap_or_else(|| result.scoped.slot.file_path.clone());
                 for segment in &access.receiver {
                     let index_type = self
                         .resolve_twig_vue_index_expression_type(root, content, segment, "", None)?;
@@ -454,7 +464,7 @@ impl AdminComponentIndexer {
                     }
                     result.receiver_type = step.type_;
                     result.receiver_members = step.members;
-                    result.members_complete = step.complete;
+                    result.members_complete = step.complete && !inferred_item;
                     context_path = step.context_path;
                 }
                 let member = twig_vue_member_named(&result.receiver_members, &access.member);
@@ -536,7 +546,11 @@ impl AdminComponentIndexer {
         template_path: &str,
         component: Option<&VueComponent>,
     ) -> IndexResult<Vec<TwigVueBinding>> {
-        self.resolve_twig_vue_bindings_impl(root, content, offset, template_path, component)
+        let mut bindings =
+            self.resolve_twig_vue_bindings_impl(root, content, offset, template_path, component)?;
+        // Slot locals have their own lookup, `resolve_twig_scoped_slots`.
+        bindings.retain(|binding| binding.kind != TwigVueBindingKind::Slot);
+        Ok(bindings)
     }
 
     pub(crate) fn resolve_twig_vue_bindings_impl(
@@ -547,18 +561,67 @@ impl AdminComponentIndexer {
         template_path: &str,
         component: Option<&VueComponent>,
     ) -> IndexResult<Vec<TwigVueBinding>> {
-        let mut bindings = twig_vue_bindings_at_offset(root, content, offset);
-        for index in 0..bindings.len() {
-            bindings[index].members = twig_vue_binding_members(root, content, &bindings[index]);
-            let (visible, rest) = bindings.split_at_mut(index);
+        let lexical = twig_vue_bindings_at_offset(root, content, offset);
+        let mut scopes = twig_scoped_slots_at_offset(root, offset);
+        // Without the owner nothing the consumer passes has a type.
+        let mut storage = None;
+        let owner = if scopes.is_empty() {
+            None
+        } else {
+            owned_or_fetched(self, component, template_path, &mut storage)?
+        };
+        if owner.is_none() {
+            scopes.clear();
+        }
+        let mut scopes = scopes.into_iter().peekable();
+        let mut bindings: Vec<TwigVueBinding> = Vec::with_capacity(lexical.len());
+        // Outermost scope first: each one sees the types of the ones around it.
+        for mut binding in lexical {
+            while let Some(scope) =
+                scopes.next_if(|scope| scope.template_range.len() >= binding.scope_range.len())
+            {
+                self.enter_twig_slot_scope(root, &mut bindings, &scope, template_path, owner)?;
+            }
+            binding.members = twig_vue_binding_members(root, content, &binding);
             self.enrich_twig_vue_binding_with_visible(
-                &mut rest[0],
+                &mut binding,
                 template_path,
-                visible,
+                &bindings,
                 component,
             )?;
+            bindings.retain(|outer| outer.name != binding.name);
+            bindings.push(binding);
+        }
+        for scope in scopes {
+            self.enter_twig_slot_scope(root, &mut bindings, &scope, template_path, owner)?;
         }
         Ok(bindings)
+    }
+
+    /// Types the `item` prop of a slot from what its consumer passes.
+    fn type_twig_slot_item_at(
+        &self,
+        root: &SyntaxNode,
+        content: &str,
+        resolved: &mut ResolvedTwigScopedSlot,
+        template_path: &str,
+        component: Option<&VueComponent>,
+    ) -> IndexResult<Option<String>> {
+        let mut storage = None;
+        let Some(owner) = owned_or_fetched(self, component, template_path, &mut storage)? else {
+            return Ok(None);
+        };
+        // The consumer's tag sees the scopes around the slot, not its locals.
+        let Some(tag) = twig_scoped_slot_starting_tag(root, &resolved.scope)
+            .and_then(|tag| twig_slot_owner_starting_tag(&tag))
+        else {
+            return Ok(None);
+        };
+        let offset = u32::from(tag.text_range().start()) + 1;
+        let mut visible =
+            self.resolve_twig_vue_bindings_impl(root, content, offset, template_path, Some(owner))?;
+        visible.retain(|binding| binding.scope_range.len() > resolved.scope.template_range.len());
+        self.type_twig_slot_item(root, resolved, &visible, Some(owner))
     }
 
     /// Resolves the lexical Vue variable under the cursor.
@@ -737,13 +800,16 @@ impl AdminComponentIndexer {
         let Some(access) = twig_vue_expression_member_at_offset(root, content, offset) else {
             return Ok(None);
         };
-        let Some(binding) = self.resolve_twig_vue_binding_impl(
-            root,
-            content,
-            u32::from(access.root_range.start()),
-            template_path,
-            component,
-        )?
+        let Some(binding) = self
+            .resolve_twig_vue_bindings_impl(
+                root,
+                content,
+                u32::from(access.root_range.start()),
+                template_path,
+                component,
+            )?
+            .into_iter()
+            .find(|binding| binding.name == access.root)
         else {
             return Ok(None);
         };

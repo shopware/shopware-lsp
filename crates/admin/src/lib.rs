@@ -49,6 +49,7 @@ mod live_vue;
 mod script_setup_contract;
 mod shopware_context;
 mod shopware_utils;
+mod slot_items;
 mod slot_scope;
 mod template_refs;
 mod type_index;

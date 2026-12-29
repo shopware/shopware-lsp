@@ -7,6 +7,7 @@ string_enum! {
     pub enum TwigVueBindingKind {
         For => "v-for",
         Event => "event",
+        Slot => "slot",
     }
 }
 
