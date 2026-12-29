@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use swlsp_admin::{VueComponent, VueComponentSlot};
 use swlsp_lsp_protocol as protocol;
+use swlsp_parser_twig::query as twigquery;
+use swlsp_parser_twig::syntax as twigsyntax;
 use swlsp_syntax::SyntaxNode;
 
 use super::AdminCompletionProvider;
@@ -37,11 +39,18 @@ impl AdminCompletionProvider {
         if components.is_empty() {
             return Vec::new();
         }
-        // A slot shorthand already followed by `>` only needs the name.
-        let has_closing_bracket = node.is_some_and(|node| {
-            let text = node.text().to_string();
-            text.starts_with('#') && text.contains('>')
-        });
+        // Inside a complete tag only the name is missing. A lone `#` leaves the
+        // closing `/>` in an error node of the tag.
+        let tag_is_closed = node
+            .and_then(twigquery::starting_html_tag_at)
+            .is_some_and(|tag| {
+                tag.descendants_with_tokens().any(|child| {
+                    matches!(
+                        child.kind(),
+                        twigsyntax::TK_GREATER_THAN | twigsyntax::TK_SLASH_GREATER_THAN
+                    )
+                })
+            });
 
         let mut counts: HashMap<&str, usize> = HashMap::new();
         let mut slots: HashMap<&str, &VueComponentSlot> = HashMap::new();
@@ -76,7 +85,7 @@ impl AdminCompletionProvider {
                 "slot"
             };
             let mut completion = item(&slot.name, protocol::CompletionItemKind::PROPERTY, detail);
-            if has_closing_bracket {
+            if tag_is_closed {
                 completion.insert_text = slot.name.clone();
                 completion.insert_text_format = Some(protocol::InsertTextFormat::PLAIN_TEXT);
             } else {

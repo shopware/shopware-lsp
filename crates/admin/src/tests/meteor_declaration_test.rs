@@ -243,3 +243,53 @@ type __VLS_Props = { ignored?: boolean; };
     assert!(idx.get_effective_component("mt-ignored").unwrap().is_none());
     scanner.close().unwrap();
 }
+
+#[test]
+fn parse_meteor_declaration_with_inline_props() {
+    let component = parse_meteor_declaration(
+        "/project/Resources/app/administration/node_modules/\
+@shopware-ag/meteor-component-library/dist/esm/MtButton.d.ts",
+        r#"import { Component } from 'vue';
+declare const _default: __VLS_WithTemplateSlots<import('vue').DefineComponent<{
+    is?: Component | string;
+    variant?: "primary" | "secondary";
+}, {}, {}, {}, {}, import('vue').PublicProps, Readonly<{
+    is?: Component | string;
+}> & Readonly<{}>, {
+    variant: "primary" | "secondary";
+}, {}, {}, false, {}, any>, Readonly<{
+    default: null;
+    iconFront: {
+        size: number;
+    };
+}> & {
+    default: null;
+}>;
+export default _default;"#,
+    )
+    .expect("component");
+    let props: Vec<&str> = component.props.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(props, ["is", "variant"]);
+    assert_eq!(
+        vue_prop_allowed_values(&component.props[1]),
+        (vec!["primary".to_owned(), "secondary".to_owned()], true)
+    );
+    assert_eq!(slot_names(&component.slots), vec!["default", "iconFront"]);
+    assert_eq!(component.slots[1].members[0].name, "size");
+}
+
+#[test]
+fn meteor_props_are_not_taken_from_a_nested_component_type() {
+    let component = parse_meteor_declaration(
+        "/project/Resources/app/administration/node_modules/\
+@shopware-ag/meteor-component-library/dist/esm/MtSelect.d.ts",
+        r#"declare const _default: import('vue').DefineComponent<import('vue').ExtractPropTypes<{
+    options: { type: ArrayConstructor; required: true; };
+}>, {}, {}, {}, {}, import('vue').DefineComponent<{
+    nested: string;
+}, any>, any>;"#,
+    )
+    .expect("component");
+    let props: Vec<&str> = component.props.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(props, ["options"]);
+}

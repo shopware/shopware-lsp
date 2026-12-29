@@ -32,19 +32,13 @@ impl AdminCompletionProvider {
     pub(super) fn get_resolved_slot_completions(
         &self,
         node: Option<&SyntaxNode>,
+        offset: Option<u32>,
         template_path: &str,
         live_owner: Option<&VueComponent>,
     ) -> Option<Vec<protocol::CompletionItem>> {
         let index = self.index.as_ref()?;
         let node = node?;
-        let attribute = twigquery::html_attribute_at(node)?;
-        let attribute_name = twigquery::html_attribute_name(&attribute).unwrap_or_default();
-        if !attribute_name.starts_with('#') && !attribute_name.starts_with("v-slot") {
-            return None;
-        }
-        let Some(start_tag) = twigquery::starting_html_tag_at(&attribute) else {
-            return Some(Vec::new());
-        };
+        let start_tag = slot_directive_start_tag(node, offset)?;
         match index.resolve_twig_slot_consumer_components(template_path, &start_tag, live_owner) {
             Ok((components, true)) if !components.is_empty() => {
                 Some(self.get_slot_completions_for_components(&components, Some(node)))
@@ -399,4 +393,21 @@ pub(super) fn admin_dynamic_component_selector_at_completion(
         return None;
     }
     Some(selector)
+}
+
+/// The start tag whose slot directive is being typed at `node`.
+fn slot_directive_start_tag(node: &SyntaxNode, offset: Option<u32>) -> Option<SyntaxNode> {
+    let start_tag = twigquery::starting_html_tag_at(node)?;
+    if let Some(attribute) = twigquery::html_attribute_at(node) {
+        let name = twigquery::html_attribute_name(&attribute).unwrap_or_default();
+        if name.starts_with('#') || name.starts_with("v-slot") {
+            return Some(start_tag);
+        }
+    }
+    // Without a name, `#` and `v-slot:` are not attributes yet.
+    let typed = offset?.checked_sub(u32::from(start_tag.text_range().start()))?;
+    let text = start_tag.text().to_string();
+    let typed = text.get(..typed as usize)?;
+    let directive = typed.rsplit(char::is_whitespace).next()?;
+    matches!(directive, "#" | "v-slot:").then_some(start_tag)
 }

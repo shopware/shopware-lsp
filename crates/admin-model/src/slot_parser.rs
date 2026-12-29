@@ -75,10 +75,32 @@ pub fn is_twig_block_name_completion_at(node: &SyntaxNode, offset: u32) -> bool 
         return false;
     };
     let Some(name) = block.name() else {
-        return false;
+        return is_after_block_keyword(block.syntax(), offset);
     };
     let range = name.text_range();
     offset >= u32::from(range.start()) && offset <= u32::from(range.end())
+}
+
+/// Whether `offset` is where the name of the unnamed `block` belongs, as in
+/// `{% block | %}`.
+fn is_after_block_keyword(block: &SyntaxNode, offset: u32) -> bool {
+    let Some(tag) = block
+        .children()
+        .find(|child| child.kind() == twigsyntax::TWIG_STARTING_BLOCK)
+    else {
+        return false;
+    };
+    let keyword = tag
+        .children_with_tokens()
+        .find(|child| child.kind() == twigsyntax::TK_BLOCK)
+        .map(|keyword| u32::from(keyword.text_range().end()));
+    let close = tag
+        .children_with_tokens()
+        .find(|child| child.kind() == twigsyntax::TK_PERCENT_CURLY)
+        .map_or(u32::from(tag.text_range().end()), |close| {
+            u32::from(close.text_range().start())
+        });
+    keyword.is_some_and(|keyword| offset > keyword && offset <= close)
 }
 
 /// Slots and blocks of template content.
