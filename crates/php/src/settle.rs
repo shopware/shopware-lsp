@@ -29,7 +29,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use swlsp_php_semantic::{
-    Document, Flags, NameKind, WorkspaceGraph, WorkspaceGraphDetacher, WorkspaceGraphLoader,
+    Document, Flags, NameKind, Snapshot, WorkspaceGraph, WorkspaceGraphDetacher,
+    WorkspaceGraphLoader,
 };
 use swlsp_store::{CancelToken, Error, Result};
 use swlsp_textutil::lowercase;
@@ -180,6 +181,7 @@ fn reanalyze(
     cancel: &CancelToken,
     workers: usize,
 ) -> Result<Vec<Settled>> {
+    let snapshot = index.indexing_snapshot();
     let next = AtomicUsize::new(0);
     let settled = Mutex::new(Vec::new());
     let errors = Mutex::new(Vec::new());
@@ -191,7 +193,7 @@ fn reanalyze(
                     else {
                         return;
                     };
-                    match reanalyze_one(index, &candidates[position], position) {
+                    match reanalyze_one(index, &snapshot, &candidates[position], position) {
                         Ok(Some(item)) => lock(&settled).push(item),
                         Ok(None) => {}
                         Err(error) => lock(&errors).push(error),
@@ -216,6 +218,7 @@ fn reanalyze(
 
 fn reanalyze_one(
     index: &PhpIndex,
+    snapshot: &Arc<Snapshot>,
     candidate: &Candidate,
     position: usize,
 ) -> Result<Option<Settled>> {
@@ -230,8 +233,7 @@ fn reanalyze_one(
     let source = String::from_utf8_lossy(&content);
     let parsed = swlsp_parser_php::parse(&source);
     let root = parsed.root();
-    let document =
-        index.analyze_for_index_against(&index.indexing_snapshot(), path, 0, &root, &source);
+    let document = index.analyze_for_index_against(snapshot, path, 0, &root, &source);
     // Every index is complete now; the marker must not leak into the next
     // analysis on this thread.
     let _ = swlsp_php_inference::take_index_lookups();
@@ -272,23 +274,26 @@ fn persist_and_publish(
                 ))
             })?;
     }
-    inner.workspace_graphs.batch_save_items_in(
-        None,
-        settled
-            .iter()
-            .map(|item| (path(item), [(path(item), &item.storage)])),
-    )?;
-    inner.twig_contexts.batch_save_items_in(
-        None,
-        settled.iter().map(|item| {
-            (
-                path(item),
-                item.twig_contexts
-                    .iter()
-                    .map(|context| (context.template.as_str(), context)),
-            )
-        }),
-    )?;
+    inner.workspace_graphs.store().write(|mutation| {
+        inner.workspace_graphs.batch_save_items_in(
+            Some(mutation),
+            settled
+                .iter()
+                .map(|item| (path(item), [(path(item), &item.storage)])),
+        )?;
+        inner.twig_contexts.batch_save_items_in(
+            Some(mutation),
+            settled.iter().map(|item| {
+                (
+                    path(item),
+                    item.twig_contexts
+                        .iter()
+                        .map(|context| (context.template.as_str(), context)),
+                )
+            }),
+        )?;
+        Ok(())
+    })?;
     let mut detacher = WorkspaceGraphDetacher::new();
     let graphs: Vec<WorkspaceGraph> = settled
         .into_iter()
