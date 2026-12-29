@@ -2472,6 +2472,10 @@ own use of a variable is only known when its styles are in the workspace.
   other extensions add under `extensions`. The type of the member has to be
   known, for example from a repository call; a prop declared only as `Object`
   offers nothing
+- The slot prop `item` of a list component (`sw-data-grid`, `sw-entity-listing`,
+  `sw-entity-single-select`, your own) has the type of what the template passes
+  to it: the entries of `data-source`, `items`, `collection`, `entity-collection`
+  or `options`, else the entity of `repository` or `entity`
 - `{{ }}` in an Administration template belongs to Vue and offers only names of
   the component and JavaScript. Functions, filters, tags, variables and
   templates that PHP registers for the Storefront are left out, because Twig.js
