@@ -134,7 +134,9 @@ impl AdminCompletionProvider {
             return self.get_component_tag_completions_for_owner(&template_path, live_owner);
         }
 
-        if let Some(items) = self.get_resolved_slot_completions(node, &template_path, live_owner) {
+        if let Some(items) =
+            self.get_resolved_slot_completions(node, offset, &template_path, live_owner)
+        {
             return items;
         }
         if let Some(items) =

@@ -27,6 +27,14 @@ fn dal_reference_contexts() {
     });
     assert!(is_js_entity_reference(&entity));
 
+    // Completion starts in the empty string, but it names no entity yet.
+    let js_root = swlsp_parser_js::parse("this.repositoryFactory.create('')")
+        .tree
+        .root();
+    let empty = find(&js_root, js::JS_STRING, |_| true);
+    assert!(is_js_entity_reference(&empty));
+    assert_eq!(js_entity_reference_at(&empty), None);
+
     for (source, kind) in [
         (
             "Shopware.EntityDefinition.get('product')",

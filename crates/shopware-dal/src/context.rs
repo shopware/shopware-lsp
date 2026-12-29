@@ -30,8 +30,9 @@ pub struct JsEntityReference {
     pub kind: JsEntityReferenceKind,
 }
 
+/// Whether `node` is an entity-name argument, also while it is still empty.
 pub fn is_js_entity_reference(node: &SyntaxNode) -> bool {
-    js_entity_reference_at(node).is_some()
+    js_entity_reference_kind_at(node).is_some()
 }
 
 /// Recognizes static Shopware DAL entity-name arguments in Administration
@@ -39,37 +40,34 @@ pub fn is_js_entity_reference(node: &SyntaxNode) -> bool {
 /// The kind lets diagnostics distinguish a strict lookup from an intentional
 /// `has()` existence guard.
 pub fn js_entity_reference_at(node: &SyntaxNode) -> Option<JsEntityReference> {
-    if jsquery::string_at(node).is_none() || jsquery::string_argument_index(node) != Some(0) {
-        return None;
-    }
-    let name = jsquery::call_name(node).unwrap_or_default();
-    if name.ends_with(".create") && name.to_lowercase().contains("repositoryfactory") {
-        return js_entity_reference(node, JsEntityReferenceKind::Repository);
-    }
-    let kind = match name.as_str() {
-        "EntityDefinition.get" | "Shopware.EntityDefinition.get" | "this.EntityDefinition.get" => {
-            JsEntityReferenceKind::DefinitionGet
-        }
-        "EntityDefinition.has" | "Shopware.EntityDefinition.has" | "this.EntityDefinition.has" => {
-            JsEntityReferenceKind::DefinitionHas
-        }
-        "services.repository.search"
-        | "services.repository.aggregate"
-        | "services.repository.searchIds" => JsEntityReferenceKind::AppScript,
-        _ => return None,
-    };
-    js_entity_reference(node, kind)
-}
-
-fn js_entity_reference(
-    node: &SyntaxNode,
-    kind: JsEntityReferenceKind,
-) -> Option<JsEntityReference> {
+    let kind = js_entity_reference_kind_at(node)?;
     let name = jsquery::string_value(node);
     if name.is_empty() {
         return None;
     }
     Some(JsEntityReference { name, kind })
+}
+
+fn js_entity_reference_kind_at(node: &SyntaxNode) -> Option<JsEntityReferenceKind> {
+    if jsquery::string_at(node).is_none() || jsquery::string_argument_index(node) != Some(0) {
+        return None;
+    }
+    let name = jsquery::call_name(node).unwrap_or_default();
+    if name.ends_with(".create") && name.to_lowercase().contains("repositoryfactory") {
+        return Some(JsEntityReferenceKind::Repository);
+    }
+    match name.as_str() {
+        "EntityDefinition.get" | "Shopware.EntityDefinition.get" | "this.EntityDefinition.get" => {
+            Some(JsEntityReferenceKind::DefinitionGet)
+        }
+        "EntityDefinition.has" | "Shopware.EntityDefinition.has" | "this.EntityDefinition.has" => {
+            Some(JsEntityReferenceKind::DefinitionHas)
+        }
+        "services.repository.search"
+        | "services.repository.aggregate"
+        | "services.repository.searchIds" => Some(JsEntityReferenceKind::AppScript),
+        _ => None,
+    }
 }
 
 /// Recognizes Shopware Criteria field and association path arguments.

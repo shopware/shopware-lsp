@@ -150,6 +150,27 @@ fn complete_after(
     )
 }
 
+/// Completion at `|`, with the syntax context the server builds.
+fn complete_at_cursor(provider: &AdminCompletionProvider, path: &str, source: &str) -> Items {
+    let offset = source.find('|').expect("cursor") as u32;
+    let document = Arc::new(TextDocument::new(
+        file_uri(path),
+        &source.replacen('|', "", 1),
+        1,
+    ));
+    let (line, character) = document.line_index().position_utf16(offset);
+    let mut params = protocol::CompletionParams::default();
+    params.text_document.uri = document.uri.clone();
+    params.position = protocol::Position { line, character };
+    provider.get_completions(
+        &Context::background(),
+        &CompletionRequest {
+            params,
+            syntax: SyntaxContext::new(document, line, character),
+        },
+    )
+}
+
 fn after(source: &str, marker: &str) -> u32 {
     (source
         .find(marker)
@@ -1469,6 +1490,19 @@ fn completion_offers_parent_twig_blocks_with_deprecation() {
     assert!(items["sw_card_legacy"].deprecated);
     assert!(doc(&items["sw_card_legacy"]).contains("Use sw_card_content"));
     assert!(!items["sw_card_content"].deprecated);
+    for (source, offered) in [
+        ("{% block | %}{% endblock %}", true),
+        ("{% block |%}{% endblock %}", true),
+        ("{% block | %}", true),
+        ("{% block %}|{% endblock %}", false),
+    ] {
+        let items = labels(&complete_at_cursor(
+            &fixture.provider(),
+            &child_template,
+            source,
+        ));
+        assert_eq!(has(&items, "sw_card_content"), offered, "{source}");
+    }
 }
 
 #[test]
@@ -1723,6 +1757,66 @@ fn this_member_completions() {
         assert!(items.contains_key(name), "{name}");
     }
     assert_eq!(items["saveCard"].insert_text, "saveCard($0)");
+}
+
+#[test]
+fn this_member_completions_ignore_the_text_after_the_cursor() {
+    let fixture = Fixture::new(false);
+    let path = fixture.path("src/Resources/app/administration/src/component/sw-card/index.js");
+    fixture.save(component! {
+            name: "sw-card".into(),
+            file_path: path.clone(),
+            definition_path: path.clone(),
+            methods: vec!["saveCard".into()],
+    });
+    let provider = fixture.provider();
+    for statement in [
+        "return this.|;",
+        "return this.sav|;",
+        "if (this.|) {}",
+        "call(this.|);",
+        "const list = [this.|];",
+        "this.sav|",
+    ] {
+        let source = format!("export default {{ methods: {{ run() {{ {statement} }} }} }};");
+        let items = labels(&complete_at_cursor(&provider, &path, &source));
+        assert!(has(&items, "saveCard"), "{statement}: {items:?}");
+    }
+}
+
+#[test]
+fn slot_and_block_names_complete_before_anything_is_typed() {
+    let fixture = Fixture::new(false);
+    let root = fixture.path("src/Resources/app/administration/src");
+    fixture.save(component! {
+            name: "sw-page".into(),
+            file_path: join(&[&root, "sw-page/index.js"]),
+            props: vec![prop("title", "String")],
+            slots: vec![VueComponentSlot { name: "content".into(), ..Default::default() }],
+    });
+    let provider = fixture.provider();
+    let path = join(&[&root, "consumer.html.twig"]);
+    for (source, insert_text) in [
+        ("<sw-page><template #|></template></sw-page>", "content"),
+        ("<sw-page><template #con|></template></sw-page>", "content"),
+        ("<sw-page><template #| /></sw-page>", "content"),
+        (
+            "<sw-page><template v-slot:|></template></sw-page>",
+            "content",
+        ),
+        (
+            "<sw-page><template v-slot:con|></template></sw-page>",
+            "content",
+        ),
+    ] {
+        let items = by_label(complete_at_cursor(&provider, &path, source));
+        assert_eq!(items["content"].insert_text, insert_text, "{source}");
+    }
+    for source in ["<sw-page |/>", "<sw-page | />", "<sw-page |></sw-page>"] {
+        let items = labels(&complete_at_cursor(&provider, &path, source));
+        assert!(has(&items, ":title"), "{source}: {items:?}");
+        assert!(!has(&items, "sw-page"), "{source}: {items:?}");
+    }
 }
 
 #[test]

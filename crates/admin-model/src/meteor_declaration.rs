@@ -20,6 +20,14 @@ static METEOR_LITERAL_TYPE_ALIAS_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid meteor literal alias pattern")
 });
 
+/// Only the component itself: its type can mention further components.
+static METEOR_INLINE_COMPONENT_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"declare const (?:_default|__VLS_component): (__VLS_WithTemplateSlots<)?(?:import\('vue'\)\.)?DefineComponent<\{",
+    )
+    .expect("valid meteor inline component pattern")
+});
+
 /// One `name: value` member of a TypeScript object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeDeclarationField {
@@ -59,7 +67,9 @@ pub fn parse_meteor_declaration(file_path: &str, source: &str) -> Option<VueComp
     };
     let literal_aliases = meteor_literal_type_aliases(source);
 
-    if let Some(open) = declaration_object_start(source, "type __VLS_Props =") {
+    if let Some(open) = declaration_object_start(source, "type __VLS_Props =")
+        .or_else(|| inline_component_declaration(source).map(|(open, _)| open))
+    {
         for field in parse_type_declaration_fields(source, open) {
             let line = line_at(&line_index, field.offset);
             let event = meteor_event_name(&field.name);
@@ -281,7 +291,20 @@ pub fn declaration_object_start(source: &str, marker: &str) -> Option<usize> {
     Some(marker_offset + marker.len() + relative)
 }
 
+/// The declaration of a component whose props are inline, as in
+/// `DefineComponent<{ variant?: string; }, …>` of `MtButton`: the start of
+/// the props, and whether the component's slots follow its type.
+fn inline_component_declaration(source: &str) -> Option<(usize, bool)> {
+    let captures = METEOR_INLINE_COMPONENT_PATTERN.captures(source)?;
+    let open = captures.get(0)?.end() - 1;
+    Some((open, captures.get(1).is_some()))
+}
+
 pub fn meteor_slots_object_start(source: &str) -> Option<usize> {
+    if let Some((open, true)) = inline_component_declaration(source) {
+        return declaration_object_start(&source[open..], ">, Readonly<")
+            .map(|relative| open + relative);
+    }
     ["slots: Readonly<", "slots:"]
         .iter()
         .find_map(|marker| declaration_object_start(source, marker))
