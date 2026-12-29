@@ -2312,6 +2312,13 @@ own use of a variable is only known when its styles are in the workspace.
   classification reflect unsaved component edits immediately, including newly
   added type imports, local interfaces, nested object members, and `v-for`
   element contracts without first updating the persistent workspace index.
+- Components that pass `$attrs` on to another component (`v-bind="$attrs"` or
+  `v-bind="{ ...$attrs }"`) also offer that component's props and events, and
+  its slots when the template passes them on by name. `<mt-card>` therefore
+  offers `title` from Meteor next to `position-identifier` from Shopware's
+  wrapper. Navigation leads to the real declaration. Attributes that Vue passes
+  to the root element on its own, and computed copies of `$attrs`, are not
+  followed.
 - Template-local PascalCase or kebab-case component imports resolve directly to
   their indexed `.vue` definition even when they are not globally registered.
   Unsaved imports immediately drive tag/prop/slot completion, navigation,

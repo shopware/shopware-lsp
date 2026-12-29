@@ -31,6 +31,7 @@ pub use swlsp_admin_model::*;
 
 mod api_request;
 mod application_container;
+mod attrs_fallthrough;
 mod cms_config;
 mod component_type_inference;
 mod dynamic_component_resolution;

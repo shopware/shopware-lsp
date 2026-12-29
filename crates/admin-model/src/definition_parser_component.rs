@@ -33,6 +33,8 @@ pub struct ComponentDefinition {
     pub assignments: Vec<VueComponentAssignment>,
     pub slots: Vec<VueComponentSlot>,
     pub blocks: Vec<TwigBlock>,
+    /// Wrapped components that receive the `$attrs` of this one.
+    pub attrs_targets: Vec<VueAttrsTarget>,
     pub template_path: String,
     pub has_template: bool,
     /// Lexical type arguments of Vue compiler macros, resolved lazily.

@@ -6,9 +6,10 @@ use swlsp_uriutil::filepath::join;
 
 use swlsp_admin::{
     ADMIN_PRIVILEGE_ADMINISTRATOR, AdminCMSRegistrationKind, AdminComponentIndexer,
-    ComponentRegistrationKind, TwigBlock, TwigBlockScopeMember, VueComponent, VueComponentEvent,
-    VueComponentMember, VueComponentMemberKind, VueComponentProp, VueComponentSlot,
-    VueComponentSlotMember, VueDynamicComponentSelector, VueLocalComponent, VueLocalDirective,
+    ComponentRegistrationKind, TwigBlock, TwigBlockScopeMember, VueAttrsTarget, VueComponent,
+    VueComponentEvent, VueComponentMember, VueComponentMemberKind, VueComponentProp,
+    VueComponentSlot, VueComponentSlotMember, VueDynamicComponentSelector, VueLocalComponent,
+    VueLocalDirective,
 };
 use swlsp_indexer::{Indexer, ParsedFile};
 use swlsp_lsp::{CompletionProvider, CompletionRequest, Context, SyntaxContext, TextDocument};
@@ -1540,6 +1541,39 @@ fn completion_includes_template_scoped_local_components() {
     assert!(has(
         &labels(&provider.get_component_prop_completions("mt-card-original", template_path)),
         "title"
+    ));
+}
+
+#[test]
+fn wrappers_complete_what_they_pass_on() {
+    let fixture = Fixture::new(false);
+    let consumer = "/project/Resources/app/administration/src/consumer.html.twig";
+    fixture.save(component! {
+            name: "sw-inner".into(),
+            file_path: "/project/Resources/app/administration/src/sw-inner/index.js".into(),
+            props: vec![prop("title", "String")],
+            emits: vec!["open".into()],
+            slots: vec![VueComponentSlot { name: "toolbar".into(), ..Default::default() }],
+    });
+    fixture.save(component! {
+            name: "sw-wrapper".into(),
+            file_path: "/project/Resources/app/administration/src/sw-wrapper/index.js".into(),
+            props: vec![prop("position", "String")],
+            attrs_targets: vec![VueAttrsTarget {
+                component: "sw-inner".into(),
+                slots: true,
+                ..Default::default()
+            }],
+    });
+    let complete =
+        |source: &str| labels(&complete_at_cursor(&fixture.provider(), consumer, source));
+    let attributes = complete("<sw-wrapper | />");
+    for label in ["position", "title", "@open"] {
+        assert!(has(&attributes, label), "{label}: {attributes:?}");
+    }
+    assert!(has(
+        &complete("<sw-wrapper><template #|></template></sw-wrapper>"),
+        "toolbar"
     ));
 }
 

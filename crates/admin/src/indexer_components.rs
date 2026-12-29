@@ -434,16 +434,14 @@ impl AdminComponentIndexer {
                     .local_component(name)
                     .or_else(|| owner.local_component(&camel_to_kebab(name)));
                 if let Some(local) = local {
-                    return self.resolve_local_component(local).map(Some);
+                    let resolved = Arc::new(self.resolve_local_component(local)?);
+                    return self
+                        .with_wrapped_contracts(resolved)
+                        .map(|component| Some(Arc::unwrap_or_clone(component)));
                 }
             }
         }
-        let mut components = self.get_component_with_definition(name)?;
-        if components.is_empty() {
-            return Ok(None);
-        }
-        let first = components.swap_remove(0);
-        self.component_with_live_vue_document(first).map(Some)
+        Ok(self.tag_component(name)?.map(Arc::unwrap_or_clone))
     }
 
     /// [`Self::get_component_for_template_tag`] without copying the cached
@@ -469,23 +467,30 @@ impl AdminComponentIndexer {
                     .local_component(name)
                     .or_else(|| owner.local_component(&camel_to_kebab(name)));
                 if let Some(local) = local {
-                    return self
-                        .resolve_local_component(local)
-                        .map(|c| Some(Arc::new(c)));
+                    let resolved = Arc::new(self.resolve_local_component(local)?);
+                    return self.with_wrapped_contracts(resolved).map(Some);
                 }
             }
         }
-        let mut resolving = HashSet::new();
-        let Some(component) = self.effective_component(name, &mut resolving)? else {
-            return Ok(None);
-        };
-        self.shared_component_with_live_vue_document(component)
-            .map(Some)
+        self.tag_component(name)
     }
 
-    fn resolve_local_component(&self, local: &VueLocalComponent) -> IndexResult<VueComponent> {
+    pub(crate) fn resolve_local_component(
+        &self,
+        local: &VueLocalComponent,
+    ) -> IndexResult<VueComponent> {
+        let from_meteor = local.import_path.starts_with(METEOR_PACKAGE_PATH);
         for target_name in local_component_target_names(local) {
-            let Some(target) = self.get_effective_component(&target_name)? else {
+            let meteor = if from_meteor {
+                self.meteor_component(&target_name)?
+            } else {
+                None
+            };
+            let target = match meteor {
+                Some(meteor) => Some(meteor),
+                None => self.get_effective_component(&target_name)?,
+            };
+            let Some(target) = target else {
                 continue;
             };
             let mut resolved = self.component_with_live_vue_document(target)?;
@@ -664,6 +669,7 @@ impl AdminComponentIndexer {
         }
         let mut effective = write_lock(&self.effective_cache);
         effective.components = HashMap::new();
+        effective.tags = HashMap::new();
         effective.epoch += 1;
     }
 }

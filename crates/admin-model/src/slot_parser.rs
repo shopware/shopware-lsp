@@ -10,6 +10,7 @@ pub struct TemplateParseResult {
     pub slots: Vec<VueComponentSlot>,
     pub blocks: Vec<TwigBlock>,
     pub override_blocks: Vec<OverrideBlock>,
+    pub attrs_targets: Vec<VueAttrsTarget>,
 }
 
 /// Slot definitions of a Twig template file.
@@ -205,6 +206,7 @@ pub fn parse_template_tree(
         });
     }
     result.override_blocks = parse_override_blocks(root, line_index);
+    result.attrs_targets = parse_attrs_targets(root);
     result
 }
 

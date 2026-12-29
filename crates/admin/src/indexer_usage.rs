@@ -460,7 +460,7 @@ impl AdminComponentIndexer {
         let owner = filepath::clean(&target.owner);
         let mut result = Vec::new();
         for name in self.get_all_component_names()? {
-            let Some(component) = self.effective_component(&name, &mut HashSet::new())? else {
+            let Some(component) = self.tag_component(&name)? else {
                 continue;
             };
             let exposes = component

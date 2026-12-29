@@ -55,6 +55,8 @@ pub struct VueComponent {
     pub assignments: Vec<VueComponentAssignment>,
     pub slots: Vec<VueComponentSlot>,
     pub blocks: Vec<TwigBlock>,
+    /// Wrapped components that receive the `$attrs` of this one.
+    pub attrs_targets: Vec<VueAttrsTarget>,
     pub template_path: String,
     /// Inline registration definition; only populated while indexing.
     #[serde(skip)]

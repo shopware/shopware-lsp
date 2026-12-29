@@ -3,6 +3,7 @@
 mod support;
 
 mod application_container_test;
+mod attrs_fallthrough_test;
 mod catalog_order_test;
 mod component_type_inference_test;
 mod definition_parser_test;
