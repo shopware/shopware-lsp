@@ -32,8 +32,11 @@ jobs:
   benchmarks:
     name: Benchmarks
     if: ${{ github.repository == 'shopware/shopware-lsp' }}
-    # Keep the instance type fixed so walltime results use the same CPU generation.
-    runs-on: runs-on=${{ github.run_id }}/cpu=4/family=m8a.xlarge/image=ubuntu24-full-x64/extras=s3-cache/spot=price-capacity-optimized
+    # Keep the instance type fixed so walltime results use the same CPU
+    # generation. Graviton4 (m8g.xlarge) runs at a fixed clock (no turbo
+    # variance) with dedicated physical cores and enough RAM for mbx's
+    # /dev/shm cache restore plus in-memory benchmark tempdirs.
+    runs-on: runs-on=${{ github.run_id }}/cpu=4/family=m8g.xlarge/image=ubuntu24-full-arm64/extras=s3-cache/spot=price-capacity-optimized
     timeout-minutes: 30
     env:
       CARGO_CODSPEED_VERSION: '6.0.0'
@@ -86,6 +89,10 @@ jobs:
 
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@v5.6.0
+        env:
+          # Keep benchmark tempdirs and SQLite databases in RAM tmpfs to avoid
+          # AWS EBS I/O latency jitter in walltime measurements.
+          TMPDIR: /dev/shm
         with:
           mode: walltime
           run: mbx codspeed run -m walltime -p swlsp-bench
