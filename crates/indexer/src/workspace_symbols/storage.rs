@@ -38,25 +38,53 @@ pub(super) fn split_container(value: &str) -> (&str, i64, &str) {
     }
 }
 
+/// Cached `(name -> id)` tables for `workspace_symbol_containers` and
+/// `workspace_symbol_domains`, split into committed entries and entries
+/// inserted by the in-flight SQLite mutation so a rollback never leaks IDs.
+#[derive(Default)]
+pub(super) struct InternCache {
+    pub(super) containers: HashMap<String, i64>,
+    pub(super) domains: HashMap<String, i64>,
+}
+
+impl InternCache {
+    pub(super) fn clear(&mut self) {
+        self.containers.clear();
+        self.containers.shrink_to_fit();
+        self.domains.clear();
+        self.domains.shrink_to_fit();
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.containers.is_empty() && self.domains.is_empty()
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        self.containers.extend(other.containers);
+        self.domains.extend(other.domains);
+    }
+}
+
 /// Interns `value` in `workspace_symbol_containers`, splitting PHP namespaces
 /// and `" · "` framework prefixes into shared ancestor rows. Returns `0` for
 /// the empty container.
-pub(super) fn intern_container<'a>(
+pub(super) fn intern_container(
     connection: &Connection,
-    cache: &mut HashMap<&'a str, i64>,
-    value: &'a str,
+    committed: &HashMap<String, i64>,
+    pending: &mut HashMap<String, i64>,
+    value: &str,
 ) -> Result<i64> {
     if value.is_empty() {
         return Ok(0);
     }
-    if let Some(&id) = cache.get(value) {
+    if let Some(&id) = committed.get(value).or_else(|| pending.get(value)) {
         return Ok(id);
     }
     let (parent, sep, segment) = split_container(value);
     let parent_id = if parent.is_empty() {
         0
     } else {
-        intern_container(connection, cache, parent)?
+        intern_container(connection, committed, pending, parent)?
     };
     let id = match connection
         .prepare_cached(
@@ -79,20 +107,21 @@ pub(super) fn intern_container<'a>(
         }
         Err(error) => return Err(error).context("lookup workspace symbol container"),
     };
-    cache.insert(value, id);
+    pending.insert(value.to_owned(), id);
     Ok(id)
 }
 
 /// Interns `value` in `workspace_symbol_domains`. Returns `0` for empty domain.
-pub(super) fn intern_domain<'a>(
+pub(super) fn intern_domain(
     connection: &Connection,
-    cache: &mut HashMap<&'a str, i64>,
-    value: &'a str,
+    committed: &HashMap<String, i64>,
+    pending: &mut HashMap<String, i64>,
+    value: &str,
 ) -> Result<i64> {
     if value.is_empty() {
         return Ok(0);
     }
-    if let Some(&id) = cache.get(value) {
+    if let Some(&id) = committed.get(value).or_else(|| pending.get(value)) {
         return Ok(id);
     }
     let id = match connection
@@ -109,7 +138,7 @@ pub(super) fn intern_domain<'a>(
         }
         Err(error) => return Err(error).context("lookup workspace symbol domain"),
     };
-    cache.insert(value, id);
+    pending.insert(value.to_owned(), id);
     Ok(id)
 }
 

@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OpenFlags};
 
@@ -18,7 +18,7 @@ use swlsp_store::{
 mod storage;
 
 use storage::{
-    ContainerLeafIndex, SymbolText, decode_workspace_symbol_aliases,
+    ContainerLeafIndex, InternCache, SymbolText, decode_workspace_symbol_aliases,
     encode_workspace_symbol_aliases, index_text_into, intern_container, intern_domain,
     load_container_names,
 };
@@ -120,6 +120,9 @@ pub struct WorkspaceSymbolCatalog {
     bulk_dirty: AtomicBool,
     /// The priority index was dropped for the current bulk population.
     index_deferred: AtomicBool,
+    /// Committed container/domain IDs cached across batches and released
+    /// when bulk population ends or the catalog is cleared.
+    intern_cache: Arc<Mutex<InternCache>>,
 }
 
 impl std::fmt::Debug for WorkspaceSymbolCatalog {
@@ -158,6 +161,7 @@ impl WorkspaceSymbolCatalog {
             bulk: AtomicBool::new(false),
             bulk_dirty: AtomicBool::new(false),
             index_deferred: AtomicBool::new(false),
+            intern_cache: Arc::default(),
         })
     }
 
@@ -193,6 +197,7 @@ impl WorkspaceSymbolCatalog {
             bulk: AtomicBool::new(false),
             bulk_dirty: AtomicBool::new(false),
             index_deferred: AtomicBool::new(false),
+            intern_cache: Arc::default(),
         })
     }
 
@@ -297,6 +302,7 @@ impl WorkspaceSymbolCatalog {
             return Ok(());
         }
         self.bulk.store(false, Ordering::Release);
+        lock(&self.intern_cache).clear();
         let dirty = self.bulk_dirty.swap(false, Ordering::AcqRel);
         let deferred = self.index_deferred.swap(false, Ordering::AcqRel);
         if !dirty && !deferred {
@@ -508,10 +514,15 @@ impl WorkspaceSymbolCatalog {
         }
         self.delete_domain_in(mutation, &paths, domain)?;
 
+        let mut pending = InternCache::default();
         mutation.with_connection(|connection| {
-            let mut containers: HashMap<&str, i64> = HashMap::new();
-            let mut domains: HashMap<&str, i64> = HashMap::new();
+            let committed = lock(&self.intern_cache);
             let mut text = SymbolText::default();
+            let raw = connection.connection();
+            let mut insert_symbol = raw.prepare_cached(WORKSPACE_SYMBOL_INSERT)?;
+            let mut insert_fts = (!bulk)
+                .then(|| raw.prepare_cached(WORKSPACE_SYMBOL_FTS_INSERT))
+                .transpose()?;
             for file in files {
                 if file.path.is_empty() || file.rows.iter().all(|rows| rows.is_empty()) {
                     continue;
@@ -525,10 +536,19 @@ impl WorkspaceSymbolCatalog {
                     } else {
                         symbol.path.as_str()
                     };
-                    let container_id =
-                        intern_container(raw, &mut containers, &symbol.container_name)?;
-                    let domain_id = intern_domain(raw, &mut domains, &symbol.domain)?;
-                    raw.prepare_cached(WORKSPACE_SYMBOL_INSERT)?
+                    let container_id = intern_container(
+                        raw,
+                        &committed.containers,
+                        &mut pending.containers,
+                        &symbol.container_name,
+                    )?;
+                    let domain_id = intern_domain(
+                        raw,
+                        &committed.domains,
+                        &mut pending.domains,
+                        &symbol.domain,
+                    )?;
+                    insert_symbol
                         .execute(rusqlite::params![
                             owner_id,
                             location_path,
@@ -544,19 +564,26 @@ impl WorkspaceSymbolCatalog {
                             i64::from(symbol.range.end.character.max(0)),
                         ])
                         .context("insert workspace symbol")?;
-                    if !bulk {
+                    if let Some(insert_fts) = insert_fts.as_mut() {
                         let rowid = raw.last_insert_rowid();
                         let leaf = workspace_symbol_leaf_name(&symbol.container_name);
                         let search_text =
                             index_text_into(&mut text, &symbol.name, leaf, &row.aliases);
-                        raw.prepare_cached(WORKSPACE_SYMBOL_FTS_INSERT)?
+                        insert_fts
                             .execute(rusqlite::params![rowid, search_text])
                             .context("index workspace symbol")?;
                     }
                 }
             }
             Ok(())
-        })
+        })?;
+        if bulk && !pending.is_empty() {
+            let cache = Arc::clone(&self.intern_cache);
+            mutation.after_commit(move || {
+                lock(&cache).merge(pending);
+            })?;
+        }
+        Ok(())
     }
 
     /// Deletes the symbols owned by `paths` inside `mutation`.
@@ -648,6 +675,11 @@ impl WorkspaceSymbolCatalog {
 
     pub fn clear_in(&self, mutation: &Mutation) -> Result<()> {
         mutation.release_paths();
+        lock(&self.intern_cache).clear();
+        let cache = Arc::clone(&self.intern_cache);
+        mutation.after_commit(move || {
+            lock(&cache).clear();
+        })?;
         mutation.with_connection(|connection| {
             connection.connection().execute_batch(
                 "INSERT INTO workspace_symbols_fts(workspace_symbols_fts) VALUES('delete-all');
