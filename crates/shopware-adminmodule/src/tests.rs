@@ -726,3 +726,14 @@ fn a_locale_without_texts_of_its_own_is_named() {
     assert!(untranslated(&list("label: { de-DE: Sterne }")).is_empty());
     assert!(untranslated(&format!("{head}    locales: {{ en-GB: {{}} }}\n")).is_empty());
 }
+
+/// A new record starts with what its switches show.
+#[test]
+fn switches_of_a_new_record_are_off() {
+    let files = rendered(
+        "modules:\n  acme-review:\n    entity: acme_review\n",
+        Style::Meteor,
+    );
+    let created = "this.item = this.repository.create();\n                this.item.active = false;\n\n                return";
+    assert!(files.iter().any(|file| file.content.contains(created)));
+}

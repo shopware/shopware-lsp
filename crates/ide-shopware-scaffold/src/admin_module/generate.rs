@@ -53,6 +53,8 @@ impl AdminModuleGenerateProvider {
             .entities(plugin_root)
             .into_iter()
             .map(|entity| entity.name)
+            // An extension class has no entity of its own.
+            .filter(|name| !name.is_empty())
             .collect();
         if names.is_empty() {
             "the plugin defines no entity".to_owned()

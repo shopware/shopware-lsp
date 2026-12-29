@@ -1,6 +1,7 @@
 //! Shows an entity of a plugin to customers: its Store API routes and its
 //! storefront pages, built the way Shopware builds its own.
 
+mod owner;
 mod release;
 mod routing;
 mod store_api;
@@ -35,6 +36,11 @@ struct Target {
     namespace: String,
     /// What decides whether customers see a record.
     conditions: Vec<Condition>,
+    /// The path to the customer a record belongs to.
+    owner: Option<String>,
+    /// The to-many associations with records that belong to a customer each,
+    /// while a record itself does not.
+    personal: Vec<String>,
     /// The to-many associations whose records have such conditions too.
     guarded: Vec<(String, Vec<Condition>)>,
 }
@@ -57,6 +63,15 @@ impl Target {
 
     fn field(&self, accept: impl Fn(&EntityField) -> bool) -> Option<&EntityField> {
         self.entity.fields.iter().find(|field| accept(field))
+    }
+
+    /// The route default that asks for a login.
+    fn login(&self) -> String {
+        if self.owner.is_some() {
+            ", '_loginRequired' => true".to_owned()
+        } else {
+            String::new()
+        }
     }
 
     /// The property that names a record.
@@ -239,12 +254,24 @@ impl Provider {
                 target.plugin.base_namespace.trim_matches('\\')
             ));
         }
-        if target.conditions.is_empty() {
+        if let Some(path) = &target.owner {
+            notes.push(format!(
+                "{} belongs to a customer ({path}): the routes and pages need a login and only return the records of the customer who is logged in. If everyone may read them, as with reviews, remove the login and this filter from both routes, and the login from the controller.",
+                target.spec.entity_name
+            ));
+        }
+        if !target.personal.is_empty() {
+            notes.push(format!(
+                "The routes never return {}, whose records belong to one customer each. Call this for their entity to show customers their own.",
+                target.personal.join(", ")
+            ));
+        }
+        if target.conditions.is_empty() && target.owner.is_none() {
             notes.push(format!(
                 "Every {} is public: no field like active, publishedAt or validUntil says otherwise.",
                 target.spec.entity_name
             ));
-        } else {
+        } else if !target.conditions.is_empty() {
             // Routes the plugin already has are its own.
             let routes = if scaffold
                 .files
@@ -326,23 +353,39 @@ impl Provider {
                 || spec.namespace.clone(),
                 |(namespace, _)| namespace.to_owned(),
             );
-        let conditions_of = |field: &FieldSpec| {
-            let class = field.target_definition_class.trim_start_matches('\\');
-            definitions
-                .iter()
-                .find(|target| target.spec.definition_class.trim_start_matches('\\') == class)
-                .map(|target| release::conditions(&target.spec))
-                .filter(|conditions| !conditions.is_empty())
-        };
-        let guarded = spec
-            .fields
+        let all: Vec<&EntitySpec> = definitions
             .iter()
-            .filter(|field| [FIELD_ONE_TO_MANY, FIELD_MANY_TO_MANY].contains(&field.kind.as_str()))
-            .filter_map(|field| Some((field.property_name.clone(), conditions_of(field)?)))
+            .map(|definition| &definition.spec)
             .collect();
+        let owner = owner::path(&spec, &all);
+        let mut personal = Vec::new();
+        let mut guarded = Vec::new();
+        for field in &spec.fields {
+            if ![FIELD_ONE_TO_MANY, FIELD_MANY_TO_MANY].contains(&field.kind.as_str()) {
+                continue;
+            }
+            let class = field.target_definition_class.trim_start_matches('\\');
+            let Some(target) = all
+                .iter()
+                .find(|target| target.definition_class.trim_start_matches('\\') == class)
+            else {
+                continue;
+            };
+            let name = field.property_name.clone();
+            if owner.is_none() && owner::required_path(target, &all).is_some() {
+                personal.push(name);
+                continue;
+            }
+            let conditions = release::conditions(target);
+            if !conditions.is_empty() {
+                guarded.push((name, conditions));
+            }
+        }
         Ok(Target {
             conditions: release::conditions(&spec),
             guarded,
+            owner,
+            personal,
             entity: Entity::from_spec(&spec, &()),
             directory: paths::dir(&definition.path),
             namespace,

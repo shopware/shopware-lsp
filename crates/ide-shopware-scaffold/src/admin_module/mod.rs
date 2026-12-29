@@ -21,7 +21,7 @@ use swlsp_shopware::SupportedVersions;
 use swlsp_shopware_adminmodule::{
     self as adminmodule, CONFIG_RELATIVE_PATH, Entity, GENERATED_DIRECTORY, Problem, Related, Style,
 };
-use swlsp_shopware_dal::Index as DalIndex;
+use swlsp_shopware_dal::{CreateRequirement, Index as DalIndex};
 use swlsp_shopware_entityschema::{self as entityschema, IndexedCatalog};
 use swlsp_uriutil::filepath;
 
@@ -127,8 +127,25 @@ impl Generator {
         ["name", "title", "label", "technicalName"]
             .into_iter()
             .find(|name| has(name))
-            .unwrap_or("id")
-            .to_owned()
+            .map(str::to_owned)
+            // A short text such as a serial number still tells more than an
+            // ID, above all one that every record has.
+            .or_else(|| {
+                let texts = || {
+                    definitions
+                        .iter()
+                        .flat_map(|definition| &definition.fields)
+                        .filter(|field| {
+                            matches!(field.type_.as_str(), "StringField" | "string")
+                                && !field.runtime
+                        })
+                };
+                texts()
+                    .find(|field| field.create == CreateRequirement::Required)
+                    .or_else(|| texts().next())
+                    .map(|field| field.name.clone())
+            })
+            .unwrap_or_else(|| "id".to_owned())
     }
 
     /// The entities the plugin at `plugin_root` defines; none while the

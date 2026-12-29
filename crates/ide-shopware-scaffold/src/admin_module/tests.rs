@@ -112,6 +112,7 @@ impl Plugin {
         let file = ParsedFile::new(path.as_str(), source.as_bytes().to_vec());
         self.php.index(&file).unwrap();
         self.sources.index(&file).unwrap();
+        self.generator.dal.index(&file).unwrap();
     }
 
     pub(super) fn uri(&self) -> String {
@@ -369,5 +370,31 @@ fn a_description_that_does_not_fit_is_reported_where_it_is_wrong() {
         plugin.inspection.as_ref(),
         "file:///project/config/admin-modules.yaml",
         "modules: 1\n",
+    );
+}
+
+/// Without a name, the text every record has tells records apart.
+#[test]
+fn a_record_without_a_name_is_shown_by_its_required_text() {
+    let plugin = Plugin::new();
+    let source = definition("")
+        .replace("ReviewDefinition", "RegistrationDefinition")
+        .replace("acme_review", "acme_registration")
+        .replace(
+            "(new FkField(",
+            "new StringField('remark', 'remark'),\n(new StringField('serial_number', 'serialNumber'))->addFlags(new Required()),\n(new FkField(",
+        );
+    let source: String = source
+        .lines()
+        .filter(|line| !line.contains("'title'"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    plugin.index(
+        "src/Core/Content/Registration/RegistrationDefinition.php",
+        &source,
+    );
+    assert_eq!(
+        plugin.generator.label_property("acme_registration"),
+        "serialNumber"
     );
 }

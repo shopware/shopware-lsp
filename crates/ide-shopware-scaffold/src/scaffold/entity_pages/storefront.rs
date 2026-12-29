@@ -25,7 +25,7 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Read data through the page loaders, and those through the Store API routes, never from a repository.
  */
-#[Route(defaults: ['_routeScope' => ['storefront']])]
+#[Route(defaults: ['_routeScope' => ['storefront']%login%])]
 class %Class%Controller extends StorefrontController
 {
     public function __construct(
@@ -322,6 +322,7 @@ pub(super) fn files(target: &Target, route_attribute: &str) -> (Vec<GeneratedFil
         ("RouteAttribute", route_attribute.to_owned()),
         ("path", path.clone()),
         ("snippet", snippet.clone()),
+        ("login", target.login()),
         ("block", target.spec.entity_name.clone()),
     ]);
 

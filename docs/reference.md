@@ -343,7 +343,9 @@ while its flags (`active`, `approved`, `enabled`, `published`, `status`,
 of its to-many associations are filtered by the same rules. The pages print the
 fields with the `ApiAware` flag. `notes` in the answer say what is left to do or
 to decide: other flags, dates and enums that may matter, fields without the
-flag, and associations the pages do not show.
+flag, and associations the pages do not show. An entity that leads to a customer,
+directly, through an order or through another entity of the plugin, gets routes
+and pages that need a login and only return the records of that customer.
 The typed DAL entity workflow is
 available through `shopware_entity_schema_write`, `_field_types` and
 `_reconcile`.

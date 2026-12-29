@@ -101,6 +101,7 @@ pub(crate) fn write(runtime: &ToolCall<'_>, mut input: Input) -> Result<Output, 
         )?;
         for patch in &mut input.entities {
             expand_kinds(patch, &plugin.field_types)?;
+            expose_relations(patch);
         }
         let mut batch = Batch {
             runtime,
@@ -183,6 +184,22 @@ fn expand_kinds(patch: &mut Patch, types: &[EntitySchemaFieldType]) -> Result<()
         *field = expanded;
     }
     Ok(())
+}
+
+/// `apiAware` of a relation means its association too, not only the foreign
+/// key, unless the call says otherwise.
+fn expose_relations(patch: &mut Patch) {
+    let fields = patch.get_mut("fields").and_then(Value::as_array_mut);
+    for field in fields
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        let is_relation = field.contains_key("targetEntityName");
+        if let (true, Some(api_aware)) = (is_relation, field.get("apiAware").cloned()) {
+            field.entry("associationApiAware").or_insert(api_aware);
+        }
+    }
 }
 
 /// A new entity: a spec that does not say so creates its migration.
