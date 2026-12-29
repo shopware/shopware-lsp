@@ -2464,6 +2464,11 @@ own use of a variable is only known when its styles are in the workspace.
   navigation to the declaration, and source-owned Find References across
   inherited component listeners; conflict-checked rename preserves camelCase
   JavaScript declarations and kebab-case Twig listeners
+- Vue's own directives (`v-if`, `v-else`, `v-for`, `v-show`, …) complete in
+  Administration Twig and explain themselves on hover. Directives that cannot
+  apply are left out: a second condition on one element, `v-model` on a plain
+  element that is no form field, and `v-slot` outside `<template>` and
+  components. `v-for` adds a `:key` unless the element has one
 - Custom Vue directives registered through `Shopware.Directive.register()` or
   `Directive.register()` are indexed across JavaScript/TypeScript and
   Administration Twig. Options API `directives: { name: ... }` declarations

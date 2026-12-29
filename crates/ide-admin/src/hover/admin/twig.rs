@@ -7,14 +7,21 @@ use swlsp_lsp::HoverRequest;
 use swlsp_lsp_protocol as protocol;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::TWIG_VAR;
-use swlsp_syntax::{SyntaxNode, TextRange};
+use swlsp_syntax::{SyntaxNode, SyntaxNodeExt as _, TextRange, TextSize};
 use swlsp_uriutil::filepath;
 
 use super::{AdminHoverProvider, HoverResult, admin_hover_range, admin_template_path};
 use crate::hover::{markdown_hover, request_byte_range, request_offset};
 
 impl AdminHoverProvider {
+    /// The Administration hover at the cursor, falling back to the description
+    /// of Vue's own directives.
     pub(crate) fn twig_hover(&self, request: &HoverRequest, node: &SyntaxNode) -> HoverResult {
+        let hover = self.twig_registry_hover(request, node)?;
+        Ok(hover.or_else(|| builtin_directive_hover(request, node)))
+    }
+
+    fn twig_registry_hover(&self, request: &HoverRequest, node: &SyntaxNode) -> HoverResult {
         let template_path = admin_template_path(request);
         let live_owner = self
             .index
@@ -224,4 +231,19 @@ fn admin_dynamic_component_candidate_at(
     let start_tag = twigquery::starting_html_tag_at(node)?;
     let selector = swlsp_admin::twig_dynamic_component_selector(&start_tag)?;
     selector.candidate_at(offset).cloned()
+}
+
+/// The hover of a `v-if`, `v-for` or another directive of Vue itself.
+fn builtin_directive_hover(request: &HoverRequest, node: &SyntaxNode) -> Option<protocol::Hover> {
+    let attribute = twigquery::html_attribute_at(node)?;
+    let attribute_name = twigquery::html_attribute_name(&attribute)?;
+    let name = swlsp_admin::vue_directive_name(&attribute_name);
+    let directive = swlsp_admin::vue_builtin_directive(&name)?;
+    let start = attribute.range_trimmed_trivia().start();
+    let length = TextSize::from(u32::try_from("v-".len() + name.len()).ok()?);
+    let range = TextRange::at(start, length);
+    let offset = TextSize::from(request_offset(request)?);
+    range
+        .contains_inclusive(offset)
+        .then(|| markdown_hover(directive.markdown(), admin_hover_range(request, range)))
 }

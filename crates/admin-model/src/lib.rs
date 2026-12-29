@@ -79,6 +79,7 @@ macro_rules! string_enum {
 
 mod application_container_syntax;
 mod attrs_fallthrough;
+mod builtin_directives;
 mod cms_config_model;
 mod component;
 mod definition_parser_component;
@@ -130,6 +131,7 @@ mod vue_scope_types;
 pub use application_container_syntax::*;
 #[allow(unused_imports)]
 pub use attrs_fallthrough::*;
+pub use builtin_directives::*;
 #[allow(unused_imports)]
 pub use cms_config_model::*;
 #[allow(unused_imports)]

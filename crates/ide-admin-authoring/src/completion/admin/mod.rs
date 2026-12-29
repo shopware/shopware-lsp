@@ -3,6 +3,7 @@
 //! `this` and runtime-container members in JavaScript/TypeScript.
 
 mod components;
+mod directives;
 mod instance;
 mod javascript;
 mod provider;

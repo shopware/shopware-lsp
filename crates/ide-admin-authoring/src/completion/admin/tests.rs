@@ -2526,6 +2526,112 @@ fn index_admin_files(fixture: &Fixture, root: &Path, files: &[(&str, &str)]) -> 
 }
 
 #[test]
+fn builtin_directive_completions() {
+    let fixture = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let root = index_admin_files(
+        &fixture,
+        dir.path(),
+        &[(
+            "field/index.js",
+            "Shopware.Component.register('sw-field', {
+    props: { value: String }, emits: ['update:value'],
+});
+Shopware.Component.register('sw-plain', { props: { label: String } });
+Shopware.Directive.register('tooltip', {});
+",
+        )],
+    );
+    let path = format!("{root}/view/view.html.twig");
+    let complete = |source: &str| complete_at_cursor(&fixture.provider(), &path, source);
+    let directives = |source: &str| -> Vec<String> {
+        labels(&complete(source))
+            .into_iter()
+            .filter(|label| label.starts_with("v-"))
+            .collect()
+    };
+    let inserted = |source: &str, label: &str| {
+        let items = complete(source);
+        let item = items
+            .iter()
+            .find(|item| item.label == label)
+            .unwrap_or_else(|| panic!("{label} in {source}"));
+        let edit = item.text_edit.clone().unwrap();
+        let line = source.replacen('|', "", 1);
+        let (start, end) = (
+            edit.range.start.character as usize,
+            edit.range.end.character as usize,
+        );
+        format!("{}{}{}", &line[..start], edit.new_text, &line[end..])
+    };
+
+    for (source, label, expected) in [
+        ("<p |></p>", "v-if", r#"<p v-if="$0"></p>"#),
+        ("<p v|></p>", "v-if", r#"<p v-if="$0"></p>"#),
+        ("<p v-i|></p>", "v-if", r#"<p v-if="$0"></p>"#),
+        (r#"<p v-i|="a"></p>"#, "v-if", r#"<p v-if="a"></p>"#),
+        (r#"<p v-|if="a"></p>"#, "v-show", r#"<p v-show="a"></p>"#),
+        ("<p v-e|></p>", "v-else", "<p v-else></p>"),
+        ("<p v-t|></p>", "v-tooltip", "<p v-tooltip></p>"),
+        (
+            "<p v-f|></p>",
+            "v-for",
+            r#"<p v-for="${1:item} in ${2:items}" :key="${3:$1.id}"></p>"#,
+        ),
+        (
+            r#"<p v-f| :key="a"></p>"#,
+            "v-for",
+            r#"<p v-for="${1:item} in ${2:items}" :key="a"></p>"#,
+        ),
+        (
+            "<sw-plain v-i|></sw-plain>",
+            "v-if",
+            r#"<sw-plain v-if="$0"></sw-plain>"#,
+        ),
+        (
+            "<template v-i|></template>",
+            "v-if",
+            r#"<template v-if="$0"></template>"#,
+        ),
+        (
+            r#"<component :is="unknown" v-i|></component>"#,
+            "v-if",
+            r#"<component :is="unknown" v-if="$0"></component>"#,
+        ),
+    ] {
+        assert_eq!(inserted(source, label), expected, "{source}");
+    }
+
+    let found = directives(r#"<p v-if="a" v-|></p>"#);
+    for (label, expected) in [
+        ("v-if", false),
+        ("v-else", false),
+        ("v-model", false),
+        ("v-slot", false),
+        ("v-for", true),
+        ("v-tooltip", true),
+    ] {
+        assert_eq!(
+            found.iter().any(|found| found == label),
+            expected,
+            "{label}"
+        );
+    }
+    assert!(directives("<input v-|>").contains(&"v-model".to_owned()));
+    // The contract of a component may be incomplete.
+    assert!(directives("<sw-plain v-|></sw-plain>").contains(&"v-model".to_owned()));
+    assert!(directives("<sw-field v-|></sw-field>").contains(&"v-model:value".to_owned()));
+    for source in [
+        r#"<p class="a |"></p>"#,
+        "<p v-on:|></p>",
+        "<input v-model.|>",
+        "<p>v-|</p>",
+    ] {
+        assert!(directives(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
 fn instance_api_completions() {
     let fixture = Fixture::new(false);
     let dir = tempfile::tempdir().unwrap();
