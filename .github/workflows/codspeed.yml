@@ -45,18 +45,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Link with the default linker: the runner is ARM64, where stable Rust
+      # rejects the `linker-features` flag that tests.yml uses for mold.
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl mold
-          case "$(uname -m)" in
-            x86_64)  rustflags_var=CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
-            aarch64) rustflags_var=CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
-            *)       rustflags_var="" ;;
-          esac
-          if [ -n "$rustflags_var" ]; then
-            echo "${rustflags_var}=-C linker-features=-lld -C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
-          fi
+          sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl
           if [ -x "$HOME/.cargo/bin/rustup" ]; then
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           elif ! command -v rustup >/dev/null 2>&1; then
