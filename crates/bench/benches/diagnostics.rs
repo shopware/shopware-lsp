@@ -1,15 +1,13 @@
-//! End-to-end diagnostics of one document through the production LSP
-//! session (`swlsp_cli::CliSession`, the path `check` uses): every
-//! registered inspection runs against an indexed Shopware plugin. Each
-//! iteration edits the document, so nothing is served from a cache. Guards
-//! against inspections that rebuild index-wide data per document.
+//! End-to-end diagnostics of a Shopware plugin. The document cases edit
+//! an open document on each iteration. The workspace case runs the CLI
+//! `check` command with a fresh session and a warm on-disk index.
 
 use std::path::Path;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use serde_json::json;
 use swlsp_bench::write_file as write;
-use swlsp_cli::{CliSession, SessionOptions};
+use swlsp_cli::{Buffer, Cancel, CliSession, Options, Output, SessionOptions};
 
 /// A plugin whose documents reach the service, console, event,
 /// translation, snippet, Twig and PHP indexes.
@@ -140,19 +138,16 @@ impl Bench {
     }
 }
 
-fn diagnostics(c: &mut Criterion) {
+fn document_diagnostics(c: &mut Criterion) {
     let project = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
     let root = project.path();
     fixture(root);
     let php = controller();
     let twig = template();
     write(root, "src/Controller/PageController.php", &php);
     write(root, "src/Resources/views/storefront/page.html.twig", &twig);
-    // SAFETY: set before the session starts any thread.
-    unsafe { std::env::set_var("SHOPWARE_LSP_CACHE_DIR", cache.path()) };
     let session = swlsp_cli::new_session(
-        &swlsp_cli::Cancel::new(),
+        &Cancel::new(),
         SessionOptions {
             root: root.to_string_lossy().into_owned(),
             version: "bench".to_owned(),
@@ -191,6 +186,92 @@ fn diagnostics(c: &mut Criterion) {
         b.iter(|| bench.diagnose(&twig_document.uri, &twig))
     });
     bench.session.close().unwrap();
+}
+
+fn check_fixture(root: &Path) {
+    fixture(root);
+    // Dependencies are indexed for Twig member resolution but have
+    // diagnostics disabled by default.
+    write(root, "vendor/composer/installed.json", r#"{"packages":[]}"#);
+    let vendor = root.join("vendor/acme/model/src");
+    write(
+        &vendor,
+        "Record.php",
+        r"<?php namespace Model; class Record {}",
+    );
+    for i in 0..100 {
+        write(
+            &vendor,
+            &format!("Variant{i}.php"),
+            &format!(
+                r"<?php namespace Model; class Variant{i} extends Record {{ public string $name; }}"
+            ),
+        );
+        write(root, &format!("public/icons/variant{i}.svg"), "<svg/>");
+    }
+    write(
+        &vendor,
+        "VirtualRecord.php",
+        r"<?php namespace Model; class VirtualRecord extends Record {
+            public function __get(string $key): mixed { return null; }
+        }",
+    );
+    write(
+        root,
+        "src/Resources/views/storefront/record.html.twig",
+        r"{# @var record \Model\Record #}
+{# @var variant \Model\Variant0 #}
+{{ record.title }} {{ record.price }} {{ record.total }}
+{{ asset('icons/variant0.svg') }}
+{{ variant.name }} {{ variant.missing }}",
+    );
+}
+
+fn check_workspace(c: &mut Criterion) {
+    let project = tempfile::tempdir().unwrap();
+    check_fixture(project.path());
+    let root = project.path().to_str().unwrap();
+    // Use one check worker to reduce scheduling noise in simulation.
+    let args = [
+        "--root",
+        root,
+        "check",
+        "--workers",
+        "1",
+        "--fail-on",
+        "off",
+        root,
+    ]
+    .map(str::to_owned);
+    let check = |out| {
+        swlsp_cli::new_runner(Options::default())
+            .run(
+                &Cancel::new(),
+                &args,
+                Box::new(std::io::empty()),
+                out,
+                Output::new(std::io::sink()),
+            )
+            .unwrap();
+    };
+    // Populate the index and verify that the template sees the vendor types.
+    let report = Buffer::new();
+    check(report.output());
+    assert_eq!(
+        report.contents().matches("[twig.member.missing]").count(),
+        1
+    );
+    c.bench_function("CheckWorkspaceWarm", |b| {
+        b.iter(|| check(Output::new(std::io::sink())))
+    });
+}
+
+fn diagnostics(c: &mut Criterion) {
+    let cache = tempfile::tempdir().unwrap();
+    // SAFETY: set before the session starts any thread.
+    unsafe { std::env::set_var("SHOPWARE_LSP_CACHE_DIR", cache.path()) };
+    document_diagnostics(c);
+    check_workspace(c);
 }
 
 criterion_group!(benches, diagnostics);

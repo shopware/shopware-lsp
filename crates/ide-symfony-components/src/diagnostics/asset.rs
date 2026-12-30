@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use swlsp_asset::{
-    HtmlAssetType, Index, Kind, Reference, ReferenceKind, Resource, reference_range, references,
+    HtmlAssetType, Index, Kind, NameCatalog, Reference, ReferenceKind, reference_range, references,
     validate_php_reference,
 };
 use swlsp_language::LanguageId;
@@ -65,13 +65,13 @@ impl ProblemAnalyzer for AssetAnalyzer {
         if extension != ".php" && extension != ".twig" {
             return Ok(Vec::new());
         }
-        let names = index.name_catalog()?;
+        let references = references(&document.uri, &root);
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
         let catalog = Catalog {
-            assets: names.assets.clone(),
-            encore: names.encore_entries.clone(),
+            names: index.name_catalog()?,
             packages: index.package_names()?,
-            importmaps: names.importmap_entries.clone(),
-            vite: names.vite_entries.clone(),
             assetic: index.assetic_named_names(),
         };
         if catalog.empty() {
@@ -91,7 +91,7 @@ impl ProblemAnalyzer for AssetAnalyzer {
             catalog,
         };
         let mut result = Vec::new();
-        for reference in references(&document.uri, &root) {
+        for reference in references {
             if !run.valid_reference(&reference) {
                 continue;
             }
@@ -114,21 +114,18 @@ impl ProblemAnalyzer for AssetAnalyzer {
 }
 
 struct Catalog {
-    assets: Vec<String>,
-    encore: Vec<String>,
+    names: Arc<NameCatalog>,
     packages: Vec<String>,
-    importmaps: Vec<String>,
-    vite: Vec<String>,
     assetic: Vec<String>,
 }
 
 impl Catalog {
     fn empty(&self) -> bool {
-        self.assets.is_empty()
-            && self.encore.is_empty()
+        self.names.assets.is_empty()
+            && self.names.encore_entries.is_empty()
             && self.packages.is_empty()
-            && self.importmaps.is_empty()
-            && self.vite.is_empty()
+            && self.names.importmap_entries.is_empty()
+            && self.names.vite_entries.is_empty()
             && self.assetic.is_empty()
     }
 }
@@ -180,19 +177,19 @@ impl Run<'_> {
         Ok(match reference.kind {
             ReferenceKind::EncoreEntry => Resolution::new(
                 !self.index.find(name, Kind::EncoreEntry)?.is_empty(),
-                swlsp_suggestion::similar(name, &self.catalog.encore),
+                swlsp_suggestion::similar(name, &self.catalog.names.encore_entries),
                 MISSING_ENCORE_ENTRY_CODE,
                 format!("Webpack Encore entry '{name}' not found"),
             ),
             ReferenceKind::Importmap => Resolution::new(
                 !self.index.find_importmap_entrypoint(name)?.is_empty(),
-                swlsp_suggestion::similar(name, &self.catalog.importmaps),
+                swlsp_suggestion::similar(name, &self.catalog.names.importmap_entries),
                 MISSING_IMPORTMAP_CODE,
                 format!("AssetMapper entrypoint '{name}' not found"),
             ),
             ReferenceKind::ViteEntry => Resolution::new(
                 !self.index.find(name, Kind::ViteEntry)?.is_empty(),
-                swlsp_suggestion::similar(name, &self.catalog.vite),
+                swlsp_suggestion::similar(name, &self.catalog.names.vite_entries),
                 MISSING_VITE_ENTRY_CODE,
                 format!("Vite entry '{name}' not found"),
             ),
@@ -229,9 +226,28 @@ impl Run<'_> {
             resolution.skip = true;
             return Ok(resolution);
         }
-        let (resources, names) = self.asset_resources_and_names(reference)?;
+        let resources = if reference.assetic {
+            self.index
+                .find_assetic_assets(&reference.name, &reference.package)?
+        } else {
+            self.index
+                .find_assets_for_package(&reference.name, &reference.package)?
+        };
         resolution.found = !resources.is_empty();
-        resolution.suggestions = swlsp_suggestion::similar(&reference.name, &names);
+        if resolution.found {
+            return Ok(resolution);
+        }
+        let names;
+        let candidates = if reference.assetic {
+            names = self.index.assetic_names(&reference.package)?;
+            &names
+        } else if reference.package.trim().is_empty() {
+            &self.catalog.names.assets
+        } else {
+            names = self.index.names_for_package(&reference.package)?;
+            &names
+        };
+        resolution.suggestions = swlsp_suggestion::similar(&reference.name, candidates);
         if reference.assetic && !reference.package.is_empty() {
             let prefix = format!("{}/Resources/public/", reference.package);
             for suggestion in &mut resolution.suggestions {
@@ -239,24 +255,6 @@ impl Run<'_> {
             }
         }
         Ok(resolution)
-    }
-
-    fn asset_resources_and_names(
-        &self,
-        reference: &Reference,
-    ) -> Result<(Vec<Resource>, Vec<String>), BoxError> {
-        if reference.assetic {
-            let resources = self
-                .index
-                .find_assetic_assets(&reference.name, &reference.package)?;
-            let names = self.index.assetic_names(&reference.package)?;
-            return Ok((resources, names));
-        }
-        let resources = self
-            .index
-            .find_assets_for_package(&reference.name, &reference.package)?;
-        let names = self.index.names_for_package(&reference.package)?;
-        Ok((resources, names))
     }
 }
 

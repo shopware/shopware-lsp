@@ -425,7 +425,7 @@ impl Server {
         document: &Arc<TextDocument>,
         progress: Option<&dyn Fn(Vec<protocol::Diagnostic>)>,
     ) -> Vec<protocol::Diagnostic> {
-        if !self.diagnostic_policy(&document.uri).enabled {
+        if !self.diagnostics_enabled_for_uri(&document.uri) {
             return Vec::new();
         }
         let generation = {

@@ -5,7 +5,8 @@
 //! or the workspace. An extension keeps its own, so that the file it commits
 //! is also found when CI puts it into a Shopware project.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use swlsp_projectconfig::{BASELINE_RELATIVE_PATH, Baseline};
 use swlsp_uriutil::filepath;
@@ -20,6 +21,8 @@ const EXTENSION_DIRECTORIES: [&str; 3] = ["custom/plugins", "custom/static-plugi
 /// The baselines of one `check` run, by the directory they belong to.
 pub(crate) struct Baselines {
     root: String,
+    /// Siblings share the same ancestor search for the duration of a check.
+    owners: HashMap<PathBuf, String>,
     known: BTreeMap<String, Baseline>,
     hidden: usize,
     /// Known findings that are gone.
@@ -31,6 +34,7 @@ impl Baselines {
     pub(crate) fn load(root: &str, files: &[String]) -> Result<Self, CliError> {
         let mut baselines = Self {
             root: root.to_owned(),
+            owners: HashMap::new(),
             known: BTreeMap::new(),
             hidden: 0,
             gone: 0,
@@ -56,14 +60,23 @@ impl Baselines {
     /// The directory whose baseline covers `file`: the nearest one that has
     /// a baseline, otherwise the extension the file is in, otherwise the
     /// workspace root. `None` outside of the workspace.
-    fn owner(&self, file: &str) -> Option<String> {
+    fn owner(&mut self, file: &str) -> Option<String> {
+        let parent = Path::new(file).parent()?;
+        if let Some(owner) = self.owners.get(parent) {
+            return Some(owner.clone());
+        }
+        let owner = self.find_owner(file, parent)?;
+        self.owners.insert(parent.to_owned(), owner.clone());
+        Some(owner)
+    }
+
+    fn find_owner(&self, file: &str, parent: &Path) -> Option<String> {
         let relative = filepath::to_slash(&filepath::rel_within(&self.root, file)?);
-        let existing = std::path::Path::new(file)
+        let existing = parent
             .ancestors()
-            .skip(1)
             .map(|directory| directory.to_string_lossy().into_owned())
             .take_while(|directory| filepath::rel_within(&self.root, directory).is_some())
-            .find(|directory| std::path::Path::new(&file_of(directory)).is_file());
+            .find(|directory| Path::new(&file_of(directory)).is_file());
         if existing.is_some() {
             return existing;
         }
@@ -168,7 +181,7 @@ impl Baselines {
             let baseline = self.known.entry(owner.clone()).or_default();
             baseline
                 .files
-                .retain(|path, _| std::path::Path::new(&owner).join(path).exists());
+                .retain(|path, _| Path::new(&owner).join(path).exists());
             let path = file_of(&owner);
             let failed = |error| CliError::fail(format!("write {path}: {error}"));
             if baseline.files.is_empty() {

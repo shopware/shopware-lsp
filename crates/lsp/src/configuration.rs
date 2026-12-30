@@ -366,6 +366,11 @@ impl Server {
         read(&self.configuration).effective.diagnostics.enabled
     }
 
+    /// Whether this document can produce diagnostics, even before it is opened.
+    pub fn diagnostics_enabled_for_uri(&self, uri: &str) -> bool {
+        self.diagnostic_policy(uri).enabled
+    }
+
     /// The diagnostic policy for one document: project layer, matching
     /// nested extension scopes, then editor overrides. Third-party code
     /// (`vendor`, `node_modules`) is off unless an override matching the file

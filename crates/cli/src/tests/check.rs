@@ -41,6 +41,70 @@ fn check_reports_one_line_per_finding_off_a_terminal() {
 }
 
 #[test]
+fn check_opens_only_files_with_diagnostics_enabled() {
+    use std::sync::Arc;
+
+    let root = temp_dir();
+    let root_path = root.path().to_str().unwrap();
+    write(
+        &path(root.path(), ".config/shopware-lsp.yaml"),
+        "version: 1\ndiagnostics:\n  overrides:\n    - files: [src/Generated/**]\n      enabled: false\n",
+    );
+    write(
+        &path(root.path(), "custom/plugins/Demo/.config/shopware-lsp.yaml"),
+        "version: 1\ndiagnostics:\n  overrides:\n    - files: [vendor/acme/**]\n      enabled: true\n",
+    );
+    let enabled = path(root.path(), "custom/plugins/Demo/vendor/acme/lib/File.php");
+    let disabled = path(root.path(), "vendor/other/lib/File.php");
+    let generated = path(root.path(), "src/Generated/File.php");
+    for file in [&enabled, &disabled, &generated] {
+        write(file, "<?php function (\n");
+    }
+
+    let (opened, documents) = std::sync::mpsc::channel();
+    let factory = crate::default_server_factory();
+    let mut runner = crate::Runner::with_server_factory(
+        test_options(),
+        Arc::new(move |version, allow| {
+            let server = factory(version, allow);
+            let opened = opened.clone();
+            server.register_document_observer(swlsp_lsp::DocumentObserver {
+                did_open_or_change: Some(Arc::new(move |doc| {
+                    opened.send(doc.uri.clone()).unwrap()
+                })),
+                did_close: None,
+            });
+            server
+        }),
+    );
+    let output = crate::Buffer::new();
+    let _guard = ENV_LOCK.read().unwrap_or_else(|p| p.into_inner());
+    runner
+        .run(
+            &crate::Cancel::new(),
+            &args(&[
+                "--root",
+                root_path,
+                "check",
+                "--fail-on",
+                "off",
+                &enabled,
+                &disabled,
+                &generated,
+            ]),
+            Box::new(std::io::empty()),
+            output.output(),
+            crate::Buffer::new().output(),
+        )
+        .unwrap();
+    assert_eq!(
+        documents.try_iter().collect::<Vec<_>>(),
+        [swlsp_uriutil::file_uri(&enabled)]
+    );
+    assert!(output.contents().contains("File.php:1:17: error:"));
+}
+
+#[test]
 fn check_groups_findings_by_file_in_the_pretty_format() {
     let (_root, root) = workspace();
     let run = run(&["--root", &root, "check", "--format", "pretty", &root]);

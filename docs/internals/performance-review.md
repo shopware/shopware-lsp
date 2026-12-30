@@ -111,6 +111,10 @@ and `shopware-lsp check src/Core/Checkout` reports identical diagnostics in
   or with `cargo codspeed build -m walltime -p swlsp-bench && cargo codspeed run -m walltime -p swlsp-bench`.
   CI uses `simulation` instead of `walltime`: it counts user-space work only,
   without system calls or gains from parallel threads.
+- Run `cargo bench -p swlsp-bench --bench diagnostics -- CheckWorkspaceWarm`
+  to time a full CLI `check` on a generated plugin and its dependencies.
+  Each iteration starts a fresh session with one check worker and reuses
+  the on-disk index built during setup.
 - `scripts/bench/lsp_bench.py` drives a server binary over stdio with a fixed
   request mix on a real checkout and records index time, RSS, and per-request
   latency; `scripts/bench/compare.py` diffs two runs.

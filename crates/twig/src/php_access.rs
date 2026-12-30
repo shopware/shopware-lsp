@@ -152,6 +152,12 @@ pub(crate) struct CrossTemplateCache {
 
 pub(crate) type GlobalTypeMap = Arc<HashMap<String, Type>>;
 
+/// A single array-like or magic subclass makes every attribute plausible.
+enum SubtypeAccess {
+    Dynamic,
+    Named(Vec<String>),
+}
+
 /// Maps Twig's attribute syntax onto the shared PHP semantic graph,
 /// independent of LSP transport so every feature resolves the same target.
 #[derive(Clone)]
@@ -183,8 +189,8 @@ pub struct PhpAccessResolver<'a> {
     /// Types of assignments and loop targets in the prepared document,
     /// keyed by the declaration offset and variable name.
     pub(crate) bindings: Rc<RefCell<HashMap<(u32, String), Type>>>,
-    /// The known subclasses of a class, by its lowercase name.
-    subtypes: Rc<RefCell<HashMap<String, Rc<Vec<String>>>>>,
+    /// Subclass access for this snapshot, keyed by lowercase class name.
+    subtypes: Rc<RefCell<HashMap<String, Rc<SubtypeAccess>>>>,
 }
 
 impl<'a> PhpAccessResolver<'a> {
@@ -440,26 +446,40 @@ impl<'a> PhpAccessResolver<'a> {
                 .any(|member| self.subtype_has_member(member, name)),
             TypeKind::Object => {
                 let class = receiver.name().trim_matches('\\');
-                self.subtypes(class).iter().any(|subtype| {
+                let access = self.subtype_access(class);
+                let SubtypeAccess::Named(subtypes) = access.as_ref() else {
+                    return true;
+                };
+                subtypes.iter().any(|subtype| {
                     !self
                         .php_members(&Type::named(subtype, Vec::new()), name)
                         .members
                         .is_empty()
-                        || self.snapshot.is_subtype_of(subtype, "ArrayAccess")
-                        || twig_class_has_magic_access(&self.snapshot, subtype)
                 })
             }
             _ => false,
         }
     }
 
-    /// The known classes below `class`, found once per class.
-    fn subtypes(&self, class: &str) -> Rc<Vec<String>> {
+    fn subtype_access(&self, class: &str) -> Rc<SubtypeAccess> {
         let key = swlsp_textutil::lowercase(class);
         if let Some(known) = self.subtypes.borrow().get(&key) {
             return known.clone();
         }
-        let found = Rc::new(self.snapshot.subtype_names(class));
+        // Check the hierarchy edges first. A broad base such as Struct has
+        // many subclasses, and resolving members can load their PHP graphs.
+        let names = self.snapshot.subtype_names(class);
+        let dynamic = names
+            .iter()
+            .any(|name| self.snapshot.is_subtype_of(name, "ArrayAccess"))
+            || names
+                .iter()
+                .any(|name| twig_class_has_magic_access(&self.snapshot, name));
+        let found = Rc::new(if dynamic {
+            SubtypeAccess::Dynamic
+        } else {
+            SubtypeAccess::Named(names)
+        });
         self.subtypes.borrow_mut().insert(key, found.clone());
         found
     }
@@ -1091,7 +1111,7 @@ fn definite_twig_object_receiver(snapshot: &Snapshot, receiver: &Type) -> bool {
             TypeKind::Object => {
                 let name = value.name().trim_matches('\\');
                 if name.is_empty()
-                    || snapshot.classes(name).is_empty()
+                    || snapshot.class_views(name).is_empty()
                     || eq_ignore_case(name, "stdClass")
                     || snapshot.is_subtype_of(name, "ArrayAccess")
                     || snapshot.is_subtype_of(name, "Traversable")
@@ -1113,9 +1133,10 @@ fn definite_twig_object_receiver(snapshot: &Snapshot, receiver: &Type) -> bool {
 fn twig_class_has_magic_access(snapshot: &Snapshot, class_name: &str) -> bool {
     let members = MemberResolver::new(snapshot);
     let receiver = Type::named(class_name, Vec::new());
+    // Only the presence of a method matters, not its signature or return type.
     ["__get", "__call"]
         .iter()
-        .any(|name| !members.methods(&receiver, name).is_empty())
+        .any(|name| !members.visit_method_ids(&receiver, name, |_| false))
 }
 
 pub fn resolve_php_members(
