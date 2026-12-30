@@ -472,12 +472,13 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 ### Rule `admin.component.deprecated`
 
-- Fix: Use the replacement the deprecation note names.
-- Exceptions: From Shopware 6.7 the components replaced by Meteor are reported by admin.twig.migration.* instead.
+- Fix: Use, override or extend the replacement the deprecation note names.
+- Exceptions: In templates, from Shopware 6.7 the components replaced by Meteor are reported by admin.twig.migration.* instead.
 
 ### Rule `admin.component.deprecated-block`
 
-- Fix: Override the block the deprecation note names instead.
+- Fix: Override the block the deprecation note names instead. A block that only the template branch without the feature flag of the next major has is removed with that major: look in the new branch for the block that replaces it, and override both while the extension supports both versions.
+- Exceptions: Every block of a deprecated component is reported.
 
 ### Rule `admin.component.not-found`
 

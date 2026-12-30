@@ -134,7 +134,7 @@ impl AdminAnalyzer {
         };
         find_block_tags(
             root,
-            &parent.name,
+            &parent,
             &blocks,
             &names,
             ineffective.as_ref(),
@@ -232,10 +232,11 @@ impl AdminAnalyzer {
                     ])),
                     ..Problem::default()
                 }),
-                Some(block) if !block.deprecated.is_empty() => {
-                    diagnostics.push(deprecated_block_problem(&name, &block.deprecated, range));
+                Some(block) => {
+                    if let Some(note) = block_deprecation_note(&parent, block) {
+                        diagnostics.push(deprecated_block_problem(&name, &note, range));
+                    }
                 }
-                Some(_) => {}
             }
         }
     }
@@ -277,12 +278,13 @@ fn is_in_twig_tag(node: &SyntaxNode) -> bool {
 
 fn find_block_tags(
     node: &SyntaxNode,
-    parent_name: &str,
+    parent: &VueComponent,
     valid_blocks: &HashMap<String, TwigBlock>,
     block_names: &[String],
     ineffective: Option<&SyntaxNode>,
     diagnostics: &mut Vec<Problem>,
 ) {
+    let parent_name = &parent.name;
     for block_node in twigquery::iterate_nodes(node, &[twigsyntax::TWIG_BLOCK]) {
         let block_name = twigquery::block_name(&block_node).unwrap_or_default();
         let Some(name_token) =
@@ -326,14 +328,28 @@ fn find_block_tags(
             });
             continue;
         };
-        if !parent_block.deprecated.is_empty() {
+        if let Some(note) = block_deprecation_note(parent, parent_block) {
             diagnostics.push(deprecated_block_problem(
                 &block_name,
-                &parent_block.deprecated,
+                &note,
                 name_token.text_range(),
             ));
         }
     }
+}
+
+/// The note on `block`, or the one on its component: a deprecated component
+/// takes all of its blocks with it.
+fn block_deprecation_note(component: &VueComponent, block: &TwigBlock) -> Option<String> {
+    if !block.deprecated.is_empty() {
+        return Some(block.deprecated.clone());
+    }
+    (!component.deprecated.trim().is_empty()).then(|| {
+        format!(
+            "Component '{}' is deprecated: {}",
+            component.name, component.deprecated
+        )
+    })
 }
 
 fn deprecated_block_problem(name: &str, deprecated: &str, range: TextRange) -> Problem {
