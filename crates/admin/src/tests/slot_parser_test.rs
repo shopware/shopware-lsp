@@ -540,3 +540,100 @@ fn vue_file_names_spell_the_component() {
         assert_eq!(is_vue_override_path(path), is_override, "{path}");
     }
 }
+
+/// The blocks of `content` that go away with a major version, with the start
+/// of their note.
+fn removed_blocks(content: &str) -> Vec<(String, String)> {
+    parse_template_content(content)
+        .blocks
+        .into_iter()
+        .filter(|block| !block.deprecated.is_empty())
+        .map(|block| {
+            let version = block.deprecated.split(' ').next().unwrap_or_default();
+            (block.name, version.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn blocks_of_the_old_feature_flag_branch_are_removed() {
+    let removed = |name: &str, version: &str| vec![(name.to_owned(), format!("tag:{version}"))];
+    for (condition, version) in [
+        ("!feature.isActive('v6.8.0.0')", "v6.8.0"),
+        ("!feature.isActive('V6_8_0_0')", "v6.8.0"),
+        ("productId && !feature.isActive('V6_8_0_0')", "v6.8.0"),
+        ("a.b === 'c' && !feature.isActive('v6.9.0.0')", "v6.9.0"),
+        ("!(feature.isActive('v6.8.0.0') || isNew)", "v6.8.0"),
+        (
+            "!feature.isActive('v6.8.0.0') && a || b && !$feature.isActive('v6.8.0.0')",
+            "v6.8.0",
+        ),
+    ] {
+        let content = format!(
+            "<template v-if=\"{condition}\"><p>{{% block sw_old %}}{{% endblock %}}</p></template>"
+        );
+        assert_eq!(
+            removed_blocks(&content),
+            removed("sw_old", version),
+            "{condition}"
+        );
+    }
+    for condition in [
+        "feature.isActive('v6.8.0.0')",
+        "feature.isActive('v6.8.0.0') || showAll",
+        "!feature.isActive('v6.8.0.0') || showAll",
+        "!feature.isActive('PRODUCT_STREAMS')",
+        "!feature.isActive('v6.8.0.0') === isNew",
+        "isNew ? !feature.isActive('v6.8.0.0') : true",
+        "!feature.isActive(flag)",
+        "isNew",
+    ] {
+        let content = format!("<p v-if=\"{condition}\">{{% block sw_kept %}}{{% endblock %}}</p>");
+        assert_eq!(removed_blocks(&content), Vec::new(), "{condition}");
+    }
+}
+
+#[test]
+fn blocks_after_a_feature_flag_branch_are_removed() {
+    // Vue finds the start of the chain across comments and Twig blocks.
+    let content = "{% block sw_new %}
+<p v-if=\"feature.isActive('v6.8.0.0')\">{% block sw_new_content %}{% endblock %}</p>
+{% endblock %}
+<!-- the old one -->
+{% block sw_wrapper %}{# note #}
+<p v-else-if=\"isNew\">{% block sw_old_new %}{% endblock %}</p>
+<p v-else>{% block sw_old %}{% endblock %}</p>
+{% endblock %}";
+    let names: Vec<String> = removed_blocks(content)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["sw_old_new", "sw_old"]);
+
+    // Text or an element without a condition ends the chain.
+    for separator in ["text", "<br>"] {
+        let content = format!(
+            "<p v-if=\"feature.isActive('v6.8.0.0')\"></p>{separator}<p v-else>\
+             {{% block sw_kept %}}{{% endblock %}}</p>"
+        );
+        assert_eq!(removed_blocks(&content), Vec::new(), "{separator}");
+    }
+}
+
+#[test]
+fn a_block_in_both_feature_flag_branches_stays() {
+    let old = "<p v-if=\"!feature.isActive('v6.8.0.0')\">{% block sw_both %}{% endblock %}</p>";
+    let new = "<p v-else>{% block sw_both %}{% endblock %}</p>";
+    assert_eq!(removed_blocks(&format!("{old}{new}")), Vec::new());
+    assert_eq!(removed_blocks(&format!("{old}{old}")).len(), 1);
+
+    let noted =
+        format!("{{# @deprecated tag:v6.9.0 - Use b #}}{{% block a %}}{{% endblock %}}{old}");
+    assert_eq!(
+        removed_blocks(&noted),
+        [
+            ("a".to_owned(), "tag:v6.9.0".to_owned()),
+            ("sw_both".to_owned(), "tag:v6.8.0".to_owned()),
+        ]
+    );
+}

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use swlsp_admin::{
-    AdminSymbolKind, ComponentRegistrationKind, TwigBlock, is_vue_override_path,
+    AdminSymbolKind, ComponentRegistrationKind, TwigBlock, VueComponent, is_vue_override_path,
     native_block_references,
 };
 use swlsp_lsp::{BoxError, Context, Problem};
@@ -126,7 +126,7 @@ impl AdminAnalyzer {
             blocks.insert(block.name.clone(), block.clone());
             names.push(block.name.clone());
         }
-        find_block_tags(root, &parent.name, &blocks, &names, diagnostics);
+        find_block_tags(root, &parent, &blocks, &names, diagnostics);
     }
 
     /// Checks `<sw-block extends>` names. Unlike a Twig override, such a
@@ -184,10 +184,11 @@ impl AdminAnalyzer {
                     ])),
                     ..Problem::default()
                 }),
-                Some(block) if !block.deprecated.is_empty() => {
-                    diagnostics.push(deprecated_block_problem(&name, &block.deprecated, range));
+                Some(block) => {
+                    if let Some(note) = block_deprecation_note(&parent, block) {
+                        diagnostics.push(deprecated_block_problem(&name, &note, range));
+                    }
                 }
-                Some(_) => {}
             }
         }
     }
@@ -218,7 +219,7 @@ impl AdminAnalyzer {
 
 fn find_block_tags(
     node: &SyntaxNode,
-    parent_name: &str,
+    parent: &VueComponent,
     valid_blocks: &HashMap<String, TwigBlock>,
     block_names: &[String],
     diagnostics: &mut Vec<Problem>,
@@ -245,7 +246,8 @@ fn find_block_tags(
             diagnostics.push(Problem {
                 range: name_token.text_range(),
                 message: format!(
-                    "Block '{block_name}' does not exist in parent component '{parent_name}'"
+                    "Block '{block_name}' does not exist in parent component '{}'",
+                    parent.name
                 ),
                 source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
@@ -258,14 +260,28 @@ fn find_block_tags(
             });
             continue;
         };
-        if !parent_block.deprecated.is_empty() {
+        if let Some(note) = block_deprecation_note(parent, parent_block) {
             diagnostics.push(deprecated_block_problem(
                 &block_name,
-                &parent_block.deprecated,
+                &note,
                 name_token.text_range(),
             ));
         }
     }
+}
+
+/// The note on `block`, or the one on its component: a deprecated component
+/// takes all of its blocks with it.
+fn block_deprecation_note(component: &VueComponent, block: &TwigBlock) -> Option<String> {
+    if !block.deprecated.is_empty() {
+        return Some(block.deprecated.clone());
+    }
+    (!component.deprecated.trim().is_empty()).then(|| {
+        format!(
+            "Component '{}' is deprecated: {}",
+            component.name, component.deprecated
+        )
+    })
 }
 
 fn deprecated_block_problem(name: &str, deprecated: &str, range: TextRange) -> Problem {

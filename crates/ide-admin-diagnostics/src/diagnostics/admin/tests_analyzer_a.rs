@@ -417,3 +417,31 @@ fn extract_string_content() {
         assert_eq!(jsquery::string_value(&nodes[0]), expected);
     }
 }
+
+#[test]
+fn admin_analyzer_reports_deprecated_parents() {
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("Resources/app/administration/src");
+    fixture.save(vue_component! {
+        name: "sw-order-user-card".into(),
+        deprecated: "tag:v6.8.0 - Use sw-order-general-info instead".into(),
+        file_path: join(&[&admin_root, "core.js"]),
+    });
+    fixture.save(vue_component! {
+        name: "sw-order-general-info".into(),
+        file_path: join(&[&admin_root, "general.js"]),
+    });
+    let problems = fixture.check_path(
+        &join(&[&admin_root, "main.js"]),
+        "Shopware.Component.override('{|admin.component.deprecated:sw-order-user-card|}', () => import('./a'));
+Component.override('sw-order-general-info', () => import('./b'));
+Component.extend('acme-card', '{|admin.component.deprecated:sw-order-user-card|}', () => import('./c'));
+Component.extend('sw-order-user-card', 'sw-order-general-info', () => import('./d'));",
+    );
+    assert_eq!(
+        problems[0].message,
+        "Administration component 'sw-order-user-card' is deprecated: tag:v6.8.0 - Use sw-order-general-info instead"
+    );
+    assert_eq!(problems[0].severity, Some(DiagnosticSeverity::HINT));
+    assert_eq!(problems[0].tags, vec![DiagnosticTag::DEPRECATED]);
+}
