@@ -30,6 +30,11 @@ swlsp_syntax::language! {
         TK_OPERATOR = ("JS_OPERATOR", "operator"),
         TK_UNKNOWN = ("JS_UNKNOWN", "unknown token"),
         TK_REGEX = ("JS_REGEX_TOKEN", "regular expression"),
+        // `a${b}c${d}e` as "`a${", "}c${" and "}e`". A template string without
+        // `${` is one TK_TEMPLATE.
+        TK_TEMPLATE_START = ("JS_TEMPLATE_START", "template string"),
+        TK_TEMPLATE_MIDDLE = ("JS_TEMPLATE_MIDDLE", "}"),
+        TK_TEMPLATE_END = ("JS_TEMPLATE_END", "}"),
     },
     nodes: {
         JS_PROGRAM = "JS_PROGRAM",

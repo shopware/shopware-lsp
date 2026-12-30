@@ -94,6 +94,7 @@ pub(crate) struct TemplateComponentCache {
 pub(crate) struct EffectiveComponentCache {
     /// By how many levels of parent templates typed the props, then by name.
     pub components: [HashMap<String, std::sync::Arc<VueComponent>>; PASSED_PROP_LEVELS + 1],
+    pub route_hosts: Option<std::sync::Arc<HashMap<String, BTreeSet<String>>>>,
     /// The components as template tags see them.
     pub tags: HashMap<String, std::sync::Arc<VueComponent>>,
     pub epoch: u64,

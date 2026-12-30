@@ -362,29 +362,16 @@ fn js_route_ancestor_of_kind(node: &SyntaxNode, kind: Kind) -> Option<SyntaxNode
 }
 
 fn js_string_content_range(literal: &SyntaxNode) -> TextRange {
-    for token in literal
-        .descendants_with_tokens()
-        .filter_map(|element| element.into_token())
-    {
-        if token.kind() != jssyntax::TK_STRING && token.kind() != jssyntax::TK_TEMPLATE {
-            continue;
-        }
-        let mut range = token.text_range();
-        let text = token.text().as_bytes();
-        if !text.is_empty() && matches!(text[0], b'\'' | b'"' | b'`') {
-            let mut start = range.start() + TextSize::from(1);
-            let mut end = range.end();
-            if text.len() > 1 && text[text.len() - 1] == text[0] {
-                end -= TextSize::from(1);
-            }
-            if start > end {
-                start = end;
-            }
-            range = TextRange::new(start, end);
-        }
+    let Some((range, text)) = jsquery::string_literal(literal) else {
+        return literal.range_trimmed_trivia();
+    };
+    let text = text.as_bytes();
+    if !matches!(text.first(), Some(b'\'' | b'"' | b'`')) {
         return range;
     }
-    literal.range_trimmed_trivia()
+    let start = range.start() + TextSize::from(1);
+    let closed = text.len() > 1 && text[text.len() - 1] == text[0];
+    TextRange::new(start, range.end() - TextSize::from(u32::from(closed)))
 }
 
 fn route_attribute_string(node: &SyntaxNode) -> Option<(SyntaxNode, SyntaxNode, usize)> {

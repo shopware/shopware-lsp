@@ -592,3 +592,225 @@ Shopware.Component.register('sw-page', {
         );
     }
 }
+
+#[test]
+fn routed_components_have_the_type_the_router_view_passes() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    write_file(root, "src/Definitions.php", DEFINITIONS);
+    let admin = "src/Resources/app/administration/src";
+    write_file(
+        root,
+        &format!("{admin}/module/index.js"),
+        "Shopware.Module.register('sw-product', {
+    routes: {
+        detail: {
+            component: 'sw-page',
+            path: 'detail/:id',
+            children: {
+                base: { component: 'sw-base', path: 'base' },
+                nested: { component: 'sw-nested', path: 'nested', children: {
+                    leaf: { component: 'sw-leaf', path: 'leaf' },
+                } },
+            },
+        },
+        create: {
+            component: 'sw-create',
+            path: 'create',
+            children: { base: { component: 'sw-create-base', path: 'base' } },
+        },
+        other: { component: 'sw-elsewhere', path: 'other' },
+    },
+});
+",
+    );
+    let page = "import template from './sw-page.html.twig';
+Shopware.Component.register('sw-page', {
+    template,
+    data() { return { product: null }; },
+    computed: { products() { return this.repositoryFactory.create('product'); } },
+    methods: { async load() { this.product = await this.products.get('1'); } },
+});
+";
+    write_file(root, &format!("{admin}/sw-page/index.js"), page);
+    write_file(
+        root,
+        &format!("{admin}/sw-create/index.js"),
+        "Shopware.Component.extend('sw-create', 'sw-page', {});",
+    );
+    write_file(
+        root,
+        &format!("{admin}/sw-page/sw-page.html.twig"),
+        r#"<router-view v-slot="{ Component }"><component :is="Component" :product="product" /></router-view>"#,
+    );
+    let component = |name: &str, template: &str| {
+        write_file(
+            root,
+            &format!("{admin}/{name}/index.js"),
+            &format!(
+                "import template from './{name}.html.twig';
+Shopware.Component.register('{name}', {{ template, props: {{ product: {{ type: Object }} }} }});
+"
+            ),
+        );
+        write_file(root, &format!("{admin}/{name}/{name}.html.twig"), template)
+    };
+    let known = [
+        component("sw-base", ""),
+        component("sw-nested", r#"<router-view :product="product.maker" />"#),
+        component("sw-create-base", ""),
+    ];
+    let leaf = component("sw-leaf", "");
+    let elsewhere = component("sw-elsewhere", "");
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+
+    let labels = |path: &std::path::Path| {
+        let uri = file_uri(path);
+        client.open(&uri, 1, "<p>{{ 1 }}</p>");
+        Editor {
+            client: &client,
+            uri,
+            source: "<p>{{ % }}</p>",
+            version: std::cell::Cell::new(1),
+        }
+        .labels("product.|")
+    };
+    for path in &known {
+        let labels = labels(path);
+        assert!(labels.contains(&"price".to_owned()), "{path:?}: {labels:?}");
+    }
+    // The child of a child gets what its own parent passes.
+    let of_leaf = labels(&leaf);
+    assert!(of_leaf.contains(&"link".to_owned()), "{of_leaf:?}");
+    assert!(!of_leaf.contains(&"price".to_owned()), "{of_leaf:?}");
+    let of_elsewhere = labels(&elsewhere);
+    assert!(
+        !of_elsewhere.contains(&"price".to_owned()),
+        "{of_elsewhere:?}"
+    );
+}
+
+#[test]
+fn template_string_interpolations_are_code() {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    write_file(root, "src/Definitions.php", DEFINITIONS);
+    let admin = "src/Resources/app/administration/src/view";
+    let saved = "`#${this.product.maker.link}`";
+    let script = write_file(
+        root,
+        &format!("{admin}/index.js"),
+        &SCRIPT.replace('%', saved),
+    );
+    write_file(root, &format!("{admin}/view.html.twig"), "");
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+
+    let uri = file_uri(&script);
+    client.open(&uri, 1, &SCRIPT.replace('%', saved));
+    let js = Editor {
+        client: &client,
+        uri: uri.clone(),
+        source: SCRIPT,
+        version: std::cell::Cell::new(1),
+    };
+    for (expression, present, absent) in [
+        ("`#${this.|}`", "product", "price"),
+        ("`#${this.product.|}`", "price", "link"),
+        (
+            "`#${this.product.maker.|} of ${this.product.name}`",
+            "link",
+            "price",
+        ),
+        (
+            "`${this.product.name}: ${this.product.maker.li|}`",
+            "link",
+            "price",
+        ),
+        ("`a ${ok ? `b ${this.product.|}` : ''}`", "price", "link"),
+    ] {
+        let labels = js.labels(expression);
+        assert!(
+            labels.iter().any(|label| label == present),
+            "{expression}: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == absent),
+            "{expression}: {labels:?}"
+        );
+    }
+    // The text around the code is no code.
+    for expression in [
+        "`this.product.| ${this.product.name}`",
+        "`\\${this.product.|}`",
+    ] {
+        let labels = js.labels(expression);
+        assert!(
+            !labels.iter().any(|label| label == "price"),
+            "{expression}: {labels:?}"
+        );
+    }
+
+    let expression = "`#${this.pro|duct.maker.link}`";
+    let hover = js.ask("hover", expression);
+    assert!(hover.to_string().contains("product"), "{hover}");
+    let line = SCRIPT
+        .lines()
+        .position(|line| line.contains("data()"))
+        .unwrap();
+    let definition = js.ask("definition", expression).to_string();
+    assert!(definition.contains("index.js"), "{definition}");
+    assert!(
+        definition.contains(&format!("\"line\":{line}")),
+        "{definition}"
+    );
+    let link = js
+        .ask("definition", "`#${this.product.maker.li|nk}`")
+        .to_string();
+    assert!(link.contains("Definitions.php"), "{link}");
+
+    // A computed value used only inside a template string is found there.
+    let source = SCRIPT.replace('%', "`${this.productRepository}`");
+    client.change(&uri, 100, &source);
+    let before = &source[..source.find("productRepository()").unwrap()];
+    let references = client.call(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {
+                "line": before.matches('\n').count(),
+                "character": before.rsplit('\n').next().unwrap().len() + 1,
+            },
+            "context": {"includeDeclaration": false},
+        }),
+    );
+    let line = SCRIPT
+        .lines()
+        .position(|line| line.contains("show()"))
+        .unwrap();
+    assert!(
+        references
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|location| location["range"]["start"]["line"] == line),
+        "{references}"
+    );
+}

@@ -40,7 +40,12 @@ pub fn parse_green(source: &str) -> (GreenNode, Vec<ParseError>) {
         source,
         Config {
             root_kind: JS_PROGRAM,
-            general_recovery_set: &[TK_SEMICOLON, TK_CLOSE_BRACE],
+            general_recovery_set: &[
+                TK_SEMICOLON,
+                TK_CLOSE_BRACE,
+                TK_TEMPLATE_MIDDLE,
+                TK_TEMPLATE_END,
+            ],
             error_kind: ERROR,
         },
         lexer::lex_into,
@@ -148,7 +153,7 @@ fn parse_switch_label(p: &mut P<'_>) {
             }
             break;
         }
-        if p.at(TK_STRING) || p.at(TK_TEMPLATE) {
+        if p.at(TK_STRING) || p.at(TK_TEMPLATE) || p.at(TK_TEMPLATE_START) {
             parse_string(p);
             continue;
         }
@@ -210,7 +215,7 @@ fn parse_import(p: &mut P<'_>) {
     let statement = p.start();
     p.bump();
     while !p.at_end() && !p.at(TK_SEMICOLON) {
-        if p.at(TK_STRING) || p.at(TK_TEMPLATE) {
+        if p.at(TK_STRING) || p.at(TK_TEMPLATE) || p.at(TK_TEMPLATE_START) {
             parse_string(p);
         } else {
             p.bump();
@@ -295,7 +300,7 @@ fn parse_type_declaration(p: &mut P<'_>) {
     match word {
         "declare" => {
             // The name of what is declared, then its statements.
-            while !p.at_end() && !p.at(TK_OPEN_BRACE) && !p.at(TK_SEMICOLON) {
+            while !at_end(p) && !p.at(TK_OPEN_BRACE) && !p.at(TK_SEMICOLON) {
                 p.bump();
             }
             if p.at(TK_OPEN_BRACE) {
@@ -305,7 +310,7 @@ fn parse_type_declaration(p: &mut P<'_>) {
         }
         "interface" => {
             // The name, its parameters and what it extends, then the members.
-            while !p.at_end() && !p.at(TK_OPEN_BRACE) && !p.at(TK_SEMICOLON) {
+            while !at_end(p) && !p.at(TK_OPEN_BRACE) && !p.at(TK_SEMICOLON) {
                 p.bump();
             }
             if p.at(TK_OPEN_BRACE) {
@@ -358,7 +363,7 @@ fn parse_type(p: &mut P<'_>, alias: bool) {
 fn parse_type_object(p: &mut P<'_>) -> CompletedMarker {
     let object = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_CLOSE_BRACE) {
+    while !at_end(p) && !p.at(TK_CLOSE_BRACE) {
         if p.at(TK_COMMA) || p.at(TK_SEMICOLON) {
             p.bump();
             continue;
@@ -372,7 +377,7 @@ fn parse_type_object(p: &mut P<'_>) -> CompletedMarker {
             Some(TK_IDENTIFIER | TK_KEYWORD) => {
                 parse_leaf(p, JS_IDENTIFIER);
             }
-            Some(TK_STRING | TK_TEMPLATE) => {
+            Some(TK_STRING | TK_TEMPLATE | TK_TEMPLATE_START) => {
                 parse_string(p);
             }
             // An index signature, a call signature or a mapped type: the
@@ -496,8 +501,8 @@ impl Depth {
             TK_CLOSE_PAREN => return close(&mut self.round),
             TK_OPEN_BRACKET => self.square += 1,
             TK_CLOSE_BRACKET => return close(&mut self.square),
-            TK_OPEN_BRACE => self.curly += 1,
-            TK_CLOSE_BRACE => return close(&mut self.curly),
+            TK_OPEN_BRACE | TK_TEMPLATE_START => self.curly += 1,
+            TK_CLOSE_BRACE | TK_TEMPLATE_END => return close(&mut self.curly),
             TK_OPERATOR => {
                 self.angle += text.bytes().filter(|byte| *byte == b'<').count() as i64;
                 self.angle -= text.bytes().filter(|byte| *byte == b'>').count() as i64;
@@ -547,7 +552,7 @@ fn parse_type_expression(p: &mut P<'_>, stop: &[Kind]) {
 fn parse_primary(p: &mut P<'_>) -> Option<CompletedMarker> {
     let kind = p.peek()?;
     Some(match kind {
-        TK_STRING | TK_TEMPLATE => parse_string(p),
+        TK_STRING | TK_TEMPLATE | TK_TEMPLATE_START => parse_string(p),
         TK_NUMBER => parse_leaf(p, JS_NUMBER),
         TK_REGEX => parse_leaf(p, JS_REGEX),
         TK_IDENTIFIER => parse_leaf(p, JS_IDENTIFIER),
@@ -623,7 +628,7 @@ fn parse_computed(p: &mut P<'_>) {
 fn parse_arguments(p: &mut P<'_>) -> CompletedMarker {
     let arguments = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_CLOSE_PAREN) {
+    while !at_end(p) && !p.at(TK_CLOSE_PAREN) {
         let position = p.get_pos();
         let argument = p.start();
         parse_expression(p, &[TK_COMMA, TK_CLOSE_PAREN]);
@@ -640,7 +645,7 @@ fn parse_arguments(p: &mut P<'_>) -> CompletedMarker {
 fn parse_object(p: &mut P<'_>) -> CompletedMarker {
     let object = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_CLOSE_BRACE) {
+    while !at_end(p) && !p.at(TK_CLOSE_BRACE) {
         if p.at(TK_COMMA) {
             p.bump();
             continue;
@@ -680,7 +685,7 @@ fn parse_object_member(p: &mut P<'_>) {
         Some(TK_IDENTIFIER | TK_KEYWORD) => {
             parse_leaf(p, JS_IDENTIFIER);
         }
-        Some(TK_STRING | TK_TEMPLATE) => {
+        Some(TK_STRING | TK_TEMPLATE | TK_TEMPLATE_START) => {
             parse_string(p);
         }
         Some(TK_OPEN_BRACKET) => parse_computed(p),
@@ -739,7 +744,15 @@ fn object_modifier_has_name(p: &P<'_>) -> bool {
     }
     matches!(
         p.peek_next_non_trivia_kind(),
-        Some(TK_IDENTIFIER | TK_KEYWORD | TK_STRING | TK_TEMPLATE | TK_OPEN_BRACKET | TK_OPERATOR)
+        Some(
+            TK_IDENTIFIER
+                | TK_KEYWORD
+                | TK_STRING
+                | TK_TEMPLATE
+                | TK_TEMPLATE_START
+                | TK_OPEN_BRACKET
+                | TK_OPERATOR
+        )
     )
 }
 
@@ -818,7 +831,7 @@ fn consume_type_object(p: &mut P<'_>) {
 fn parse_array(p: &mut P<'_>) -> CompletedMarker {
     let array = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_CLOSE_BRACKET) {
+    while !at_end(p) && !p.at(TK_CLOSE_BRACKET) {
         let position = p.get_pos();
         parse_expression(p, &[TK_COMMA, TK_CLOSE_BRACKET]);
         bump_if(p, TK_COMMA);
@@ -833,7 +846,7 @@ fn parse_array(p: &mut P<'_>) -> CompletedMarker {
 fn parse_parenthesized(p: &mut P<'_>) -> CompletedMarker {
     let parenthesized = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_CLOSE_PAREN) {
+    while !at_end(p) && !p.at(TK_CLOSE_PAREN) {
         let position = p.get_pos();
         parse_expression(p, &[TK_COMMA, TK_CLOSE_PAREN]);
         bump_if(p, TK_COMMA);
@@ -865,7 +878,7 @@ fn parse_function(p: &mut P<'_>) -> CompletedMarker {
 fn parse_class_like(p: &mut P<'_>) -> CompletedMarker {
     let class = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_OPEN_BRACE) && !p.at(TK_SEMICOLON) {
+    while !at_end(p) && !p.at(TK_OPEN_BRACE) && !p.at(TK_SEMICOLON) {
         p.bump();
     }
     if p.at(TK_OPEN_BRACE) {
@@ -878,7 +891,7 @@ fn parse_class_like(p: &mut P<'_>) -> CompletedMarker {
 fn parse_class_body(p: &mut P<'_>) -> CompletedMarker {
     let body = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_CLOSE_BRACE) {
+    while !at_end(p) && !p.at(TK_CLOSE_BRACE) {
         if p.at(TK_SEMICOLON) {
             p.bump();
             continue;
@@ -932,7 +945,7 @@ fn parse_class_member(p: &mut P<'_>) {
             }
             parse_leaf(p, JS_IDENTIFIER);
         }
-        Some(TK_STRING | TK_TEMPLATE) => {
+        Some(TK_STRING | TK_TEMPLATE | TK_TEMPLATE_START) => {
             parse_string(p);
         }
         Some(TK_OPEN_BRACKET) => parse_computed(p),
@@ -970,7 +983,7 @@ fn parse_class_member(p: &mut P<'_>) {
 fn parse_block(p: &mut P<'_>) -> CompletedMarker {
     let block = p.start();
     p.bump();
-    while !p.at_end() && !p.at(TK_CLOSE_BRACE) {
+    while !at_end(p) && !p.at(TK_CLOSE_BRACE) {
         let position = p.get_pos();
         parse_statement(p);
         if p.get_pos() == position {
@@ -984,10 +997,37 @@ fn parse_block(p: &mut P<'_>) -> CompletedMarker {
 fn parse_string(p: &mut P<'_>) -> CompletedMarker {
     let node = p.start();
     let token = p.bump();
+    if token.kind == TK_TEMPLATE_START {
+        parse_interpolations(p);
+        return p.complete(node, JS_STRING);
+    }
     if !closed_string(token.text) {
         p.add_error(ErrorBuilder::new("closing quote").at_token(&token));
     }
     p.complete(node, JS_STRING)
+}
+
+/// The `a}b${c}d` + "`" behind the first `${` of a template string.
+fn parse_interpolations(p: &mut P<'_>) {
+    while !p.at_end() {
+        match p.peek() {
+            Some(TK_TEMPLATE_END) => {
+                p.bump();
+                return;
+            }
+            Some(TK_TEMPLATE_MIDDLE) => {
+                p.bump();
+            }
+            _ => {
+                let position = p.get_pos();
+                parse_expression(p, &[]);
+                if p.get_pos() == position || !at_end(p) {
+                    p.add_error(ErrorBuilder::new("end of the expression"));
+                    p.bump();
+                }
+            }
+        }
+    }
 }
 
 fn parse_leaf(p: &mut P<'_>, kind: Kind) -> CompletedMarker {
@@ -1008,8 +1048,15 @@ fn next_non_trivia_text<'a>(p: &P<'a>) -> &'a str {
     nth_non_trivia_text(p, 1)
 }
 
+/// The end of the input, or of the `${…}` around an unclosed bracket.
+fn at_end(p: &P<'_>) -> bool {
+    at_stop(p, &[])
+}
+
 fn at_stop(p: &P<'_>, stop: &[Kind]) -> bool {
-    p.peek().is_none_or(|kind| stop.contains(&kind))
+    p.peek().is_none_or(|kind| {
+        matches!(kind, TK_TEMPLATE_MIDDLE | TK_TEMPLATE_END) || stop.contains(&kind)
+    })
 }
 
 fn closed_string(text: &str) -> bool {

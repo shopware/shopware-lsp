@@ -312,12 +312,8 @@ impl<'a> AdminUsageCollector<'a> {
 
 /// The content range of a string literal without its quotes.
 pub fn js_string_content_range(node: &SyntaxNode) -> Option<TextRange> {
-    let token = node
-        .descendants_with_tokens()
-        .filter_map(|element| element.into_token())
-        .find(|token| matches!(token.kind(), jssyntax::TK_STRING | jssyntax::TK_TEMPLATE))?;
-    let range = token.text_range();
-    let text = token.text().as_bytes();
+    let (range, text) = jsquery::string_literal(node)?;
+    let text = text.as_bytes();
     if text.len() >= 2 && matches!(text[0], b'\'' | b'"' | b'`') && text[text.len() - 1] == text[0]
     {
         return Some(TextRange::new(
