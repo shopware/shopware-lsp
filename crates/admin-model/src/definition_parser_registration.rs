@@ -183,7 +183,7 @@ pub fn direct_named_member_assignment(value: &str, receiver: &str) -> Option<(St
 }
 
 /// Parses `<identifier> = <expression>` starting at `cursor`.
-fn direct_assignment_after(value: &str, mut cursor: usize) -> Option<(String, String)> {
+pub fn direct_assignment_after(value: &str, mut cursor: usize) -> Option<(String, String)> {
     let bytes = value.as_bytes();
     if cursor >= bytes.len() || !is_vue_identifier_start(bytes[cursor]) {
         return None;

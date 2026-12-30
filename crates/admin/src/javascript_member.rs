@@ -91,6 +91,12 @@ impl AdminComponentIndexer {
         if !asserted.is_empty() {
             return Ok(resolved(asserted));
         }
+        if let Some((when_true, when_false)) = conditional_values(&expression) {
+            let mut types = self.javascript_expression_types(path, node, &when_true, variables)?;
+            types.extend(self.javascript_expression_types(path, node, &when_false, variables)?);
+            types.retain(|resolved| !matches!(resolved.type_.as_str(), "null" | "undefined"));
+            return Ok(types);
+        }
         for operator in ["??", "||"] {
             if let Some((left, right)) = split_vue_top_level_operator(&expression, operator) {
                 let left = self.javascript_expression_types(path, node, &left, variables)?;
@@ -99,6 +105,14 @@ impl AdminComponentIndexer {
                 }
                 return self.javascript_expression_types(path, node, &right, variables);
             }
+        }
+        if let Some(literal) = javascript_literal(&expression) {
+            let type_ = literal_type(&literal, &mut |value| {
+                let values = self.javascript_expression_types(path, node, value, variables)?;
+                let types: Vec<&str> = values.iter().map(|value| value.type_.as_str()).collect();
+                Ok(merge_vue_types(&types))
+            })?;
+            return Ok(resolved(type_));
         }
         let (awaited, chain) = match expression.strip_prefix("await ") {
             Some(rest) => (true, rest.trim()),
@@ -144,21 +158,17 @@ impl AdminComponentIndexer {
             else {
                 return Ok(Vec::new());
             };
-            let bases = match inner {
+            let mut bases = match inner {
                 Some(inner) => self.javascript_expression_types(path, node, inner, variables)?,
                 None => self.component_script_expression_types(path, &chain[..=end])?,
             };
+            if bases.is_empty() && open == b'[' {
+                bases = resolved("Array".to_owned());
+            }
             return self.follow_segments(bases, &segments, awaited);
         }
-        if let Some(created) = chain.strip_prefix("new ")
-            && let Some(open) = created.find('(')
-            && let Some(close) = matching_slot_delimiter(created, open, b'(', b')')
-            && let Some((segments, _)) = vue_static_expression_segments(created, close + 1)
-                .filter(|(_, end)| created[*end..].trim().is_empty())
-        {
-            // `new Map<string, Entity<'product'>>()`
-            let bases = resolved(created[..open].trim().to_owned());
-            return self.follow_segments(bases, &segments, awaited);
+        if let Some((created, segments)) = created_member_chain(chain) {
+            return self.follow_segments(resolved(created), &segments, awaited);
         }
         let root = leading_javascript_identifier(chain);
         let bases = if root == "this" {
@@ -199,7 +209,7 @@ impl AdminComponentIndexer {
         Ok(result)
     }
 
-    /// The types of the constant or parameter `name`; `None` when `name` is
+    /// The types of the variable or parameter `name`; `None` when `name` is
     /// neither, and no type when nothing says what it holds.
     fn javascript_variable_types(
         &self,
@@ -224,22 +234,17 @@ impl AdminComponentIndexer {
             };
             Some((ancestor, position, binding))
         });
-        let constant = visible_javascript_constant(node, name, &javascript_root(node), None)
+        let variable = visible_javascript_variable(node, name, &javascript_root(node), None)
             .filter(|(_, declaration)| {
                 scope
                     .as_ref()
                     .is_none_or(|(scope, ..)| javascript_node_within(declaration, scope))
             });
-        let (binding, types) = if let Some((binding, declaration)) = constant {
+        let (binding, types) = if let Some((binding, declaration)) = variable {
             let types = if !binding.declared_type.is_empty() || variables == 0 {
                 Vec::new()
             } else {
-                self.javascript_expression_types(
-                    path,
-                    &declaration,
-                    &binding.initializer,
-                    variables - 1,
-                )?
+                self.written_types(path, node, &binding, &declaration, variables - 1)?
             };
             (binding, types)
         } else if let Some((scope, position, binding)) = scope {
@@ -296,6 +301,104 @@ impl AdminComponentIndexer {
             }
         };
         self.follow_segments(types, &[segment], false).map(Some)
+    }
+
+    /// The types of the values a variable has at `node`, with what code adds
+    /// to an object or a list.
+    fn written_types(
+        &self,
+        path: &str,
+        node: &SyntaxNode,
+        binding: &JavaScriptVariableBinding,
+        declaration: &SyntaxNode,
+        variables: usize,
+    ) -> IndexResult<Vec<ResolvedVueExpressionType>> {
+        let writes = javascript_variable_writes(node, binding, declaration);
+        // Each value can read variables with several values again.
+        let variables = if writes.len() > 1 {
+            variables.min(1)
+        } else {
+            variables
+        };
+        let mut result: Vec<ResolvedVueExpressionType> = Vec::new();
+        for (value, written) in writes {
+            let literal = binding
+                .source_name
+                .is_empty()
+                .then(|| javascript_literal(&value))
+                .flatten();
+            let mut types = self.javascript_expression_types(path, &written, &value, variables)?;
+            if let (Some(literal), [type_]) = (literal, types.as_mut_slice()) {
+                type_.type_ = self.with_added_types(
+                    path,
+                    node,
+                    &literal,
+                    &type_.type_,
+                    javascript_variable_additions(declaration, &binding.local_name),
+                    variables,
+                )?;
+            }
+            for resolved in types {
+                if result.iter().all(|known| known.type_ != resolved.type_) {
+                    result.push(resolved);
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn with_added_types(
+        &self,
+        path: &str,
+        node: &SyntaxNode,
+        literal: &JavaScriptLiteral,
+        type_: &str,
+        additions: Vec<(String, JavaScriptVariableWrite)>,
+        variables: usize,
+    ) -> IndexResult<String> {
+        let mut fields: Vec<(String, String)> = Vec::new();
+        let mut item_type = String::new();
+        for (name, (value, written)) in additions {
+            // `items.push(items.|)`
+            if javascript_node_within(node, &written) {
+                continue;
+            }
+            let wanted = match literal {
+                JavaScriptLiteral::Object(entries) => {
+                    !name.is_empty()
+                        && entries.iter().all(|(known, _)| *known != name)
+                        && fields.iter().all(|(known, _)| *known != name)
+                }
+                JavaScriptLiteral::Array(_) => name.is_empty(),
+            };
+            if !wanted {
+                continue;
+            }
+            for added in
+                self.javascript_expression_types(path, &written, &value, variables.min(1))?
+            {
+                item_type = merge_vue_types(&[&item_type, &added.type_]);
+            }
+            if !name.is_empty() {
+                fields.push((name, std::mem::take(&mut item_type)));
+            }
+        }
+        match literal {
+            JavaScriptLiteral::Object(_) if !fields.is_empty() => {
+                let added = JavaScriptLiteral::Object(fields);
+                let added = literal_type(&added, &mut |type_| Ok(type_.to_owned()))?;
+                Ok(if type_ == "Object" {
+                    added
+                } else {
+                    format!("{type_} & {added}")
+                })
+            }
+            JavaScriptLiteral::Array(_) if !item_type.is_empty() => {
+                let known = vue_iterable_element_type(type_);
+                Ok(format!("Array<{}>", merge_vue_types(&[&known, &item_type])))
+            }
+            _ => Ok(type_.to_owned()),
+        }
     }
 
     /// The types of a parameter without annotation: the store state Pinia

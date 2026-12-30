@@ -185,6 +185,18 @@ pub fn visible_javascript_constant(
     root: &SyntaxNode,
     analysis: Option<&JavaScriptDocumentAnalysis>,
 ) -> Option<(JavaScriptVariableBinding, SyntaxNode)> {
+    visible_javascript_variable(use_node, identifier, root, analysis)
+        .filter(|(binding, _)| binding.constant)
+}
+
+/// The variable that `identifier` names at `use_node`, with its declaration.
+/// `None` when a parameter hides it.
+pub fn visible_javascript_variable(
+    use_node: &SyntaxNode,
+    identifier: &str,
+    root: &SyntaxNode,
+    analysis: Option<&JavaScriptDocumentAnalysis>,
+) -> Option<(JavaScriptVariableBinding, SyntaxNode)> {
     let use_start = use_node.range_trimmed_trivia().start();
     let mut best: Option<(JavaScriptVariableBinding, SyntaxNode, usize, TextSize)> = None;
     let declarations = match analysis {
@@ -198,7 +210,10 @@ pub fn visible_javascript_constant(
         }
         let binding = match analysis {
             Some(analysis) => analysis.variable_binding(&declaration, identifier).cloned(),
-            None => javascript_variable_binding_named(&declaration.text_string(), identifier),
+            None => javascript_variable_binding_named(
+                &javascript_trimmed_node_text(&declaration),
+                identifier,
+            ),
         };
         let Some(binding) = binding else {
             continue;
@@ -217,7 +232,7 @@ pub fn visible_javascript_constant(
         }
     }
     let (binding, declaration, distance, _) = best?;
-    (binding.constant && !javascript_parameter_shadows_binding(use_node, identifier, distance))
+    (!javascript_parameter_shadows_binding(use_node, identifier, distance))
         .then_some((binding, declaration))
 }
 
@@ -247,7 +262,8 @@ pub fn javascript_variable_bindings(value: &str) -> Vec<JavaScriptVariableBindin
         return Vec::new();
     }
     let Some(equals) = index_slot_top_level(value, b'=') else {
-        return Vec::new();
+        // `let item;` gets its value later.
+        return javascript_pattern_bindings(&trim_vue_source_expression(value));
     };
     let left = value[..equals].trim();
     let right = trim_vue_source_expression(&value[equals + 1..]);
