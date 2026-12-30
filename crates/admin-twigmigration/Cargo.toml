@@ -10,6 +10,7 @@ name = "swlsp_admin_twigmigration"
 
 [dependencies]
 swlsp-syntax.workspace = true
+swlsp-parser-js = { path = "../parser-js" }
 swlsp-parser-twig = { path = "../parser-twig" }
 swlsp-rewrite = { path = "../rewrite" }
 swlsp-textutil = { path = "../textutil" }

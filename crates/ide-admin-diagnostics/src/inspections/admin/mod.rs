@@ -336,6 +336,7 @@ fn bind_admin_problem(code: &DiagnosticId, payload: &Map<String, Value>) -> Vec<
             source_tag: map_string(payload, "sourceTag"),
             target_tag: map_string(payload, "targetTag"),
             safe: matches!(payload.get("safe"), Some(Value::Bool(true))),
+            needs_review: matches!(payload.get("needsReview"), Some(Value::Bool(true))),
         };
         if !value.safe
             || value.rule.is_empty()
