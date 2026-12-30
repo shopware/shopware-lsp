@@ -3309,6 +3309,7 @@ dependencies = [
  "swlsp-syntax",
  "swlsp-textutil",
  "swlsp-uriutil",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-util",
