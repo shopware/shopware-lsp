@@ -16,6 +16,7 @@ use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::lowercase;
 use swlsp_uriutil::filepath;
 
+use super::components::deprecated_component_problem;
 use super::{payload, string_array, text};
 use crate::diagnostics::ProblemAnalyzer;
 use crate::diagnostics::common::{admin_nearby_suggestions, javascript_string_content_range};
@@ -94,6 +95,7 @@ impl AdminAnalyzer {
         if ctx.is_cancelled() {
             return Ok(Vec::new());
         }
+        diagnostics.extend(self.deprecated_parent_diagnostics(document, &analysis)?);
         diagnostics.extend(self.unknown_instance_member_diagnostics(document, &root, &analysis));
         diagnostics.extend(self.deprecated_instance_member_diagnostics(document, &analysis));
         diagnostics.extend(self.super_call_diagnostics(document, &analysis));
@@ -103,6 +105,41 @@ impl AdminAnalyzer {
         diagnostics.extend(self.shopware_event_bus_diagnostics(document, &analysis)?);
         diagnostics.extend(self.javascript_module_route_diagnostics(document, &analysis)?);
         diagnostics.extend(self.javascript_registry_diagnostics(document, &analysis)?);
+        Ok(diagnostics)
+    }
+
+    /// Reports overriding or extending a deprecated component, which stops
+    /// working once Shopware removes it.
+    fn deprecated_parent_diagnostics(
+        &self,
+        document: &TextDocument,
+        analysis: &JavaScriptDocumentAnalysis,
+    ) -> Result<Vec<Problem>, BoxError> {
+        let mut diagnostics = Vec::new();
+        let Some(indexer) = self.indexer() else {
+            return Ok(diagnostics);
+        };
+        for (names, argument) in [
+            (&["Component.override", "Shopware.Component.override"], 0),
+            (&["Component.extend", "Shopware.Component.extend"], 1),
+        ] {
+            for call in analysis.iterate_calls(names) {
+                let Some(literal) = jsquery::string_argument(call, argument) else {
+                    continue;
+                };
+                let name = jsquery::string_value(&literal);
+                let Some(component) = indexer.get_effective_component(&name)? else {
+                    continue;
+                };
+                if !component.deprecated.trim().is_empty() {
+                    diagnostics.push(deprecated_component_problem(
+                        &component,
+                        &name,
+                        javascript_string_content_range(&literal, document.source()),
+                    ));
+                }
+            }
+        }
         Ok(diagnostics)
     }
 

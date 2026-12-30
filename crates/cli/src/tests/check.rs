@@ -590,7 +590,7 @@ fn check_annotates_findings_for_github_actions() {
     let in_actions = |arguments: &[&str]| {
         run_with(
             crate::Options {
-                github: Some(crate::GithubJob {
+                github: Some(crate::CiJob {
                     workspace: checkout.clone(),
                     repository: "acme/plugin".to_owned(),
                 }),
@@ -632,6 +632,85 @@ fn check_annotates_findings_for_github_actions() {
         "{}",
         concise.out
     );
+}
+
+#[test]
+fn check_writes_a_gitlab_code_quality_report() {
+    let (_root, root, _imports) = fixable_workspace();
+    let root_dir = std::path::Path::new(&root);
+    // The extension was copied out of the project directory into Shopware.
+    write(
+        &path(root_dir, ".git/config"),
+        "[remote \"origin\"]\n\turl = https://gitlab-ci-token:secret@gitlab.example/group/sub/plugin.git\n",
+    );
+    let options = || crate::Options {
+        gitlab: Some(crate::CiJob {
+            workspace: "/builds/group/sub/plugin".to_owned(),
+            repository: "group/sub/plugin".to_owned(),
+        }),
+        ..test_options()
+    };
+    let check = |arguments: &[&str]| {
+        let arguments = [&["--root", &root, "check"], arguments].concat();
+        run_with(options(), &crate::Cancel::new(), &arguments)
+    };
+    let run = check(&["--format", "gitlab", &root]);
+    assert_eq!(run.result.as_ref().unwrap_err().code, 1);
+    let mut report: serde_json::Value = serde_json::from_str(&run.out).unwrap();
+    let mut fingerprints = std::collections::HashSet::new();
+    for violation in report.as_array_mut().unwrap() {
+        let fingerprint = violation.as_object_mut().unwrap().remove("fingerprint");
+        fingerprints.insert(fingerprint.unwrap().as_str().unwrap().to_owned());
+    }
+    assert_eq!(fingerprints.len(), 3);
+    assert_eq!(
+        report[0],
+        json!({
+            "description": "expected ) but reached end of file",
+            "check_name": "php.parse",
+            "severity": "major",
+            "location": {"path": "src/Broken.php", "lines": {"begin": 1}},
+        })
+    );
+    assert_eq!(report[1]["severity"], "info");
+    // The job log still lists the findings, and the report is no default.
+    assert!(
+        run.err.starts_with("src/Broken.php:1:17: error: "),
+        "{}",
+        run.err
+    );
+    assert!(
+        check(&[&root])
+            .out
+            .starts_with("src/Broken.php:1:17: error: ")
+    );
+
+    write(&path(root_dir, "src/Clean.php"), "<?php\n");
+    let clean = path(root_dir, "src/Clean.php");
+    assert_eq!(check(&["--format", "gitlab", &clean]).out, "[]\n");
+}
+
+#[test]
+fn gitlab_fingerprints_survive_moved_lines_and_tell_equal_findings_apart() {
+    let fingerprints = |lines: &[u32]| -> Vec<String> {
+        let paths = DisplayPaths::below(None, "/project");
+        let mut report = Report::new(Format::Gitlab, Style::default(), paths);
+        let findings: Vec<_> = lines
+            .iter()
+            .map(|line| finding("file:///project/src/a.php", *line, 0, 2, "same"))
+            .collect();
+        report.file(&findings);
+        let report: serde_json::Value = serde_json::from_str(&report.gitlab().unwrap()).unwrap();
+        report
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|violation| violation["fingerprint"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let before = fingerprints(&[3, 9]);
+    assert_ne!(before[0], before[1]);
+    assert_eq!(before, fingerprints(&[13, 19]));
 }
 
 #[test]

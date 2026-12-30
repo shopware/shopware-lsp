@@ -145,22 +145,34 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "admin.component.block-not-found",
         "Correct the block name to one the parent component's template defines; a quick fix \
          offers the close name.",
-        "In a Twig template, reported only for a name close to a parent block, since the \
-         template may define blocks of its own. An .override.vue file can't, so there every \
+        "In a Twig template, reported for a name close to a parent block, and once when the \
+         component has none of the blocks, since Shopware then ignores the whole template. Other \
+         names are not reported, since the template may define blocks of its own. An .override.vue file can't, so there every \
          unknown <sw-block extends> name is reported.",
         "",
     ),
     help(
         "admin.component.deprecated-block",
-        "Override the block the deprecation note names instead.",
-        "",
+        "Override the block the deprecation note names instead. A block that only the \
+         template branch without the feature flag of the next major has is removed with that \
+         major: look in the new branch for the block that replaces it, and override both while \
+         the extension supports both versions.",
+        "Every block of a deprecated component is reported.",
         "",
     ),
     help(
         "admin.component.deprecated",
-        "Use the replacement the deprecation note names.",
-        "From Shopware 6.7 the components replaced by Meteor are reported by \
+        "Use, override or extend the replacement the deprecation note names.",
+        "In templates, from Shopware 6.7 the components replaced by Meteor are reported by \
          admin.twig.migration.* instead.",
+        "",
+    ),
+    help(
+        "admin.component.replaced-api",
+        "Use what the message names. A quick fix renames or removes the attribute, turns the \
+         label slot into a prop, or the <option> elements into the options prop.",
+        "A mt-* component ignores the props, events and slots that only the sw-* component it \
+         replaced had. Nothing is reported that the component of the project still has.",
         "",
     ),
     help(

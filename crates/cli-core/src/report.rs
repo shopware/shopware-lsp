@@ -1,15 +1,18 @@
 //! The text report of `check`: findings in one of its layouts and a
 //! summary.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use swlsp_uriutil::filepath;
 
 use crate::session::{DiagnosticOutput, diagnostic_severity_value};
 use crate::terminal::{BLUE, BOLD, DIM, GREEN, HEADER, RED, Style, YELLOW, short_duration};
 use crate::workspace_commands::{code_text, severity_label};
-use crate::{CliError, GithubJob};
+use crate::{CiJob, CliError};
 use swlsp_textutil::number::grouped;
 
 /// `check --format`.
@@ -23,6 +26,9 @@ pub enum Format {
     /// One GitHub Actions workflow command per finding, which GitHub shows
     /// as an annotation on the file.
     Github,
+    /// A GitLab Code Quality report: one JSON array for all findings, with
+    /// the concise lines beside it for the job log.
+    Gitlab,
 }
 
 impl Format {
@@ -40,8 +46,9 @@ impl Format {
             Some("pretty") => Ok(Self::Pretty),
             Some("concise") => Ok(Self::Concise),
             Some("github") => Ok(Self::Github),
+            Some("gitlab") => Ok(Self::Gitlab),
             Some(other) => Err(CliError::usage(format!(
-                "unknown check format {other:?}: expected pretty, concise or github"
+                "unknown check format {other:?}: expected pretty, concise, github or gitlab"
             ))),
         }
     }
@@ -53,7 +60,7 @@ impl Format {
 #[derive(Debug, Clone, Default)]
 pub struct DisplayPaths {
     bases: Vec<String>,
-    github: Option<GithubJob>,
+    job: Option<CiJob>,
 }
 
 impl DisplayPaths {
@@ -72,23 +79,24 @@ impl DisplayPaths {
                 .filter(|base| !base.is_empty())
                 .map(str::to_owned)
                 .collect(),
-            github: None,
+            job: None,
         }
     }
 
-    /// Paths GitHub finds in the pull request: relative to the checkout of
-    /// the job's repository. That is the workspace, or a directory below it
-    /// when the job checks an extension out into a Shopware project.
-    pub fn for_github(job: Option<&GithubJob>, root: &str) -> Self {
+    /// Paths GitHub and GitLab find in the pull or merge request: relative
+    /// to the checkout of the job's repository. That is the workspace, or
+    /// another directory when the job puts an extension into a Shopware
+    /// project.
+    pub fn for_ci(job: Option<&CiJob>, root: &str) -> Self {
         Self {
-            github: job.cloned(),
+            job: job.cloned(),
             ..Self::below(job.map(|job| job.workspace.as_str()), root)
         }
     }
 
     pub fn display(&self, uri: &str) -> String {
         let path = swlsp_uriutil::path(uri).unwrap_or_else(|_| uri.to_owned());
-        self.nested_checkout(&path)
+        self.checkout(&path)
             .iter()
             .chain(&self.bases)
             .find_map(|base| filepath::rel_within(base, &path).filter(|relative| relative != "."))
@@ -100,29 +108,22 @@ impl DisplayPaths {
 }
 
 impl DisplayPaths {
-    /// The checkout `path` is in, when that is one of the job's repository
-    /// strictly below the workspace.
-    fn nested_checkout(&self, path: &str) -> Option<String> {
-        let job = self.github.as_ref()?;
-        if job.workspace.is_empty() || job.repository.is_empty() {
+    /// The checkout `path` is in, when that is one of the job's repository.
+    fn checkout(&self, path: &str) -> Option<String> {
+        let repository = &self.job.as_ref()?.repository;
+        if repository.is_empty() {
             return None;
         }
-        filepath::rel_within(&job.workspace, path)?;
         let checkout = std::path::Path::new(path)
             .ancestors()
             .skip(1)
             .find(|directory| directory.join(".git").exists())?;
-        let checkout_path = checkout.to_string_lossy();
-        let relative = filepath::rel_within(&job.workspace, &checkout_path)?;
-        if relative == "." {
-            return None;
-        }
         let config = std::fs::read_to_string(checkout.join(".git/config")).ok()?;
-        has_remote(&config, &job.repository).then(|| checkout_path.into_owned())
+        has_remote(&config, repository).then(|| checkout.to_string_lossy().into_owned())
     }
 }
 
-/// Whether a Git configuration has a remote for `repository` (`owner/name`),
+/// Whether a Git configuration has a remote for `repository` (such as `owner/name`),
 /// over HTTPS or SSH.
 fn has_remote(config: &str, repository: &str) -> bool {
     config
@@ -152,6 +153,30 @@ pub struct Report {
     counts: [usize; 4],
     files: usize,
     fixable: usize,
+    violations: Vec<Violation>,
+}
+
+/// One entry of a [GitLab Code Quality report][format].
+///
+/// [format]: https://docs.gitlab.com/ci/testing/code_quality/#code-quality-report-format
+#[derive(Debug, Serialize)]
+struct Violation {
+    description: String,
+    check_name: String,
+    fingerprint: String,
+    severity: &'static str,
+    location: ViolationLocation,
+}
+
+#[derive(Debug, Serialize)]
+struct ViolationLocation {
+    path: String,
+    lines: ViolationLines,
+}
+
+#[derive(Debug, Serialize)]
+struct ViolationLines {
+    begin: u32,
 }
 
 impl Report {
@@ -163,10 +188,13 @@ impl Report {
             counts: [0; 4],
             files: 0,
             fixable: 0,
+            violations: Vec::new(),
         }
     }
 
-    /// The text for the findings of one file (empty without findings).
+    /// The text for the findings of one file (empty without findings). In the
+    /// GitLab format that is the text for the job log; the report itself is
+    /// [`Report::gitlab`].
     pub fn file(&mut self, findings: &[DiagnosticOutput]) -> String {
         let Some(first) = findings.first() else {
             return String::new();
@@ -186,7 +214,56 @@ impl Report {
             Format::Pretty => self.pretty(&path, &findings),
             Format::Concise => self.concise(&path, &findings),
             Format::Github => self.github(&path, &findings),
+            Format::Gitlab => {
+                self.add_violations(&path, &findings);
+                self.concise(&path, &findings)
+            }
         }
+    }
+
+    /// Records the findings of one file for the GitLab report. A fingerprint
+    /// leaves the line out, so that a finding stays the same one when code
+    /// above it changes; equal findings of a file are numbered, because
+    /// GitLab shows one entry per fingerprint.
+    fn add_violations(&mut self, path: &str, findings: &[&DiagnosticOutput]) {
+        let mut seen: HashMap<(String, &str), usize> = HashMap::new();
+        for finding in findings {
+            let check_name = code(finding).unwrap_or_else(|| "shopware-lsp".to_owned());
+            let description = finding.diagnostic.message.trim_end();
+            let number = seen.entry((check_name.clone(), description)).or_default();
+            let identity = format!("{path}\0{check_name}\0{description}\0{number}");
+            *number += 1;
+            let fingerprint =
+                Sha256::digest(identity.as_bytes())
+                    .iter()
+                    .fold(String::new(), |mut text, byte| {
+                        let _ = write!(text, "{byte:02x}");
+                        text
+                    });
+            self.violations.push(Violation {
+                description: description.to_owned(),
+                check_name,
+                fingerprint,
+                severity: match severity_index(finding) {
+                    0 => "major",
+                    1 => "minor",
+                    _ => "info",
+                },
+                location: ViolationLocation {
+                    path: path.to_owned(),
+                    lines: ViolationLines {
+                        begin: finding.diagnostic.range.start.line + 1,
+                    },
+                },
+            });
+        }
+    }
+
+    /// The Code Quality report of all files (`[]` without findings).
+    pub fn gitlab(&self) -> Result<String, CliError> {
+        serde_json::to_string_pretty(&self.violations)
+            .map(|text| text + "\n")
+            .map_err(|error| CliError::fail(format!("encode the GitLab report: {error}")))
     }
 
     /// `::error file=…,line=…,title=…::message` per finding. GitHub knows

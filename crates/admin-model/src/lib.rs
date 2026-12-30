@@ -90,6 +90,7 @@ mod definition_parser_registration;
 mod definition_parser_setup;
 mod dynamic_component;
 mod dynamic_component_helpers;
+mod feature_branch;
 mod indexer_javascript;
 mod javascript_analysis;
 mod meteor_declaration;

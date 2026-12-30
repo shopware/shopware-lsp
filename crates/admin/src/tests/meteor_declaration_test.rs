@@ -293,3 +293,32 @@ fn meteor_props_are_not_taken_from_a_nested_component_type() {
     let props: Vec<&str> = component.props.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(props, ["options"]);
 }
+
+#[test]
+fn parse_meteor_declaration_reads_model_props() {
+    let component = parse_meteor_declaration(
+        "/meteor/dist/esm/MtUrlField.d.ts",
+        "declare const model: import('vue').ModelRef<string | undefined, string, string | undefined>;
+type __VLS_Props = {
+    label?: string;
+};
+type __VLS_PublicProps = {
+    modelValue?: typeof model['value'];
+    label?: number;
+} & __VLS_Props;
+declare const _default: import('vue').DefineComponent<__VLS_PublicProps, {}>;",
+    )
+    .expect("component");
+    let props: Vec<(&str, &str, bool)> = component
+        .props
+        .iter()
+        .map(|prop| (prop.name.as_str(), prop.type_.as_str(), prop.required))
+        .collect();
+    assert_eq!(
+        props,
+        [
+            ("label", "string", false),
+            ("modelValue", "string | undefined", false),
+        ]
+    );
+}

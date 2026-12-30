@@ -144,7 +144,8 @@ pub fn parse_template_tree(
 ) -> TemplateParseResult {
     let mut result = TemplateParseResult::default();
     let mut slot_positions: HashMap<String, usize> = HashMap::new();
-    let mut seen_blocks: HashSet<String> = HashSet::new();
+    let mut block_positions: HashMap<String, usize> = HashMap::new();
+    let mut removed_blocks: HashSet<String> = HashSet::new();
     for node in twigquery::iterate_nodes(root, &[twigsyntax::HTML_STARTING_TAG]) {
         let Some(tag) = twigast::HtmlStartingTag::cast(node) else {
             continue;
@@ -175,7 +176,16 @@ pub fn parse_template_tree(
     let mut scopes: Option<(Vec<TwigVueBinding>, Vec<TwigScopedSlot>)> = None;
     for node in twigquery::iterate_nodes(root, &[twigsyntax::TWIG_BLOCK]) {
         let block_name = twigquery::block_name(&node).unwrap_or_default();
-        if block_name.is_empty() || !seen_blocks.insert(block_name.clone()) {
+        if block_name.is_empty() {
+            continue;
+        }
+        let removed_with = feature_branch::major_without(&node);
+        if let Some(&position) = block_positions.get(&block_name) {
+            // Both branches of a feature flag may have the block. It stays
+            // as long as one of them does.
+            if removed_with.is_none() && removed_blocks.remove(&block_name) {
+                result.blocks[position].deprecated = block_deprecation(&node, content);
+            }
             continue;
         }
         let Some(block) = twigast::TwigBlock::cast(node.clone()) else {
@@ -190,9 +200,17 @@ pub fn parse_template_tree(
             u32::from(name_range.start()),
             u32::from(name_range.end()),
         );
+        let mut deprecated = block_deprecation(&node, content);
+        if let Some(major) = removed_with {
+            removed_blocks.insert(block_name.clone());
+            if deprecated.is_empty() {
+                deprecated = feature_branch::removed_with_major(major);
+            }
+        }
+        block_positions.insert(block_name.clone(), result.blocks.len());
         result.blocks.push(TwigBlock {
             name: block_name,
-            deprecated: block_deprecation(&node, content),
+            deprecated,
             line: line + 1,
             scope_members: {
                 let (bindings, scoped_slots) = scopes.get_or_insert_with(|| {

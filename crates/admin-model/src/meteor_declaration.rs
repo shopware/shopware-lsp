@@ -70,7 +70,20 @@ pub fn parse_meteor_declaration(file_path: &str, source: &str) -> Option<VueComp
     if let Some(open) = declaration_object_start(source, "type __VLS_Props =")
         .or_else(|| inline_component_declaration(source).map(|(open, _)| open))
     {
-        for field in parse_type_declaration_fields(source, open) {
+        let mut fields = parse_type_declaration_fields(source, open);
+        // The props of defineModel() are declared on their own.
+        if let Some(open) = declaration_object_start(source, "type __VLS_PublicProps =") {
+            for mut field in parse_type_declaration_fields(source, open) {
+                if fields.iter().any(|other| other.name == field.name) {
+                    continue;
+                }
+                if let Some(value) = model_ref_type(source, &field.value) {
+                    field.value = value;
+                }
+                fields.push(field);
+            }
+        }
+        for field in fields {
             let line = line_at(&line_index, field.offset);
             let event = meteor_event_name(&field.name);
             if !event.is_empty() {
@@ -193,6 +206,22 @@ pub fn parse_meteor_declaration(file_path: &str, source: &str) -> Option<VueComp
     }
     apply_meteor_runtime_prop_compatibility(&mut component);
     Some(component)
+}
+
+/// The type behind `typeof model['value']`, which `declare const model:
+/// ModelRef<string | undefined, …>` has as first argument.
+fn model_ref_type(source: &str, value: &str) -> Option<String> {
+    let name = value
+        .trim()
+        .strip_prefix("typeof ")?
+        .strip_suffix("['value']")?;
+    let declaration = source.split_once(&format!("declare const {name}:"))?.1;
+    let declaration = declaration.lines().next()?;
+    let arguments = declaration.split_once("ModelRef<")?.1;
+    let arguments = arguments.rsplit_once('>')?.0;
+    split_admin_type_top_level(arguments, b',')
+        .first()
+        .map(|argument| argument.trim().to_owned())
 }
 
 pub fn meteor_literal_type_aliases(source: &str) -> HashMap<String, Vec<String>> {

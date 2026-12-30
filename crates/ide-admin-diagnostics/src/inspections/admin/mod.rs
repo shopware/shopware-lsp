@@ -101,6 +101,7 @@ const COMPONENT_API_CODES: &[&str] = &[
     "admin.component.static-prop-type",
     "admin.component.bound-prop-type",
     "admin.component.deprecated-prop",
+    "admin.component.replaced-api",
     "admin.component.unknown-event",
     "admin.component.unknown-slot",
     "admin.component.unknown-slot-prop",

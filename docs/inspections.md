@@ -468,16 +468,17 @@ Languages: javascript, twig, vue. Domain: `administration`.
 ### Rule `admin.component.block-not-found`
 
 - Fix: Correct the block name to one the parent component's template defines; a quick fix offers the close name.
-- Exceptions: In a Twig template, reported only for a name close to a parent block, since the template may define blocks of its own. An .override.vue file can't, so there every unknown <sw-block extends> name is reported.
+- Exceptions: In a Twig template, reported for a name close to a parent block, and once when the component has none of the blocks, since Shopware then ignores the whole template. Other names are not reported, since the template may define blocks of its own. An .override.vue file can't, so there every unknown <sw-block extends> name is reported.
 
 ### Rule `admin.component.deprecated`
 
-- Fix: Use the replacement the deprecation note names.
-- Exceptions: From Shopware 6.7 the components replaced by Meteor are reported by admin.twig.migration.* instead.
+- Fix: Use, override or extend the replacement the deprecation note names.
+- Exceptions: In templates, from Shopware 6.7 the components replaced by Meteor are reported by admin.twig.migration.* instead.
 
 ### Rule `admin.component.deprecated-block`
 
-- Fix: Override the block the deprecation note names instead.
+- Fix: Override the block the deprecation note names instead. A block that only the template branch without the feature flag of the next major has is removed with that major: look in the new branch for the block that replaces it, and override both while the extension supports both versions.
+- Exceptions: Every block of a deprecated component is reported.
 
 ### Rule `admin.component.not-found`
 
@@ -518,6 +519,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.component.missing-required-prop` | warning | yes |
 | `admin.component.model-not-assignable` | warning | yes |
 | `admin.component.model-type` | warning | yes |
+| `admin.component.replaced-api` | warning | yes |
 | `admin.component.static-prop-type` | warning | yes |
 | `admin.component.unknown-event` | warning | yes |
 | `admin.component.unknown-model` | warning | yes |
@@ -552,6 +554,11 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 - Fix: Bind a value of the type the component's model expects.
 - Exceptions: Not reported when the type of the expression is unknown.
+
+### Rule `admin.component.replaced-api`
+
+- Fix: Use what the message names. A quick fix renames or removes the attribute, turns the label slot into a prop, or the <option> elements into the options prop.
+- Exceptions: A mt-* component ignores the props, events and slots that only the sw-* component it replaced had. Nothing is reported that the component of the project still has.
 
 ### Rule `admin.component.static-prop-type`
 
