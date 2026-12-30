@@ -118,6 +118,65 @@ pub fn javascript_deprecation(node: &SyntaxNode) -> String {
     String::new()
 }
 
+/// The deprecation note of a component: the JSDoc of its export, else the
+/// `deprecated` option, else the note inside `useMeteorComponent()`. The
+/// wrappers that choose between an old `sw-*` component and its Meteor
+/// replacement only announce the end of the old one there.
+pub fn component_deprecation(export: &SyntaxNode, object: Option<&SyntaxNode>) -> String {
+    let documented = javascript_deprecation(export);
+    let Some(object) = object.filter(|_| documented.is_empty()) else {
+        return documented;
+    };
+    let option = component_deprecated_option(object);
+    if !option.is_empty() {
+        return option;
+    }
+    jsquery::property(object, "computed")
+        .and_then(|computed| jsquery::property_value(&computed))
+        .and_then(|computed| jsquery::property(&computed, "useMeteorComponent"))
+        .and_then(|property| {
+            property
+                .descendants_with_tokens()
+                .filter_map(swlsp_syntax::rowan::NodeOrToken::into_token)
+                .filter(|token| {
+                    matches!(
+                        token.kind(),
+                        jssyntax::TK_BLOCK_COMMENT | jssyntax::TK_LINE_COMMENT
+                    )
+                })
+                .map(|token| parse_javascript_deprecation(token.text()))
+                .find(|note| !note.is_empty())
+        })
+        .unwrap_or_default()
+}
+
+/// `deprecated: { version: 'v6.8.0.0', comment: '…' }` in the form of a
+/// `@deprecated` note.
+fn component_deprecated_option(object: &SyntaxNode) -> String {
+    let Some(value) = jsquery::property(object, "deprecated")
+        .and_then(|property| jsquery::property_value(&property))
+    else {
+        return String::new();
+    };
+    let text = |name: &str| {
+        jsquery::property(&value, name)
+            .and_then(|property| jsquery::property_value(&property))
+            .filter(|value| value.kind() == jssyntax::JS_STRING)
+            .map(|value| jsquery::string_value(&value))
+            .unwrap_or_default()
+    };
+    let (version, comment) = if value.kind() == jssyntax::JS_STRING {
+        (jsquery::string_value(&value), String::new())
+    } else {
+        (text("version"), text("comment"))
+    };
+    match (version.is_empty(), comment.is_empty()) {
+        (true, _) => comment,
+        (false, true) => format!("tag:{version}"),
+        (false, false) => format!("tag:{version} - {comment}"),
+    }
+}
+
 /// The public description from the leading JSDoc of a declaration.
 pub fn javascript_documentation(node: &SyntaxNode) -> String {
     for token in leading_trivia_tokens(node) {

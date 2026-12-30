@@ -3,9 +3,11 @@
 //! Immutable Twig CST nodes are compiled to lossless source edits; callers
 //! decide whether to expose those edits as an LSP quick fix.
 
+mod empty_state;
 mod entities;
 mod html;
 mod leftovers;
+mod radio_field;
 
 use std::collections::HashMap;
 
@@ -55,6 +57,11 @@ pub struct Rule {
     pub target_tag: &'static str,
     /// What to do instead and what to review (`use mt-switch and review …`).
     pub advice: &'static str,
+    /// The first Shopware release that registers the target components.
+    pub since: (i64, i64, i64),
+    /// Whether the migration leaves something out that the project may use,
+    /// so it needs a look at the result.
+    pub needs_review: bool,
 }
 
 impl Rule {
@@ -86,6 +93,8 @@ const fn rule(
         source_tag,
         target_tag,
         advice,
+        since: (6, 7, 0),
+        needs_review: false,
     }
 }
 
@@ -199,6 +208,26 @@ static RULES: &[Rule] = &[
         "mt-floating-ui",
         "use mt-floating-ui",
     ),
+    Rule {
+        since: (6, 7, 1),
+        ..rule(
+            "empty-state",
+            "sw-empty-state",
+            "mt-empty-state",
+            "use mt-empty-state (from Shopware 6.7.1) and review its description and icon",
+        )
+    },
+    Rule {
+        since: (6, 7, 18),
+        needs_review: true,
+        ..rule(
+            "radio-field",
+            "sw-radio-field",
+            "mt-radio-group-root",
+            "use mt-radio-group-root (from Shopware 6.7.18) and review the descriptions and \
+             help texts of the options",
+        )
+    },
 ];
 
 /// Every migration rule in declaration order.
@@ -216,8 +245,9 @@ pub fn rule_for_tag(tag: &str) -> Option<&'static Rule> {
 
 /// Creates a local, lossless migration for one complete HTML tag. Returns
 /// [`MigrationError::Unsafe`] when the legacy API carries behavior for which
-/// the target component has no deterministic equivalent.
-pub fn compile(source: &str, node: &SyntaxNode, rule: &Rule) -> Result<Vec<Edit>> {
+/// the target component has no deterministic equivalent. `path` is the file
+/// or URI of the template.
+pub fn compile(source: &str, node: &SyntaxNode, rule: &Rule, path: &str) -> Result<Vec<Edit>> {
     let Some(tag) = HtmlTag::cast(node.clone()) else {
         return Err(MigrationError::Invalid(format!(
             "compile {}: expected complete HTML tag",
@@ -235,6 +265,12 @@ pub fn compile(source: &str, node: &SyntaxNode, rule: &Rule) -> Result<Vec<Edit>
         )));
     }
     let mut editor = TagEditor::new(source, tag)?;
+    if rule.id == "radio-field" {
+        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let name = file.split('.').next().unwrap_or_default();
+        radio_field::migrate(&mut editor, name)?;
+        return editor.finish();
+    }
     editor.rename_tag(rule.target_tag)?;
     compile_rule(&mut editor, rule.id)?;
     editor.finish()
@@ -331,6 +367,7 @@ fn compile_rule(editor: &mut TagEditor<'_>, id: &str) -> Result<()> {
             editor.migrate_slot_props(&[("label", SlotPolicy::ToProp)])
         }
         "popover" => migrate_popover(editor),
+        "empty-state" => empty_state::migrate(editor),
         _ => Err(MigrationError::Invalid(format!(
             "unknown Administration Twig migration {id:?}"
         ))),
@@ -551,6 +588,33 @@ impl<'s> TagEditor<'s> {
         self.builder.replace_range(name.text_range(), target)?;
         if let Some(name) = self.tag.ending_tag().and_then(|ending| ending.name()) {
             self.builder.replace_range(name.text_range(), target)?;
+        }
+        Ok(())
+    }
+
+    fn root(&self) -> SyntaxNode {
+        let tag = self.tag.syntax();
+        tag.ancestors().last().unwrap_or_else(|| tag.clone())
+    }
+
+    /// The attribute that passes the prop `name`, in any of its spellings.
+    fn prop_key(&self, name: &str) -> Option<String> {
+        self.attrs
+            .keys()
+            .find(|key| {
+                let key = key.strip_prefix("v-bind").unwrap_or(key);
+                let key = key.strip_prefix(':').unwrap_or(key);
+                key.replace('-', "").eq_ignore_ascii_case(name)
+            })
+            .cloned()
+    }
+
+    /// `v-bind="object"` and `:[name]` may pass any prop.
+    fn reject_dynamic_props(&self) -> Result<()> {
+        let dynamic =
+            |key: &String| key == "v-bind" || key.starts_with(":[") || key.starts_with("v-bind:[");
+        if self.attrs.keys().any(dynamic) {
+            return Err(unsafe_("the props of a dynamic binding are not known"));
         }
         Ok(())
     }

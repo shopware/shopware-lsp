@@ -362,15 +362,14 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
     if !effective_fail_on.is_empty() && !effective_fail_on.eq_ignore_ascii_case("off") {
         fail_on = diagnostic_severity(&effective_fail_on)?;
     }
-    let github_workspace = runner.options.github_workspace.as_deref();
+    let github = runner.options.github.as_ref();
     let format = Format::parse(
         flags.format.as_deref(),
         runner.out.is_terminal(),
-        github_workspace.is_some(),
+        github.is_some(),
     )?;
     let display_paths = match format {
-        // GitHub resolves annotation paths against the checkout.
-        Format::Github => DisplayPaths::below(github_workspace, &session.root),
+        Format::Github => DisplayPaths::for_github(github, &session.root),
         Format::Pretty | Format::Concise => DisplayPaths::new(&session.root),
     };
     let mut report = Report::new(format, runner.color.style(&runner.out), display_paths);
@@ -471,7 +470,8 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
         }
     });
     status.finish();
-    let mut notices = session.take_notices();
+    let mut notices = crate::dependencies::notices(&session.root, &paths);
+    notices.extend(session.take_notices());
     notices.extend(only.iter().flat_map(Selection::notices));
     let _ = session.close();
     if let Some(error) = write_error {
@@ -481,6 +481,13 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
         errors.sort();
         let messages: Vec<String> = errors.into_iter().map(|(_, message)| message).collect();
         return Err(CliError::fail(messages.join("\n")));
+    }
+    // They explain the findings, so the JSON report gets them too.
+    for notice in notices {
+        runner.write_err(&format!(
+            "{} {notice}\n",
+            err_style.paint(crate::terminal::CYAN, "note:")
+        ))?;
     }
     if runner.json {
         runner.write_json(&findings)?;
@@ -499,12 +506,6 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
     }
     // The summary goes to stderr: stdout stays one finding per line for
     // whatever reads the concise report.
-    for notice in notices {
-        runner.write_err(&format!(
-            "{} {notice}\n",
-            err_style.paint(crate::terminal::CYAN, "note:")
-        ))?;
-    }
     runner.write_err(&report.summary(err_style, total, started.elapsed()))?;
     if let Some(text) = report.fixes(err_style, fixed) {
         runner.write_err(&text)?;

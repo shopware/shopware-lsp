@@ -256,6 +256,23 @@ pub fn twig_vue_member_called_after(
     cursor < expression_end && content[cursor] == b'('
 }
 
+/// The source ranges of the JavaScript in every evaluated Vue expression of
+/// `root`: values of `:`, `@` and `v-` attributes and the inside of `{{ }}`.
+pub fn twig_vue_expression_source_ranges(root: &SyntaxNode, content: &str) -> Vec<TextRange> {
+    twig_vue_expression_spans(root)
+        .into_iter()
+        .filter_map(|(range, _)| {
+            let text = content.get(range.start().into()..range.end().into())?;
+            let Some(inner) = text.strip_prefix("{{") else {
+                return Some(range);
+            };
+            let start = range.start() + TextSize::from(2);
+            let inner = inner.strip_suffix("}}").unwrap_or(inner);
+            Some(TextRange::at(start, TextSize::of(inner)))
+        })
+        .collect()
+}
+
 /// Collects `(scan_range, expression_range)` spans for every evaluated Vue
 /// expression in `root` in a single pass, avoiding per-offset CST lookups on
 /// non-expression HTML/Twig content.
