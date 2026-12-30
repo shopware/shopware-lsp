@@ -61,6 +61,23 @@ const PAGE: &str = r#"{% import 'storefront/macros.html.twig' as macros %}
 {% endblock %}
 "#;
 
+/// Outside `src`, whose Shopware constraint one of the changes lowers.
+const COOKIE_PROVIDER: &str = r"<?php
+namespace Acme;
+
+use Shopware\Storefront\Framework\Cookie\CookieProviderInterface;
+
+class CookieProvider implements CookieProviderInterface
+{
+    public function __construct(private CookieProviderInterface $inner) {}
+
+    public function getCookieGroups(): array
+    {
+        return array_merge($this->inner->getCookieGroups(), [['snippet_name' => 'acme.name', 'cookie' => 'acme']]);
+    }
+}
+";
+
 /// The indexed files, their initial content (`None`: created by the change)
 /// and the version each change writes.
 const CHANGES: [(&str, Option<&str>, &str); 19] = [
@@ -94,7 +111,7 @@ const CHANGES: [(&str, Option<&str>, &str); 19] = [
     (
         "src/Resources/config/services.xml",
         Some("<container><services/></container>\n"),
-        "<container><services><service id=\"acme.greeter\" class=\"Acme\\Greeter\"/></services></container>\n",
+        "<container><services><service id=\"acme.greeter\" class=\"Acme\\Greeter\"/><service id=\"Acme\\CookieProvider\" decorates=\"Shopware\\Storefront\\Framework\\Cookie\\CookieProviderInterface\"><argument type=\"service\" id=\".inner\"/></service></services></container>\n",
     ),
     (
         "src/Greeter.php",
@@ -244,6 +261,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "<?php\nnamespace Acme;\nclass AcmePlugin {}\n",
     );
     write_file(root, "src/Consumer.php", CONSUMER);
+    write_file(root, "lib/CookieProvider.php", COOKIE_PROVIDER);
     write_file(root, "Other.php", "<?php readonly class Other {}");
     write_file(
         root,
@@ -296,6 +314,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
     let uris = [
         open(&client, root, "src/Consumer.php"),
         open(&client, root, "Other.php"),
+        open(&client, root, "lib/CookieProvider.php"),
         open(&client, root, "composer.json"),
         open(&client, root, "src/Resources/snippet/acme.en-GB.json"),
         open(&client, root, "src/Migration/Migration1700000000.php"),
@@ -392,6 +411,7 @@ fn inspections_declaring_inputs_report_the_same_while_their_revision_is_unchange
         "php.semantic",
         "shopware.admin.route_privilege",
         "shopware.snippet_collisions",
+        "shopware.migration.cookie_provider",
         "shopware.store_composer",
         "shopware.migration_step.timestamps",
         "scss.mixin",
