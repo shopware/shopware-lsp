@@ -190,7 +190,8 @@ pub fn object_argument(node: &SyntaxNode, index: usize) -> Option<SyntaxNode> {
 // -- strings --------------------------------------------------------------
 
 pub fn string_at(node: &SyntaxNode) -> Option<SyntaxNode> {
-    ancestor_or_self(node, JS_STRING)
+    // An ancestor can only be a template string with `node` in its `${…}`.
+    (node.kind() == JS_STRING).then(|| node.clone())
 }
 
 /// The content of the string literal at `node` without its quotes (a missing
@@ -199,12 +200,11 @@ pub fn string_value(node: &SyntaxNode) -> String {
     let Some(string) = string_at(node) else {
         return String::new();
     };
-    let green = string.green();
-    let Some(text) = first_string_token_text(&green) else {
+    let Some((_, text)) = string_literal(&string) else {
         return String::new();
     };
     let Some(quote @ ('\'' | '"' | '`')) = text.chars().next() else {
-        return text.to_owned();
+        return text;
     };
     let inner = &text[1..];
     inner.strip_suffix(quote).unwrap_or(inner).to_owned()
@@ -457,27 +457,6 @@ fn call_method_is(call: &SyntaxNode, expected: &str) -> bool {
     false
 }
 
-fn first_string_token_text(node: &GreenNodeData) -> Option<&str> {
-    let string_raw = SyntaxKind(TK_STRING.0);
-    let template_raw = SyntaxKind(TK_TEMPLATE.0);
-    for element in node.children() {
-        match element {
-            NodeOrToken::Token(token)
-                if token.kind() == string_raw || token.kind() == template_raw =>
-            {
-                return Some(token.text());
-            }
-            NodeOrToken::Node(child) => {
-                if let Some(found) = first_string_token_text(child) {
-                    return Some(found);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn first_non_trivia_token_text(node: &GreenNodeData) -> Option<&str> {
     let mut stack = vec![node.children()];
     while let Some(children) = stack.last_mut() {
@@ -590,14 +569,31 @@ fn unquoted_range(range: swlsp_syntax::TextRange, text: &str) -> swlsp_syntax::T
     swlsp_syntax::TextRange::new(start, end)
 }
 
+/// The range and text of the first string in `node`, with its quotes. A
+/// template string includes the code in its `${…}`.
+pub fn string_literal(node: &SyntaxNode) -> Option<(swlsp_syntax::TextRange, String)> {
+    let token = node
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| matches!(token.kind(), TK_STRING | TK_TEMPLATE | TK_TEMPLATE_START))?;
+    if token.kind() != TK_TEMPLATE_START {
+        return Some((token.text_range(), token.text().to_owned()));
+    }
+    let literal = token.parent()?;
+    let start = token.text_range().start();
+    let offset = usize::from(start - literal.text_range().start());
+    let text = literal.text_string()[offset..].trim_end().to_owned();
+    Some((
+        swlsp_syntax::TextRange::at(start, swlsp_syntax::TextSize::of(text.as_str())),
+        text,
+    ))
+}
+
 /// The byte range of the unquoted contents of the JavaScript string at `node`,
 /// matching [`string_value`].
 pub fn string_content_range(node: &SyntaxNode) -> Option<swlsp_syntax::TextRange> {
-    let token = string_at(node)?
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|token| matches!(token.kind(), TK_STRING | TK_TEMPLATE))?;
-    Some(unquoted_range(token.text_range(), token.text()))
+    let (range, text) = string_literal(&string_at(node)?)?;
+    Some(unquoted_range(range, &text))
 }
 
 #[cfg(test)]

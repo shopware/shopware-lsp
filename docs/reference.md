@@ -2526,6 +2526,9 @@ own use of a variable is only known when its styles are in the workspace.
   other extensions add under `extensions`. The type of the member has to be
   known, for example from a repository created with a name (`create('product')`)
   or from an association (`create(this.product.media.entity)`)
+- The code in the `${…}` of a JavaScript template string is code like any other:
+  `${this.product.name}` completes, explains itself on hover, leads to its
+  definition, and counts as a use in Find References, rename and inspections
 - A prop declared only as `Object` or `Array` has the type of what the parent
   templates pass (`<sw-order-user-card :order="order">`), followed up to three
   parents up and through `v-for`. The parents have to agree, and at least half

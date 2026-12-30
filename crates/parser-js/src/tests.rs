@@ -500,3 +500,83 @@ fn incomplete_switch_cases_are_lossless() {
         assert_eq!(parse(source).root().text().to_string(), source);
     }
 }
+
+#[test]
+fn template_strings_hold_the_code_in_their_interpolations() {
+    let root = parse_clean(
+        "call(`a ${this.product.name} b ${ok ? `<${'x'}>` : { a: '}' }.a} \\${no} $ {c}`, `plain`, last);",
+    );
+    let strings = nodes(&root, JS_STRING);
+    assert_eq!(
+        strings.iter().map(query::string_value).collect::<Vec<_>>(),
+        [
+            "a ${this.product.name} b ${ok ? `<${'x'}>` : { a: '}' }.a} \\${no} $ {c}",
+            "<${'x'}>",
+            "x",
+            "}",
+            "plain",
+        ]
+    );
+    let call = &nodes(&root, JS_CALL_EXPRESSION)[0];
+    assert_eq!(query::arguments(call).len(), 3);
+    let member = &nodes(&root, JS_MEMBER_EXPRESSION)[0];
+    assert_eq!(member.text(), "this.product.name");
+    // Code in a template string is no string itself.
+    assert!(query::string_at(member).is_none());
+    let range = query::string_content_range(&strings[0]).unwrap();
+    assert_eq!(
+        &root.text().to_string()[range],
+        query::string_value(&strings[0])
+    );
+}
+
+#[test]
+fn incomplete_interpolations_stay_inside_their_template_string() {
+    for typed in [
+        "${}",
+        "${this.}",
+        "${this.$t(}",
+        "${[a, }",
+        "${a +}",
+        "${(a}",
+        "${a ? b}",
+        "${a b}",
+        "${function () { return 1; }}",
+        "${a.replace(/[}`]/g, '')}",
+        "${/* } */ a}",
+    ] {
+        let source = format!("export default {{ a() {{ x(`<${{b}}{typed}>`); }}, after: 1 }};");
+        let root = parse(&source).root();
+        assert_eq!(root.text().to_string(), source);
+        let object = nodes(&root, JS_EXPORT_DEFAULT)[0]
+            .children()
+            .find(|child| child.kind() == JS_OBJECT)
+            .unwrap();
+        assert_eq!(query::properties(&object).len(), 2, "{typed}");
+    }
+}
+
+#[test]
+fn unclosed_interpolations_are_lossless() {
+    // While `${` is typed, the template string still ends at its backtick.
+    let source = "export default { a() { x(`<${this.`); }, after: 1 };";
+    let root = parse(source).root();
+    assert_eq!(root.text().to_string(), source);
+    assert_eq!(nodes(&root, JS_METHOD).len(), 1);
+    assert_eq!(query::string_value(&nodes(&root, JS_STRING)[0]), "<${this.");
+    let nested = "`${".repeat(50_000);
+    let open = "`${a` ".repeat(20_000);
+    for source in [
+        "`",
+        "`${",
+        "`${a",
+        "`${`",
+        "`\\",
+        "`${'",
+        "type A = `a${B}c`;",
+        &nested,
+        &open,
+    ] {
+        assert_eq!(parse(source).root().text().to_string(), source);
+    }
+}

@@ -12,7 +12,7 @@ use swlsp_parser_js::{
     syntax::{
         JS_ARGUMENT_LIST, JS_ARRAY, JS_IMPORT_STATEMENT, JS_OBJECT, JS_PROGRAM, JS_STRING,
         TK_CLOSE_BRACKET, TK_CLOSE_PAREN, TK_COMMA, TK_KEYWORD, TK_OPEN_BRACE, TK_OPEN_BRACKET,
-        TK_OPERATOR, TK_QUESTION, TK_TEMPLATE,
+        TK_OPERATOR, TK_QUESTION, TK_TEMPLATE_START,
     },
 };
 use swlsp_shopware_dal as dal;
@@ -339,7 +339,7 @@ fn is_static_string(node: &SyntaxNode) -> bool {
     !node
         .children_with_tokens()
         .filter_map(NodeOrToken::into_token)
-        .any(|token| token.kind() == TK_TEMPLATE && token.text().contains("${"))
+        .any(|token| token.kind() == TK_TEMPLATE_START)
 }
 
 // A binary or conditional expression can have a literal as its first CST
