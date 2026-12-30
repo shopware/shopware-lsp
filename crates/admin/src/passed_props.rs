@@ -1,5 +1,8 @@
 //! The type of a prop declared only as `Object` or `Array`, read from what
-//! parent templates pass: `<sw-order-user-card :order="order">`.
+//! parent templates pass: `<sw-order-user-card :order="order">`. The parent of
+//! a routed component is the one with the `<router-view>`.
+
+use std::sync::Arc;
 
 use crate::*;
 
@@ -31,32 +34,50 @@ impl AdminComponentIndexer {
             return Ok(Vec::new());
         }
         let mut votes: BTreeMap<&str, PropVotes> = BTreeMap::new();
-        let sources = self.passed_props.get_values_with_paths(&component.name)?;
-        for (template_path, passed) in &sources {
-            let mut passed: Vec<(&str, &VuePassedProp)> = passed
+        let mut collect =
+            |owner: &str, template_path: &str, passed: &VuePassedProps| -> IndexResult<()> {
+                let owner = self.effective_component_at(owner, &mut HashSet::new(), level - 1)?;
+                for prop in &passed.props {
+                    let Some(name) = open.iter().find(|name| **name == prop.name) else {
+                        continue;
+                    };
+                    let votes = votes.entry(name).or_default();
+                    votes.total += 1;
+                    if let Some(owner) = &owner
+                        && let Some(type_) = self.passed_type(owner, template_path, prop)?
+                    {
+                        votes.known.push(type_);
+                    }
+                }
+                Ok(())
+            };
+        let passes_open = |passed: &VuePassedProps| {
+            passed
                 .props
                 .iter()
-                .filter_map(|prop| {
-                    let name = open.iter().find(|name| **name == prop.name)?;
-                    Some((*name, prop))
-                })
-                .collect();
-            if passed.is_empty() {
+                .any(|prop| open.contains(&prop.name.as_str()))
+        };
+        for (template_path, passed) in &self.passed_props.get_values_with_paths(&component.name)? {
+            if !passes_open(passed) {
                 continue;
             }
             let owner = self.template_owner(template_path)?;
             // A recursive component passes on what it got.
-            if owner == component.name {
-                continue;
+            if owner != component.name {
+                collect(&owner, template_path, passed)?;
             }
-            let owner = self.effective_component_at(&owner, &mut HashSet::new(), level - 1)?;
-            for (name, prop) in passed.drain(..) {
-                let votes = votes.entry(name).or_default();
-                votes.total += 1;
-                if let Some(owner) = &owner
-                    && let Some(type_) = self.passed_type(owner, template_path, prop)?
-                {
-                    votes.known.push(type_);
+        }
+        let hosts = self.route_hosts()?;
+        if let Some(hosts) = hosts.get(&camel_to_kebab(&component.name)) {
+            for (template_path, passed) in &self.passed_props.get_values_with_paths(ROUTER_VIEW)? {
+                if !passes_open(passed) {
+                    continue;
+                }
+                let template_owner = self.template_owner(template_path)?;
+                for host in hosts {
+                    if self.component_is_or_extends(host, &template_owner)? {
+                        collect(host, template_path, passed)?;
+                    }
                 }
             }
         }
@@ -64,6 +85,62 @@ impl AdminComponentIndexer {
             .into_iter()
             .filter_map(|(prop, votes)| votes.result(prop))
             .collect())
+    }
+
+    /// The components whose `<router-view>` renders a component, by the name
+    /// of the rendered one: `sw.customer.detail` for `sw.customer.detail.base`.
+    fn route_hosts(&self) -> IndexResult<Arc<HashMap<String, BTreeSet<String>>>> {
+        let epoch = {
+            let cache = read_lock(&self.effective_cache);
+            if let Some(hosts) = &cache.route_hosts {
+                return Ok(hosts.clone());
+            }
+            cache.epoch
+        };
+        let routes = self.get_all_module_routes()?;
+        let mut by_name: HashMap<&str, Vec<&str>> = HashMap::new();
+        for route in routes.iter().filter(|route| !route.component.is_empty()) {
+            by_name
+                .entry(route.name.as_str())
+                .or_default()
+                .push(&route.component);
+        }
+        let mut hosts: HashMap<String, BTreeSet<String>> = HashMap::new();
+        for route in routes.iter().filter(|route| !route.component.is_empty()) {
+            let parents = route
+                .name
+                .rsplit_once('.')
+                .and_then(|(parent, _)| by_name.get(parent));
+            for parent in parents.into_iter().flatten() {
+                hosts
+                    .entry(camel_to_kebab(&route.component))
+                    .or_default()
+                    .insert(camel_to_kebab(parent));
+            }
+        }
+        let hosts = Arc::new(hosts);
+        let mut cache = write_lock(&self.effective_cache);
+        if cache.epoch == epoch {
+            cache.route_hosts = Some(hosts.clone());
+        }
+        Ok(hosts)
+    }
+
+    /// Whether `name` renders the template of `ancestor`, its own or one it
+    /// inherits: `sw-customer-create` extends `sw-customer-detail`.
+    fn component_is_or_extends(&self, name: &str, ancestor: &str) -> IndexResult<bool> {
+        let mut name = name.to_owned();
+        let mut seen = HashSet::new();
+        while !name.is_empty() && seen.insert(name.clone()) {
+            if name == ancestor {
+                return Ok(true);
+            }
+            name = self
+                .effective_component_at(&name, &mut HashSet::new(), 0)?
+                .map(|component| component.extends_component.clone())
+                .unwrap_or_default();
+        }
+        Ok(false)
     }
 
     /// The component `template_path` belongs to, empty when unknown.
@@ -107,7 +184,7 @@ impl AdminComponentIndexer {
             Some(owner),
         )?;
         let type_ = without_vue_nullish_type(&resolved.type_);
-        if !found || is_open_prop_type(&type_) || !is_object_type(&type_) {
+        if !found || is_open_prop_type(type_.trim_end_matches("[]")) || !is_object_type(&type_) {
             return Ok(None);
         }
         let shape = self.resolve_vue_type(&type_, &resolved.context_path, &[])?;

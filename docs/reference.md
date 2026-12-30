@@ -2529,10 +2529,11 @@ own use of a variable is only known when its styles are in the workspace.
 - A prop declared only as `Object` or `Array` has the type of what the parent
   templates pass (`<sw-order-user-card :order="order">`), followed up to three
   parents up and through `v-for`. The parents have to agree, and at least half
-  of the values have to be known; otherwise the prop stays untyped. Values
-  passed by a `<router-view>`, by a slot prop or only in JavaScript are not
-  followed, and open parent templates count as last saved. Members of such a
-  prop are never reported as unknown
+  of the values have to be known; otherwise the prop stays untyped. The
+  parent of a routed component is the one whose `<router-view>` renders it.
+  Values passed by a slot prop or only in JavaScript are not followed, and open
+  parent templates count as last saved. Members of such a prop are never
+  reported as unknown
 - The slot prop `item` of a list component (`sw-data-grid`, `sw-entity-listing`,
   `sw-entity-single-select`, your own) has the type of what the template passes
   to it: the entries of `data-source`, `items`, `collection`, `entity-collection`

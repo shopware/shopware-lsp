@@ -34,6 +34,9 @@ pub struct VuePassedPropAlias {
 /// The passed props of a template by the tag name of the component.
 pub type TemplatePassedProps = BTreeMap<String, VuePassedProps>;
 
+/// The key of what a template passes to whatever its `<router-view>` renders.
+pub const ROUTER_VIEW: &str = "router-view";
+
 /// Adds what one starting tag passes. `bindings` and `slots` are those of the
 /// whole template.
 pub(crate) fn collect_passed_props(
@@ -42,7 +45,14 @@ pub(crate) fn collect_passed_props(
     bindings: &[TwigVueBinding],
     slots: &[TwigScopedSlot],
 ) {
-    let Some(component) = tag.name().filter(|name| is_component_tag(name.text())) else {
+    let Some(component) = tag.name() else {
+        return;
+    };
+    let component = if is_component_tag(component.text()) {
+        component.text().to_owned()
+    } else if component.text() == "component" && renders_route(tag, slots) {
+        ROUTER_VIEW.to_owned()
+    } else {
         return;
     };
     for attribute in tag.attributes() {
@@ -67,11 +77,33 @@ pub(crate) fn collect_passed_props(
             expression,
             aliases,
         };
-        let props = &mut result.entry(component.text().to_owned()).or_default().props;
+        let props = &mut result.entry(component.clone()).or_default().props;
         if !props.contains(&passed) {
             props.push(passed);
         }
     }
+}
+
+/// Whether the tag is the `<component :is="Component">` of
+/// `<router-view v-slot="{ Component }">`.
+fn renders_route(tag: &twigast::HtmlStartingTag, slots: &[TwigScopedSlot]) -> bool {
+    tag.attributes().any(|attribute| {
+        let name = twigquery::html_attribute_name(attribute.syntax()).unwrap_or_default();
+        if name != ":is" && name != "v-bind:is" {
+            return false;
+        }
+        let Some((value, range)) = static_html_attribute_value_range(&attribute) else {
+            return false;
+        };
+        let Some(path) = vue_static_template_expression(&value) else {
+            return false;
+        };
+        twig_scoped_slots_at_offset_impl(slots, u32::from(range.start()))
+            .last()
+            .is_some_and(|slot| {
+                slot.component_name == ROUTER_VIEW && router_view_component_path(slot, &path)
+            })
+    })
 }
 
 fn bound_prop(attribute: &twigast::HtmlAttribute) -> Option<String> {
@@ -82,7 +114,7 @@ fn bound_prop(attribute: &twigast::HtmlAttribute) -> Option<String> {
         None if name.starts_with(':') || name.starts_with("v-bind:") => normalize_prop_name(&name),
         None => return None,
     };
-    (!prop.is_empty()).then_some(prop)
+    (!prop.is_empty() && prop != "is").then_some(prop)
 }
 
 /// Literals are no entity, and most bound attributes are one.
@@ -181,6 +213,24 @@ mod tests {
                 row("sw-card", "modelValue", "model", &[]),
                 row("sw-card", "sum", "", &[]),
             ]
+        );
+    }
+
+    #[test]
+    fn collects_what_a_router_view_passes() {
+        for source in [
+            r#"<router-view :order="order" />"#,
+            r#"<router-view v-slot="{ Component }"><component :is="Component" :order="order" /></router-view>"#,
+            r#"<router-view v-slot="{ Component: View }"><component :is="View" :order="order" /></router-view>"#,
+            r#"<router-view><template #default="slot"><component :is="slot.Component" :order="order" /></template></router-view>"#,
+        ] {
+            assert_eq!(passed(source), [row(ROUTER_VIEW, "order", "order", &[])]);
+        }
+        assert_eq!(
+            passed(
+                r#"<router-view v-slot="{ Component }"><component :is="other" :order="order" /></router-view>"#
+            ),
+            []
         );
     }
 
