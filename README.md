@@ -193,7 +193,9 @@ pull request when you run the following step.
 ```
 
 The exit code is 1 when an error is found. Use `--fail-on warning` to be
-stricter, or `--fail-on off` to only report.
+stricter, or `--fail-on off` to only report. `--format gitlab` writes a GitLab
+Code Quality report. [Checking extensions in CI](docs/ci.md) has complete
+examples for GitHub, GitLab and Bitbucket.
 
 Commands that change files preview a diff and write only when asked. Run
 `shopware-lsp help` for every command, and see the

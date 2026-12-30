@@ -369,11 +369,20 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
         github.is_some(),
     )?;
     let display_paths = match format {
-        Format::Github => DisplayPaths::for_github(github, &session.root),
+        Format::Github => DisplayPaths::for_ci(github, &session.root),
+        Format::Gitlab => DisplayPaths::for_ci(runner.options.gitlab.as_ref(), &session.root),
         Format::Pretty | Format::Concise => DisplayPaths::new(&session.root),
     };
-    let mut report = Report::new(format, runner.color.style(&runner.out), display_paths);
     let err_style = runner.color.style(&runner.err_out);
+    // Standard output is the GitLab report, usually redirected to a file, so
+    // the readable findings go where the summary goes.
+    let gitlab = format == Format::Gitlab;
+    let style = if gitlab {
+        err_style
+    } else {
+        runner.color.style(&runner.out)
+    };
+    let mut report = Report::new(format, style, display_paths);
     let mut status = runner.status("Checking…");
     if status.is_live() {
         // The live line replaced the one `connect` showed while indexing.
@@ -461,7 +470,13 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
                 if text.is_empty() || write_error.is_some() {
                     continue;
                 }
-                if let Err(error) = status.suspend(|| runner.write_text(&text)) {
+                if let Err(error) = status.suspend(|| {
+                    if gitlab {
+                        runner.write_err(&text)
+                    } else {
+                        runner.write_text(&text)
+                    }
+                }) {
                     // Nobody reads the report any more: stop checking.
                     write_error = Some(error);
                     next.store(paths.len(), Ordering::Relaxed);
@@ -506,6 +521,9 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
     }
     // The summary goes to stderr: stdout stays one finding per line for
     // whatever reads the concise report.
+    if gitlab {
+        runner.write_text(&report.gitlab()?)?;
+    }
     runner.write_err(&report.summary(err_style, total, started.elapsed()))?;
     if let Some(text) = report.fixes(err_style, fixed) {
         runner.write_err(&text)?;
