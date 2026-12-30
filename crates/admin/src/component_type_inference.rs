@@ -302,6 +302,16 @@ fn with_awaited(
     value
 }
 
+/// `….create('product')` and what follows it.
+fn repository_member_chain(expression: &str) -> Option<(&str, Vec<VueStaticExpressionSegment>)> {
+    let open = expression.find(".create(")? + ".create".len();
+    let close = matching_slot_delimiter(expression, open, b'(', b')')?;
+    let repository = &expression[..=close];
+    vue_repository_entity_argument(repository)?;
+    let (segments, end) = vue_static_expression_segments(expression, close + 1)?;
+    (!segments.is_empty() && expression[end..].trim().is_empty()).then_some((repository, segments))
+}
+
 impl AdminComponentIndexer {
     pub(crate) fn resolve_component_expression_type(
         &self,
@@ -355,6 +365,20 @@ impl AdminComponentIndexer {
                 resolved(format!("Repository<'{entity}'>"), context_path),
                 true,
             ));
+        }
+        if let Some((repository, segments)) = repository_member_chain(&expression) {
+            let (repository, found) =
+                self.resolve_component_expression_type(component, repository, context_path)?;
+            if !found {
+                return not_found();
+            }
+            let result = self.resolve_vue_static_type_chain(
+                &repository.type_,
+                context_path,
+                &segments,
+                &[],
+            )?;
+            return Ok(with_awaited(result, awaited));
         }
         if let Some(found) =
             self.resolve_shopware_context_expression_type(&expression, context_path)?
@@ -856,6 +880,20 @@ impl AdminComponentIndexer {
                 && !result_type.is_empty()
             {
                 return Ok(Some(format!("Array<{result_type}>")));
+            }
+        }
+        if segment.name == "then" {
+            // A type other than a promise awaits to itself.
+            let value_type = vue_awaited_type(receiver_type);
+            if value_type != receiver_type.trim()
+                && let Some(result_type) = self.resolve_vue_collection_callback_type(
+                    &segment.arguments,
+                    &value_type,
+                    context_path,
+                )?
+                && !result_type.is_empty()
+            {
+                return Ok(Some(format!("Promise<{}>", vue_awaited_type(&result_type))));
             }
         }
         let result_type = vue_callable_return_type(&member.type_);

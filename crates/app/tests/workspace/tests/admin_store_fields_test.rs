@@ -1,4 +1,5 @@
-//! Entity fields behind Pinia stores and variables in Administration scripts.
+//! Entity fields behind Pinia stores, variables and callback parameters in
+//! Administration scripts.
 
 use super::admin_entity_fields_test::DEFINITIONS;
 use super::support::{TestClient, file_uri, workspace_server, write_file};
@@ -30,7 +31,7 @@ import { NAMED_STORE_ID } from '../named.store';
 const { mapState } = Shopware.Component.getComponentHelper();
 Shopware.Component.register('sw-view', {
     template,
-    data() { return { index: 1 }; },
+    data() { return { index: 1, columns: [{ label: 'a', width: 1 }] }; },
     computed: {
         ...mapState(() => Shopware.Store.get('shopOrder'), ['product', 'currentMaker']),
         ...mapState(() => Shopware.Store.get(NAMED_STORE_ID), { renamed: 'product' }),
@@ -309,5 +310,164 @@ fn code_in_a_store_knows_its_own_members() {
             definition.contains(&format!("\"line\":{line}")),
             "{definition}"
         );
+    });
+}
+
+#[test]
+fn callback_parameters_have_the_type_they_receive() {
+    with_project(|client, admin| {
+        let script = Editor::open(client, &admin.join("view/index.ts"), SCRIPT.to_owned());
+        for (code, present, absent) in [
+            // Every list method, with each parameter.
+            (
+                "this.product.media.forEach((item) => item.|)",
+                "position",
+                "link",
+            ),
+            (
+                "this.product.media.map(item => { return item.| })",
+                "position",
+                "link",
+            ),
+            (
+                "this.product.media.find(async (item) => item.|)",
+                "position",
+                "link",
+            ),
+            (
+                "this.product.media?.some(function (item) { return item.| })",
+                "position",
+                "link",
+            ),
+            (
+                "this.product.media.sort((a, b) => a.position - b.|)",
+                "position",
+                "link",
+            ),
+            (
+                "this.product.media.forEach((item, index) => index.|)",
+                "toFixed",
+                "position",
+            ),
+            (
+                "this.product.media.reduce((sum, item) => sum + item.|, 0)",
+                "position",
+                "link",
+            ),
+            (
+                "this.product.media.reduce((sum, item) => sum.|, '')",
+                "trim",
+                "position",
+            ),
+            (
+                "this.product.media.forEach(({ position }) => position.|)",
+                "toFixed",
+                "link",
+            ),
+            // Lists behind other expressions.
+            (
+                "(this.product.media ?? []).forEach((item) => item.|)",
+                "position",
+                "link",
+            ),
+            (
+                "[...this.product.media].reverse().forEach((item) => item.|)",
+                "position",
+                "link",
+            ),
+            (
+                "this.product.media.filter((a) => a.id).map((item) => item.|)",
+                "position",
+                "link",
+            ),
+            (
+                "Object.values(this.product.media).forEach((item) => item.|)",
+                "position",
+                "link",
+            ),
+            (
+                "const { media } = this.product; media.map((item) => item.|)",
+                "position",
+                "link",
+            ),
+            (
+                "[{ label: 'a' }].forEach((item) => item.|)",
+                "label",
+                "position",
+            ),
+            (
+                "this.columns.forEach((column) => column.|)",
+                "width",
+                "position",
+            ),
+            (
+                "const all = new Map<string, Entity<'maker'>>(); all.forEach((item) => item.|)",
+                "link",
+                "position",
+            ),
+            (
+                "const all: Record<string, Entity<'maker'>> = {}; Object.entries(all).map(([key, item]) => item.|)",
+                "link",
+                "position",
+            ),
+            (
+                "for (const item of this.product.media) { item.| }",
+                "position",
+                "link",
+            ),
+            // A callback inside another one.
+            (
+                "run.then(() => { this.product.media.map((item) => { const { id } = item; item.| }) })",
+                "position",
+                "link",
+            ),
+            // Promises, also one that a callback returns.
+            (
+                "this.repositoryFactory.create('product').get(id).then((item) => item.|)",
+                "price",
+                "link",
+            ),
+            (
+                "const repository = Shopware.Service('repositoryFactory').create('product'); repository.search(all).then((items) => items.first().|)",
+                "price",
+                "link",
+            ),
+            (
+                "const load: Promise<Entity<'product'>> = run(); load.then((item) => item.maker).then((maker) => maker.|)",
+                "link",
+                "price",
+            ),
+            // Any function whose type says what it passes.
+            (
+                "const bus: { on: (name: string, handler: (item: Entity<'maker'>) => void) => void } = run(); bus.on('a', (item) => item.|)",
+                "link",
+                "price",
+            ),
+        ] {
+            script.check(code, present, absent);
+        }
+        for code in [
+            "run((item) => item.|)",
+            "other.forEach((item) => item.|)",
+            "this.product.media.forEach((item: Other) => item.|)",
+            "this.product.media.forEach((item) => { run((item) => item.|) })",
+            "this.product.media.forEach((item) => { const item = other; item.| })",
+            "this.product.media.forEach(run, (item) => item.|)",
+        ] {
+            assert!(!script.offers(code, "position"), "{code}");
+        }
+        // The innermost variable of a name counts.
+        script.check(
+            "const item = this.product; for (const item of this.product.media) { item.| }",
+            "position",
+            "price",
+        );
+        let definition = script
+            .ask(
+                "definition",
+                "this.product.media.map((item) => item.posi|tion)",
+            )
+            .to_string();
+        assert!(definition.contains("Definitions.php"), "{definition}");
     });
 }

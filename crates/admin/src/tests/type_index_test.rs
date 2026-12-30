@@ -292,12 +292,12 @@ declare namespace EntitySchema {
     let collection_filter = twig_vue_member_named(&collection.members, "filter").expect("filter");
     assert_eq!(
         collection_filter.type_,
-        "(predicate: Function) => Array<Entity<'product'>>"
+        "(predicate: (value: Entity<'product'>, index: number, array: Array<Entity<'product'>>) => boolean) => Array<Entity<'product'>>"
     );
     let collection_find = twig_vue_member_named(&collection.members, "find").expect("find");
     assert_eq!(
         collection_find.type_,
-        "(predicate: Function) => Entity<'product'> | undefined"
+        "(predicate: (value: Entity<'product'>, index: number, array: Array<Entity<'product'>>) => boolean) => Entity<'product'> | undefined"
     );
     assert_eq!(
         vue_iterable_element_type("EntityCollection<'product'> | null"),

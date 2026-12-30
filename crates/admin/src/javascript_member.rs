@@ -80,10 +80,86 @@ impl AdminComponentIndexer {
         variables: usize,
     ) -> IndexResult<Vec<ResolvedVueExpressionType>> {
         let expression = trim_vue_source_expression(expression);
+        let resolved = |type_: String| {
+            vec![ResolvedVueExpressionType {
+                type_,
+                context_path: path.to_owned(),
+                ..Default::default()
+            }]
+        };
+        let asserted = vue_type_assertion(&expression);
+        if !asserted.is_empty() {
+            return Ok(resolved(asserted));
+        }
+        for operator in ["??", "||"] {
+            if let Some((left, right)) = split_vue_top_level_operator(&expression, operator) {
+                let left = self.javascript_expression_types(path, node, &left, variables)?;
+                if !left.is_empty() {
+                    return Ok(left);
+                }
+                return self.javascript_expression_types(path, node, &right, variables);
+            }
+        }
         let (awaited, chain) = match expression.strip_prefix("await ") {
             Some(rest) => (true, rest.trim()),
             None => (false, expression.as_str()),
         };
+        if let Some((method, argument, segments)) = vue_static_object_transform_expression(chain) {
+            // `Object.values(list)`
+            let mut bases = Vec::new();
+            for base in self.javascript_expression_types(path, node, &argument, variables)? {
+                bases.push(ResolvedVueExpressionType {
+                    type_: self.vue_object_transform_result_type(
+                        &method,
+                        &base.type_,
+                        &base.context_path,
+                    )?,
+                    ..base
+                });
+            }
+            if bases.is_empty() {
+                let type_ = self.vue_object_transform_result_type(&method, "", path)?;
+                bases = resolved(type_);
+            }
+            return self.follow_segments(bases, &segments, awaited);
+        }
+        for (open, close) in [(b'(', b')'), (b'[', b']')] {
+            if !chain.as_bytes().starts_with(&[open]) {
+                continue;
+            }
+            // `(await load()).items`, `[...items].sort()`
+            let Some(end) = matching_slot_delimiter(chain, 0, open, close) else {
+                return Ok(Vec::new());
+            };
+            let inner = chain[1..end].trim();
+            let inner = if open == b'(' {
+                Some(inner)
+            } else {
+                inner
+                    .strip_prefix("...")
+                    .filter(|rest| index_slot_top_level(rest, b',').is_none())
+            };
+            let Some((segments, _)) = vue_static_expression_segments(chain, end + 1)
+                .filter(|(_, end)| chain[*end..].trim().is_empty())
+            else {
+                return Ok(Vec::new());
+            };
+            let bases = match inner {
+                Some(inner) => self.javascript_expression_types(path, node, inner, variables)?,
+                None => self.component_script_expression_types(path, &chain[..=end])?,
+            };
+            return self.follow_segments(bases, &segments, awaited);
+        }
+        if let Some(created) = chain.strip_prefix("new ")
+            && let Some(open) = created.find('(')
+            && let Some(close) = matching_slot_delimiter(created, open, b'(', b')')
+            && let Some((segments, _)) = vue_static_expression_segments(created, close + 1)
+                .filter(|(_, end)| created[*end..].trim().is_empty())
+        {
+            // `new Map<string, Entity<'product'>>()`
+            let bases = resolved(created[..open].trim().to_owned());
+            return self.follow_segments(bases, &segments, awaited);
+        }
         let root = leading_javascript_identifier(chain);
         let bases = if root == "this" {
             enclosing_javascript_store(node).map(|(store, _)| vec![store_type(&store, path)])
@@ -99,14 +175,20 @@ impl AdminComponentIndexer {
         else {
             return Ok(Vec::new());
         };
+        self.follow_segments(bases, &segments, awaited)
+    }
+
+    /// The types behind `.a.b()` of each base.
+    fn follow_segments(
+        &self,
+        bases: Vec<ResolvedVueExpressionType>,
+        segments: &[VueStaticExpressionSegment],
+        awaited: bool,
+    ) -> IndexResult<Vec<ResolvedVueExpressionType>> {
         let mut result = Vec::new();
         for base in bases {
-            let (mut resolved, found) = self.resolve_vue_static_type_chain(
-                &base.type_,
-                &base.context_path,
-                &segments,
-                &[],
-            )?;
+            let (mut resolved, found) =
+                self.resolve_vue_static_type_chain(&base.type_, &base.context_path, segments, &[])?;
             if found {
                 if awaited {
                     resolved.type_ = vue_awaited_type(&resolved.type_);
@@ -130,9 +212,25 @@ impl AdminComponentIndexer {
         if !is_static_vue_identifier(name) || matches!(name, "Shopware" | "Store") {
             return Ok(None);
         }
-        let (binding, types) = if let Some((binding, declaration)) =
-            visible_javascript_constant(node, name, &javascript_root(node), None)
-        {
+        let scope = node.ancestors().find_map(|ancestor| {
+            let (position, binding) = if matches!(
+                ancestor.kind(),
+                jssyntax::JS_METHOD | jssyntax::JS_FUNCTION | jssyntax::JS_ARROW_FUNCTION
+            ) {
+                let (position, binding) = javascript_function_parameter(&ancestor, name)?;
+                (Some(position), binding)
+            } else {
+                (None, javascript_for_of_binding(&ancestor, name)?)
+            };
+            Some((ancestor, position, binding))
+        });
+        let constant = visible_javascript_constant(node, name, &javascript_root(node), None)
+            .filter(|(_, declaration)| {
+                scope
+                    .as_ref()
+                    .is_none_or(|(scope, ..)| javascript_node_within(declaration, scope))
+            });
+        let (binding, types) = if let Some((binding, declaration)) = constant {
             let types = if !binding.declared_type.is_empty() || variables == 0 {
                 Vec::new()
             } else {
@@ -144,20 +242,27 @@ impl AdminComponentIndexer {
                 )?
             };
             (binding, types)
-        } else if let Some((function, position, binding)) = node.ancestors().find_map(|ancestor| {
-            let (position, binding) = matches!(
-                ancestor.kind(),
-                jssyntax::JS_METHOD | jssyntax::JS_FUNCTION | jssyntax::JS_ARROW_FUNCTION
-            )
-            .then(|| javascript_function_parameter(&ancestor, name))??;
-            Some((ancestor, position, binding))
-        }) {
-            // Pinia passes the store state to a getter.
-            let types = (position == 0)
-                .then(|| getter_store(&function))
-                .flatten()
-                .map(|store| vec![store_type(&store, path)])
-                .unwrap_or_default();
+        } else if let Some((scope, position, binding)) = scope {
+            let types = if !binding.declared_type.is_empty() || variables == 0 {
+                Vec::new()
+            } else if let Some(position) = position {
+                self.untyped_parameter_types(path, &scope, position, variables - 1)?
+            } else {
+                let outside = scope.parent().unwrap_or_else(|| scope.clone());
+                self.javascript_expression_types(
+                    path,
+                    &outside,
+                    &binding.initializer,
+                    variables - 1,
+                )?
+                .into_iter()
+                .map(|list| ResolvedVueExpressionType {
+                    type_: vue_iterable_element_type(&without_vue_nullish_type(&list.type_)),
+                    ..list
+                })
+                .filter(|item| !item.type_.is_empty())
+                .collect()
+            };
             (binding, types)
         } else {
             return Ok(None);
@@ -175,23 +280,101 @@ impl AdminComponentIndexer {
             return Ok(Some(types));
         }
         // `const { product } = …` reads the member of what is on the right.
-        let segment = VueStaticExpressionSegment {
-            name: binding.source_name,
-            ..Default::default()
+        let indexed = binding
+            .source_name
+            .starts_with(|c: char| c.is_ascii_digit());
+        let segment = if indexed {
+            VueStaticExpressionSegment {
+                indexed,
+                index_expression: binding.source_name,
+                ..Default::default()
+            }
+        } else {
+            VueStaticExpressionSegment {
+                name: binding.source_name,
+                ..Default::default()
+            }
         };
-        let mut members = Vec::new();
-        for type_ in types {
-            let (resolved, found) = self.resolve_vue_static_type_chain(
-                &type_.type_,
-                &type_.context_path,
-                std::slice::from_ref(&segment),
-                &[],
-            )?;
-            if found {
-                members.push(resolved);
+        self.follow_segments(types, &[segment], false).map(Some)
+    }
+
+    /// The types of a parameter without annotation: the store state Pinia
+    /// passes to a getter, or what the called function passes to a callback.
+    fn untyped_parameter_types(
+        &self,
+        path: &str,
+        function: &SyntaxNode,
+        position: usize,
+        variables: usize,
+    ) -> IndexResult<Vec<ResolvedVueExpressionType>> {
+        if position == 0
+            && let Some(store) = getter_store(function)
+        {
+            return Ok(vec![store_type(&store, path)]);
+        }
+        let Some((call, argument)) = callback_call(function) else {
+            return Ok(Vec::new());
+        };
+        let Some(callee) = jsquery::call_callee(&call)
+            .filter(|callee| callee.kind() == jssyntax::JS_MEMBER_EXPRESSION)
+        else {
+            return Ok(Vec::new());
+        };
+        let method = jsquery::call_method_name(&call).unwrap_or_default();
+        if position == 0
+            && matches!(method.as_str(), "reduce" | "reduceRight")
+            && let Some(initial) = jsquery::argument_expression(&call, 1)
+        {
+            let initial = javascript_trimmed_node_text(&initial);
+            return self.javascript_expression_types(path, &call, &initial, variables);
+        }
+        let callee = javascript_trimmed_node_text(&callee);
+        let mut result = Vec::new();
+        for callable in self.javascript_expression_types(path, &call, &callee, variables)? {
+            let Some(type_) = callback_parameter_type(&callable.type_, argument, position) else {
+                continue;
+            };
+            let type_ = match type_.as_str() {
+                "unknown" => self.component_list_item_type(path, &callee)?,
+                _ => type_,
+            };
+            if !type_.is_empty() {
+                result.push(ResolvedVueExpressionType { type_, ..callable });
             }
         }
-        Ok(Some(members))
+        Ok(result)
+    }
+
+    /// The shape of the items the component itself writes into the list
+    /// `this.columns` of a `this.columns.map` callee.
+    fn component_list_item_type(&self, path: &str, callee: &str) -> IndexResult<String> {
+        let Some(segments) = vue_static_this_expression(callee) else {
+            return Ok(String::new());
+        };
+        let [list, method] = segments.as_slice() else {
+            return Ok(String::new());
+        };
+        if list.called || method.called {
+            return Ok(String::new());
+        }
+        let mut fields: Vec<String> = Vec::new();
+        for component in self.get_components_by_definition_path(path)? {
+            let Some(member) = component.template_member(&list.name) else {
+                continue;
+            };
+            for field in &member.element_members {
+                let type_ = if field.type_.is_empty() {
+                    "unknown"
+                } else {
+                    &field.type_
+                };
+                fields.push(format!("{}: {type_}", field.name));
+            }
+        }
+        if fields.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(format!("{{ {} }}", fields.join("; ")))
     }
 
     fn component_script_expression_types(
@@ -242,6 +425,31 @@ impl AdminComponentIndexer {
             &expression[start + argument.len()..]
         )))
     }
+}
+
+/// The call that receives `function`, and the position of the argument.
+fn callback_call(function: &SyntaxNode) -> Option<(SyntaxNode, usize)> {
+    let argument = function.parent()?;
+    let call = argument.parent()?.parent()?;
+    if argument.kind() != jssyntax::JS_ARGUMENT || call.kind() != jssyntax::JS_CALL_EXPRESSION {
+        return None;
+    }
+    let position = jsquery::iter_arguments(&call).position(|candidate| candidate == argument)?;
+    Some((call, position))
+}
+
+/// What the callback at `argument` of a function typed `callable` gets as its
+/// parameter `position`.
+fn callback_parameter_type(callable: &str, argument: usize, position: usize) -> Option<String> {
+    let parameter_type = |signature: &str, position: usize| {
+        let (parameters, _) = vue_callable_signature(signature)?;
+        let parameter = parameters.get(position)?;
+        let colon = index_slot_top_level(parameter, b':')?;
+        let name = parameter[..colon].trim();
+        (!name.starts_with("...")).then(|| parameter[colon + 1..].trim().to_owned())
+    };
+    let callback = parameter_type(&without_vue_nullish_type(callable), argument)?;
+    parameter_type(&callback, position)
 }
 
 fn store_type(name: &str, path: &str) -> ResolvedVueExpressionType {
