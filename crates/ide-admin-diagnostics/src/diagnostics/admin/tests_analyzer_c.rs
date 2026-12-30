@@ -706,6 +706,100 @@ fn admin_analyzer_override_blocks_report_deprecation_and_typo() {
 }
 
 #[test]
+fn admin_analyzer_reports_templates_without_effect() {
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("Resources/app/administration/src");
+    let override_template = join(&[&admin_root, "acme-card.html.twig"]);
+    let extend_template = join(&[&admin_root, "acme-list.html.twig"]);
+    let save = |name: &str, file: &str, kind, target: &str, template: &str, blocks| {
+        fixture.save(vue_component! {
+            name: name.into(),
+            kind: kind,
+            target_component: target.into(),
+            file_path: join(&[&admin_root, file]),
+            template_path: template.into(),
+            blocks: blocks,
+        });
+    };
+    let base_template = join(&[&admin_root, "sw-card.html.twig"]);
+    save(
+        "sw-card",
+        "sw-card.js",
+        ComponentRegistrationKind::Register,
+        "",
+        &base_template,
+        vec![block("sw_card", 1), block("sw_card_content", 2)],
+    );
+    save(
+        "sw-card",
+        "zz-acme-card.js",
+        ComponentRegistrationKind::Override,
+        "sw-card",
+        &override_template,
+        vec![],
+    );
+    save(
+        "acme-list",
+        "acme-list.js",
+        ComponentRegistrationKind::Extend,
+        "sw-card",
+        &extend_template,
+        vec![],
+    );
+    for template in [&override_template, &extend_template] {
+        let problems = fixture.check_path(
+            template,
+            "{% block {|admin.component.block-not-found:old_settings|} %}{% endblock %}{% block older_menu %}{% endblock %}",
+        );
+        assert_eq!(
+            problems[0].message,
+            "Block 'old_settings' does not exist in component 'sw-card', and neither does any other block of this template, so it has no effect"
+        );
+        fixture.check_path(
+            template,
+            "{% block old_settings %}{% endblock %}{% block sw_card_content %}{% endblock %}",
+        );
+        fixture.check_path(template, "<p>No block</p>");
+    }
+    // A template that extends another may wrap its blocks.
+    let nested = "{% block acme %}{% block sw_card_content %}{% endblock %}{% endblock %}";
+    fixture.check_path(&extend_template, nested);
+    fixture.check_path(
+        &override_template,
+        "{% block {|admin.component.block-not-found:acme|} %}{% block sw_card_content %}{% endblock %}{% endblock %}",
+    );
+    // The component itself is unknown, only other extensions override it.
+    let removed_template = join(&[&admin_root, "acme-removed.html.twig"]);
+    save(
+        "sw-removed",
+        "aa-other.js",
+        ComponentRegistrationKind::Override,
+        "sw-removed",
+        &join(&[&admin_root, "aa-other.html.twig"]),
+        vec![block("sw_removed", 1)],
+    );
+    save(
+        "sw-removed",
+        "zz-acme-removed.js",
+        ComponentRegistrationKind::Override,
+        "sw-removed",
+        &removed_template,
+        vec![],
+    );
+    fixture.check_path(&removed_template, "{% block old_settings %}{% endblock %}");
+    // Another extension adds the block, although it comes later.
+    save(
+        "sw-card",
+        "zzz-other.js",
+        ComponentRegistrationKind::Override,
+        "sw-card",
+        &join(&[&admin_root, "zzz-other.html.twig"]),
+        vec![block("old_settings", 1)],
+    );
+    fixture.check_path(&override_template, "{% block old_settings %}{% endblock %}");
+}
+
+#[test]
 fn admin_analyzer_reports_closed_application_container_typos() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");
