@@ -93,6 +93,7 @@ mod dynamic_component_helpers;
 mod feature_branch;
 mod indexer_javascript;
 mod javascript_analysis;
+mod local_values;
 mod mapped_store_members;
 mod meteor_declaration;
 mod native_block;
@@ -166,6 +167,8 @@ pub use meteor_declaration::*;
 pub use native_block::*;
 pub use passed_props::*;
 
+#[allow(unused_imports)]
+pub use local_values::*;
 pub use object_binding::*;
 #[allow(unused_imports)]
 pub use patterns::*;
@@ -181,7 +184,6 @@ pub use script_setup::*;
 pub use script_setup_helpers::*;
 #[allow(unused_imports)]
 pub use shopware_utils_index::*;
-#[allow(unused_imports)]
 pub use shopware_utils_syntax::*;
 #[allow(unused_imports)]
 pub use slot_parser::*;

@@ -101,11 +101,12 @@ fields that extensions add under `extensions`.
 `this` and `state` inside the store. State without a declared type gets the type of the typed
 parameter that an action writes to it. A getter without one gets the type of the state it returns.
 
-**Variables** keep the type of their value when they are a `const`, destructured or a typed
-parameter: `const order = await this.orderRepository.get(id)`. Variables declared with `let` are
-not followed.
+**Variables** keep the type of their value: `const order = await this.orderRepository.get(id)`.
+For a `let` variable, the assignments before the cursor count. When several are possible, such as
+in an `if`, you get the members of all of them. Object and array literals have the type of what is
+in them, including what the code adds later with `item.name = …` or `items.push(…)`.
 
-**Functions** that return such a `const` have its type:
+**Functions** have the type of what they return, also when that is a local variable:
 `const criteria = new Criteria(1, 25); return criteria;`. An override that returns
 `this.$super('orderCriteria')` has the type of the member it overrides. The members of `Criteria`
 are built in, so they complete without an installed Administration.

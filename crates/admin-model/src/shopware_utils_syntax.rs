@@ -185,6 +185,18 @@ pub fn visible_javascript_constant(
     root: &SyntaxNode,
     analysis: Option<&JavaScriptDocumentAnalysis>,
 ) -> Option<(JavaScriptVariableBinding, SyntaxNode)> {
+    visible_javascript_variable(use_node, identifier, root, analysis)
+        .filter(|(binding, _)| binding.constant)
+}
+
+/// The variable that `identifier` names at `use_node`, with its declaration.
+/// `None` when a parameter hides it.
+pub fn visible_javascript_variable(
+    use_node: &SyntaxNode,
+    identifier: &str,
+    root: &SyntaxNode,
+    analysis: Option<&JavaScriptDocumentAnalysis>,
+) -> Option<(JavaScriptVariableBinding, SyntaxNode)> {
     let use_start = use_node.range_trimmed_trivia().start();
     let mut best: Option<(JavaScriptVariableBinding, SyntaxNode, usize, TextSize)> = None;
     let declarations = match analysis {
@@ -198,7 +210,10 @@ pub fn visible_javascript_constant(
         }
         let binding = match analysis {
             Some(analysis) => analysis.variable_binding(&declaration, identifier).cloned(),
-            None => javascript_variable_binding_named(&declaration.text_string(), identifier),
+            None => javascript_variable_binding_named(
+                &javascript_trimmed_node_text(&declaration),
+                identifier,
+            ),
         };
         let Some(binding) = binding else {
             continue;
@@ -217,74 +232,8 @@ pub fn visible_javascript_constant(
         }
     }
     let (binding, declaration, distance, _) = best?;
-    (binding.constant && !javascript_parameter_shadows_binding(use_node, identifier, distance))
+    (!javascript_parameter_shadows_binding(use_node, identifier, distance))
         .then_some((binding, declaration))
-}
-
-/// How many constants are followed (`const media = product.media`).
-const MAX_LOCAL_CONSTANTS: usize = 5;
-
-/// `expression` at `use_node` with the local constant it starts with replaced
-/// by the value: `state.product` becomes `Store.get('swOrder').product`. The
-/// value stays readable where the constant is out of scope.
-pub fn with_local_constants(use_node: &SyntaxNode, expression: &str) -> String {
-    let mut use_node = use_node.clone();
-    let mut expression = expression.to_owned();
-    for _ in 0..MAX_LOCAL_CONSTANTS {
-        let Some((value, declaration)) = with_local_constant(&use_node, &expression) else {
-            break;
-        };
-        expression = value;
-        use_node = declaration;
-    }
-    expression
-}
-
-fn with_local_constant(use_node: &SyntaxNode, expression: &str) -> Option<(String, SyntaxNode)> {
-    let name = leading_javascript_identifier(expression);
-    let rest = &expression[name.len()..];
-    if name.is_empty()
-        || matches!(name.as_str(), "this" | "Shopware" | "await" | "new")
-        || rest.trim_start().starts_with("=>")
-    {
-        return None;
-    }
-    let function = use_node
-        .ancestors()
-        .filter(|node| {
-            matches!(
-                node.kind(),
-                jssyntax::JS_METHOD | jssyntax::JS_FUNCTION | jssyntax::JS_ARROW_FUNCTION
-            )
-        })
-        .last()?;
-    let (binding, declaration) = visible_javascript_constant(use_node, &name, &function, None)?;
-    let mut value = binding.initializer;
-    // Code can add members to a literal before it is returned.
-    if value.starts_with('{') || value.starts_with('[') && value != "[]" {
-        return None;
-    }
-    if !binding.declared_type.is_empty() {
-        value = format!("{value} as {}", binding.declared_type);
-    }
-    let source = binding.source_name;
-    if source.is_empty() && rest.is_empty() {
-        return Some((value, declaration));
-    }
-    let root = leading_javascript_identifier(&value);
-    let is_chain = !root.is_empty()
-        && (root == value
-            || vue_static_expression_segments(&value, root.len())
-                .is_some_and(|(_, end)| value[end..].trim().is_empty()));
-    if !is_chain {
-        value = format!("({value})");
-    }
-    if source.starts_with(|first: char| first.is_ascii_digit()) {
-        value = format!("{value}[{source}]");
-    } else if !source.is_empty() {
-        value = format!("{value}.{source}");
-    }
-    Some((value + rest, declaration))
 }
 
 pub fn javascript_variable_binding_named(
@@ -313,7 +262,8 @@ pub fn javascript_variable_bindings(value: &str) -> Vec<JavaScriptVariableBindin
         return Vec::new();
     }
     let Some(equals) = index_slot_top_level(value, b'=') else {
-        return Vec::new();
+        // `let item;` gets its value later.
+        return javascript_pattern_bindings(&trim_vue_source_expression(value));
     };
     let left = value[..equals].trim();
     let right = trim_vue_source_expression(&value[equals + 1..]);

@@ -52,8 +52,8 @@ impl AdminComponentIndexer {
                 let (resolved, found) = if !member.source_expression.is_empty() {
                     let expression = member.source_expression.clone();
                     self.resolve_component_expression_type(component, &expression, &context)?
-                } else if member.kind == VueComponentMemberKind::Computed
-                    && member.type_.trim().is_empty()
+                } else if member.kind == VueComponentMemberKind::Method
+                    || member.type_.trim().is_empty()
                 {
                     let returns = member.return_expressions.clone();
                     self.resolve_guarded_returns_type(component, &returns, &context)?
@@ -91,7 +91,7 @@ impl AdminComponentIndexer {
         Ok(())
     }
 
-    /// The type behind the guards of a computed property
+    /// The type behind the guards of a function
     /// (`if (this.product) { return …; } return null;`). Empty returns are
     /// left out, as the `null` a data property starts with is.
     fn resolve_guarded_returns_type(
@@ -259,7 +259,12 @@ pub(crate) fn component_member_needs_inferred_type(member: &VueComponentMember) 
         return member.type_.trim().is_empty()
             || !member.source_expression.is_empty() && is_weak_vue_flow_seed(&member.type_);
     }
-    member.type_.trim().is_empty() || vue_callable_return_type(&member.type_).trim() == "unknown"
+    // A literal is only `Object` or `Array` until its fields are known.
+    member.type_.trim().is_empty()
+        || matches!(
+            vue_callable_return_type(&member.type_).trim(),
+            "unknown" | "Object" | "Array"
+        )
 }
 
 pub(crate) fn component_member_type_context(
@@ -300,6 +305,14 @@ fn with_awaited(
         value.0.type_ = vue_awaited_type(&value.0.type_);
     }
     value
+}
+
+/// The two values of `condition ? value : value`.
+pub(crate) fn conditional_values(expression: &str) -> Option<(String, String)> {
+    if !expression.contains('?') || index_vue_top_level_operator(expression, "=>").is_some() {
+        return None;
+    }
+    split_vue_conditional_expression(expression)
 }
 
 /// `(expression)` and the members read from it.
@@ -357,6 +370,13 @@ impl AdminComponentIndexer {
         let mut expression = trim_vue_source_expression(expression);
         if expression.is_empty() {
             return not_found();
+        }
+        if let Some((when_true, when_false)) = conditional_values(&expression) {
+            return self.resolve_guarded_returns_type(
+                component,
+                &[when_true, when_false],
+                context_path,
+            );
         }
         if let Some((left, right)) = split_vue_top_level_operator(&expression, "??") {
             let (left_resolved, left_found) =
@@ -506,6 +526,19 @@ impl AdminComponentIndexer {
             result.open_runtime_shape = root.open_runtime_shape;
             let found = !result.type_.is_empty();
             return Ok((result, found));
+        }
+        if let Some(literal) = javascript_literal(&expression) {
+            let mut result = resolved(String::new(), context_path);
+            let mut unresolved = false;
+            result.type_ = literal_type(&literal, &mut |value| {
+                let (value, found) =
+                    self.resolve_component_expression_type(component, value, context_path)?;
+                unresolved |= !found;
+                Ok(if found { value.type_ } else { String::new() })
+            })?;
+            // A list with unknown items can hold other fields as well.
+            result.open_runtime_shape = expression.starts_with('{') || unresolved;
+            return Ok((result, true));
         }
         let inferred = vue_static_literal_type(&expression);
         if !inferred.is_empty() {
@@ -1097,21 +1130,17 @@ impl AdminComponentIndexer {
                 left_found || right_found,
             ));
         }
-        if expression.starts_with('{') {
-            return self.resolve_vue_projection_object_type(
-                &expression,
-                parameter,
-                parameter_type,
-                context_path,
-            );
-        }
-        if expression.starts_with('[') {
-            return self.resolve_vue_projection_array_type(
-                &expression,
-                parameter,
-                parameter_type,
-                context_path,
-            );
+        if let Some(literal) = javascript_literal(&expression) {
+            let type_ = literal_type(&literal, &mut |value| {
+                let (type_, found) = self.resolve_vue_bound_expression_type(
+                    value,
+                    parameter,
+                    parameter_type,
+                    context_path,
+                )?;
+                Ok(if found { type_ } else { String::new() })
+            })?;
+            return Ok((type_, true));
         }
         if expression.starts_with(parameter)
             && (expression.len() == parameter.len()
@@ -1139,94 +1168,67 @@ impl AdminComponentIndexer {
         }
         Ok((String::new(), false))
     }
+}
 
-    pub(crate) fn resolve_vue_projection_object_type(
-        &self,
-        expression: &str,
-        parameter: &str,
-        parameter_type: &str,
-        context_path: &str,
-    ) -> IndexResult<(String, bool)> {
-        let Some(close) = matching_slot_delimiter(expression, 0, b'{', b'}') else {
-            return Ok((String::new(), false));
-        };
-        if close != expression.len() - 1 {
-            return Ok((String::new(), false));
-        }
-        let mut fields = Vec::new();
-        let mut spreads = Vec::new();
-        for raw in split_slot_top_level(&expression[1..close], b',') {
-            let raw = raw.trim();
-            if raw.is_empty() {
-                continue;
+/// The type of a literal whose values have the types `resolve` returns, which
+/// are empty when unknown.
+pub(crate) fn literal_type(
+    literal: &JavaScriptLiteral,
+    resolve: &mut dyn FnMut(&str) -> IndexResult<String>,
+) -> IndexResult<String> {
+    match literal {
+        JavaScriptLiteral::Array(items) => {
+            let mut item_type = String::new();
+            for item in items {
+                let type_ = match item.strip_prefix("...") {
+                    Some(list) => {
+                        vue_iterable_element_type(&without_vue_nullish_type(&resolve(list)?))
+                    }
+                    None => resolve(item)?,
+                };
+                item_type = merge_vue_types(&[&item_type, &type_]);
             }
-            if let Some(spread) = raw.strip_prefix("...") {
-                let (spread_type, found) = self.resolve_vue_bound_expression_type(
-                    spread.trim(),
-                    parameter,
-                    parameter_type,
-                    context_path,
-                )?;
-                if found && !spread_type.is_empty() {
-                    spreads.push(spread_type);
+            Ok(if item_type.is_empty() {
+                "Array".to_owned()
+            } else {
+                format!("Array<{item_type}>")
+            })
+        }
+        JavaScriptLiteral::Object(entries) => {
+            let mut fields = Vec::new();
+            let mut parts = Vec::new();
+            let mut unknown_spread = false;
+            for (name, value) in entries {
+                let mut type_ = resolve(value)?;
+                if name.is_empty() {
+                    if type_.is_empty() {
+                        unknown_spread = true;
+                    } else {
+                        parts.push(type_);
+                    }
+                    continue;
                 }
-                continue;
+                if type_.is_empty() {
+                    type_ = "unknown".to_owned();
+                }
+                if is_static_vue_identifier(name) {
+                    fields.push(format!("{name}: {type_}"));
+                } else {
+                    fields.push(format!("'{}': {type_}", name.replace('\'', "\\'")));
+                }
             }
-            let Some(colon) = index_slot_top_level(raw, b':') else {
-                continue;
-            };
-            let name = raw[..colon].trim().trim_matches(['\'', '"']);
-            if name.is_empty() || name.starts_with('[') {
-                continue;
+            if !fields.is_empty() {
+                if unknown_spread {
+                    // There are more fields than these.
+                    fields.push("[key: string]: unknown".to_owned());
+                }
+                parts.push(format!("{{ {} }}", fields.join("; ")));
             }
-            let (mut field_type, found) = self.resolve_vue_bound_expression_type(
-                raw[colon + 1..].trim(),
-                parameter,
-                parameter_type,
-                context_path,
-            )?;
-            if !found || field_type.is_empty() {
-                field_type = "unknown".to_owned();
-            }
-            fields.push(format!("{name}: {field_type}"));
+            Ok(if parts.is_empty() {
+                "Object".to_owned()
+            } else {
+                parts.join(" & ")
+            })
         }
-        if fields.is_empty() && spreads.is_empty() {
-            return Ok(("Object".to_owned(), true));
-        }
-        if !fields.is_empty() {
-            spreads.push(format!("{{ {} }}", fields.join("; ")));
-        }
-        Ok((spreads.join(" & "), true))
-    }
-
-    pub(crate) fn resolve_vue_projection_array_type(
-        &self,
-        expression: &str,
-        parameter: &str,
-        parameter_type: &str,
-        context_path: &str,
-    ) -> IndexResult<(String, bool)> {
-        let Some(close) = matching_slot_delimiter(expression, 0, b'[', b']') else {
-            return Ok((String::new(), false));
-        };
-        if close != expression.len() - 1 {
-            return Ok((String::new(), false));
-        }
-        let mut element_type = String::new();
-        for raw in split_slot_top_level(&expression[1..close], b',') {
-            let (item_type, found) = self.resolve_vue_bound_expression_type(
-                raw.trim(),
-                parameter,
-                parameter_type,
-                context_path,
-            )?;
-            if found {
-                element_type = merge_vue_types(&[&element_type, &item_type]);
-            }
-        }
-        if element_type.is_empty() {
-            return Ok(("Array".to_owned(), true));
-        }
-        Ok((format!("Array<{element_type}>"), true))
     }
 }

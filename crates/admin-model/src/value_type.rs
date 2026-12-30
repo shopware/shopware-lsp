@@ -368,8 +368,11 @@ pub fn vue_method_return_type<'k>(
     let mut result = String::new();
     for expression in &expressions {
         let inferred = vue_expression_text_type(expression, known);
-        if inferred.is_empty() {
-            // One unresolved branch makes the complete return contract open.
+        // One unresolved branch makes the complete return contract open. The
+        // fields of several literals are only known with the whole component.
+        if inferred.is_empty()
+            || expressions.len() > 1 && vue_runtime_object_literal_expression(expression)
+        {
             return String::new();
         }
         result = merge_vue_types(&[&result, &inferred]);
@@ -396,7 +399,7 @@ pub fn vue_method_return_expression(method: &SyntaxNode) -> String {
 }
 
 /// Returns owned by the method, excluding callbacks and nested functions.
-/// A local constant is replaced by its value.
+/// A local variable is replaced by its values.
 pub fn vue_method_return_expressions(method: &SyntaxNode) -> Vec<String> {
     use jssyntax::*;
     let method = vue_method_implementation(method);
@@ -410,7 +413,7 @@ pub fn vue_method_return_expressions(method: &SyntaxNode) -> Vec<String> {
                         if expression.is_empty() {
                             return false;
                         }
-                        result.push(with_local_constants(&child, &expression));
+                        result.extend(with_local_values(&child, &expression));
                     }
                     JS_EXPRESSION_STATEMENT => {
                         if !green_contains_return_keyword(&child.green()) {
@@ -514,7 +517,7 @@ pub fn append_vue_loose_return_expressions(
         };
         let expression = trim_vue_source_expression(slice);
         if !expression.is_empty() {
-            result.push(with_local_constants(statement, &expression));
+            result.extend(with_local_values(statement, &expression));
         }
     }
 }

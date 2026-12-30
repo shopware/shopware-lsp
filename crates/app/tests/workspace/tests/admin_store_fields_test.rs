@@ -495,6 +495,20 @@ export default {
         overridden() { const item = this.order; return item; },
         extended() { return this.order; },
         reassigned() { let item = this.order; item = other; return item; },
+        assigned() { let item = null; if (this.a) { item = this.order; } return item; },
+        replaced() { let item = this.order.maker; item = this.order; return item; },
+        chosen() { return this.a ? this.order : null; },
+        config() {
+            if (this.a) { return { product: this.order }; }
+            const maker = this.order.maker;
+            return { maker, title: `${this.a}` };
+        },
+        columns() {
+            // Filled below.
+            const columns = [];
+            this.items.forEach((item) => { columns.push({ property: item.label, product: this.order }); });
+            return columns;
+        },
         created() { const items = new EntityCollection('/maker', 'maker', null); return items; },
         unknown() { return new Unknown(); },
         shadowed() { const item = this.order; return this.items.map((item) => item.label); },
@@ -502,6 +516,7 @@ export default {
         inner() { if (this.a) { const item = this.order; } return item; },
     },
     methods: {
+        payload(id) { const payload = { id, product: this.order }; payload.maker = this.order.maker; return payload; },
         async load() { const item = await this.order; return item; },
         run() { %; },
     },
@@ -566,6 +581,22 @@ export default {
         ("this.extended.|", "link", "price"),
         ("this.created.first().|", "link", "price"),
         ("this.shadowed.|", "map", "price"),
+        ("this.literal.|", "price", "link"),
+        ("this.assigned.|", "price", "link"),
+        ("this.replaced.|", "price", "link"),
+        ("this.chosen.|", "price", "link"),
+        ("this.config.|", "maker", "price"),
+        ("this.config.|", "product", "price"),
+        ("this.config.maker.|", "link", "price"),
+        ("this.config.title.|", "charAt", "price"),
+        (
+            "this.columns.map((column) => column.|)",
+            "property",
+            "price",
+        ),
+        ("this.columns[0].product.|", "price", "link"),
+        ("this.payload(1).product.|", "price", "link"),
+        ("this.payload(1).maker.|", "link", "price"),
         (
             "const loaded = await this.load(); loaded.|",
             "price",
@@ -574,12 +605,107 @@ export default {
     ] {
         script.check(code, present, absent);
     }
-    for code in [
-        "this.reassigned.|",
-        "this.literal.|",
-        "this.inner.|",
-        "this.unknown.|",
-    ] {
+    for code in ["this.reassigned.|", "this.inner.|", "this.unknown.|"] {
         assert!(!script.offers(code, "price"), "{code}");
     }
+}
+
+#[test]
+fn reassignable_variables_and_literals_have_types() {
+    with_project(|client, admin| {
+        let script = Editor::open(client, &admin.join("view/index.ts"), SCRIPT.to_owned());
+        for (code, present, absent) in [
+            ("let item = this.product; item.|", "price", "link"),
+            (
+                "let item: Entity<'maker'>; item = build(); item.|",
+                "link",
+                "price",
+            ),
+            ("let item; item = this.product; item.|", "price", "link"),
+            (
+                "let item = null; if (a) { item = this.product; } item.|",
+                "price",
+                "link",
+            ),
+            // The last assignment on the way counts.
+            (
+                "let item = this.product; item = this.product.maker; item.|",
+                "link",
+                "price",
+            ),
+            (
+                "let item = this.product; item.|; item = this.product.maker;",
+                "price",
+                "link",
+            ),
+            (
+                "let item = this.product; item = item.maker; item.|",
+                "link",
+                "price",
+            ),
+            // A callback runs later.
+            (
+                "let item = null; run(() => { item.| }); item = this.product;",
+                "price",
+                "link",
+            ),
+            (
+                "const item = a ? this.product : null; item.|",
+                "price",
+                "link",
+            ),
+            (
+                "const data = { product: this.product, a: 1 }; data.|",
+                "product",
+                "price",
+            ),
+            (
+                "const data = { product: this.product, a: 1 }; data.product.|",
+                "price",
+                "link",
+            ),
+            (
+                "const { product } = { product: this.product }; product.|",
+                "price",
+                "link",
+            ),
+            (
+                "const data = { ...this.product, a: 1 }; data.|",
+                "price",
+                "link",
+            ),
+            ("const data = { ...unknown, b: 1 }; data.|", "b", "key"),
+            (
+                "const data = {}; data.product = this.product; data.product.|",
+                "price",
+                "link",
+            ),
+            (
+                "const list = []; list.push(this.product); list[0].|",
+                "price",
+                "link",
+            ),
+            (
+                "const list = [...this.product.media, x]; list.find((entry) => entry.|)",
+                "position",
+                "price",
+            ),
+            (
+                "// Comment\nconst item = this.product; item.|",
+                "price",
+                "link",
+            ),
+        ] {
+            script.check(code, present, absent);
+        }
+        for code in [
+            "let item = this.product; item = other(); item.|",
+            "let item = this.product; { let item = other(); item.| }",
+            "let item = this.product; run((item) => { item.| });",
+            "let item = other(); run(() => { let item; item = this.product; }); item.|",
+            "const item = this.product; { let item; item.| }",
+        ] {
+            assert!(!script.offers(code, "price"), "{code}");
+        }
+    });
 }

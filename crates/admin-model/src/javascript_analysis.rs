@@ -41,12 +41,12 @@ impl JavaScriptDocumentAnalysis {
         for declaration in index.nodes_of_kind(jssyntax::JS_VARIABLE_DECLARATION) {
             let owned;
             let text = match source.and_then(|source| {
-                let range = declaration.text_range();
+                let range = declaration.range_trimmed_trivia();
                 source.get(usize::from(range.start())..usize::from(range.end()))
             }) {
                 Some(slice) => slice,
                 None => {
-                    owned = declaration.text_string();
+                    owned = javascript_trimmed_node_text(declaration);
                     owned.as_str()
                 }
             };
