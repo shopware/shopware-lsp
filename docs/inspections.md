@@ -1560,6 +1560,21 @@ Languages: php. Domain: `shopware.migrations`.
 - Exceptions: Handlers without a constructor of their own are not reported.
 - Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md
 
+## `shopware.migration.cookie_provider`
+
+Decorators of the deprecated CookieProviderInterface, which a listener of CookieGroupCollectEvent replaces.
+
+Languages: php. Domain: `shopware.migrations`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.migration.cookie_provider.event` | warning | yes |
+
+### Rule `shopware.migration.cookie_provider.event`
+
+- Fix: Add the cookies in a listener of CookieGroupCollectEvent instead of decorating CookieProviderInterface. A quick fix turns the class into that listener and registers it in place of the decorator, in XML, YAML and PHP service files or with #[AsEventListener]. Code that calls getCookieGroups() on the class, such as its unit test, has to be adapted by hand.
+- Exceptions: The event exists since Shopware 6.7.3. An extension that also supports 6.7.0 to 6.7.2 gets a hint, as it has to raise its shopware/core constraint first, and one that supports 6.6 or older is not reported. Decorators that do more than add cookies in a recognized way, such as removing or renaming groups, are reported without a quick fix.
+
 ## `shopware.migration.signature`
 
 Declarations and calls whose signature changes with the upgrade to the target version: interfaces replaced by abstract classes, added or removed parameters and arguments, and changed native types, including the changes the installed Shopware announces through its BCChange attributes.
