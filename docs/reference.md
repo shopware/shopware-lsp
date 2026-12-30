@@ -158,6 +158,36 @@ shopware-lsp check --format gitlab src > gl-code-quality-report.json
 See [checking extensions in CI](ci.md) for complete GitHub, GitLab and Bitbucket
 examples with caching.
 
+A baseline lets a project with existing findings use `check` as a gate at once.
+`check --update-baseline PATH` records how many findings each rule has in each
+file, in `.config/shopware-lsp-baseline.yaml`:
+
+```yaml
+src/Service/Foo.php:
+  php.undefined: 2
+```
+
+Commit the file. Later checks hide these findings in every format, and they do
+not count for the exit code; the summary says how many there are, and
+`--no-baseline` shows them. Editors keep showing them.
+
+- When a file has more findings of a rule than recorded, all findings of that
+  rule in the file are reported, because which one is new is unknown.
+- When there are fewer, `check` says so and does not fail. Run
+  `--update-baseline` again to lower the numbers.
+- An update replaces the entries of the files it checks, with `--only` just
+  those of the selected rules, and drops files that no longer exist. Use the same
+  `--severity` as the check in CI.
+- Extensions in `custom/plugins`, `custom/static-plugins` and `custom/apps` have
+  their own baseline in their own `.config` directory, with paths relative to the
+  extension, so it also works when CI puts the extension into a Shopware project.
+  A baseline that already exists in a parent directory, such as the project's, is
+  used instead.
+- Without the project's dependencies most findings are wrong, so
+  `--update-baseline` refuses to run then. Create the baseline in the same setup
+  as in CI: an extension that is checked inside a Shopware project has other
+  findings on its own.
+
 A finding that `check` can fix on its own ends in `[fixable]` (`"fixable": true`
 in `--json`), and the summary counts them. `check --fix` applies those fixes to
 the files and reports what is left; the exit code then reflects the remaining

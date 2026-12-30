@@ -12,6 +12,7 @@ use swlsp_uriutil::filepath;
 
 use crate::args::Check;
 use crate::autofix::{CheckedFile, FixMode};
+use crate::baseline::Baselines;
 use crate::only::Selection;
 use crate::report::{DisplayPaths, Format, Report};
 use crate::session::{DiagnosticOutput, diagnostic_severity_value};
@@ -345,6 +346,26 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
         &flags.paths,
         &session.configuration.exclude,
     )?;
+    let missing_dependencies = crate::dependencies::notices(&session.root, &paths);
+    if flags.update_baseline
+        && let Some(notice) = missing_dependencies.first()
+    {
+        let _ = session.close();
+        return Err(CliError::fail(format!(
+            "the baseline was not updated, it would record findings that are wrong. {notice}"
+        )));
+    }
+    let mut baselines = if flags.no_baseline {
+        None
+    } else {
+        match Baselines::load(&session.root, &paths) {
+            Ok(baselines) => Some(baselines),
+            Err(error) => {
+                let _ = session.close();
+                return Err(error);
+            }
+        }
+    };
     let mut effective_severity = flags.severity.clone().unwrap_or_default();
     if effective_severity.is_empty() {
         // Rules asked for by name are reported whatever their severity.
@@ -460,7 +481,14 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
                 if checked.fixed > 0 {
                     fixed = (fixed.0 + checked.fixed, fixed.1 + 1);
                 }
-                let items = checked.findings;
+                let mut items = checked.findings;
+                if flags.update_baseline {
+                    findings.extend(items);
+                    continue;
+                }
+                if let Some(baselines) = &mut baselines {
+                    baselines.hide(&paths[reported - 1], &mut items, only.as_ref());
+                }
                 failed |= findings_at_severity(&items, fail_on);
                 if runner.json {
                     findings.extend(items);
@@ -485,7 +513,7 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
         }
     });
     status.finish();
-    let mut notices = crate::dependencies::notices(&session.root, &paths);
+    let mut notices = missing_dependencies;
     notices.extend(session.take_notices());
     notices.extend(only.iter().flat_map(Selection::notices));
     let _ = session.close();
@@ -504,12 +532,25 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
             err_style.paint(crate::terminal::CYAN, "note:")
         ))?;
     }
+    let baseline_lines = match baselines {
+        Some(baselines) if flags.update_baseline => {
+            for line in baselines.update(&paths, &findings, only.as_ref())? {
+                runner.write_err(&format!("{line}\n"))?;
+            }
+            return Ok(());
+        }
+        Some(baselines) => baselines.summary(),
+        None => Vec::new(),
+    };
     if runner.json {
         runner.write_json(&findings)?;
         if fixed.0 > 0
             && let Some(text) = report.fixes(err_style, fixed)
         {
             runner.write_err(&text)?;
+        }
+        for line in baseline_lines {
+            runner.write_err(&format!("{line}\n"))?;
         }
         if failed {
             return Err(CliError::exit(
@@ -527,6 +568,9 @@ pub(crate) fn run_check(runner: &Runner, flags: &Check) -> Result<(), CliError> 
     runner.write_err(&report.summary(err_style, total, started.elapsed()))?;
     if let Some(text) = report.fixes(err_style, fixed) {
         runner.write_err(&text)?;
+    }
+    for line in baseline_lines {
+        runner.write_err(&format!("{line}\n"))?;
     }
     if failed {
         // The summary already says what was found.
