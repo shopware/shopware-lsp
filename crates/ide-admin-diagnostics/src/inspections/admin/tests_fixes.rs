@@ -189,6 +189,45 @@ fn admin_twig_migration_inspection_follows_the_registered_component() {
 }
 
 #[test]
+fn admin_twig_migration_inspection_needs_the_new_component() {
+    use swlsp_lsp::QuickFix;
+    use swlsp_lsp_protocol::DiagnosticSeverity;
+    let fixture = Fixture::new();
+    for name in ["sw-empty-state", "sw-radio-field"] {
+        fixture.save(vue_component! {
+            name: name.into(),
+            file_path: fixture.path(&format!("{name}.ts")),
+            deprecated: "tag:v6.9.0 - Will be removed.".into(),
+        });
+    }
+    let uri = uri(&fixture.path("src/Resources/app/administration/src/component.html.twig"));
+    let source = r#"<{|admin.twig.migration.empty-state:sw-empty-state|} title="a" /><{|admin.twig.migration.radio-field:sw-radio-field|} :options="b" />"#;
+    let check = |patch: i64| {
+        let inspection: Arc<dyn Inspection> = Arc::new(crate::inspections::test_support::Combined(
+            new_admin_inspections(Some(fixture.index.clone()), known_version(6, 7, patch)),
+        ));
+        let (document, problems) = check_diagnostics(inspection.as_ref(), &uri, source);
+        problems
+            .iter()
+            .map(|problem| {
+                let context = fix_context(&document, problem, &problem.fixes[0], None);
+                let presentation = super::fixes::AdminTwigComponentMigrationFix
+                    .present(&swlsp_lsp::Context::background(), &context)
+                    .expect("present")
+                    .expect("quick fix");
+                (problem.severity.expect("severity"), presentation.preferred)
+            })
+            .collect::<Vec<_>>()
+    };
+    // mt-empty-state came with 6.7.1, the radio group with 6.7.18. The radio
+    // group always needs a review.
+    let (hint, warning) = (DiagnosticSeverity::HINT, DiagnosticSeverity::WARNING);
+    assert_eq!(check(0), [(hint, false), (hint, false)]);
+    assert_eq!(check(1), [(warning, true), (hint, false)]);
+    assert_eq!(check(18), [(warning, true), (warning, false)]);
+}
+
+#[test]
 fn admin_twig_migration_inspection_waits_for_the_index() {
     // An empty index is no evidence that a component is gone.
     let fixture = Fixture::new();

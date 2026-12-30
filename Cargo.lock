@@ -3118,6 +3118,7 @@ dependencies = [
 name = "swlsp-admin-twigmigration"
 version = "0.1.0"
 dependencies = [
+ "swlsp-parser-js",
  "swlsp-parser-twig",
  "swlsp-rewrite",
  "swlsp-syntax",
