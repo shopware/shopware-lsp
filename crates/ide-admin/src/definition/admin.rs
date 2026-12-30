@@ -642,6 +642,7 @@ impl AdminDefinitionProvider {
         }
         if let Some(member) = jsquery::this_member(node)
             && !member.is_empty()
+            && admin::enclosing_javascript_store(node).is_none()
         {
             return self.this_member_definition(uri, &member);
         }
@@ -649,7 +650,7 @@ impl AdminDefinitionProvider {
             return locations;
         }
         if let Ok(path) = swlsp_uriutil::path(uri)
-            && let Ok(Some(access)) = self.admin.resolve_this_member_access(&path, node)
+            && let Ok(Some(access)) = self.admin.resolve_member_access(&path, node)
             && let Some(member) = access.member()
             && !member.definition_path.is_empty()
             && member.definition_line > 0

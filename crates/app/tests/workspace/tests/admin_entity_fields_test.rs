@@ -3,7 +3,7 @@
 use super::support::{TestClient, file_uri, workspace_server, write_file};
 use serde_json::{Value, json};
 
-const DEFINITIONS: &str = "<?php namespace App;
+pub(super) const DEFINITIONS: &str = "<?php namespace App;
 class ProductDefinition extends EntityDefinition {
     public const ENTITY_NAME = 'product';
     protected function defineFields(): FieldCollection {

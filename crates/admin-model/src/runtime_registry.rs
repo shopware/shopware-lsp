@@ -78,6 +78,8 @@ string_enum! {
 #[serde(default)]
 pub struct AdminStore {
     pub name: String,
+    /// The constant holding the name (`id: MY_STORE_ID`).
+    pub name_constant: String,
     pub file_path: String,
     pub line: u32,
     pub state_type: String,
@@ -94,6 +96,8 @@ pub struct AdminStoreMember {
     #[serde(rename = "type")]
     pub type_: String,
     pub open_runtime_shape: bool,
+    /// What an undeclared getter returns, read from `this`.
+    pub source_expression: String,
     pub file_path: String,
     pub line: u32,
 }
@@ -104,6 +108,8 @@ pub struct AdminStoreMember {
 #[serde(default)]
 pub struct AdminStoreFactory {
     pub file_path: String,
+    /// The declared type of the state it returns (`...state`).
+    pub state_type: String,
     pub members: Vec<AdminStoreMember>,
 }
 
@@ -190,7 +196,7 @@ pub fn parse_admin_runtime_all_with_analysis(
                 services.push(service);
             }
         }
-        if matches!(name, "Shopware.Store.register" | "Store.register")
+        if is_store_register_call(name)
             && let Some(store) = parse_store_registration_body(root, call, file_path, line_index)
         {
             stores.push(store);
@@ -236,6 +242,13 @@ pub fn parse_admin_runtime_all_with_analysis(
         }
     }
 
+    append_exported_stores(
+        root,
+        analysis.nodes_of_kind(jssyntax::JS_EXPORT_DEFAULT),
+        file_path,
+        line_index,
+        &mut stores,
+    );
     let store_factory = parse_admin_store_factory_from_exports(
         root,
         analysis.nodes_of_kind(jssyntax::JS_EXPORT_DEFAULT),
@@ -287,6 +300,13 @@ pub fn parse_admin_runtime_registries(
             stores.push(store);
         }
     }
+    append_exported_stores(
+        root,
+        &jsquery::export_defaults(root),
+        file_path,
+        line_index,
+        &mut stores,
+    );
     (services, stores)
 }
 
@@ -501,7 +521,7 @@ pub fn parse_store_registration(
     line_index: &LineIndex,
 ) -> Option<AdminStore> {
     let name = jsquery::call_name(call).unwrap_or_default();
-    if name != "Shopware.Store.register" && name != "Store.register" {
+    if !is_store_register_call(&name) {
         return None;
     }
     parse_store_registration_body(root, call, file_path, line_index)
@@ -513,47 +533,148 @@ fn parse_store_registration_body(
     file_path: &str,
     line_index: &LineIndex,
 ) -> Option<AdminStore> {
-    let mut name_node = None;
-    let mut options = None;
-    let first = jsquery::argument_expression(call, 0);
-    if let Some(first) = first {
-        if first.kind() == jssyntax::JS_STRING {
-            name_node = Some(first);
-            options = jsquery::argument_expression(call, 1);
-        } else if first.kind() == jssyntax::JS_OBJECT {
-            if let Some(id) = jsquery::property(&first, "id") {
-                name_node = jsquery::property_value(&id);
-            }
-            options = Some(first);
+    let first = jsquery::argument_expression(call, 0)?;
+    let second = jsquery::argument_expression(call, 1);
+    if let Some(options) = store_options(root, &first) {
+        let name = jsquery::property(&options, "id")
+            .and_then(|property| jsquery::property_value(&property))?;
+        return parse_store(root, &name, Some(&options), file_path, line_index);
+    }
+    parse_store(root, &first, second.as_ref(), file_path, line_index)
+}
+
+/// Whether `name` registers a Pinia store. `Store.instance` is the registry
+/// behind `Shopware.Store` for code that runs before Shopware exists.
+pub fn is_store_register_call(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("Shopware.").unwrap_or(name),
+        "Store.register" | "Store.instance.register"
+    )
+}
+
+/// The object literal at `expression`, also through a constant of the file.
+fn store_options(root: &SyntaxNode, expression: &SyntaxNode) -> Option<SyntaxNode> {
+    match expression.kind() {
+        jssyntax::JS_OBJECT => Some(expression.clone()),
+        jssyntax::JS_IDENTIFIER => {
+            let name = jsquery::identifier_text(expression)?;
+            let (_, declaration) = visible_javascript_constant(expression, &name, root, None)?;
+            declaration
+                .children()
+                .find(|child| child.kind() == jssyntax::JS_OBJECT)
         }
+        _ => None,
     }
-    let store_name = string_value_of(name_node.as_ref());
-    if store_name.is_empty() {
-        return None;
-    }
-    let name_node = name_node?;
+}
+
+/// The text of a string literal or of a constant of the file holding one.
+pub fn javascript_string_constant(expression: &SyntaxNode) -> Option<String> {
+    let value = match expression.kind() {
+        jssyntax::JS_STRING => jsquery::string_value(expression),
+        jssyntax::JS_IDENTIFIER => {
+            let name = jsquery::identifier_text(expression)?;
+            let root = javascript_root(expression);
+            let (binding, _) = visible_javascript_constant(expression, &name, &root, None)?;
+            admin_type_string_literal(&binding.initializer)
+        }
+        _ => return None,
+    };
+    (!value.is_empty()).then_some(value)
+}
+
+fn parse_store(
+    root: &SyntaxNode,
+    name: &SyntaxNode,
+    options: Option<&SyntaxNode>,
+    file_path: &str,
+    line_index: &LineIndex,
+) -> Option<AdminStore> {
     let mut store = AdminStore {
-        name: store_name,
+        name: javascript_string_constant(name)?,
         file_path: file_path.to_owned(),
-        line: node_line(&name_node, line_index),
+        line: node_line(name, line_index),
         ..Default::default()
     };
-    if let Some(options) = options {
-        if options.kind() == jssyntax::JS_OBJECT {
-            if let Some(state) = jsquery::property(&options, "state") {
-                store.state_type = vue_method_declared_return_type(&state);
-            }
-            store.members = parse_store_members(&options, file_path, line_index);
-        } else if options.kind() == jssyntax::JS_IDENTIFIER {
-            store.factory_name = jsquery::identifier_text(&options).unwrap_or_default();
-            if let Some(import_path) = jsquery::import_path(root, &store.factory_name)
-                && !import_path.is_empty()
-            {
-                store.factory_path = resolve_import_path(file_path, &import_path);
-            }
+    if name.kind() == jssyntax::JS_IDENTIFIER {
+        store.name_constant = jsquery::identifier_text(name).unwrap_or_default();
+    }
+    let Some(options) = options else {
+        return Some(store);
+    };
+    if let Some(options) = store_options(root, options) {
+        if let Some(state) = jsquery::property(&options, "state") {
+            store.state_type = vue_method_declared_return_type(&state);
+        }
+        store.members = parse_store_members(&options, file_path, line_index);
+    } else if options.kind() == jssyntax::JS_IDENTIFIER {
+        store.factory_name = jsquery::identifier_text(options).unwrap_or_default();
+        if let Some(import_path) = jsquery::import_path(root, &store.factory_name)
+            && !import_path.is_empty()
+        {
+            store.factory_path = resolve_import_path(file_path, &import_path);
         }
     }
     Some(store)
+}
+
+/// Whether `object` has the shape of Pinia store options that carry their
+/// own id. No component option has these names.
+fn is_store_object(object: &SyntaxNode) -> bool {
+    let has = |name| jsquery::property(object, name).is_some();
+    has("id") && has("state") && (has("actions") || has("getters"))
+}
+
+/// Stores a file only exports, for another file to register.
+fn append_exported_stores(
+    root: &SyntaxNode,
+    exports: &[SyntaxNode],
+    file_path: &str,
+    line_index: &LineIndex,
+    stores: &mut Vec<AdminStore>,
+) {
+    for export in exports {
+        let Some(options) = jsquery::export_default_expression(export)
+            .and_then(|expression| store_options(root, &expression))
+            .filter(is_store_object)
+        else {
+            continue;
+        };
+        if let Some(name) = jsquery::property(&options, "id")
+            .and_then(|property| jsquery::property_value(&property))
+            && let Some(store) = parse_store(root, &name, Some(&options), file_path, line_index)
+            && stores.iter().all(|known| known.name != store.name)
+        {
+            stores.push(store);
+        }
+    }
+}
+
+/// The name and options of the Pinia store whose options surround `node`.
+pub fn enclosing_javascript_store(node: &SyntaxNode) -> Option<(String, SyntaxNode)> {
+    node.ancestors()
+        .filter(|ancestor| ancestor.kind() == jssyntax::JS_OBJECT)
+        .find_map(|object| {
+            if is_store_object(&object) {
+                let id = jsquery::property_value(&jsquery::property(&object, "id")?)?;
+                return Some((javascript_string_constant(&id)?, object));
+            }
+            let call = object
+                .ancestors()
+                .skip(1)
+                .find(|ancestor| ancestor.kind() != jssyntax::JS_ARGUMENT)?
+                .parent()
+                .filter(|parent| parent.kind() == jssyntax::JS_CALL_EXPRESSION)?;
+            if !is_store_register_call(&jsquery::call_name(&call)?) {
+                return None;
+            }
+            let first = jsquery::argument_expression(&call, 0)?;
+            let id = if first == object {
+                jsquery::property_value(&jsquery::property(&object, "id")?)?
+            } else {
+                first
+            };
+            Some((javascript_string_constant(&id)?, object))
+        })
 }
 
 pub fn parse_admin_store_factory(
@@ -585,6 +706,7 @@ fn parse_admin_store_factory_from_exports(
         };
         return Some(AdminStoreFactory {
             file_path: file_path.to_owned(),
+            state_type: setup_store_state_type(root, &returned),
             members: parse_setup_store_members(root, &returned, file_path, line_index),
         });
     }
@@ -652,14 +774,12 @@ pub fn parse_setup_store_members(
         members.push(member);
     };
     for property in jsquery::properties(returned) {
-        let name = jsquery::property_name(&property).unwrap_or_default();
-        if name.is_empty() {
-            continue;
-        }
-        if property.text_string().contains("...") {
-            let Some(object) = bindings
-                .get(&name)
-                .and_then(|binding| binding.object.as_ref())
+        if property.text_string().trim_start().starts_with("...") {
+            // `...state` or `...toRefs(state)`.
+            let Some(object) = jsquery::nodes(&property, &[jssyntax::JS_IDENTIFIER])
+                .iter()
+                .filter_map(jsquery::identifier_text)
+                .find_map(|name| bindings.get(&name)?.object.as_ref())
             else {
                 continue;
             };
@@ -673,6 +793,10 @@ pub fn parse_setup_store_members(
                     ..Default::default()
                 });
             }
+            continue;
+        }
+        let name = jsquery::property_name(&property).unwrap_or_default();
+        if name.is_empty() {
             continue;
         }
         let mut binding_name = name.clone();
@@ -699,6 +823,21 @@ pub fn parse_setup_store_members(
         add(member);
     }
     members
+}
+
+/// The annotation of the constant a setup store spreads into its result.
+fn setup_store_state_type(root: &SyntaxNode, returned: &SyntaxNode) -> String {
+    jsquery::properties(returned)
+        .iter()
+        .filter(|property| property.text_string().trim_start().starts_with("..."))
+        .flat_map(|property| jsquery::nodes(property, &[jssyntax::JS_IDENTIFIER]))
+        .filter_map(|identifier| {
+            let name = jsquery::identifier_text(&identifier)?;
+            Some(visible_javascript_constant(&identifier, &name, root, None)?.0)
+        })
+        .map(|binding| binding.declared_type)
+        .find(|declared| !declared.is_empty())
+        .unwrap_or_default()
 }
 
 pub fn setup_bindings(root: &SyntaxNode, line_index: &LineIndex) -> HashMap<String, SetupBinding> {
@@ -874,7 +1013,14 @@ pub fn parse_store_members(
             if !member_type.is_empty() {
                 known.insert(name.clone(), member_type.clone());
             }
+            let source_expression =
+                if kind == AdminStoreMemberKind::Getter && member_type.is_empty() {
+                    getter_source_expression(&member_property)
+                } else {
+                    String::new()
+                };
             members.push(AdminStoreMember {
+                source_expression,
                 name,
                 kind,
                 type_: member_type,
@@ -885,7 +1031,71 @@ pub fn parse_store_members(
             });
         }
     }
+    if let Some(actions) = jsquery::property(options, "actions") {
+        type_state_from_actions(&actions, &mut members, line_index);
+    }
     members
+}
+
+/// The return value of a getter with the state parameter as `this`.
+fn getter_source_expression(getter: &SyntaxNode) -> String {
+    let expression = vue_method_return_expression(getter);
+    let root = leading_javascript_identifier(&expression);
+    let function = jsquery::property_value(getter)
+        .filter(|value| {
+            matches!(
+                value.kind(),
+                jssyntax::JS_ARROW_FUNCTION | jssyntax::JS_FUNCTION
+            )
+        })
+        .unwrap_or_else(|| getter.clone());
+    match javascript_function_parameter(&function, &root) {
+        Some((0, state)) if state.source_name.is_empty() => {
+            format!("this{}", &expression[root.len()..])
+        }
+        _ if root == "this" => expression,
+        _ => String::new(),
+    }
+}
+
+/// State that starts as `null` or an untyped `{}` has the type of the
+/// parameter an action writes to it: `setOrder(order: Order) { this.order = order; }`.
+fn type_state_from_actions(
+    actions: &SyntaxNode,
+    members: &mut [AdminStoreMember],
+    line_index: &LineIndex,
+) {
+    let Some(actions) = jsquery::property_value(actions) else {
+        return;
+    };
+    for action in jsquery::properties(&actions) {
+        let function = jsquery::property_value(&action)
+            .filter(|value| {
+                matches!(
+                    value.kind(),
+                    jssyntax::JS_ARROW_FUNCTION | jssyntax::JS_FUNCTION
+                )
+            })
+            .unwrap_or_else(|| action.clone());
+        for assignment in parse_component_assignments(&action, line_index) {
+            let Some(member) = members.iter_mut().find(|member| {
+                member.kind == AdminStoreMemberKind::State && member.name == assignment.target
+            }) else {
+                continue;
+            };
+            if !is_weak_vue_flow_seed(&member.type_) {
+                continue;
+            }
+            if let Some((_, parameter)) =
+                javascript_function_parameter(&function, &assignment.expression)
+                && parameter.source_name.is_empty()
+                && !is_weak_vue_flow_seed(&parameter.declared_type)
+            {
+                let initial = if member.type_ == "null" { "null" } else { "" };
+                member.type_ = merge_vue_types(&[&parameter.declared_type, initial]);
+            }
+        }
+    }
 }
 
 pub fn preferred_services(values: &[AdminService]) -> Vec<AdminService> {
@@ -923,7 +1133,7 @@ pub fn is_admin_test_path(file_path: &str) -> bool {
         || base.contains(".test.")
         || base
             .split(['/', '\\'])
-            .any(|segment| segment == "__tests__")
+            .any(|segment| segment == "__tests__" || segment.ends_with(".spec"))
 }
 
 /// The string a top-level `const NAME = '…'` of the file holds.

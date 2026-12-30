@@ -52,7 +52,7 @@ pub fn javascript_registration_argument_kind(
         "Directive.register" | "Shopware.Directive.register" => AdminSymbolKind::Directive,
         "Filter.register" | "Shopware.Filter.register" => AdminSymbolKind::Filter,
         "Module.register" | "Shopware.Module.register" => AdminSymbolKind::Module,
-        "Store.register" | "Shopware.Store.register" => AdminSymbolKind::Store,
+        name if is_store_register_call(name) => AdminSymbolKind::Store,
         _ => AdminSymbolKind::Unset,
     }
 }
@@ -66,7 +66,7 @@ pub fn javascript_registration_property_symbol(
     let property_name =
         jsquery::property_at(literal).and_then(|property| jsquery::property_name(&property));
     match property_name.as_deref() {
-        Some("id") if name == "Shopware.Store.register" || name == "Store.register" => {
+        Some("id") if is_store_register_call(&name) => {
             string_target(AdminSymbolKind::Store, literal)
         }
         Some("component") if name == "Module.register" || name == "Shopware.Module.register" => {
