@@ -85,6 +85,7 @@ const SUGGESTION_CODES: &[&str] = &[
 const COMPONENT_CODES: &[&str] = &[
     "admin.component.not-found",
     "admin.component.parent-not-found",
+    "admin.component.override-not-found",
     "admin.component.registry-not-found",
     "admin.component.deprecated",
     "admin.component.deprecated-block",

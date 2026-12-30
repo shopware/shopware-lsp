@@ -59,7 +59,8 @@ Product export templates such as `body.xml.twig` keep them.
 ## Extending components
 
 - `Component.extend()` and `Component.override()` complete component names, and a parent that
-  does not exist is reported.
+  does not exist is reported. So is an override of a `sw-` component that does not exist, which
+  Shopware ignores.
 - Blocks complete with those of the parent. A misspelled one is reported. Variables such as
   `item` and `column` stay typed inside an override.
 - `this.$super('')` completes the methods and computed properties of the original.
@@ -94,6 +95,15 @@ kept when you assign it to `this.items` and use it in `v-for`.
 **Entity fields** complete in templates and code: `product.manufacturer.name`. They come from the
 generated `EntitySchema` types of your project, or else from the PHP definitions, including the
 fields that extensions add under `extensions`.
+
+**Store values** work the same way, for your own Pinia stores too:
+`Shopware.Store.get('swOrderDetail').order.`, members taken with `mapState` and `mapActions`, and
+`this` and `state` inside the store. State without a declared type gets the type of the typed
+parameter that an action writes to it. A getter without one gets the type of the state it returns.
+
+**Variables** keep the type of their value when they are a `const`, destructured or a typed
+parameter: `const order = await this.orderRepository.get(id)`. Variables declared with `let`,
+parameters without a type and callback parameters are not followed.
 
 **Props typed only as `Object` or `Array`** get the type of what the parent templates pass. The
 parents have to agree. Members of such a prop are never reported as unknown.

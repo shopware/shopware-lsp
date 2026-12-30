@@ -65,7 +65,9 @@ impl AdminComponentIndexer {
                 }
                 let member = &mut component.members[member_index];
                 let mut inferred_type = resolved.type_.clone();
-                if member.kind == VueComponentMemberKind::Method {
+                // `mapActions` takes the function itself, a method returns.
+                let mapped = member.type_.is_empty() && resolved.type_.contains("=>");
+                if member.kind == VueComponentMemberKind::Method && !mapped {
                     inferred_type = vue_callable_with_return_type(&member.type_, &resolved.type_);
                 }
                 let context_changed = !resolved.context_path.is_empty()
@@ -363,6 +365,9 @@ impl AdminComponentIndexer {
             self.resolve_shopware_utils_expression_type(&expression, context_path)?
         {
             return Ok(with_awaited((found, true), awaited));
+        }
+        if let Some(named) = self.with_store_name_constant(&expression)? {
+            expression = named;
         }
         if let Some((store_name, segments)) = vue_static_store_expression(&expression) {
             let (mut result, found) = self.resolve_vue_static_type_chain(

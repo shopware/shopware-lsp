@@ -31,7 +31,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.admin.api_route`](#shopwareadminapi_route) | javascript | 2 |
 | [`shopware.admin.block_override`](#shopwareadminblock_override) | javascript, twig, vue | 5 |
 | [`shopware.admin.code_quality`](#shopwareadmincode_quality) | javascript, twig, vue | 9 |
-| [`shopware.admin.component`](#shopwareadmincomponent) | javascript, twig, vue | 10 |
+| [`shopware.admin.component`](#shopwareadmincomponent) | javascript, twig, vue | 11 |
 | [`shopware.admin.component_api`](#shopwareadmincomponent_api) | javascript, twig, vue | 13 |
 | [`shopware.admin.component_loading`](#shopwareadmincomponent_loading) | javascript | 1 |
 | [`shopware.admin.dataset`](#shopwareadmindataset) | javascript, vue | 2 |
@@ -548,6 +548,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.component.deprecated` | hint | yes |
 | `admin.component.deprecated-block` | hint | yes |
 | `admin.component.not-found` | warning | yes |
+| `admin.component.override-not-found` | warning | yes |
 | `admin.component.parent-not-found` | warning | yes |
 | `admin.component.registry-not-found` | warning | yes |
 | `admin.directive.not-found` | warning | yes |
@@ -582,6 +583,12 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 - Fix: Use the name of a registered component; a quick fix offers close names. A component of the extension itself must be registered with Component.register() and imported from the module's entry file.
 - Exceptions: Only sw- and mt- tags are checked. Nothing is reported while the component index is empty.
+
+### Rule `admin.component.override-not-found`
+
+- Fix: Move the change to the component that Shopware uses now, or correct the name; a quick fix offers close names. Shopware ignores an override of a component that does not exist.
+- Exceptions: Only names starting with sw- are checked, and only when the Administration sources of Shopware are indexed.
+- Opt out: Suppress the finding if the extension also supports a Shopware version that has the component, or if another extension that is not installed registers it.
 
 ### Rule `admin.component.parent-not-found`
 

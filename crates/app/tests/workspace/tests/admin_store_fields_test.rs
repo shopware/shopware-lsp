@@ -1,0 +1,313 @@
+//! Entity fields behind Pinia stores and variables in Administration scripts.
+
+use super::admin_entity_fields_test::DEFINITIONS;
+use super::support::{TestClient, file_uri, workspace_server, write_file};
+use serde_json::{Value, json};
+use std::cell::Cell;
+
+const STORE: &str = "const orderStore = Shopware.Store.register({
+    id: 'shopOrder',
+    state: () => ({
+        product: {} as Entity<'product'>,
+        maker: null,
+        list: [] as Entity<'product'>[],
+    }),
+    getters: {
+        current: (state) => state.product,
+        currentMaker() { return this.current.maker; },
+        fromState(state): string { return %; },
+    },
+    actions: {
+        setMaker(maker: Entity<'maker'>) { this.maker = maker; },
+        run() { return %; },
+    },
+});
+export default orderStore;
+";
+
+const SCRIPT: &str = "import template from './view.html.twig';
+import { NAMED_STORE_ID } from '../named.store';
+const { mapState } = Shopware.Component.getComponentHelper();
+Shopware.Component.register('sw-view', {
+    template,
+    data() { return { index: 1 }; },
+    computed: {
+        ...mapState(() => Shopware.Store.get('shopOrder'), ['product', 'currentMaker']),
+        ...mapState(() => Shopware.Store.get(NAMED_STORE_ID), { renamed: 'product' }),
+        stored() { return Shopware.Store.get('shopOrder').product; },
+    },
+    methods: {
+        ...mapActions(() => Shopware.Store.get('shopOrder'), ['setMaker']),
+        show(parameter: Entity<'maker'>, untyped) { %; },
+    },
+});
+";
+
+struct Editor<'a> {
+    client: &'a TestClient,
+    uri: String,
+    source: String,
+    version: Cell<i32>,
+}
+
+impl<'a> Editor<'a> {
+    fn open(client: &'a TestClient, path: &std::path::Path, source: String) -> Self {
+        let uri = file_uri(path);
+        client.open(&uri, 1, &source.replace('%', "1"));
+        Self {
+            client,
+            uri,
+            source,
+            version: Cell::new(1),
+        }
+    }
+
+    /// Puts `code` in place of the `%` and asks for `method` at its `|`.
+    fn ask(&self, method: &str, code: &str) -> Value {
+        let (head, tail) = self.source.split_once('%').unwrap();
+        let (left, right) = code.split_once('|').unwrap();
+        let before = format!("{head}{left}");
+        let version = self.version.get() + 1;
+        self.version.set(version);
+        self.client
+            .change(&self.uri, version, &format!("{before}{right}{tail}"));
+        self.client.call(
+            &format!("textDocument/{method}"),
+            json!({
+                "textDocument": {"uri": self.uri},
+                "position": {
+                    "line": before.matches('\n').count(),
+                    "character": before.rsplit('\n').next().unwrap().len(),
+                },
+            }),
+        )
+    }
+
+    fn offers(&self, code: &str, label: &str) -> bool {
+        let result = self.ask("completion", code);
+        let items = result.get("items").unwrap_or(&result);
+        items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["label"] == label)
+    }
+
+    #[track_caller]
+    fn check(&self, code: &str, present: &str, absent: &str) {
+        assert!(self.offers(code, present), "{code} misses {present}");
+        assert!(!self.offers(code, absent), "{code} offers {absent}");
+    }
+}
+
+fn with_project(test: impl FnOnce(&TestClient, &std::path::Path)) {
+    let project = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "composer.json",
+        r#"{"require":{"shopware/core":"6.7.0.0"}}"#,
+    );
+    write_file(root, "src/Definitions.php", DEFINITIONS);
+    let admin = "src/Resources/app/administration/src";
+    for (path, source) in [
+        ("order.store.ts", STORE.replace('%', "1")),
+        (
+            "named.store.ts",
+            "export const NAMED_STORE_ID = 'shopNamed';
+export default Shopware.Store.register({
+    id: NAMED_STORE_ID,
+    state: (): { product: Entity<'product'> } => ({ product: null }),
+});
+"
+            .to_owned(),
+        ),
+        // Another file registers this one.
+        (
+            "exported.store.ts",
+            "interface ExportedState { product: Entity<'product'> }
+export default {
+    id: 'shopExported',
+    state: (): ExportedState => ({ product: null }),
+    actions: {},
+};
+"
+            .to_owned(),
+        ),
+        (
+            "main.ts",
+            "import exported from './exported.store';
+Shopware.Store.register(exported);
+Store.instance.register({ id: 'shopInstance', state: () => ({ maker: {} as Entity<'maker'> }) });
+"
+            .to_owned(),
+        ),
+        // A setup store with a declared state.
+        (
+            "setup.store.ts",
+            "import useShop from './use-shop';
+export default Shopware.Store.register('shopSetup', useShop);
+"
+            .to_owned(),
+        ),
+        (
+            "use-shop.ts",
+            "interface ShopState { product: null | Entity<'product'> }
+const state: ShopState = reactive({ product: null });
+export default function useShop() { return { ...toRefs(state) }; }
+"
+            .to_owned(),
+        ),
+        ("view/index.ts", SCRIPT.replace('%', "1")),
+        ("view/view.html.twig", String::new()),
+        ("helper.ts", "1".to_owned()),
+    ] {
+        write_file(root, &format!("{admin}/{path}"), &source);
+    }
+    let server = workspace_server(root, cache.path());
+    let client = TestClient::start(&server);
+    client.initialize(root, json!({}));
+    client.wait_notification("shopware/indexingCompleted");
+    test(&client, &root.join(admin));
+}
+
+#[test]
+fn values_of_every_store_have_fields() {
+    with_project(|client, admin| {
+        // Neither a component nor a store, as in a service.
+        let helper = Editor::open(client, &admin.join("helper.ts"), "%\n".to_owned());
+        for (code, present, absent) in [
+            ("Shopware.Store.get('shopOrder').product.|", "price", "link"),
+            ("Store.get('shopOrder').product.maker.|", "link", "price"),
+            // The type of what an action writes, and of what a getter returns.
+            ("Store.get('shopOrder').maker.|", "link", "price"),
+            ("Store.get('shopOrder').current.|", "price", "link"),
+            ("Store.get('shopOrder').currentMaker.|", "link", "price"),
+            ("Store.get('shopNamed').product.|", "price", "link"),
+            ("Store.get('shopExported').product.|", "price", "link"),
+            ("Store.get('shopInstance').maker.|", "link", "price"),
+            ("Store.get('shopSetup').product.|", "price", "link"),
+            ("Store.get(NAMED_STORE_ID).product.|", "price", "link"),
+            (
+                "const LOCAL_ID = 'shopOrder';\nStore.get(LOCAL_ID).product.|",
+                "price",
+                "link",
+            ),
+            (
+                "const { Store } = Shopware;\nconst { product } = Store.get('shopOrder');\nrun(!product.|);",
+                "price",
+                "link",
+            ),
+            (
+                "const store = Store.get('shopOrder');\nstore.|",
+                "setMaker",
+                "price",
+            ),
+            (
+                "const store = Store.get('shopOrder');\nstore.product.|",
+                "price",
+                "link",
+            ),
+            (
+                "const { product: item } = Store.get('shopOrder');\nconst { maker } = item;\nmaker.|",
+                "link",
+                "price",
+            ),
+        ] {
+            helper.check(code, present, absent);
+        }
+        for code in [
+            // Unknown stores, reassigned and shadowed variables stay quiet.
+            "Store.get('other').product.|",
+            "let item = Store.get('shopOrder').product;\nitem = other;\nitem.|",
+            "const item = Store.get('shopOrder').product;\nrun((item) => { item.| });",
+            "item.|;\nconst item = Store.get('shopOrder').product;",
+        ] {
+            assert!(!helper.offers(code, "price"), "{code}");
+        }
+        let hover = helper
+            .ask("hover", "Store.get('shopOrder').product.pri|ce")
+            .to_string();
+        assert!(hover.contains("price"), "{hover}");
+        let definition = helper
+            .ask("definition", "Store.get('shopOrder').product.pri|ce")
+            .to_string();
+        assert!(definition.contains("Definitions.php"), "{definition}");
+        let definition = helper
+            .ask(
+                "definition",
+                "const s = Store.get('shopOrder');\ns.setMak|er",
+            )
+            .to_string();
+        assert!(definition.contains("order.store.ts"), "{definition}");
+    });
+}
+
+#[test]
+fn components_know_mapped_stores_and_variables() {
+    with_project(|client, admin| {
+        let script = Editor::open(client, &admin.join("view/index.ts"), SCRIPT.to_owned());
+        for (code, present, absent) in [
+            ("this.|", "currentMaker", "price"),
+            ("this.|", "setMaker", "price"),
+            ("this.product.|", "price", "link"),
+            ("this.currentMaker.|", "link", "price"),
+            ("this.renamed.|", "price", "link"),
+            ("const item = this.stored; item.|", "price", "link"),
+            ("const { maker } = this.stored; maker.|", "link", "price"),
+            (
+                "const outer = this.product; run(() => { const maker = outer.maker; maker.| })",
+                "link",
+                "price",
+            ),
+            ("parameter.|", "link", "price"),
+            (
+                "const typed: Entity<'maker'> = unknown(); typed.|",
+                "link",
+                "price",
+            ),
+        ] {
+            script.check(code, present, absent);
+        }
+        assert!(!script.offers("untyped.|", "price"));
+
+        let twig = Editor::open(
+            client,
+            &admin.join("view/view.html.twig"),
+            "{{ % }}".to_owned(),
+        );
+        twig.check("product.|", "price", "link");
+        twig.check("renamed.maker.|", "link", "price");
+        // The mapped string is the store's name, so it can't be renamed alone.
+        let definition = script.ask("definition", "this.prod|uct").to_string();
+        assert!(definition.contains("view/index.ts"), "{definition}");
+    });
+}
+
+#[test]
+fn code_in_a_store_knows_its_own_members() {
+    with_project(|client, admin| {
+        let path = admin.join("order.store.ts");
+        let (head, tail) = STORE.split_once('%').unwrap();
+        let getter = Editor::open(client, &path, format!("{head}%{}", tail.replace('%', "1")));
+        getter.check("state.|", "maker", "price");
+        getter.check("state.product.|", "price", "link");
+        getter.check("this.current.|", "price", "link");
+        let action = Editor::open(client, &path, format!("{head}1{tail}"));
+        action.version.set(100);
+        action.check("this.|", "setMaker", "price");
+        action.check("this.product.maker.|", "link", "price");
+        let hover = action.ask("hover", "this.prod|uct").to_string();
+        assert!(hover.contains("Entity<'product'>"), "{hover}");
+        let definition = action.ask("definition", "this.setMak|er").to_string();
+        let line = STORE
+            .lines()
+            .position(|line| line.contains("setMaker("))
+            .unwrap();
+        assert!(
+            definition.contains(&format!("\"line\":{line}")),
+            "{definition}"
+        );
+    });
+}

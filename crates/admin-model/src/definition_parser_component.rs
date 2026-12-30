@@ -240,6 +240,19 @@ pub fn parse_definition_object(
                     kind,
                     line_index,
                 ));
+                for member in value
+                    .iter()
+                    .flat_map(|value| mapped_store_members(value, line_index))
+                {
+                    let names = match member.kind {
+                        VueComponentMemberKind::Method => &mut definition.methods,
+                        _ => &mut definition.computed,
+                    };
+                    if !names.contains(&member.name) {
+                        names.push(member.name.clone());
+                        definition.members.push(member);
+                    }
+                }
             }
             "data" => {
                 definition.open_runtime_members =
