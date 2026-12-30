@@ -42,11 +42,10 @@ use crate::inspections::{
 
 use fixes::{
     ADD_ADMIN_PROP_FIX_ID, AdminComponentTagFix, AdminComponentTagPayload, AdminDeclareEmitFix,
-    AdminEmitPayload, AdminI18nTcFix, AdminI18nTcReplacement, AdminPropFix, AdminPropPayload,
-    AdminSlotMigrationFix, AdminSlotReplacement, AdminStaticPropFix, AdminStaticPropPayload,
-    AdminTwigComponentMigrationFix, BIND_ADMIN_PROP_FIX_ID, DECLARE_ADMIN_EMIT_FIX_ID,
-    MIGRATE_ADMIN_I18N_TC_FIX_ID, MIGRATE_ADMIN_SLOT_FIX_ID, MIGRATE_ADMIN_TWIG_COMPONENT_FIX_ID,
-    REPLACE_ADMIN_COMPONENT_TAG_FIX_ID,
+    AdminEmitPayload, AdminPropFix, AdminPropPayload, AdminSlotMigrationFix, AdminSlotReplacement,
+    AdminStaticPropFix, AdminStaticPropPayload, AdminTwigComponentMigrationFix,
+    BIND_ADMIN_PROP_FIX_ID, DECLARE_ADMIN_EMIT_FIX_ID, MIGRATE_ADMIN_SLOT_FIX_ID,
+    MIGRATE_ADMIN_TWIG_COMPONENT_FIX_ID, REPLACE_ADMIN_COMPONENT_TAG_FIX_ID,
 };
 
 /// A string value of a decoded payload, or empty.
@@ -184,7 +183,6 @@ pub(super) fn admin_inspections_with_snippets(
             }),
             Arc::new(AdminStaticPropFix),
             Arc::new(AdminSlotMigrationFix),
-            Arc::new(AdminI18nTcFix),
             Arc::new(AdminComponentTagFix),
             Arc::new(AdminTwigComponentMigrationFix),
             Arc::new(SuggestionFix),
@@ -266,9 +264,10 @@ pub(super) fn admin_inspections_with_snippets(
         .collect();
     migration_codes.push("admin.slot-syntax-deprecated".to_owned());
     migration_codes.push("admin.vue-i18n.tc-deprecated".to_owned());
+    migration_codes.push("admin.vue-i18n.legacy-argument-order".to_owned());
     let migration = inspection(
         "shopware.admin.migration",
-        "Administration syntax to migrate: Twig components the Meteor component library replaces, once the project's Administration marks them deprecated or no longer registers them; deprecated slot syntax; and vue-i18n's `$tc`.",
+        "Administration syntax to migrate: Twig components the Meteor component library replaces, once the project's Administration marks them deprecated or no longer registers them; deprecated slot syntax; and vue-i18n's `$tc` and old argument order.",
         migration_codes,
         vec![
             Arc::new(AdminTwigMigrationAnalyzer::new(
@@ -374,16 +373,6 @@ fn bind_admin_problem(code: &DiagnosticId, payload: &Map<String, Value>) -> Vec<
             vec![bind_fix(
                 MIGRATE_ADMIN_SLOT_FIX_ID,
                 AdminSlotReplacement { replacement },
-            )]
-        }
-        "admin.vue-i18n.tc-deprecated" => {
-            let replacement = map_string(payload, "replacement");
-            if replacement != "$t" {
-                return Vec::new();
-            }
-            vec![bind_fix(
-                MIGRATE_ADMIN_I18N_TC_FIX_ID,
-                AdminI18nTcReplacement { replacement },
             )]
         }
         "admin.component.static-prop-type" => {

@@ -8,11 +8,12 @@ use swlsp_shopware::ResolvedVersion;
 use swlsp_uriutil::file_uri as uri;
 
 use super::fixes::{
-    ADD_ADMIN_PROP_FIX_ID, BIND_ADMIN_PROP_FIX_ID, MIGRATE_ADMIN_I18N_TC_FIX_ID,
-    MIGRATE_ADMIN_SLOT_FIX_ID, MIGRATE_ADMIN_TWIG_COMPONENT_FIX_ID,
+    ADD_ADMIN_PROP_FIX_ID, BIND_ADMIN_PROP_FIX_ID, MIGRATE_ADMIN_SLOT_FIX_ID,
+    MIGRATE_ADMIN_TWIG_COMPONENT_FIX_ID,
 };
 use super::new_admin_inspections;
 use super::tests::{Fixture, vue_component};
+use crate::inspections::EDIT_FIX_ID;
 use crate::inspections::test_support::{check_diagnostics, check_fix, fix_context};
 
 #[allow(clippy::field_reassign_with_default)]
@@ -62,20 +63,73 @@ fn admin_i18n_tc_inspection_builds_lossless_callee_rewrite() {
             "{{ {|admin.vue-i18n.tc-deprecated:$tc|}( 'translation.key' ) }}",
             "{{ $t( 'translation.key' ) }}",
         ),
+        (
+            "component.html.twig",
+            r#"<sw-card :title="{|admin.vue-i18n.tc-deprecated:$tc|}('a.b')"></sw-card>"#,
+            r#"<sw-card :title="$t('a.b')"></sw-card>"#,
+        ),
+        (
+            "component.html.twig",
+            r#"<i v-tooltip="{ message: {|admin.vue-i18n.tc-deprecated:$tc|}('a.b'), disabled: x }"></i>"#,
+            r#"<i v-tooltip="{ message: $t('a.b'), disabled: x }"></i>"#,
+        ),
+        (
+            "component.html.twig",
+            r#"<i @click="a = 1; show({|admin.vue-i18n.tc-deprecated:$tc|}('a.b', n, { ä: 'ü' }))"></i>"#,
+            r#"<i @click="a = 1; show($t('a.b', { ä: 'ü' }, n))"></i>"#,
+        ),
+        (
+            "component.vue",
+            r#"<template><i :title="{|admin.vue-i18n.tc-deprecated:$tc|}('a.b')"></i></template>"#,
+            r#"<template><i :title="$t('a.b')"></i></template>"#,
+        ),
+        (
+            "component.js",
+            "this.{|admin.vue-i18n.tc-deprecated:$tc|}('a.b', 0, { name: this.name });",
+            "this.$t('a.b', { name: this.name }, 0);",
+        ),
+        (
+            "component.js",
+            "this.{|admin.vue-i18n.tc-deprecated:$tc|}('a.b', 1, { locale: 'de-DE' });",
+            "this.$t('a.b', 1, { locale: 'de-DE' });",
+        ),
+        (
+            "component.js",
+            "this.{|admin.vue-i18n.tc-deprecated:$tc|}('a.b', 1, 'de-DE');",
+            "this.$t('a.b', 1, { locale: 'de-DE' });",
+        ),
+        (
+            "component.js",
+            "this.{|admin.vue-i18n.tc-deprecated:$tc|}('a.b', 1, 'de-DE', { name });",
+            "this.$t('a.b', { name }, { plural: 1, locale: 'de-DE' });",
+        ),
+        (
+            "component.js",
+            "this.{|admin.vue-i18n.legacy-argument-order:$t|}('a.b', 0, { name });",
+            "this.$t('a.b', { name }, 0);",
+        ),
     ] {
         let uri = uri(&join(&[&admin_root, file]));
         let (document, problems) = check_diagnostics(inspection.as_ref(), &uri, before);
         assert_eq!(problems[0].fixes.len(), 1);
-        assert_eq!(problems[0].fixes[0].id.0, MIGRATE_ADMIN_I18N_TC_FIX_ID);
-        check_fix(
-            inspection.as_ref(),
-            &uri,
-            before,
-            MIGRATE_ADMIN_I18N_TC_FIX_ID,
-            expected,
-        );
+        assert_eq!(problems[0].fixes[0].id.0, EDIT_FIX_ID);
+        check_fix(inspection.as_ref(), &uri, before, EDIT_FIX_ID, expected);
         assert_eq!(reparse_errors(&document, expected), 0);
     }
+    let script = uri(&join(&[&admin_root, "component.js"]));
+    // A variable after the plural count can be parameters or a locale.
+    let (_, problems) = check_diagnostics(
+        inspection.as_ref(),
+        &script,
+        "this.{|admin.vue-i18n.tc-deprecated:$tc|}('a.b', 1, values);",
+    );
+    assert!(problems[0].fixes.is_empty());
+    check_diagnostics(
+        inspection.as_ref(),
+        &script,
+        "this.$t('a.b', { name }, 1); this.$t('a.b', 1, { locale }); this.$t('a.b', 1); this.$t('a.b', ...args);",
+    );
+    check_diagnostics(older.as_ref(), &script, "this.$t('a.b', 0, { name });");
 }
 
 #[test]

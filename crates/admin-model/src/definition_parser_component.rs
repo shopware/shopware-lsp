@@ -100,6 +100,7 @@ pub fn parse_component_definition_from_export(
         return (definition, None);
     };
 
+    definition.deprecated = component_deprecation(export, Some(&object));
     let object_range = object.range_trimmed_trivia();
     parse_definition_object(&object, &mut definition, line_index);
     let annotations = javascript_event_annotations(export, line_index);

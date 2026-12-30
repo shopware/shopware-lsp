@@ -456,9 +456,19 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
     .url(UPGRADE_6_5_URL),
     help(
         "admin.vue-i18n.tc-deprecated",
-        "Call $t() with the same arguments; it handles pluralization. A quick fix renames \
-         the call.",
+        "Call $t(), which handles pluralization. A quick fix renames the call and moves named \
+         parameters and a locale to where $t() expects them.",
+        "Where the code still has to run below Shopware 6.7, only calls with just the key are \
+         reported. There is no quick fix when the third argument is a variable, because it may \
+         hold named parameters or a locale.",
         "",
+    )
+    .url(UPGRADE_6_7_URL),
+    help(
+        "admin.vue-i18n.legacy-argument-order",
+        "Pass the named parameters before the plural count: $t(key, named, plural). A quick \
+         fix swaps them.",
+        "Reported from Shopware 6.7 on. Shopware 6.9 stops accepting the old order.",
         "",
     )
     .url(UPGRADE_6_7_URL),

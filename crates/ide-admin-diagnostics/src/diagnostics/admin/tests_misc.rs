@@ -1,7 +1,5 @@
 //! Tests of the block override, i18n deprecation and slot migration analyzers.
 
-use swlsp_syntax::SyntaxElement;
-
 use super::*;
 use crate::diagnostics::test_support::check_problems;
 
@@ -144,14 +142,7 @@ fn admin_i18n_deprecation_analyzer_finds_calls_across_admin_languages() {
         ),
     ];
     for (uri, fixture) in cases {
-        let (_, problems) = check_problems(&analyzer, uri, fixture);
-        for problem in &problems {
-            let element_text = match problem.element.as_ref().expect("element") {
-                SyntaxElement::Node(node) => node.text().to_string(),
-                SyntaxElement::Token(token) => token.text().to_owned(),
-            };
-            assert_eq!(element_text, "$tc");
-        }
+        check_problems(&analyzer, uri, fixture);
     }
 }
 

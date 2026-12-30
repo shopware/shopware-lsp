@@ -587,7 +587,7 @@ impl AdminComponentIndexer {
         let mut definition =
             parse_inline_definition(Some(root), &config_object, file_path, line_index);
         if let Some(definition) = definition.as_mut() {
-            definition.deprecated = javascript_deprecation(export_node);
+            definition.deprecated = component_deprecation(export_node, Some(&config_object));
             set_definition_file_path(definition, file_path);
             if let Some(template_path) = jsquery::import_path(root, "template")
                 && !template_path.is_empty()
