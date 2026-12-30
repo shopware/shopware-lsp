@@ -691,9 +691,9 @@ Useful `FixContext` helpers (all in `swlsp_lsp::FixContext`, plus
    `inputs(&self.index)` (or `Some(0)` for document-only analyzers). Never leave
    out an index or disk read — that causes stale diagnostics. If you introduce a
    new index input, add coverage to
-   [`crates/app/tests/workspace/tests/inspection_inputs_test.rs`](../crates/app/tests/workspace/tests/inspection_inputs_test.rs).
+   [`crates/app/tests/workspace/tests/inspection_inputs_test.rs`](../../crates/app/tests/workspace/tests/inspection_inputs_test.rs).
 4. **Update the generated reference:** Any new inspection, code, or `RuleHelp`
-   text requires regenerating [`docs/inspections.md`](inspections.md):
+   text requires regenerating [`docs/inspections.md`](../inspections.md):
 
    ```bash
    SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference

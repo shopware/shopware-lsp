@@ -4,7 +4,7 @@
 [PER Coding Style 2.0](https://www.php-fig.org/per/coding-style/). It serves
 `textDocument/formatting` for PHP (`crates/ide-php/src/formatting`) and
 `shopware-lsp format`. What it changes is listed in
-[`reference.md`](reference.md#php-formatting); this page explains how it
+[Formatting](../features/formatting.md#php); this page explains how it
 works and how a change to it is checked.
 
 ## Why the token stream

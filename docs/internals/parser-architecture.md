@@ -2,9 +2,9 @@
 
 This document describes how Shopware Language Server turns bytes on disk into
 syntax trees, how those trees are represented, and how features ask questions
-about them. Everything here lives in [`crates/syntax`](../crates/syntax) (the
+about them. Everything here lives in [`crates/syntax`](../../crates/syntax) (the
 language-neutral tree and parser engine), the `crates/parser-<language>`
-frontends, and the [`crates/language`](../crates/language) registry that
+frontends, and the [`crates/language`](../../crates/language) registry that
 selects a frontend for a file.
 
 The diagnostics side of the pipeline — inspections, problems, quick-fix
@@ -209,7 +209,7 @@ line-start and indentation state.
 
 ### Token representation
 
-[`Tokens`](../crates/syntax/src/tokens.rs) borrows the source once and
+[`Tokens`](../../crates/syntax/src/tokens.rs) borrows the source once and
 stores an eight-byte record per lexeme. Each record contains its kind and
 exclusive end offset. The previous end gives the start, with zero for the
 first lexeme. This works because the lexer retains every byte, including

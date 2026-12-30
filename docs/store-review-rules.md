@@ -6,9 +6,17 @@ current file alone. Others need indexed framework or extension code.
 Reviewers still need to verify runtime behavior such as effective permissions
 and cleanup on uninstall.
 
+- [Review skills](#review-skills)
+- [Preparing the workspace](#preparing-the-workspace)
+- [PHP preflight checks](#php-preflight-checks)
+- [More review checks](#more-review-checks)
+- [Composer dependencies for shipped scripts](#composer-dependencies-for-shipped-scripts)
+- [Opting out of the privilege check](#opting-out-of-the-privilege-check)
+- [Considered and not added](#considered-and-not-added)
+
 ## Review skills
 
-Start the [MCP server](../README.md#mcp-and-ai-clients) in a supported project
+Start the [MCP server](ai-agents.md#setup) in a supported project
 and ask the agent to use the skill that fits the review. For example, ask it
 to use `shopware-lifecycle-review` to trace which custom fields an extension
 creates and what happens to each field when the merchant keeps user data.

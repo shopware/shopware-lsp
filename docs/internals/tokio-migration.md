@@ -250,7 +250,7 @@ Driven by need, each its own change:
   synchronous tests are unchanged.
 - **Logging stays on `log`.** Moving to `tracing` is a separate decision.
 - **Documentation:** the threading notes in `crates/lsp/src/lib.rs` and
-  `crates/lsp/src/transport.rs` and `docs/lsp-server.md` describe the new
+  `crates/lsp/src/transport.rs` and `docs/internals/lsp-server.md` describe the new
   model in the same change.
 
 ## Risks

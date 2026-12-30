@@ -1,124 +1,122 @@
-# Contributing to the Shopware LSP
+# Contributing
 
 Thanks for your interest in contributing.
 
-## Before opening a pull request
+- [Before you start](#before-you-start)
+- [Set up](#set-up)
+- [Make a change](#make-a-change)
+- [Test](#test)
+- [Open a pull request](#open-a-pull-request)
+- [What CI does](#what-ci-does)
 
-Small fixes can go straight to a PR. Examples:
+## Before you start
 
-- typo fixes
-- broken links
-- small documentation improvements
-- obvious bug fixes with a clear test or reproduction
+**Small fixes** can go straight to a pull request: typos, broken links, small documentation
+improvements and bug fixes with a clear test or reproduction.
 
-For anything larger, please open an issue first and describe what you want to change before starting implementation. This includes things like support for new file types or new Twig/XML/YAML/PHP constructs, and large refactors. Doing this helps us confirm the direction, avoid duplicate work, and keep the project maintainable.
+**For anything larger, please open an issue first.** This includes new file types, new Twig, XML,
+YAML or PHP constructs, and large refactors. It helps us agree on the direction and avoids duplicate
+work. A draft pull request is welcome if it helps to explain the idea.
 
-A draft PR is welcome if it helps explain the idea, but feature PRs should generally be discussed before they are reviewed or merged.
+## Set up
 
-## Pull requests
-
-When opening a PR, please include:
-
-- what changed
-- why it changed
-- how it was tested, including which editor(s) and which project type
-  (platform, production template, plugin, app, plain Symfony)
-- any related issue or discussion
-
-Please keep PRs focused. Smaller PRs are easier to review and merge.
-
-## Development
-
-Branch from `main` and target `main` with your pull request.
-
-### Local tooling
-
-Install [mise](https://mise.jdx.dev/) 2026.8.16 or newer, rustup and a C
-compiler for bundled SQLite. Run these commands from the repository root.
+You need [mise](https://mise.jdx.dev/) 2026.8.16 or newer, [rustup](https://rustup.rs) and a C
+compiler. In the root of the repository, run:
 
 ```sh
-mise install           # Install the pinned Node.js, Python and mbx versions
-mise tasks             # List tasks from mise.toml
-mise run rust-check    # Check the Rust workspace before submitting
-mise run check         # Also validate the VS Code and Zed clients and the PhpStorm contract
+mise install       # install Node.js, Python and the build cache
+mise run build     # build target/release/shopware-lsp
+mise tasks         # list all tasks
 ```
 
-Rustup reads the server and Zed toolchains from their respective
-`rust-toolchain.toml` files. The VS Code tasks run `npm ci` when dependencies
-are missing or the package files change. For a clean install, use
-`mise run --force vscode-install`. Mise installs cargo-about, vsce and
-GoReleaser Pro when you run the tasks that need them.
+Rustup installs the pinned Rust version on first use.
 
-Mise wraps Cargo with [Mr. Boxington](https://mr-boxington.jdx.dev/setup)
-to reuse compiled artifacts across worktrees. Its first build can move an
-existing `target/` into the cache and leave a symlink. Set
-`MBX_TARGET_VIEWS=0` before building to keep the directory in place.
-Tasks load the project environment automatically. For individual commands
-outside an activated shell, use `mise exec -- cargo test -p swlsp-twig`.
+### Try your build in an editor
 
-Add or update tests for bug fixes and new behavior.
+- **VS Code:** run the extension from `editors/vscode`. It finds `target/release/shopware-lsp` on its
+  own. In an installed extension, set `shopwareLSP.serverPath`.
+- **Other editors:** point the LSP client at `target/release/shopware-lsp`.
 
-### Running and measuring tests
+Server logs are in the **Shopware Language Server** output channel in VS Code, and in `:LspLog` in
+Neovim.
 
-Use a crate and a test-name filter while iterating, then run the full suite
-before submitting backend changes:
+### The build cache
+
+Mise runs Cargo through [Mr. Boxington](https://mr-boxington.jdx.dev/setup) (`mbx`), which shares
+compiled code between worktrees. Its first build can move your `target/` directory into the cache and
+leave a link. Set `MBX_TARGET_VIEWS=0` before building to keep the directory in place.
+
+To run a single command with the same environment, use
+`mise exec -- cargo test -p swlsp-twig`.
+
+## Make a change
+
+Branch from `main`.
+
+- [How the server works](docs/README.md#for-contributors), with a table of
+  [where to start](docs/README.md#where-to-start)
+- [AGENTS.md](AGENTS.md): the rules and checklists that all changes follow
+
+| After you changed | Run |
+|---|---|
+| Rust code | `mise run rust-fmt` |
+| Dependencies | `mise run notices`, to update `THIRD_PARTY_NOTICES.md` |
+| Inspections or their help | `SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference`, to update `docs/inspections.md` |
+
+## Test
+
+Add or update tests for bug fixes and new behavior. While you work, run only what you need:
 
 ```sh
-cargo test -p swlsp-cli mcp
-mise run rust-test
-mise run rust-test-integration-compile
-mise run vscode-test
+cargo test -p swlsp-cli mcp      # tests of one crate whose name contains "mcp"
 ```
 
-The VS Code `test` command type-checks and compiles once, then runs every
-`test/*.test.js` file. The individual `test:*` commands still compile before
-running their selected tests.
-
-For timing comparisons, build the test binaries first (`cargo test --no-run`)
-so compilation and execution are measured separately, repeat measurements in
-both revision orders, and keep other builds and tests idle while measuring.
-
-Tests must own their fixtures: create temporary roots with
-`tempfile::tempdir()` and point `SHOPWARE_LSP_CACHE_DIR`
-(`swlsp_app::CACHE_DIR_ENV`) at a temporary directory instead of the
-developer's cache. The CLI test helpers in `crates/cli/src/tests/common.rs` do
-this once per test binary; tests that change other environment variables must
-not run concurrently with readers of the same variable.
-
-CI uses mbx for all Rust builds. The workspace tests and integration suite
-compile on Linux, macOS and Windows. Tests, lint, CodSpeed and each release
-target have separate Cargo caches on `main`. The Zed job shares one mbx
-object cache across the extension and server workspaces. CI disables
-per-commit incremental state to leave room for all platforms. Local builds
-keep their usual mbx settings.
-
-The `Lint` job checks formatting, Clippy and `THIRD_PARTY_NOTICES.md`.
-The `Test` check requires both the Rust test matrix and `Lint` to pass.
-The separate binary workflow builds the release artifacts.
-
-New revisions of a pull request supersede running tests and benchmarks for
-that PR. Merges to `main` run independently. CodSpeed runs only in
-`shopware/shopware-lsp`, including pull requests from forks. It uses a fixed
-`m8g.large` RunsOn runner for comparable wall-time measurements. Changes to
-the Rust workspace, its build inputs or the benchmark workflow trigger the
-benchmarks in `crates/bench`. Changes confined to `editors/` or `docs/` skip CodSpeed.
-
-### Formatting and dependency changes
-
-Run `mise run rust-fmt` to format Rust sources. After changing dependencies,
-run `mise run notices` to regenerate `THIRD_PARTY_NOTICES.md`. Use
-`mise run notices-check` to check it without writing to the working tree.
-
-### Running your build in an editor
-
-Build the binary and point your LSP client at it instead of the released one:
+Before you open a pull request:
 
 ```sh
-mise run build   # then use target/release/shopware-lsp
+mise run rust-check     # formatting, Clippy and all Rust tests
+mise run check          # also the VS Code, Zed and PhpStorm clients
 ```
 
-Server logs go to the client's LSP output channel — the VS Code "Shopware Language Server" channel, or `:LspLog` in Neovim.
+`mise run vscode-test` runs only the VS Code tests. The VS Code tasks install packages when they are
+missing or changed. For a clean install, use `mise run --force vscode-install`.
 
-## Reviews
+### Writing tests
 
-Maintainers may ask for changes, suggest a different direction, or decline a PR if the approach was not discussed beforehand. That is not personal; it is how we keep the project consistent and sustainable.
+Tests own their fixtures. Create directories with `tempfile::tempdir()`, and point
+`SHOPWARE_LSP_CACHE_DIR` (`swlsp_app::CACHE_DIR_ENV`) at a temporary directory, so that nobody's cache
+is touched. The helpers in `crates/cli/src/tests/common.rs` do this once for each test binary. Tests
+that change other environment variables must not run at the same time as tests that read them.
+
+### Measuring
+
+Build first with `cargo test --no-run`, so that compiling is not measured. Repeat measurements, compare
+revisions in both orders, and keep other builds idle. See
+[Benchmarks and stubs](docs/internals/development.md) for the tools.
+
+## Open a pull request
+
+Target `main` and describe:
+
+- what changed, and why
+- how you tested it, with the editor and the type of project (platform, production template, plugin, app
+  or plain Symfony)
+- the related issue or discussion
+
+Smaller pull requests are easier to review and merge.
+
+Maintainers may ask for changes, suggest another direction, or decline a pull request that was not
+discussed before. That is not personal. It keeps the project consistent.
+
+## What CI does
+
+- **Test** needs the Rust tests on Linux, macOS and Windows, and the `Lint` job.
+- **Lint** checks formatting, Clippy and `THIRD_PARTY_NOTICES.md`.
+- **CodSpeed** runs the benchmarks in `crates/bench` when Rust code or its build inputs change. It is
+  skipped for changes that only touch `editors/` or `docs/`.
+- A separate workflow builds the release binaries.
+
+A new push cancels the running tests and benchmarks of its pull request. Runs on `main` are independent.
+
+Each kind of job has its own Cargo cache on `main`, built with `mbx`. CI turns incremental compilation off
+to leave room for all platforms. Benchmarks run on a fixed runner, so that timings are comparable.

@@ -15,52 +15,57 @@ project wizard, live templates, and file templates are also included.
 
 ## Installation
 
-- Using IDE built-in plugin system (**recommended**):
+The versions with the language server come from the plugin's EAP channel:
 
-  <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>Marketplace</kbd> > <kbd>Search for "Shopware 6 Toolbox"</kbd> >
-  <kbd>Install Plugin</kbd>
-  
-- Manually:
+1. Open <kbd>Settings</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> > <kbd>Manage Plugin Repositories...</kbd>.
+2. Add this URL:
 
-  Download the [latest release](https://github.com/shyim/shopware6-phpstorm-plugin/releases/latest) and install it manually using
-  <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> > <kbd>Install plugin from disk...</kbd>
+   ```text
+   https://plugins.jetbrains.com/plugins/eap/17632
+   ```
 
-### Pre-release updates
+3. In the <kbd>Marketplace</kbd> tab, search for **Shopware 6 Toolbox** and install or update it.
 
-To receive pre-release builds, open <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> >
-<kbd>Manage Plugin Repositories...</kbd> and add:
+The plugin contains the server and downloads nothing when you open a project.
 
-```text
-https://plugins.jetbrains.com/plugins/eap/17632
-```
+Remove the URL to return to stable updates. To go back immediately, reinstall the plugin from the
+Marketplace.
 
-The EAP channel includes pre-releases and stable releases. Remove this repository to return to stable updates;
-if you want to downgrade immediately, reinstall the plugin from the Marketplace.
+### Installing from a file
 
-## Publishing releases
+Download the ZIP for your system from the
+[plugin page](https://plugins.jetbrains.com/plugin/17632/versions) (`mac-arm64`, `mac-x86_64`, `linux-arm64`,
+`linux-x86_64` or `windows-x86_64`). Then select <kbd>Settings</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> >
+<kbd>Install plugin from disk...</kbd>.
+
+## Using it
+
+| You want to | Go to |
+|---|---|
+| Create a file or an entity | <kbd>New</kbd> > <kbd>New Shopware File…</kbd> |
+| Use another server or change its options | <kbd>Settings</kbd> > <kbd>Tools</kbd> > <kbd>Shopware LSP</kbd> |
+| See the status of the server or restart it | The **Language Services** widget |
+| Share settings with your team | [`.config/shopware-lsp.yaml`](../../docs/configuration.md) |
+
+The [feature pages](../../docs/README.md#features) describe what the server adds. PhpStorm's own PHP support stays
+in place, so the general [PHP](../../docs/features/php.md) features come from PhpStorm.
+
+## For contributors
+
+- [Integration, packaging and development](doc/lsp-integration.md)
+- [Contract between the server and the plugin](../../docs/phpstorm-integration.md)
+
+### Publishing releases
 
 Every server tag (`X.Y.Z`) automatically triggers `.github/workflows/release.yml`, which bundles the newly built
 server binaries from that tag's VSIX packages, runs tests and the plugin verifier, signs all five platform
 variants as `<tag>-eap`, and publishes them to the JetBrains Marketplace `eap` channel (using the `preview` GitHub
 environment).
 
-All automated publications target the `eap` channel (`-PpluginChannels=eap`) and use the `preview` GitHub
-environment. If one platform fails, re-run only the failed jobs: the Marketplace rejects a variant it already has.
+If one platform fails, re-run only the failed jobs: the Marketplace rejects a variant it already has.
 
 The `phpstorm-publish` job needs the secrets `PUBLISH_TOKEN`, `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, and
 `PRIVATE_KEY_PASSWORD` on the `preview` environment. With the same environment variables,
 `./gradlew publishPlugin -PnativeTarget=mac-arm64` publishes one variant to `eap` by hand.
 See JetBrains' documentation on [plugin signing](https://plugins.jetbrains.com/docs/intellij/plugin-signing.html) and
 [custom release channels](https://plugins.jetbrains.com/docs/marketplace/custom-release-channels.html).
-
-## Shopware LSP
-
-The plugin bundles Shopware LSP; it does not download executables when opening a project.
-Marketplace releases contain the binary for your OS and architecture. When installing from disk,
-choose the matching `mac-arm64`, `mac-x86_64`, `linux-arm64`, `linux-x86_64`, or `windows-x86_64` ZIP.
-
-Use **Settings → Tools → Shopware LSP** for a custom executable or editor configuration, and the
-**Language Services** widget for process status and restart. **New → New Shopware File…** opens the
-scaffold catalog and entity designer.
-
-See [integration, packaging, and development details](doc/lsp-integration.md).

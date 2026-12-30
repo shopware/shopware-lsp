@@ -374,7 +374,7 @@ pub fn parse_admin_javascript_usages_with_analysis(
             "Module.register" | "Shopware.Module.register" => {
                 collector.add_js_string(AdminSymbolKind::Module, "", argument(0).as_ref(), true);
             }
-            "Shopware.Store.register" | "Store.register" => {
+            name if is_store_register_call(name) => {
                 collector.add_store_declaration(call);
             }
             _ => {}

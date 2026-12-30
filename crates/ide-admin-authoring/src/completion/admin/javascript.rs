@@ -401,7 +401,7 @@ impl AdminCompletionProvider {
         Some(sorted(items_by_name))
     }
 
-    /// Members behind a component member, such as `this.product.`.
+    /// Members behind a value of known type, such as `this.product.`.
     fn component_member_access_completions(
         &self,
         uri: &str,
@@ -411,7 +411,7 @@ impl AdminCompletionProvider {
         let access = self
             .index
             .as_ref()?
-            .resolve_this_member_access(&path, node)
+            .resolve_member_access(&path, node)
             .ok()??;
         let shape = VueTypeShape {
             members: access.members,

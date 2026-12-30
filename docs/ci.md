@@ -4,6 +4,10 @@
 when it finds an error. The examples below check a plugin on every pull or
 merge request.
 
+- [GitHub Actions](#github-actions)
+- [GitLab CI/CD](#gitlab-cicd)
+- [Bitbucket Pipelines](#bitbucket-pipelines)
+
 They share the same steps:
 
 1. **Create a Shopware project and put the plugin into `custom/plugins`.** In a
@@ -34,11 +38,11 @@ shopware-lsp check --update-baseline custom/plugins/MyPlugin/src
 ```
 
 This writes `.config/shopware-lsp-baseline.yaml` in the plugin. See the
-[CLI reference](reference.md#command-line-interface) for how it works.
+[CLI reference](cli.md) for how it works.
 
 Services and parameters are only judged with a compiled container. If your job
 has a database, run `bin/console cache:warmup` before the check. See the
-[CLI reference](reference.md#command-line-interface) for the details.
+[CLI reference](cli.md) for the details.
 
 ## GitHub Actions
 
