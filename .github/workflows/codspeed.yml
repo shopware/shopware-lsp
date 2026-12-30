@@ -64,6 +64,14 @@ jobs:
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
 
+      # The runner image ships a rustup that cannot install the toolchain of
+      # rust-toolchain.toml without being given its name.
+      - name: Update rustup
+        run: |
+          rustup --version
+          rustup self update
+          rustup --version
+
       - name: Set up Rust
         uses: $/.github/actions/setup-rust
         with:
