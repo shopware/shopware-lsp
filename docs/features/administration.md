@@ -102,8 +102,13 @@ fields that extensions add under `extensions`.
 parameter that an action writes to it. A getter without one gets the type of the state it returns.
 
 **Variables** keep the type of their value when they are a `const`, destructured or a typed
-parameter: `const order = await this.orderRepository.get(id)`. Variables declared with `let`,
-parameters without a type and callback parameters are not followed.
+parameter: `const order = await this.orderRepository.get(id)`. Variables declared with `let` are
+not followed.
+
+**Callback parameters** have the type of what the callback receives:
+`this.order.lineItems.map((item) => item.label)`. This covers the methods of arrays, collections,
+`Map` and `Set`, the result of a promise in `then`, `for (const item of items)`, and every function
+whose TypeScript type says what it passes to its callback.
 
 **Props typed only as `Object` or `Array`** get the type of what the parent templates pass. The
 parents have to agree. Members of such a prop are never reported as unknown.

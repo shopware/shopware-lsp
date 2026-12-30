@@ -7,8 +7,12 @@ use regex::Regex;
 use crate::*;
 
 static VUE_REPOSITORY_CREATE_EXPRESSION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^this\s*\.\s*repositoryFactory\s*\.\s*create\s*(?:\?\.\s*)?\(")
-        .expect("valid regex")
+    Regex::new(concat!(
+        r"^(?:this\s*\.\s*repositoryFactory",
+        r#"|(?:Shopware\s*\.\s*)?Service\(\s*['"]repositoryFactory['"]\s*\))"#,
+        r"\s*\.\s*create\s*(?:\?\.\s*)?\(",
+    ))
+    .expect("valid regex")
 });
 
 /// One static member, call or index operation of a JavaScript chain.
@@ -156,8 +160,9 @@ pub fn merge_vue_types(values: &[&str]) -> String {
     result.join(" | ")
 }
 
-/// The entity argument of `this.repositoryFactory.create(…)`, when the
-/// expression is nothing but that call.
+/// The entity argument of `this.repositoryFactory.create(…)` or
+/// `Shopware.Service('repositoryFactory').create(…)`, when the expression is
+/// nothing but that call.
 pub fn vue_repository_entity_argument(expression: &str) -> Option<&str> {
     let expression = expression.trim();
     let open = VUE_REPOSITORY_CREATE_EXPRESSION_PATTERN

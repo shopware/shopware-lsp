@@ -145,6 +145,7 @@ pub fn javascript_shopware_utils_alias_member(
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JavaScriptVariableBinding {
     pub local_name: String,
+    /// The destructured member, or its index in an array pattern.
     pub source_name: String,
     pub initializer: String,
     /// The TypeScript annotation of the variable or the destructured value.
@@ -250,7 +251,13 @@ pub fn javascript_variable_bindings(value: &str) -> Vec<JavaScriptVariableBindin
     };
     let left = value[..equals].trim();
     let right = trim_vue_source_expression(&value[equals + 1..]);
-    if right.is_empty() || index_slot_top_level(&right, b',').is_some() {
+    // The comma in `new Map<string, number>()` doesn't start a declaration.
+    let arguments = right
+        .strip_prefix("new ")
+        .and_then(|_| right[..right.find('(')?].find('<'))
+        .and_then(|open| matching_slot_delimiter(&right, open, b'<', b'>'))
+        .map_or(0, |close| close + 1);
+    if right.is_empty() || index_slot_top_level(&right[arguments..], b',').is_some() {
         return Vec::new();
     }
     javascript_pattern_bindings(left)
@@ -279,6 +286,18 @@ fn javascript_pattern_bindings(pattern: &str) -> Vec<JavaScriptVariableBinding> 
     let name = pattern.strip_suffix('?').unwrap_or(pattern).trim();
     if is_static_vue_identifier(name) {
         return vec![binding(name, "")];
+    }
+    if pattern.starts_with('[')
+        && matching_slot_delimiter(pattern, 0, b'[', b']') == Some(pattern.len() - 1)
+    {
+        return split_slot_top_level(&pattern[1..pattern.len() - 1], b',')
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                let name = entry.split('=').next()?.trim();
+                is_static_vue_identifier(name).then(|| binding(name, &index.to_string()))
+            })
+            .collect();
     }
     if pattern.len() < 2
         || !pattern.starts_with('{')
@@ -394,6 +413,30 @@ pub fn javascript_function_parameter(
                 .find(|binding| binding.local_name == identifier)
                 .map(|binding| (position, binding))
         })
+}
+
+/// The binding `identifier` of `for (const … of list)` when `node` is such a
+/// loop. Its initializer is the list.
+pub fn javascript_for_of_binding(
+    node: &SyntaxNode,
+    identifier: &str,
+) -> Option<JavaScriptVariableBinding> {
+    if node.kind() != jssyntax::JS_EXPRESSION_STATEMENT || !is_static_vue_identifier(identifier) {
+        return None;
+    }
+    let text = node.text_string();
+    let head = text.trim().strip_prefix("for")?.trim_start();
+    if !head.starts_with('(') {
+        return None;
+    }
+    let head = head[1..matching_slot_delimiter(head, 0, b'(', b')')?].trim();
+    let (pattern, list) = head.strip_prefix("const ")?.split_once(" of ")?;
+    let mut binding = javascript_pattern_bindings(pattern)
+        .into_iter()
+        .find(|binding| binding.local_name == identifier)?;
+    binding.initializer = list.trim().to_owned();
+    binding.constant = true;
+    Some(binding)
 }
 
 pub fn leading_javascript_identifier(value: &str) -> String {

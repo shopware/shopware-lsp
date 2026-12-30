@@ -283,37 +283,83 @@ pub(crate) fn admin_javascript_builtin_shape(
             } else {
                 "unknown".to_owned()
             };
+            // What a callback receives types its parameters, too.
+            let callback =
+                |result: &str| format!("(value: {element}, index: number, array: {t}) => {result}");
+            let predicate = callback("boolean");
+            let reducer = format!(
+                "(accumulator: unknown, value: {element}, index: number, array: {t}) => unknown"
+            );
+            let compare = format!("(compare?: (a: {element}, b: {element}) => number) => {t}");
             vec![
                 member("at", &format!("(index: number) => {element} | undefined")),
                 member("concat", &format!("(...items: unknown[]) => {t}")),
-                member("every", "(predicate: Function) => boolean"),
-                member("filter", &format!("(predicate: Function) => {t}")),
+                member("every", &format!("(predicate: {predicate}) => boolean")),
+                member("filter", &format!("(predicate: {predicate}) => {t}")),
                 member(
                     "find",
-                    &format!("(predicate: Function) => {element} | undefined"),
+                    &format!("(predicate: {predicate}) => {element} | undefined"),
                 ),
-                member("findIndex", "(predicate: Function) => number"),
-                member("forEach", "(callback: Function) => void"),
+                member("findIndex", &format!("(predicate: {predicate}) => number")),
+                member(
+                    "findLast",
+                    &format!("(predicate: {predicate}) => {element} | undefined"),
+                ),
+                member(
+                    "findLastIndex",
+                    &format!("(predicate: {predicate}) => number"),
+                ),
+                member(
+                    "flatMap",
+                    &format!("(callback: {}) => Array<unknown>", callback("unknown")),
+                ),
+                member(
+                    "forEach",
+                    &format!("(callback: {}) => void", callback("void")),
+                ),
                 member("indexOf", &format!("(value: {element}) => number")),
                 member("includes", &format!("(value: {element}) => boolean")),
                 member("join", "(separator?: string) => string"),
                 member("length", "number"),
-                member("map", "(callback: Function) => Array<unknown>"),
+                member(
+                    "map",
+                    &format!("(callback: {}) => Array<unknown>", callback("unknown")),
+                ),
                 member("pop", &format!("() => {element} | undefined")),
                 member("push", &format!("(...items: {element}[]) => number")),
                 member(
                     "reduce",
-                    "(callback: Function, initialValue?: unknown) => unknown",
+                    &format!("(callback: {reducer}, initialValue?: unknown) => unknown"),
                 ),
+                member(
+                    "reduceRight",
+                    &format!("(callback: {reducer}, initialValue?: unknown) => unknown"),
+                ),
+                member("reverse", &format!("() => {t}")),
                 member("shift", &format!("() => {element} | undefined")),
                 member("slice", &format!("(start?: number, end?: number) => {t}")),
-                member("some", "(predicate: Function) => boolean"),
-                member("sort", &format!("(compare?: Function) => {t}")),
+                member("some", &format!("(predicate: {predicate}) => boolean")),
+                member("sort", &compare),
                 member(
                     "splice",
                     &format!("(start: number, deleteCount?: number, ...items: {element}[]) => {t}"),
                 ),
+                member("toSorted", &compare),
                 member("unshift", &format!("(...items: {element}[]) => number")),
+            ]
+        }
+        "Set" | "ReadonlySet" => {
+            let value = first_argument_or(arguments, 0, "unknown");
+            vec![
+                member("add", &format!("(value: {value}) => {t}")),
+                member("clear", "() => void"),
+                member("delete", &format!("(value: {value}) => boolean")),
+                member(
+                    "forEach",
+                    &format!("(callback: (value: {value}) => void) => void"),
+                ),
+                member("has", &format!("(value: {value}) => boolean")),
+                member("size", "number"),
             ]
         }
         // Record keys are dynamic: no safe named completion members.
@@ -324,6 +370,10 @@ pub(crate) fn admin_javascript_builtin_shape(
             vec![
                 member("clear", "() => void"),
                 member("delete", &format!("(key: {key}) => boolean")),
+                member(
+                    "forEach",
+                    &format!("(callback: (value: {value}, key: {key}) => void) => void"),
+                ),
                 member("get", &format!("(key: {key}) => {value} | undefined")),
                 member("has", &format!("(key: {key}) => boolean")),
                 member("set", &format!("(key: {key}, value: {value}) => {t}")),
