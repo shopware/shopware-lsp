@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [ 1, 2, 3, 4, 5, 6, 7, 8 ]
+        host: [ 1, 2, 3, 4, 5 ]
     runs-on: runs-on=${{ github.run_id }}-${{ matrix.host }}/cpu=4/family=m8g.xlarge/image=ubuntu24-full-arm64/spot=price-capacity-optimized
     timeout-minutes: 40
     env:
@@ -25,35 +25,27 @@ jobs:
           /tmp/probe
           cat /sys/kernel/mm/transparent_hugepage/enabled
           lscpu | tail -30
-      - name: Build both variants
+      - name: Build for simulation
         env:
           CARGO_PROFILE_BENCH_LTO: "off"
           CARGO_PROFILE_BENCH_CODEGEN_UNITS: "16"
-          CARGO_PROFILE_BENCH_DEBUG: "false"
         run: |
           rustup toolchain install
-          mkdir -p /tmp/bin
-          build() {
-            cargo bench --no-run -p swlsp-bench --bench requests --bench indexing "$@" 2>&1 | tee /tmp/b.log | tail -4
-            for n in requests indexing; do
-              cp "$(grep -oE "target/release/deps/$n-[0-9a-f]+" /tmp/b.log)" "/tmp/bin/$n$SUFFIX"
-            done
-          }
-          SUFFIX=-glibc build
-          SUFFIX=-mi build --features swlsp-bench/mimalloc
-      - name: Measure
+          cargo install -q --locked cargo-codspeed --version 6.0.0
+          curl -fsSL https://codspeed.io/v5.6.0/install.sh | bash -s -- --quiet
+          cargo codspeed build -m simulation -p swlsp-bench --features swlsp-bench/mimalloc 2>&1 | tail -5
+      - name: Simulate twice
         run: |
-          run() {
-            name=$1; bin=$2; shift 2
-            "$@" /tmp/bin/requests-$bin --bench --warm-up-time 1 --measurement-time 3 'PhpReferences|PhpFileReindex|PhpMemberCompletion' > /tmp/o.log 2>&1
-            "$@" /tmp/bin/indexing-$bin --bench --warm-up-time 1 --measurement-time 3 'WorkspaceIndexing' >> /tmp/o.log 2>&1
-            grep -B1 'time:' /tmp/o.log | tr '\n' ' ' | sed 's/--/\n/g' | sed "s/^/RESULT $name /"; echo
-          }
+          export PATH="$HOME/.cargo/bin:$PATH"
           for round in 1 2; do
-            run glibc glibc env
-            run glibc-1cpu glibc taskset -c 2
-            run glibc-keep glibc env MALLOC_TRIM_THRESHOLD_=1073741824 MALLOC_MMAP_THRESHOLD_=1073741824 MALLOC_TOP_PAD_=67108864
-            run mi mi env
-            run mi-1cpu mi taskset -c 2
+            mkdir -p /tmp/prof$round
+            date
+            codspeed run --skip-upload --show-full-output --mode simulation --profile-folder /tmp/prof$round -- cargo codspeed run -m simulation -p swlsp-bench > /tmp/sim$round.log 2>&1 || echo "exit $?"
+            date
+            tail -25 /tmp/sim$round.log
+            ls -la /tmp/prof$round | head -20
+            for f in $(find /tmp/prof$round -name '*.out*'); do
+              grep -aE '^(desc: Trigger|events:|summary:|totals:)' "$f" | sed "s/^/SIM $round /"
+            done
           done
           /tmp/probe
