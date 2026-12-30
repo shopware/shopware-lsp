@@ -153,14 +153,17 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
     ),
     help(
         "admin.component.deprecated-block",
-        "Override the block the deprecation note names instead.",
-        "",
+        "Override the block the deprecation note names instead. A block that only the \
+         template branch without the feature flag of the next major has is removed with that \
+         major: look in the new branch for the block that replaces it, and override both while \
+         the extension supports both versions.",
+        "Every block of a deprecated component is reported.",
         "",
     ),
     help(
         "admin.component.deprecated",
-        "Use the replacement the deprecation note names.",
-        "From Shopware 6.7 the components replaced by Meteor are reported by \
+        "Use, override or extend the replacement the deprecation note names.",
+        "In templates, from Shopware 6.7 the components replaced by Meteor are reported by \
          admin.twig.migration.* instead.",
         "",
     ),

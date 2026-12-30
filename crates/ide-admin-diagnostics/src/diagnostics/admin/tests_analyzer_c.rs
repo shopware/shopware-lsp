@@ -706,6 +706,36 @@ fn admin_analyzer_override_blocks_report_deprecation_and_typo() {
 }
 
 #[test]
+fn admin_analyzer_reports_overridden_blocks_of_a_deprecated_component() {
+    let fixture = Fixture::new();
+    let admin_root = fixture.path("Resources/app/administration/src");
+    let override_template = join(&[&admin_root, "acme-user-card.html.twig"]);
+    fixture.save(vue_component! {
+        name: "sw-order-user-card".into(),
+        kind: ComponentRegistrationKind::Register,
+        deprecated: "tag:v6.8.0 - No longer used.".into(),
+        file_path: join(&[&admin_root, "sw-order-user-card.js"]),
+        blocks: vec![block("sw_order_payment", 4)],
+    });
+    fixture.save(vue_component! {
+        name: "sw-order-user-card".into(),
+        kind: ComponentRegistrationKind::Override,
+        target_component: "sw-order-user-card".into(),
+        file_path: join(&[&admin_root, "zz-acme-user-card.js"]),
+        template_path: override_template.clone(),
+    });
+    let problems = fixture.check_path(
+        &override_template,
+        "{% block {|admin.component.deprecated-block:sw_order_payment|} %}\
+         {% block acme_payment %}{% endblock %}{% endblock %}",
+    );
+    assert_eq!(
+        problems[0].message,
+        "Administration block 'sw_order_payment' is deprecated: Component 'sw-order-user-card' is deprecated: tag:v6.8.0 - No longer used."
+    );
+}
+
+#[test]
 fn admin_analyzer_reports_templates_without_effect() {
     let fixture = Fixture::new();
     let admin_root = fixture.path("Resources/app/administration/src");

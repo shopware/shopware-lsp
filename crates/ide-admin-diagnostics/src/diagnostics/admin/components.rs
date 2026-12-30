@@ -44,6 +44,25 @@ fn starting_tag_name(start_tag: &SyntaxNode) -> Option<SyntaxToken> {
     HtmlStartingTag::cast(start_tag.clone())?.name()
 }
 
+pub(super) fn deprecated_component_problem(
+    component: &VueComponent,
+    display_name: &str,
+    range: TextRange,
+) -> Problem {
+    Problem {
+        range,
+        message: format!(
+            "Administration component '{display_name}' is deprecated: {}",
+            component.deprecated
+        ),
+        source: "shopware-lsp".into(),
+        severity: Some(DiagnosticSeverity::HINT),
+        id: "admin.component.deprecated".into(),
+        tags: vec![DiagnosticTag::DEPRECATED],
+        ..Problem::default()
+    }
+}
+
 impl AdminAnalyzer {
     pub(super) fn check_component_props(
         &self,
@@ -173,18 +192,7 @@ impl AdminAnalyzer {
         if self.suppressed_component_diagnostics.contains(display_name) {
             return;
         }
-        diagnostics.push(Problem {
-            range,
-            message: format!(
-                "Administration component '{display_name}' is deprecated: {}",
-                component.deprecated
-            ),
-            source: "shopware-lsp".into(),
-            severity: Some(DiagnosticSeverity::HINT),
-            id: "admin.component.deprecated".into(),
-            tags: vec![DiagnosticTag::DEPRECATED],
-            ..Problem::default()
-        });
+        diagnostics.push(deprecated_component_problem(component, display_name, range));
     }
 
     fn check_unknown_component_contract_attributes(
