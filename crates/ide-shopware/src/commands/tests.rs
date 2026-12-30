@@ -187,6 +187,27 @@ fn possible_snippet_files_prefer_en_gb_and_suggest_default() {
         value,
         json!({"paths": [{"path": from_slash("/x/Resources/app/administration/src/snippet/en-GB.json"), "name": "en-GB.json", "value": ""}]})
     );
+    let source = "/x/Resources/app/administration/src";
+    let snippets = from_slash(&format!("{source}/snippets/en-GB.json"));
+    let provider = SnippetCommandProvider::new(
+        None,
+        Arc::new(EditTestHost {
+            resources: vec![
+                snippets.clone(),
+                from_slash(&format!("{source}/data/colors.json")),
+            ],
+            ..EditTestHost::default()
+        }),
+    );
+    let value = (provider.commands(&ctx)["shopware/snippet/admin/getPossibleSnippetFiles"])(
+        &ctx,
+        Some(&admin_args),
+    )
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({"paths": [{"path": snippets, "name": "en-GB.json", "value": ""}]})
+    );
     let error = (commands["shopware/snippet/storefront/getPossibleSnippetFiles"])(
         &ctx,
         Some(&json!({"fileUri": "file:///tmp/a.twig"})),

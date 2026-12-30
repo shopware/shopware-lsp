@@ -15,7 +15,7 @@ const ADMINISTRATION: &str = "/Resources/app/administration/";
 const STOREFRONT_SNIPPETS: &str = "/Resources/snippet/";
 
 /// Indexes Storefront (`Resources/snippet/`) and Administration
-/// (`Resources/app/administration/**/snippet/*.json`) snippet files.
+/// (see [`is_admin_snippet_file`]) snippet files.
 pub struct SnippetIndexer {
     frontend: DataIndexer<Snippet>,
     admin: DataIndexer<Snippet>,
@@ -142,9 +142,6 @@ struct PreparedSnippets(Option<(SnippetTarget, BTreeMap<String, Snippet>)>);
 /// Parses one snippet file without writing anything.
 fn extract_snippets(file: &ParsedFile) -> PreparedSnippets {
     let path = file.path();
-    if !path.contains("snippet") {
-        return PreparedSnippets(None);
-    }
     let normalized = to_slash_cow(path);
     if normalized.contains("/_fixtures/") {
         return PreparedSnippets(None);
@@ -169,16 +166,38 @@ fn extract_snippets(file: &ParsedFile) -> PreparedSnippets {
     PreparedSnippets(Some((target, snippets)))
 }
 
-/// Whether `path` is an Administration snippet file: a `.json` file directly
-/// inside a `snippet` directory below `Resources/app/administration/`.
+/// Whether `path` is an Administration snippet file: a `.json` file below
+/// `Resources/app/administration/src/` that is named after a locale, or any
+/// one directly inside a `snippet` directory.
+///
+/// Shopware searches the sources of an extension for `en-GB.json` and
+/// `en.json`, whatever the directory is called. It does not find `en_GB.json`,
+/// but extensions register such files with `Shopware.Locale.extend`.
 pub fn is_admin_snippet_file(path: &str) -> bool {
     let path = to_slash_cow(path);
-    if !path.contains(ADMINISTRATION) {
+    let Some((_, below)) = path.split_once(ADMINISTRATION) else {
         return false;
-    }
-    let mut segments = path.rsplit('/');
-    let file_name = segments.next().unwrap_or_default();
-    segments.next() == Some("snippet") && file_name.ends_with(".json")
+    };
+    let mut segments = below.rsplit('/');
+    let Some(name) = segments.next().and_then(|name| name.strip_suffix(".json")) else {
+        return false;
+    };
+    segments.next() == Some("snippet")
+        || below.starts_with("src/") && !below.contains("/node_modules/") && is_locale(name)
+}
+
+/// `en`, `en-GB` or `en_GB`.
+fn is_locale(name: &str) -> bool {
+    let (language, region) = match name.split_once(['-', '_']) {
+        Some((language, region)) => (language, Some(region)),
+        None => (name, None),
+    };
+    (2..=3).contains(&language.len())
+        && language.bytes().all(|byte| byte.is_ascii_lowercase())
+        && region.is_none_or(|region| {
+            (2..=4).contains(&region.len())
+                && region.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
 }
 
 fn snippets_with_text(repository: &DataIndexer<Snippet>) -> Result<HashMap<String, String>> {
@@ -309,6 +328,34 @@ mod tests {
             ),
             (
                 "/project/src/Resources/app/administration/src/module/test/en-GB.json",
+                true,
+            ),
+            (
+                "/project/src/Resources/app/administration/src/snippets/de.json",
+                true,
+            ),
+            (
+                "/project/src/Resources/app/administration/src/snippets/en_GB.json",
+                true,
+            ),
+            (
+                "/project/src/Resources/app/administration/src/snippet/messages.json",
+                true,
+            ),
+            (
+                "/project/src/Resources/app/administration/src/snippets/messages.json",
+                false,
+            ),
+            (
+                "/project/src/Resources/app/administration/src/node_modules/date/en.json",
+                false,
+            ),
+            (
+                "/project/src/Resources/app/administration/test/e2e/en-GB.json",
+                false,
+            ),
+            (
+                "/project/src/Resources/app/administration/package.json",
                 false,
             ),
             ("/project/src/Resources/snippet/en-GB.json", false),
