@@ -597,7 +597,7 @@ fn effective_json_wire_shape() {
     ));
     assert!(encoded.contains(r#""indexing":{"enabled":true,"maxFileSizeMiB":8},"#));
     assert!(encoded.ends_with(
-        r#""twig":true},"diagnostics":{"enabled":true,"inspections":{},"rules":{}},"check":{"severity":"warning","failOn":"off"}}"#
+        r#""twig":true},"diagnostics":{"enabled":true,"inspections":{},"rules":{}},"check":{"severity":"warning","failOn":"error"}}"#
     ));
 }
 

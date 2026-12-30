@@ -740,7 +740,7 @@ impl Default for Effective {
             },
             check: EffectiveCheck {
                 severity: Severity::Warning,
-                fail_on: Severity::Off,
+                fail_on: Severity::Error,
             },
             disabled_reason: BTreeMap::new(),
             origins: BTreeMap::new(),
