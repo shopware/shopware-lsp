@@ -558,7 +558,14 @@ impl CliSession {
             .map_err(|error| CliError::fail(format!("close document: {error}")))
     }
 
-    /// Opens, diagnoses and closes one file, keeping findings at or above
+    /// Directory checks resolve absolute paths, including indexed dependencies.
+    /// Ask the running server so nested and editor overrides still apply.
+    pub(crate) fn diagnostics_enabled_for_path(&self, path: &str) -> bool {
+        self.server
+            .diagnostics_enabled_for_uri(&swlsp_uriutil::file_uri(path))
+    }
+
+    /// Diagnoses one file, keeping findings at or above
     /// `cutoff` (lower numbers are more severe).
     pub fn check_document(
         &self,
@@ -666,7 +673,6 @@ impl CliSession {
             }
         }
         self.client.close();
-        let _ = &self.server;
         let outcome = if errors.is_empty() {
             Ok(())
         } else {

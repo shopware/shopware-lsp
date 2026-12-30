@@ -57,6 +57,14 @@ impl CliSession {
         mode: FixMode,
         only: Option<&Selection>,
     ) -> Result<CheckedFile, CliError> {
+        if self.cancel().is_cancelled() {
+            return Err(CliError::cancelled());
+        }
+        // Keep disabled files in the ordered report and baseline accounting,
+        // but avoid reading, sending and parsing them just to get an empty pull.
+        if swlsp_uriutil::filepath::is_abs(path) && !self.diagnostics_enabled_for_path(path) {
+            return Ok(CheckedFile::default());
+        }
         self.with_document_mut(path, |document| {
             let initial_source = document.source.clone();
             // Contents the file had: a fix leading back to one of them would

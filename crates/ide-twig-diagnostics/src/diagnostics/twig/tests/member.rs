@@ -167,6 +167,35 @@ class ProductCollection implements \IteratorAggregate {
 }
 
 #[test]
+fn magic_subclass_allows_any_attribute_only_while_indexed() {
+    let cache = tempdir();
+    let php = php_index(cache.path());
+    let path = "/project/src/Model.php";
+    let uri = "file:///project/templates/page.html.twig";
+    let analyzer = TwigMemberMissingAnalyzer::new(None, Some(php.clone()));
+    index_file(
+        &php,
+        path,
+        r"<?php
+namespace App;
+class Model {}
+class Dynamic extends Model { public function __get(string $key): mixed {} }",
+    );
+    check_problems(
+        &analyzer,
+        uri,
+        r"{# @var model \App\Model #}{{ model.title }}{{ model.price }}",
+    );
+
+    index_file(&php, path, r"<?php namespace App; class Model {}");
+    check_problems(
+        &analyzer,
+        uri,
+        r"{# @var model \App\Model #}{{ model.{|twig.member.missing:title|} }}{{ model.{|twig.member.missing:price|} }}",
+    );
+}
+
+#[test]
 fn twig_member_missing_diagnostics_supports_known_union_members() {
     let dir = tempdir();
     let php = php_index(dir.path());
