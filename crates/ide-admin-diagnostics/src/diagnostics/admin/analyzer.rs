@@ -1,13 +1,14 @@
 //! The analyzer entry point and its JavaScript diagnostics.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use swlsp_admin::{
-    AdminComponentIndexer, ComponentDefinition, JavaScriptDocumentAnalysis, VueComponent,
-    component_definition_object, javascript_shopware_context_member,
-    javascript_shopware_context_member_name_node, parse_component_object, vue_builtin_members,
-    vue_type_allows_undefined, vue_types_provably_incompatible,
+    AdminComponentIndexer, ComponentDefinition, ComponentRegistrationKind,
+    JavaScriptDocumentAnalysis, VueComponent, component_definition_object, is_admin_test_path,
+    javascript_shopware_context_member, javascript_shopware_context_member_name_node,
+    parse_component_object, vue_builtin_members, vue_type_allows_undefined,
+    vue_types_provably_incompatible,
 };
 use swlsp_lsp::{BoxError, Context, Problem, TextDocument};
 use swlsp_lsp_protocol::DiagnosticSeverity;
@@ -95,6 +96,7 @@ impl AdminAnalyzer {
         if ctx.is_cancelled() {
             return Ok(Vec::new());
         }
+        diagnostics.extend(self.unknown_override_diagnostics(document, &analysis)?);
         diagnostics.extend(self.deprecated_parent_diagnostics(document, &analysis)?);
         diagnostics.extend(self.unknown_instance_member_diagnostics(document, &root, &analysis));
         diagnostics.extend(self.deprecated_instance_member_diagnostics(document, &analysis));
@@ -105,6 +107,70 @@ impl AdminAnalyzer {
         diagnostics.extend(self.shopware_event_bus_diagnostics(document, &analysis)?);
         diagnostics.extend(self.javascript_module_route_diagnostics(document, &analysis)?);
         diagnostics.extend(self.javascript_registry_diagnostics(document, &analysis)?);
+        Ok(diagnostics)
+    }
+
+    /// Reports overriding a core component that does not exist. Shopware
+    /// applies overrides when it builds the component, so such an override
+    /// is dropped without a message.
+    fn unknown_override_diagnostics(
+        &self,
+        document: &TextDocument,
+        analysis: &JavaScriptDocumentAnalysis,
+    ) -> Result<Vec<Problem>, BoxError> {
+        let mut diagnostics = Vec::new();
+        let Some(indexer) = self.indexer() else {
+            return Ok(diagnostics);
+        };
+        // Tests register the components they need at runtime.
+        if is_admin_test_path(&document.uri) {
+            return Ok(diagnostics);
+        }
+        let is_registered = |name: &str| -> Result<bool, BoxError> {
+            Ok(indexer
+                .get_component(name)?
+                .iter()
+                .any(|component| component.kind != ComponentRegistrationKind::Override))
+        };
+        for call in analysis.iterate_calls(&["Component.override", "Shopware.Component.override"]) {
+            let Some(literal) = jsquery::string_argument(call, 0) else {
+                continue;
+            };
+            let name = jsquery::string_value(&literal);
+            // Other names may belong to an extension that is not installed.
+            if !name.starts_with("sw-") || is_registered(&name)? {
+                continue;
+            }
+            // Without the Administration sources no core component is known.
+            if !is_registered("sw-page")? {
+                break;
+            }
+            let components = indexer.get_all_components_view()?;
+            let names: Vec<String> = components
+                .iter()
+                .filter(|component| component.kind != ComponentRegistrationKind::Override)
+                .map(|component| component.name.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            diagnostics.push(Problem {
+                range: javascript_string_content_range(&literal, document.source()),
+                message: format!(
+                    "Administration component '{name}' does not exist, so this override has no effect"
+                ),
+                source: "shopware-lsp".into(),
+                severity: Some(DiagnosticSeverity::WARNING),
+                id: "admin.component.override-not-found".into(),
+                payload: Some(payload(vec![
+                    ("componentName", text(&name)),
+                    (
+                        "suggestions",
+                        string_array(admin_nearby_suggestions(&name, &names)),
+                    ),
+                ])),
+                ..Problem::default()
+            });
+        }
         Ok(diagnostics)
     }
 
