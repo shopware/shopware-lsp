@@ -10,6 +10,12 @@ description = "CodSpeed benchmarks for the Rust server's hot paths."
 path = "src/lib.rs"
 test = false
 
+[features]
+mimalloc = ["dep:mimalloc"]
+
+[dependencies]
+mimalloc = { version = "0.1", optional = true, default-features = false }
+
 [dev-dependencies]
 criterion = { package = "codspeed-criterion-compat", version = "6" }
 swlsp-admin = { path = "../admin" }

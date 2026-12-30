@@ -1,0 +1,59 @@
+name: Benchmark host probe (temporary)
+on:
+  push:
+    branches: [ claude/project-thread-ttzl9t ]
+    paths: [ '.github/workflows/bench-probe.yml' ]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [ 1, 2, 3, 4, 5, 6, 7, 8 ]
+    runs-on: runs-on=${{ github.run_id }}-${{ matrix.host }}/cpu=4/family=m8g.xlarge/image=ubuntu24-full-arm64/spot=price-capacity-optimized
+    timeout-minutes: 40
+    env:
+      TMPDIR: /dev/shm
+    steps:
+      - name: Check out
+        run: |
+          git init -q . && git fetch -q --depth 1 https://github.com/${{ github.repository }} ${{ github.sha }} && git checkout -q FETCH_HEAD
+      - name: Probe the host
+        run: |
+          gcc -O2 -pthread -o /tmp/probe .github/probe/probe.c
+          /tmp/probe
+          cat /sys/kernel/mm/transparent_hugepage/enabled
+          lscpu | tail -30
+      - name: Build both variants
+        env:
+          CARGO_PROFILE_BENCH_LTO: "off"
+          CARGO_PROFILE_BENCH_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_BENCH_DEBUG: "false"
+        run: |
+          rustup toolchain install
+          mkdir -p /tmp/bin
+          build() {
+            cargo bench --no-run -p swlsp-bench --bench requests --bench indexing "$@" 2>&1 | tee /tmp/b.log | tail -4
+            for n in requests indexing; do
+              cp "$(grep -oE "target/release/deps/$n-[0-9a-f]+" /tmp/b.log)" "/tmp/bin/$n$SUFFIX"
+            done
+          }
+          SUFFIX=-glibc build
+          SUFFIX=-mi build --features swlsp-bench/mimalloc
+      - name: Measure
+        run: |
+          run() {
+            name=$1; bin=$2; shift 2
+            "$@" /tmp/bin/requests-$bin --bench --warm-up-time 1 --measurement-time 3 'PhpReferences|PhpFileReindex|PhpMemberCompletion' > /tmp/o.log 2>&1
+            "$@" /tmp/bin/indexing-$bin --bench --warm-up-time 1 --measurement-time 3 'WorkspaceIndexing' >> /tmp/o.log 2>&1
+            grep -B1 'time:' /tmp/o.log | tr '\n' ' ' | sed 's/--/\n/g' | sed "s/^/RESULT $name /"; echo
+          }
+          for round in 1 2; do
+            run glibc glibc env
+            run glibc-1cpu glibc taskset -c 2
+            run glibc-keep glibc env MALLOC_TRIM_THRESHOLD_=1073741824 MALLOC_MMAP_THRESHOLD_=1073741824 MALLOC_TOP_PAD_=67108864
+            run mi mi env
+            run mi-1cpu mi taskset -c 2
+          done
+          /tmp/probe
