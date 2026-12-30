@@ -26,6 +26,16 @@ To check a whole project instead, skip the first step: run `composer install` in
 the checkout and check `src custom/static-plugins`, or the directories you
 maintain.
 
+If the plugin already has findings, record them once in the same setup and commit
+the file, so that only new ones fail the job:
+
+```bash
+shopware-lsp check --update-baseline custom/plugins/MyPlugin/src
+```
+
+This writes `.config/shopware-lsp-baseline.yaml` in the plugin. See the
+[CLI reference](reference.md#command-line-interface) for how it works.
+
 Services and parameters are only judged with a compiled container. If your job
 has a database, run `bin/console cache:warmup` before the check. See the
 [CLI reference](reference.md#command-line-interface) for the details.

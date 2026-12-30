@@ -10,6 +10,7 @@
 #[doc(hidden)]
 pub mod args;
 mod autofix;
+mod baseline;
 mod cache;
 mod dependencies;
 #[doc(hidden)]

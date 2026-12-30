@@ -5,10 +5,12 @@
 //! `.config/shopware-lsp.yaml`, nested diagnostics-only extension files and
 //! editor-local overrides. Unknown settings and IDs fail validation.
 
+mod baseline;
 mod config;
 mod scoped;
 mod yaml;
 
+pub use baseline::{BASELINE_RELATIVE_PATH, Baseline, BaselineError};
 pub use config::{
     CURRENT_VERSION, CatalogEntry, CheckConfig, ConfigError, DEFAULT_MAX_FILE_SIZE_MIB,
     DOMAIN_CATALOG, DiagnosticOverride, DiagnosticPolicy, DiagnosticsConfig, Effective,

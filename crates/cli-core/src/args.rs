@@ -353,6 +353,12 @@ pub struct Check {
     /// Report and fix only these rules: a rule ID or a prefix such as twig.html.* (repeatable, comma-separated)
     #[usage(long, value_name = "RULE")]
     pub only: Vec<String>,
+    /// Record the current problems as known: later checks hide them until there are more
+    #[usage(long, conflicts = "no-baseline")]
+    pub update_baseline: bool,
+    /// Also report the problems the baseline hides
+    #[usage(long)]
+    pub no_baseline: bool,
     /// Files or directories to check
     #[usage(arg, required, value_name = "PATH")]
     pub paths: Vec<String>,
