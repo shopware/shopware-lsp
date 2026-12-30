@@ -119,4 +119,5 @@ discussed before. That is not personal. It keeps the project consistent.
 A new push cancels the running tests and benchmarks of its pull request. Runs on `main` are independent.
 
 Each kind of job has its own Cargo cache on `main`, built with `mbx`. CI turns incremental compilation off
-to leave room for all platforms. Benchmarks run on a fixed runner, so that timings are comparable.
+to leave room for all platforms. Benchmarks run in
+CodSpeed's simulation mode, so that results do not depend on the machine.
