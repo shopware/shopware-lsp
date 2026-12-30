@@ -346,10 +346,13 @@ impl QuickFix for AdminTwigComponentMigrationFix {
         {
             return Ok(None);
         }
-        Ok(Some(quick_fix(format!(
-            "Migrate {} to {}",
-            payload.source_tag, payload.target_tag
-        ))))
+        Ok(Some(
+            quick_fix(format!(
+                "Migrate {} to {}",
+                payload.source_tag, payload.target_tag
+            ))
+            .preferred(!payload.needs_review),
+        ))
     }
 
     fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
@@ -379,7 +382,7 @@ impl RewriteQuickFix for AdminTwigComponentMigrationFix {
         else {
             return Err("administration Twig component tag is unavailable".into());
         };
-        let edits = twigmigration::compile(fix.document.source(), &tag, rule)?;
+        let edits = twigmigration::compile(fix.document.source(), &tag, rule, &fix.document.uri)?;
         Ok(fix.single_document_plan(edits))
     }
 }

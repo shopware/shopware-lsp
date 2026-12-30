@@ -78,6 +78,43 @@ fn check_colors_on_request_only() {
 }
 
 #[test]
+fn check_fails_on_errors_unless_configured_otherwise() {
+    let (root, root_path) = workspace();
+    write(
+        &path(root.path(), ".config/shopware-lsp.yaml"),
+        "version: 1\n",
+    );
+    let run = |arguments: &[&str]| {
+        super::common::run(&[&["--root", &root_path, "check", &root_path], arguments].concat())
+    };
+    assert_eq!(run(&[]).result.unwrap_err().code, 1);
+    assert!(run(&["--fail-on", "off"]).result.is_ok());
+    write(
+        &path(root.path(), ".config/shopware-lsp.yaml"),
+        "version: 1\ncheck:\n  failOn: off\n",
+    );
+    assert!(run(&[]).result.is_ok());
+}
+
+#[test]
+fn check_notes_missing_dependencies_in_every_format() {
+    let (root, root_path) = workspace();
+    write(
+        &path(root.path(), "composer.json"),
+        r#"{"name":"acme/plugin","require":{"shopware/core":"*"}}"#,
+    );
+    for arguments in [&["check"][..], &["--json", "check"]] {
+        let run = run(&[&["--root", &root_path], arguments, &[&root_path]].concat());
+        assert!(
+            run.err
+                .starts_with("note: Composer dependencies are not installed"),
+            "{}",
+            run.err
+        );
+    }
+}
+
+#[test]
 fn check_summarizes_a_clean_run() {
     let (_root, root) = workspace();
     let clean = path(std::path::Path::new(&root), "src/Clean.php");
@@ -204,6 +241,10 @@ namespace Symfony\Component\DependencyInjection\Attribute;
 #[\Attribute]
 class Autowire { public function __construct(public ?string $service = null) {} }
 ",
+    );
+    write(
+        &path(root.path(), "vendor/composer/installed.json"),
+        r#"{"packages":[]}"#,
     );
     let service = path(root.path(), "src/Service.php");
     write(
@@ -549,7 +590,10 @@ fn check_annotates_findings_for_github_actions() {
     let in_actions = |arguments: &[&str]| {
         run_with(
             crate::Options {
-                github_workspace: Some(checkout.clone()),
+                github: Some(crate::GithubJob {
+                    workspace: checkout.clone(),
+                    repository: "acme/plugin".to_owned(),
+                }),
                 ..test_options()
             },
             &crate::Cancel::new(),
@@ -561,6 +605,27 @@ fn check_annotates_findings_for_github_actions() {
         detected.out,
         annotations.replace("file=src/", &format!("file={project}/src/"))
     );
+    // An extension checked out into a Shopware project: GitHub looks for the
+    // paths of the extension's own repository.
+    for (remote, prefix) in [
+        ("https://github.com/Acme/Plugin", String::new()),
+        ("git@github.com:acme/plugin.git", String::new()),
+        (
+            "https://github.com/acme/other-plugin",
+            format!("{project}/"),
+        ),
+    ] {
+        write(
+            &path(std::path::Path::new(&root), ".git/config"),
+            &format!("[remote \"origin\"]\n\turl = {remote}\n"),
+        );
+        let nested = in_actions(&["--root", &root, "check", &root]);
+        assert_eq!(
+            nested.out,
+            annotations.replace("file=src/", &format!("file={prefix}src/")),
+            "{remote}"
+        );
+    }
     let concise = in_actions(&["--root", &root, "check", "--format", "concise", &root]);
     assert!(
         concise.out.starts_with("src/Broken.php:1:17: error: "),

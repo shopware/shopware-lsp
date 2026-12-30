@@ -103,8 +103,16 @@ and editors link to a position. Either way:
 - findings are written to standard output as each file finishes, in path
   order, and the summary (counts per severity, files, duration) goes to
   standard error;
-- the exit code is 1 when a finding reaches `--fail-on`, and the summary is
-  the only message.
+- the exit code is 1 when a finding reaches `--fail-on` (`check.failOn` in the
+  project configuration, by default `error`), and the summary is the only
+  message. Pass `--fail-on off` to report without failing.
+
+`check` prints a note to standard error, also with `--json`, when the packages
+in `composer.json` are not installed, or when Administration files are checked
+and the Shopware Administration is not part of the project. Findings about
+undefined classes, components and snippets are unreliable then. An extension
+that only requires `shopware/core` is best checked inside a Shopware project
+that contains it (`custom/plugins/MyPlugin`).
 
 Run `check` on a fully set-up project: dependencies installed (`composer
 install`, the Administration and Storefront `npm ci`) and the Symfony container
@@ -130,7 +138,10 @@ which GitHub shows as an annotation on the file and line in the pull request.
 
 Errors and warnings keep their level, info and hint findings become notices,
 the rule ID is the annotation title, and paths are relative to
-`GITHUB_WORKSPACE`. The summary still goes to standard error and the exit code
+`GITHUB_WORKSPACE`. When the job checks its own repository out below that
+directory, such as an extension in `custom/plugins` of a Shopware checkout,
+paths are relative to that checkout, so that GitHub finds the files in the pull
+request. The summary still goes to standard error and the exit code
 is unchanged. GitHub shows a limited number of annotations per step (10 per
 level) and per job (50); the job log lists every finding.
 

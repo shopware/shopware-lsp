@@ -1181,6 +1181,34 @@ function read(Secret $secret): string {
 }
 
 #[test]
+fn provider_types_this_of_a_bound_closure_as_the_bound_object() {
+    let source = "<?php
+class Target {
+    public function ping(): void {}
+}
+class Reader {
+    private function read(int $id): void {}
+    public function run(object $any, Target $target): void {
+        \\Closure::bind(function () { $this->read(); }, $any, $any::class);
+        \\Closure::bind(fn () => $this->ping(), $target);
+        \\Closure::bind(newThis: $target, closure: function () { $this->ping(); });
+        (function () { $this->ping(); })->call($target);
+        (fn () => $this->ping())->bindTo($target);
+        \\Closure::bind(function () { $this->typo(); }, $target);
+        array_map(function () { $this->typo(); }, []);
+    }
+}";
+    let messages = messages(&analyze_source("BoundThis.php", source, false), None);
+    assert_eq!(
+        messages,
+        [
+            "Undefined method typo on Target",
+            "Undefined method typo on Reader",
+        ]
+    );
+}
+
+#[test]
 fn provider_allows_inaccessible_property_write_through_magic_setter() {
     let source = "<?php
 class Entity {

@@ -145,8 +145,9 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "admin.component.block-not-found",
         "Correct the block name to one the parent component's template defines; a quick fix \
          offers the close name.",
-        "In a Twig template, reported only for a name close to a parent block, since the \
-         template may define blocks of its own. An .override.vue file can't, so there every \
+        "In a Twig template, reported for a name close to a parent block, and once when the \
+         component has none of the blocks, since Shopware then ignores the whole template. Other \
+         names are not reported, since the template may define blocks of its own. An .override.vue file can't, so there every \
          unknown <sw-block extends> name is reported.",
         "",
     ),
@@ -494,4 +495,26 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
     migration!("text-field", "sw-text-field", "mt-text-field"),
     migration!("textarea-field", "sw-textarea-field", "mt-textarea"),
     migration!("url-field", "sw-url-field", "mt-url-field"),
+    help(
+        "admin.twig.migration.empty-state",
+        "Replace sw-empty-state with mt-empty-state. The quick fix \"Migrate sw-empty-state to \
+         mt-empty-state\" passes the icon and description of the module where the old component \
+         fell back to them. mt-empty-state shows the description as text, so check texts that \
+         have HTML in them.",
+        "A hint while the extension supports releases before Shopware 6.7.1, which do not have \
+         mt-empty-state. An icon slot with anything but an icon, or markup in the default slot, \
+         is reported without a quick fix.",
+        "",
+    ),
+    help(
+        "admin.twig.migration.radio-field",
+        "Replace sw-radio-field with mt-radio-group-root and an item for each option. The quick \
+         fix \"Migrate sw-radio-field to mt-radio-group-root\" writes the items in a loop over \
+         the options. An item shows no help text, and only mt-radio-group-card-item shows the \
+         description of an option, so check --fix leaves this one to you.",
+        "A hint while the extension supports releases before Shopware 6.7.18, which do not have \
+         all of the new components. Slots, inheritance props and fields in a loop are reported \
+         without a quick fix.",
+        "",
+    ),
 ];

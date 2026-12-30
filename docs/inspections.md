@@ -468,7 +468,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 ### Rule `admin.component.block-not-found`
 
 - Fix: Correct the block name to one the parent component's template defines; a quick fix offers the close name.
-- Exceptions: In a Twig template, reported only for a name close to a parent block, since the template may define blocks of its own. An .override.vue file can't, so there every unknown <sw-block extends> name is reported.
+- Exceptions: In a Twig template, reported for a name close to a parent block, and once when the component has none of the blocks, since Shopware then ignores the whole template. Other names are not reported, since the template may define blocks of its own. An .override.vue file can't, so there every unknown <sw-block extends> name is reported.
 
 ### Rule `admin.component.deprecated`
 
@@ -720,12 +720,14 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.twig.migration.colorpicker` | warning | yes |
 | `admin.twig.migration.datepicker` | warning | yes |
 | `admin.twig.migration.email-field` | warning | yes |
+| `admin.twig.migration.empty-state` | warning | yes |
 | `admin.twig.migration.icon` | warning | yes |
 | `admin.twig.migration.loader` | warning | yes |
 | `admin.twig.migration.number-field` | warning | yes |
 | `admin.twig.migration.password-field` | warning | yes |
 | `admin.twig.migration.popover` | warning | yes |
 | `admin.twig.migration.progress-bar` | warning | yes |
+| `admin.twig.migration.radio-field` | warning | yes |
 | `admin.twig.migration.select-field` | warning | yes |
 | `admin.twig.migration.skeleton-bar` | warning | yes |
 | `admin.twig.migration.switch-field` | warning | yes |
@@ -783,6 +785,11 @@ Languages: javascript, twig, vue. Domain: `administration`.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
 - Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
+### Rule `admin.twig.migration.empty-state`
+
+- Fix: Replace sw-empty-state with mt-empty-state. The quick fix "Migrate sw-empty-state to mt-empty-state" passes the icon and description of the module where the old component fell back to them. mt-empty-state shows the description as text, so check texts that have HTML in them.
+- Exceptions: A hint while the extension supports releases before Shopware 6.7.1, which do not have mt-empty-state. An icon slot with anything but an icon, or markup in the default slot, is reported without a quick fix.
+
 ### Rule `admin.twig.migration.icon`
 
 - Fix: Replace sw-icon with mt-icon. The quick fix "Migrate sw-icon to mt-icon" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
@@ -818,6 +825,11 @@ Languages: javascript, twig, vue. Domain: `administration`.
 - Fix: Replace sw-progress-bar with mt-progress-bar. The quick fix "Migrate sw-progress-bar to mt-progress-bar" renames the tag and rewrites props, events and slots when the usage converts mechanically; otherwise migrate by hand and review what the message names.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
 - Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
+
+### Rule `admin.twig.migration.radio-field`
+
+- Fix: Replace sw-radio-field with mt-radio-group-root and an item for each option. The quick fix "Migrate sw-radio-field to mt-radio-group-root" writes the items in a loop over the options. An item shows no help text, and only mt-radio-group-card-item shows the description of an option, so check --fix leaves this one to you.
+- Exceptions: A hint while the extension supports releases before Shopware 6.7.18, which do not have all of the new components. Slots, inheritance props and fields in a loop are reported without a quick fix.
 
 ### Rule `admin.twig.migration.select-field`
 

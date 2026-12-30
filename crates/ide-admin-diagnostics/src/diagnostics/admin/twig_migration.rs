@@ -37,6 +37,9 @@ pub struct AdminTwigMigrationPayload {
     pub target_tag: String,
     #[serde(default)]
     pub safe: bool,
+    /// The fix is offered, but not applied without a look at it.
+    #[serde(default)]
+    pub needs_review: bool,
 }
 
 #[derive(Clone, Default)]
@@ -105,12 +108,8 @@ impl ProblemAnalyzer for AdminTwigMigrationAnalyzer {
     ) -> Result<Vec<Problem>, BoxError> {
         // The Meteor components replace the old ones from 6.7 on: an
         // extension that still supports 6.6 keeps them.
-        if !self
-            .versions
-            .minimum_for_uri(&document.uri)
-            .at_least(6, 7, 0)
-            || document.language != Some(LanguageId::Twig)
-        {
+        let minimum = self.versions.minimum_for_uri(&document.uri);
+        if !minimum.at_least(6, 7, 0) || document.language != Some(LanguageId::Twig) {
             return Ok(Vec::new());
         }
         let Some(index) = self.index.as_deref() else {
@@ -144,24 +143,33 @@ impl ProblemAnalyzer for AdminTwigMigrationAnalyzer {
                 Legacy::Deprecated(note) => rule.deprecated_message(note),
                 Legacy::Supported => continue,
             };
-            let compiled = twigmigration::compile(document.source(), &node, rule);
+            let compiled = twigmigration::compile(document.source(), &node, rule, &document.uri);
             if let Err(error) = &compiled
                 && !error.is_unsafe()
             {
                 return Err(Box::new(error.clone()));
             }
+            // An extension that supports a release without the target can only
+            // migrate once it drops that release.
+            let (major, minor, patch) = rule.since;
+            let available = minimum.at_least(major, minor, patch);
             let value = AdminTwigMigrationPayload {
                 rule: rule.id.to_owned(),
                 source_tag: rule.source_tag.to_owned(),
                 target_tag: rule.target_tag.to_owned(),
                 safe: compiled.is_ok(),
+                needs_review: rule.needs_review || !available,
             };
             problems.push(Problem {
                 id: format!("admin.twig.migration.{}", rule.id).as_str().into(),
                 range: name.text_range(),
                 element: Some(SyntaxElement::Node(node.clone())),
                 message,
-                severity: Some(DiagnosticSeverity::WARNING),
+                severity: Some(if available {
+                    DiagnosticSeverity::WARNING
+                } else {
+                    DiagnosticSeverity::HINT
+                }),
                 source: "shopware-lsp".into(),
                 tags: vec![DiagnosticTag::DEPRECATED],
                 payload: Some(serde_json::to_value(&value)?),

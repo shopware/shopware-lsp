@@ -371,6 +371,26 @@ impl AdminComponentIndexer {
         Ok(result)
     }
 
+    /// The names of the blocks in the templates of all registrations of
+    /// `name`, except the one owning `template_path`. `None` when only
+    /// overrides are known, since the component may have any block then.
+    pub fn get_component_block_names(
+        &self,
+        name: &str,
+        template_path: &str,
+    ) -> IndexResult<Option<HashSet<String>>> {
+        let mut names = HashSet::new();
+        let mut found_component = false;
+        for mut component in self.get_component(name)? {
+            self.populate_component_definition(&mut component)?;
+            found_component |= component.kind != ComponentRegistrationKind::Override;
+            if component.template_path != template_path {
+                names.extend(component.blocks.into_iter().map(|block| block.name));
+            }
+        }
+        Ok(found_component.then_some(names))
+    }
+
     /// The effective contract immediately before the registration owning
     /// `template_path`: the named parent for extend, or the base registration
     /// plus preceding overrides for override. An `.override.vue` file comes
