@@ -147,6 +147,8 @@ pub struct JavaScriptVariableBinding {
     pub local_name: String,
     pub source_name: String,
     pub initializer: String,
+    /// The TypeScript annotation of the variable or the destructured value.
+    pub declared_type: String,
     pub constant: bool,
 }
 
@@ -159,8 +161,31 @@ pub fn visible_javascript_shopware_utils_binding(
     if !is_static_vue_identifier(identifier) {
         return None;
     }
+    let (best, _) = visible_javascript_constant(use_node, identifier, root, analysis)?;
+    let (segments, incomplete) = javascript_static_expression(&best.initializer, "Shopware.Utils")?;
+    if incomplete {
+        return None;
+    }
+    let mut path = static_expression_segment_names(&segments);
+    if path.len() != segments.len() {
+        return None;
+    }
+    if !best.source_name.is_empty() {
+        path.push(best.source_name);
+    }
+    Some(path)
+}
+
+/// The `const` that `identifier` names at `use_node`, with its declaration.
+/// `None` when it is reassignable or a parameter hides it.
+pub fn visible_javascript_constant(
+    use_node: &SyntaxNode,
+    identifier: &str,
+    root: &SyntaxNode,
+    analysis: Option<&JavaScriptDocumentAnalysis>,
+) -> Option<(JavaScriptVariableBinding, SyntaxNode)> {
     let use_start = use_node.range_trimmed_trivia().start();
-    let mut best: Option<(JavaScriptVariableBinding, usize, TextSize)> = None;
+    let mut best: Option<(JavaScriptVariableBinding, SyntaxNode, usize, TextSize)> = None;
     let declarations = match analysis {
         Some(analysis) => analysis.nodes(&[jssyntax::JS_VARIABLE_DECLARATION]),
         None => jsquery::nodes(root, &[jssyntax::JS_VARIABLE_DECLARATION]),
@@ -182,30 +207,17 @@ pub fn visible_javascript_shopware_utils_binding(
         };
         let better = match &best {
             None => true,
-            Some((_, best_distance, best_start)) => {
+            Some((_, _, best_distance, best_start)) => {
                 distance < *best_distance || (distance == *best_distance && start > *best_start)
             }
         };
         if better {
-            best = Some((binding, distance, start));
+            best = Some((binding, declaration, distance, start));
         }
     }
-    let (best, best_distance, _) = best?;
-    if !best.constant || javascript_parameter_shadows_binding(use_node, identifier, best_distance) {
-        return None;
-    }
-    let (segments, incomplete) = javascript_static_expression(&best.initializer, "Shopware.Utils")?;
-    if incomplete {
-        return None;
-    }
-    let mut path = static_expression_segment_names(&segments);
-    if path.len() != segments.len() {
-        return None;
-    }
-    if !best.source_name.is_empty() {
-        path.push(best.source_name);
-    }
-    Some(path)
+    let (binding, declaration, distance, _) = best?;
+    (binding.constant && !javascript_parameter_shadows_binding(use_node, identifier, distance))
+        .then_some((binding, declaration))
 }
 
 pub fn javascript_variable_binding_named(
@@ -241,23 +253,41 @@ pub fn javascript_variable_bindings(value: &str) -> Vec<JavaScriptVariableBindin
     if right.is_empty() || index_slot_top_level(&right, b',').is_some() {
         return Vec::new();
     }
-    let constant = keyword == "const";
-    if is_static_vue_identifier(left) {
-        return vec![JavaScriptVariableBinding {
-            local_name: left.to_owned(),
-            initializer: right,
-            constant,
-            ..Default::default()
-        }];
+    javascript_pattern_bindings(left)
+        .into_iter()
+        .map(|binding| JavaScriptVariableBinding {
+            initializer: right.clone(),
+            constant: keyword == "const",
+            ..binding
+        })
+        .collect()
+}
+
+/// The names bound by `name`, `name: Type` or `{ name, source: name }: Type`.
+fn javascript_pattern_bindings(pattern: &str) -> Vec<JavaScriptVariableBinding> {
+    let (pattern, declared_type) = match index_slot_top_level(pattern, b':') {
+        Some(colon) => (pattern[..colon].trim(), pattern[colon + 1..].trim()),
+        None => (pattern.trim(), ""),
+    };
+    let binding = |local_name: &str, source_name: &str| JavaScriptVariableBinding {
+        local_name: local_name.to_owned(),
+        source_name: source_name.to_owned(),
+        declared_type: declared_type.to_owned(),
+        ..Default::default()
+    };
+    // `name?: Type` is an optional parameter.
+    let name = pattern.strip_suffix('?').unwrap_or(pattern).trim();
+    if is_static_vue_identifier(name) {
+        return vec![binding(name, "")];
     }
-    if left.len() < 2
-        || !left.starts_with('{')
-        || matching_slot_delimiter(left, 0, b'{', b'}') != Some(left.len() - 1)
+    if pattern.len() < 2
+        || !pattern.starts_with('{')
+        || matching_slot_delimiter(pattern, 0, b'{', b'}') != Some(pattern.len() - 1)
     {
         return Vec::new();
     }
     let mut bindings = Vec::new();
-    for raw in split_slot_top_level(&left[1..left.len() - 1], b',') {
+    for raw in split_slot_top_level(&pattern[1..pattern.len() - 1], b',') {
         let entry = raw.trim();
         if entry.is_empty() || entry.starts_with("...") {
             continue;
@@ -271,15 +301,12 @@ pub fn javascript_variable_bindings(value: &str) -> Vec<JavaScriptVariableBindin
         if let Some(default_at) = index_slot_top_level(local_name, b'=') {
             local_name = local_name[..default_at].trim();
         }
-        if !is_static_vue_identifier(source_name) || !is_static_vue_identifier(local_name) {
-            continue;
+        if let Some(default_at) = index_slot_top_level(source_name, b'=') {
+            source_name = source_name[..default_at].trim();
         }
-        bindings.push(JavaScriptVariableBinding {
-            local_name: local_name.to_owned(),
-            source_name: source_name.to_owned(),
-            initializer: right.clone(),
-            constant,
-        });
+        if is_static_vue_identifier(source_name) && is_static_vue_identifier(local_name) {
+            bindings.push(binding(local_name, source_name));
+        }
     }
     bindings
 }
@@ -323,55 +350,50 @@ pub fn javascript_parameter_shadows_binding(
 }
 
 pub fn javascript_function_binds_parameter(function: &SyntaxNode, identifier: &str) -> bool {
+    javascript_function_parameter(function, identifier).is_some()
+}
+
+/// The parameter named `identifier` with its position.
+pub fn javascript_function_parameter(
+    function: &SyntaxNode,
+    identifier: &str,
+) -> Option<(usize, JavaScriptVariableBinding)> {
     if !is_static_vue_identifier(identifier) {
-        return false;
+        return None;
     }
     let full = function.text_string();
     let text = full.trim();
-    let parameters: String;
-    if function.kind() == jssyntax::JS_ARROW_FUNCTION {
-        let Some(arrow) = text.find("=>") else {
-            return false;
-        };
-        let mut value = text[..arrow].trim();
-        value = value.strip_prefix("async ").unwrap_or(value).trim();
-        if value.starts_with('(')
-            && matching_slot_delimiter(value, 0, b'(', b')') == Some(value.len() - 1)
-        {
-            value = &value[1..value.len() - 1];
-        }
-        parameters = value.to_owned();
-    } else if let Some((parsed, _)) = vue_method_header(text) {
-        parameters = parsed;
-    } else {
-        return false;
-    }
-    for parameter in split_slot_top_level(&parameters, b',') {
-        let parameter = parameter.trim();
-        let parameter = parameter.strip_prefix("...").unwrap_or(parameter).trim();
-        if is_static_vue_identifier(parameter) && parameter == identifier {
-            return true;
-        }
-        if parameter.len() >= 2
-            && parameter.starts_with('{')
-            && let Some(close) =
-                matching_slot_delimiter(parameter, 0, b'{', b'}').filter(|close| *close > 0)
-        {
-            for entry in split_slot_top_level(&parameter[1..close], b',') {
-                let mut entry = entry.trim();
-                if let Some(colon) = index_slot_top_level(entry, b':') {
-                    entry = entry[colon + 1..].trim();
-                }
-                if let Some(default_at) = index_slot_top_level(entry, b'=') {
-                    entry = entry[..default_at].trim();
-                }
-                if entry == identifier {
-                    return true;
-                }
+    let parameters = if function.kind() == jssyntax::JS_ARROW_FUNCTION {
+        let value = text.strip_prefix("async").map_or(text, |rest| {
+            if rest.starts_with(|next: char| next == '(' || next.is_whitespace()) {
+                rest.trim_start()
+            } else {
+                text
             }
+        });
+        if value.starts_with('(') {
+            value[1..matching_slot_delimiter(value, 0, b'(', b')')?].to_owned()
+        } else {
+            value[..value.find("=>")?].to_owned()
         }
-    }
-    false
+    } else {
+        vue_method_header(text)?.0
+    };
+    split_slot_top_level(&parameters, b',')
+        .into_iter()
+        .enumerate()
+        .find_map(|(position, parameter)| {
+            let parameter = parameter.trim();
+            let parameter = parameter.strip_prefix("...").unwrap_or(parameter).trim();
+            let pattern = match index_slot_top_level(parameter, b'=') {
+                Some(default_at) => parameter[..default_at].trim(),
+                None => parameter,
+            };
+            javascript_pattern_bindings(pattern)
+                .into_iter()
+                .find(|binding| binding.local_name == identifier)
+                .map(|binding| (position, binding))
+        })
 }
 
 pub fn leading_javascript_identifier(value: &str) -> String {

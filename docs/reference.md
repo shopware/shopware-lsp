@@ -2526,6 +2526,16 @@ own use of a variable is only known when its styles are in the workspace.
   other extensions add under `extensions`. The type of the member has to be
   known, for example from a repository created with a name (`create('product')`)
   or from an association (`create(this.product.media.entity)`)
+- The same works for values of every registered Pinia store, your own included:
+  `Shopware.Store.get('swOrderDetail').order.`, members taken with `mapState`
+  and `mapActions`, and `this` and `state` inside the store itself. Undeclared
+  state has the type of the typed parameter an action writes to it, and an
+  undeclared getter the type of the state it returns. The store name can be a
+  constant, and the options can come from another file
+- `const` variables, destructured ones and typed parameters keep the type of
+  their value: `const { product } = Store.get('swProductDetail')` or
+  `const order = await this.orderRepository.get(id)`. Variables declared with
+  `let`, parameters without a type and callback parameters are not followed
 - The code in the `${…}` of a JavaScript template string is code like any other:
   `${this.product.name}` completes, explains itself on hover, leads to its
   definition, and counts as a use in Find References, rename and inspections

@@ -219,6 +219,7 @@ impl AdminComponentIndexer {
         );
         let mut values = preferred_stores(&values);
         for store in &mut values {
+            let mut state_type = (store.state_type.clone(), store.file_path.clone());
             if !store.factory_path.is_empty() {
                 let factory_path = normalize_definition_path(&store.factory_path);
                 let factories = self.store_factory_index.get_values(&factory_path)?;
@@ -233,10 +234,13 @@ impl AdminComponentIndexer {
                 );
                 for factory in &factories {
                     store.members = merge_store_members(&factory.members, &store.members);
+                    if state_type.0.is_empty() {
+                        state_type = (factory.state_type.clone(), factory.file_path.clone());
+                    }
                 }
             }
-            if !store.state_type.is_empty() {
-                let shape = self.resolve_vue_type(&store.state_type, &store.file_path, &[])?;
+            if !state_type.0.is_empty() {
+                let shape = self.resolve_vue_type(&state_type.0, &state_type.1, &[])?;
                 for member in &mut store.members {
                     if member.kind != AdminStoreMemberKind::State {
                         continue;
@@ -248,8 +252,49 @@ impl AdminComponentIndexer {
                     }
                 }
             }
+            self.infer_store_getters(store)?;
         }
         Ok(values)
+    }
+
+    /// Types getters that only return other members of the store.
+    fn infer_store_getters(&self, store: &mut AdminStore) -> IndexResult<()> {
+        // A getter may return another one, so repeat while something changes.
+        for _pass in 0..store.members.len() {
+            let mut changed = false;
+            for index in 0..store.members.len() {
+                let getter = &store.members[index];
+                if !getter.type_.is_empty() || getter.source_expression.is_empty() {
+                    continue;
+                }
+                let Some((root, rest)) = vue_static_this_expression(&getter.source_expression)
+                    .and_then(|segments| Some((segments.first()?.clone(), segments[1..].to_vec())))
+                else {
+                    continue;
+                };
+                let Some(member) = store.member(&root.name) else {
+                    continue;
+                };
+                let Some(type_) = twig_vue_receiver_type(&member.type_, root.called) else {
+                    continue;
+                };
+                let (resolved, found) = self.resolve_vue_static_type_chain_with_optional(
+                    &type_,
+                    &member.file_path,
+                    &rest,
+                    root.optional,
+                    &[],
+                )?;
+                if found {
+                    store.members[index].type_ = resolved.type_;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        Ok(())
     }
 
     pub fn get_all_privileges(&self) -> IndexResult<Vec<AdminPrivilege>> {

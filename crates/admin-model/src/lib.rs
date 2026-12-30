@@ -93,6 +93,7 @@ mod dynamic_component_helpers;
 mod feature_branch;
 mod indexer_javascript;
 mod javascript_analysis;
+mod mapped_store_members;
 mod meteor_declaration;
 mod native_block;
 mod object_binding;
@@ -158,6 +159,7 @@ pub use dynamic_component_helpers::*;
 pub use indexer_javascript::*;
 #[allow(unused_imports)]
 pub use javascript_analysis::*;
+pub use mapped_store_members::*;
 #[allow(unused_imports)]
 pub use meteor_declaration::*;
 #[allow(unused_imports)]

@@ -58,6 +58,7 @@ impl AdminHoverProvider {
         }
         if let Some(member) = jsquery::this_member(node)
             && !member.is_empty()
+            && swlsp_admin::enclosing_javascript_store(node).is_none()
         {
             return self.this_member_hover(uri, &member);
         }
@@ -71,7 +72,7 @@ impl AdminHoverProvider {
         }
         if let Some(access) = self
             .index
-            .resolve_this_member_access(&swlsp_uriutil::path(uri)?, node)?
+            .resolve_member_access(&swlsp_uriutil::path(uri)?, node)?
             && let Some(member) = access.member()
         {
             return Ok(Some(
