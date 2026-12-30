@@ -145,6 +145,19 @@ request. The summary still goes to standard error and the exit code
 is unchanged. GitHub shows a limited number of annotations per step (10 per
 level) and per job (50); the job log lists every finding.
 
+`--format gitlab` writes a GitLab Code Quality report to standard output and the
+concise lines to standard error. Errors are `major`, warnings `minor`, the rest
+`info`. Paths are relative to the job's repository, as for GitHub, and the
+fingerprint of a finding does not depend on its line. It is never chosen
+automatically, because GitLab reads the report from a file:
+
+```bash
+shopware-lsp check --format gitlab src > gl-code-quality-report.json
+```
+
+See [checking extensions in CI](ci.md) for complete GitHub, GitLab and Bitbucket
+examples with caching.
+
 A finding that `check` can fix on its own ends in `[fixable]` (`"fixable": true`
 in `--json`), and the summary counts them. `check --fix` applies those fixes to
 the files and reports what is left; the exit code then reflects the remaining

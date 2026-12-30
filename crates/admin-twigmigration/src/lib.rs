@@ -6,6 +6,7 @@
 mod empty_state;
 mod entities;
 mod html;
+mod leftovers;
 mod radio_field;
 
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::lowercase;
 
 pub use html::unescape_string;
+pub use leftovers::{Api, Leftover, is_ghost_variant, leftovers, replaced_value};
 
 /// Why a migration could not be compiled.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -393,8 +395,9 @@ fn migrate_button(editor: &mut TagEditor<'_>) -> Result<()> {
             return Err(unsafe_("button variant has no static value"));
         };
         match lowercase(&value).as_str() {
+            // Only the variants with a color have a ghost style.
             "ghost" => {
-                editor.delete("variant")?;
+                editor.set_attribute_value("variant", "primary")?;
                 editor.add_boolean("ghost");
             }
             "danger" => editor.set_attribute_value("variant", "critical")?,
@@ -406,6 +409,10 @@ fn migrate_button(editor: &mut TagEditor<'_>) -> Result<()> {
             _ => {}
         }
     }
+    migrate_router_link(editor)
+}
+
+fn migrate_router_link(editor: &mut TagEditor<'_>) -> Result<()> {
     for (name, bound) in [
         ("router-link", false),
         (":router-link", true),

@@ -56,15 +56,19 @@ pub struct Options {
     pub license: String,
     pub third_party_notices: String,
     /// The GitHub Actions job the command runs in; `None` outside of one.
-    pub github: Option<GithubJob>,
+    pub github: Option<CiJob>,
+    /// The GitLab CI job the command runs in; `None` outside of one.
+    pub gitlab: Option<CiJob>,
 }
 
-/// What a GitHub Actions job says about itself; either may be empty.
+/// What a CI job says about itself; either may be empty.
 #[derive(Debug, Clone, Default)]
-pub struct GithubJob {
-    /// The directory annotation paths are relative to (`GITHUB_WORKSPACE`).
+pub struct CiJob {
+    /// The directory reported paths are relative to (`GITHUB_WORKSPACE`,
+    /// `CI_PROJECT_DIR`).
     pub workspace: String,
-    /// The `owner/name` the workflow runs for (`GITHUB_REPOSITORY`).
+    /// The path of the repository the job runs for (`GITHUB_REPOSITORY`,
+    /// `CI_PROJECT_PATH`), such as `owner/name`.
     pub repository: String,
 }
 

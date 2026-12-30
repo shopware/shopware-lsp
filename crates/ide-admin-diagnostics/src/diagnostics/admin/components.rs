@@ -12,6 +12,8 @@ use swlsp_admin::{
     vue_prop_value_type, vue_slot_reference_for_attribute, vue_static_string_literal,
     vue_types_provably_incompatible,
 };
+use swlsp_admin_twigmigration::{Api, is_ghost_variant, leftovers, replaced_value};
+use swlsp_ide::inspections::{EditPlan, ProblemEditExt};
 use swlsp_lsp::{BoxError, Problem};
 use swlsp_lsp_protocol::{DiagnosticSeverity, DiagnosticTag};
 use swlsp_parser_twig::ast::{AstNode, HtmlAttribute, HtmlStartingTag};
@@ -162,6 +164,7 @@ impl AdminAnalyzer {
             std::slice::from_ref(&component),
             diagnostics,
         );
+        check_leftovers(content, start_tag, &component, &tag_name, diagnostics);
         self.check_resolved_component_props(
             root,
             content,
@@ -1335,6 +1338,43 @@ fn check_static_prop_types(
     }
 }
 
+/// Reports what a `mt-*` tag keeps from the component it replaced.
+fn check_leftovers(
+    source: &str,
+    start_tag: &SyntaxNode,
+    component: &VueComponent,
+    tag_name: &str,
+    diagnostics: &mut Vec<Problem>,
+) {
+    // Without props, the declaration of the component is not known.
+    if !tag_name.starts_with("mt-") || component.props.is_empty() {
+        return;
+    }
+    let Some(tag) = start_tag.parent() else {
+        return;
+    };
+    let declares = |api: Api<'_>| match api {
+        Api::Prop(name) => component.component_prop(name).is_some(),
+        Api::Event(name) => component.component_event(name).is_some(),
+        Api::Slot(name) => component.component_slot(name).is_some(),
+    };
+    for leftover in leftovers(source, &tag, &declares) {
+        let mut problem = Problem {
+            range: leftover.range,
+            message: leftover.message,
+            source: "shopware-lsp".into(),
+            severity: Some(DiagnosticSeverity::WARNING),
+            id: "admin.component.replaced-api".into(),
+            ..Problem::default()
+        };
+        if let Some(edits) = leftover.edits {
+            let title = format!("Adapt to {tag_name}");
+            problem = problem.with_edit_plan(EditPlan::from_edits(title, source, &edits));
+        }
+        diagnostics.push(problem);
+    }
+}
+
 fn check_static_prop_values(
     tag_name: &str,
     start_tag: &SyntaxNode,
@@ -1387,9 +1427,51 @@ fn check_static_prop_values(
         if let Some(problem) =
             invalid_admin_prop_value_problem(tag_name, prop, &actual, value_range)
         {
-            diagnostics.push(problem);
+            diagnostics.push(with_replaced_value(
+                problem, tag_name, &prop.name, &actual, &allowed, start_tag,
+            ));
         }
     }
+}
+
+/// Names the new value of a `mt-*` component for one of the component it
+/// replaced, instead of a similar one.
+fn with_replaced_value(
+    mut problem: Problem,
+    tag_name: &str,
+    prop: &str,
+    actual: &str,
+    allowed: &[String],
+    start_tag: &SyntaxNode,
+) -> Problem {
+    let Some(value) = replaced_value(tag_name, prop, actual)
+        .filter(|value| allowed.iter().any(|candidate| candidate == value))
+    else {
+        return problem;
+    };
+    let ghost = is_ghost_variant(tag_name, actual);
+    let text = if ghost {
+        format!("{prop}=\"{value}\" with ghost")
+    } else {
+        format!("\"{value}\"")
+    };
+    problem.message = format!("{}; use {text}", problem.message);
+    if let Some(payload) = problem.payload.as_mut() {
+        payload["suggestions"] = string_array(Vec::<String>::new());
+    }
+    let mut plan = EditPlan::new(format!("Use {text}")).replace(problem.range, actual, value);
+    let tag = HtmlStartingTag::cast(start_tag.clone());
+    let has_ghost = tag.as_ref().is_some_and(|tag| {
+        tag.attributes().any(|attribute| {
+            ["ghost", ":ghost", "v-bind:ghost"]
+                .contains(&attribute_name(attribute.syntax()).as_str())
+        })
+    });
+    if ghost && !has_ghost {
+        // Behind the closing quote.
+        plan = plan.insert(u32::from(problem.range.end()) + 1, " ghost");
+    }
+    problem.with_edit_plan(plan)
 }
 
 fn invalid_admin_prop_value_problem(

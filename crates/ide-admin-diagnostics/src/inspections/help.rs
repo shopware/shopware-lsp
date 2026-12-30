@@ -168,6 +168,14 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "",
     ),
     help(
+        "admin.component.replaced-api",
+        "Use what the message names. A quick fix renames or removes the attribute, turns the \
+         label slot into a prop, or the <option> elements into the options prop.",
+        "A mt-* component ignores the props, events and slots that only the sw-* component it \
+         replaced had. Nothing is reported that the component of the project still has.",
+        "",
+    ),
+    help(
         "admin.component.missing-required-prop",
         "Pass the prop; a quick fix adds the attribute with a placeholder value.",
         "Not reported when the prop arrives through v-model, or when the tag has a v-bind \

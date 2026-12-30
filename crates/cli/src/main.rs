@@ -22,9 +22,15 @@ fn main() {
         third_party_notices: THIRD_PARTY_NOTICES.to_owned(),
         github: std::env::var("GITHUB_ACTIONS")
             .is_ok_and(|value| value == "true")
-            .then(|| swlsp_cli::GithubJob {
+            .then(|| swlsp_cli::CiJob {
                 workspace: std::env::var("GITHUB_WORKSPACE").unwrap_or_default(),
                 repository: std::env::var("GITHUB_REPOSITORY").unwrap_or_default(),
+            }),
+        gitlab: std::env::var("GITLAB_CI")
+            .is_ok_and(|value| value == "true")
+            .then(|| swlsp_cli::CiJob {
+                workspace: std::env::var("CI_PROJECT_DIR").unwrap_or_default(),
+                repository: std::env::var("CI_PROJECT_PATH").unwrap_or_default(),
             }),
     });
     let args: Vec<String> = std::env::args().skip(1).collect();

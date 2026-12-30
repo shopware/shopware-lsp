@@ -519,6 +519,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.component.missing-required-prop` | warning | yes |
 | `admin.component.model-not-assignable` | warning | yes |
 | `admin.component.model-type` | warning | yes |
+| `admin.component.replaced-api` | warning | yes |
 | `admin.component.static-prop-type` | warning | yes |
 | `admin.component.unknown-event` | warning | yes |
 | `admin.component.unknown-model` | warning | yes |
@@ -553,6 +554,11 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 - Fix: Bind a value of the type the component's model expects.
 - Exceptions: Not reported when the type of the expression is unknown.
+
+### Rule `admin.component.replaced-api`
+
+- Fix: Use what the message names. A quick fix renames or removes the attribute, turns the label slot into a prop, or the <option> elements into the options prop.
+- Exceptions: A mt-* component ignores the props, events and slots that only the sw-* component it replaced had. Nothing is reported that the component of the project still has.
 
 ### Rule `admin.component.static-prop-type`
 
