@@ -1,35 +1,414 @@
-# Symfony Plugin Feature Roadmap
+# Comparison with the PhpStorm Symfony plugin
 
-This roadmap maps the user-facing features in
-`idea-php-symfony2-plugin` onto portable Language Server Protocol
-capabilities. IntelliJ PSI, gutter, tool-window, and action implementations are
-treated as design references; indexes and framework knowledge stay independent
-of a particular editor.
+How the features of `idea-php-symfony2-plugin` map to this server, for contributors and for
+people who switch from the plugin. To learn what you can use, read
+[Symfony](features/symfony.md) instead.
+
+The plugin's features are design references. The server's indexes and framework knowledge do
+not depend on an editor.
+
+- [Current coverage](#current-coverage)
+- [Planned ports](#planned-ports)
 
 ## Current coverage
 
-| Domain | LSP coverage |
-|---|---|
-| Dependency injection | XML, YAML, fluent/array PHP configurator, attributes, and typed-container references; persistent PHP-array parameters, explicit services, aliases, defaults, conditional tags, deprecations, effective autowire state, and PSR-4 prototypes plus structural completion/navigation/diagnostics for arguments, calls, factories, classes, tags, parents, and decorators; service, alias, parameter, tag, class, and container-constant completion/navigation; persistent PHPDoc `#Service` and `#Parameter` contracts provide exact container-name completion and definition navigation for matching function, constructor, and inherited method call arguments; exact YAML service-option completion for block/flow definitions and `_instanceof` rules with duplicate filtering, legacy marking, scalar keywords, standard/config tags, and Composer-version-aware DI argument tags; inherited public-method completion and declaration navigation for YAML calls/tag callbacks/modern or legacy factories and XML calls/factories, with exact edits and receiver-aware validation; `AutowireLocator`, `AutowireServiceClosure`, `AutowireMethodOf`, and `AutowireCallable` service intelligence plus public-instance callable-method completion/navigation through service aliases or `::class`; tag completion/navigation for PHP `tagged_iterator()` / `tagged_locator()` and `TaggedIterator`, `TaggedLocator`, `Autoconfigure`, and `AutoconfigureTag`; typed `ParameterBagInterface`/`ContainerBagInterface` `get()` and `has()` parameter completion/navigation/missing diagnostics with service-container disambiguation; missing-reference and local duplicate diagnostics; global/inherited class/enum constant resolution with modern/legacy YAML syntax and missing diagnostics; deprecated service/class completion marking and hint diagnostics from source or compiled-container metadata; conventional XML/YAML service-tag class/interface contract diagnostics with modern/legacy alternatives plus inheritance-aware actions that add missing inferred tags while preserving block/flow syntax; constructor-argument validation and insertion actions plus position/name-aware XML argument rewrites for every type-compatible explicit, prototype, or compiled service; XML/YAML positional constructor/configured-method argument inlay hints with inherited PHP parameter/type resolution; undefined `$this->property` service-injection actions with name/method-ranked type candidates, inherited-property suppression, import management, optional-parameter ordering, and promoted/traditional/readonly constructor-style preservation; interactive YAML/XML/PHP service-definition generation from PHP classes with inferred constructor/setter services and tags; interactive compiler-pass creation for bundle classes with import-aware `build()` registration and atomic new-file workspace edits; YAML named-argument completion, PHP parameter navigation, invalid-key diagnostics, and typo actions with inherited-constructor support plus name-only/typed `_defaults.bind` navigation across explicit and prototype services; configured XML/YAML service-method existence validation with typo and cross-file create-method actions; constructor and configured-method service-reference type validation across XML/YAML/PHP configurator and legacy-array syntax with interface/inheritance/union relations, unsaved local definitions, and syntax-preserving compatible-service fixes; compiled-container fallback; PHP type inference; persistent PHP/XML/YAML PSR-4 prototype expansion; PHP class-to-definition and effective-autowire constructor code lenses; cross-format forward/reverse decorator and parent code lenses plus prototype-to-class navigation; structured service location by exact ID or class with alias/class resolution, metadata, explicit/prototype/compiled provenance, bounded source previews, exact locations, cache restore, and a searchable editor navigator |
-| Routing | PHP attribute, fluent PHP `RoutingConfigurator`, YAML, and XML indexing, including flow-sensitive local configurator/route aliases, inherited `namePrefix()`/`prefix()` chains, direct/default controller targets, and HTTP methods; exact-edit YAML route-option authoring in block/flow declarations with duplicate filtering, legacy `pattern` marking, `requirements` key completion from sibling path placeholders, and indexed route-pattern completion for `path` values; indexed route-pattern completion in positional/named PHP `#[Route]` and legacy `@Route` docblock paths plus conventional route-name suggestions derived from the containing controller/action; persistent PHPDoc `#Route` parameter contracts provide exact route-name completion and definition navigation for matching function, constructor, and inherited method call arguments; reload-aware generated-route fallback from modern `var/cache/*/url_generating_routes.php` and legacy `var/cache` or `app/cache` `*UrlGenerator.php` static-property/constructor formats, with reversed-token path reconstruction, controller defaults, canonical aliases, localized-name normalization, and Assetic filtering while source declarations retain navigation priority; receiver-typed PHP route-name intelligence covers controller `generateUrl()` / `redirectToRoute()` helpers and `UrlGeneratorInterface::generate()` without accepting unrelated same-name methods; name and placeholder completion plus route-parameter navigation from PHP arrays and quoted, unquoted, or shorthand Twig hashes; definition, references, hover, missing-route and local duplicate diagnostics, with every repeated same-file name/URL occurrence preserved across cache restore; exact Twig `_route` equality/inequality, `same as`, and `in`/`not in` comparison references across completion/navigation/hover/diagnostics/typo actions/persistent usages, with prefix checks deliberately excluded; clickable PHP/Twig route-name inlays expose resolved paths as the portable counterpart of inline route folding and navigate to source declarations; deprecated controller class/method diagnostics for direct targets and PHP/Twig route usages; controller target/method validation and navigation across route configuration and static Twig `controller()` calls; cached class/service-action completion, Twig hover/diagnostics, cross-language Find References, create-controller-method actions, and bidirectional PHP↔Twig controller-usage code lenses; tag-aware Twig anchor/form completion with automatic `path()` insertion and reverse navigation from concrete, absolute, protocol-relative, or partial URLs after query/fragment normalization, including single-segment placeholder matches with dotted and percent-encoded values; JavaScript/TypeScript route-path completion and reverse navigation in `fetch()`, Axios, `Request()`, `url`, and Axios `baseURL` contexts; segment-aware navigation from positional/named PHP `#[Route]` path prefixes to matching indexed routes; context-aware class/method `Route`, `IsGranted`, `Cache`, and `AsController` attribute completion from lone or incomplete attribute groups with installed-class filtering and conflict-safe imports; contextual import-aware `#[Route]` insertion for public controller methods with generated paths and names; import-aware `Request`/`UserInterface` parameter insertion for public attribute- or annotation-based route actions, including class-level invokable routes; persistent bidirectional routing-resource definition navigation and code lenses between scalar/nested YAML, XML imports, or typed PHP configurator imports and exact direct, recursive, globbed, brace-expanded, or legacy `@Bundle` files, with bundle roots cached from the PHP subtype graph plus cache restore and stale removal; exact-edit resource completion across block/flow/nested YAML, XML, and typed PHP imports from conventional bundle config/controller files and current-directory files/folders |
-| Twig templates | Shopware, standard Symfony, namespaced, and legacy bundle template aliases; completion/navigation for extends/include/embed/use/import/from/form_theme, `include()`/`source()`/`block()`, render APIs, and explicit `#[Template]` references; inherited Twig-block completion, multi-target navigation, hover, diagnostics, and typo actions for typed PHP `renderBlock()`/`renderBlockView()` calls, including positional and named arguments; interactive parent-template selection plus parent-chain block-override generation with unsaved override exclusion and cursor-aware snippets; persistent cross-language template usage indexing with Find References, unsaved overlays, cache restore, and ambiguity-guarded `workspace/willRenameFiles` edits that preserve logical-name style; persistent include/embed input contracts with inherited-template and context-flow analysis, key completion, definition, hover, PHP types, explicit-key subtraction, and unsaved overlays; modern colon and legacy equals named arguments; persistent macro declarations, defaulted signatures, namespace/direct/self imports, completion, definition, references, hover, signature help, diagnostics, and typo actions; PHP enum completion, definition, case-aware hover, kind/missing diagnostics, and typo actions for `enum()`/`enum_cases()`; `constant()` completion, PHP definition navigation, typed/deprecated hover, and persistent PHP↔Twig references for namespaced globals, class constants, enum cases, and statically typed object-relative constants; persistent type-resolved Twig usages participate in PHP Find References and rename for public properties, promoted properties, direct/getter-shortcut methods, direct and `constant()` constants, enum cases, enum helpers, and both `@var` orders; missing-template diagnostics for typed render calls plus explicit/empty convention-guessed `#[Template]` declarations, with typo and safe standard-template creation actions; modern and legacy extension functions/filters plus `#[AsTwigFunction]`/`#[AsTwigFilter]` methods, including attribute-only classes, callable-option/callback-trigger deprecation metadata, import-aware registry-to-attribute migration, PHPDoc/`#[Deprecated]` member inspection across typed variables and callable return values, deprecated completion marking, definition, hover, diagnostics, cache restore, and exact persistent Find References from either a Twig symbol or its PHP/node-class callback; persistent extension tests from `getTests()` / `TwigTest`, `Twig_SimpleTest`, `Twig_Test`, `node_class`, and `#[AsTwigTest]` with ordinary `is` / `is not` completion, PHP navigation, deprecation diagnostics, exact persistent Find References, and source-aware `{% guard function|filter|test … %}` type/callable completion and navigation; persistent legacy `getOperators()` and Twig 3.21+/4 `getExpressionParsers()` custom operators, including named/positional aliases and operand-aware completion that excludes Twig-test positions; conservative missing-member diagnostics across typed Twig chains, getter aliases, constants, unions, and callable returns, with unknown/mixed/array/collection/magic receivers excluded; scope-aware Twig 3 fixed and Twig 4 `Twig\Runtime\LoopContext`-derived `loop.*` completion; persistent modern/legacy token-parser tags with completion, PHP definition navigation, and opening/closing deprecation diagnostics; block versioning; typed controller variables from render contexts, local context builders, `@var` comments, and `#[Template]` returns, including clickable top-of-template variable catalogs with typed member navigation and print/conditional/loop insertion; typed workspace globals from `twig.globals`, PHP extension `getGlobals()`, and compiled-container `addGlobal()` registrations with completion, member inference, definition, hover, shadowing, and cache restore |
-| Symfony UX Twig Components | Persistent components from `#[AsTwigComponent]`/`#[AsLiveComponent]`, modern `ux.twig_component` and legacy service tags, configured namespace/name-prefix/template defaults and anonymous directories from YAML plus PHP root arrays, `App::config()`, and returned `ContainerConfigurator::extension()` closures, and anonymous templates including directory `index.html.twig`; compiled `ux.twig_component.component_factory` metadata with class maps, explicit-template precedence, runtime-only components, `template_from_method` suppression of guessed templates, reverse template context, and reload-aware catalog caching; `component()`, `{% component %}`, and `<twig:…>` completion, definition, references, hover, diagnostics, and typo actions; template-to-component-class/usage code lenses and component block-override navigation; public PHP, custom `#[ExposeInTemplate]` mappings, writable `#[LiveProp]`, and `{% props %}` type/default/doc intelligence in component templates and HTML attributes; standard LSP semantic coloration for Symfony UX Toolkit `{# @prop name type description #}` and `{# @block name description #}` annotations; contextual completion and safe imports for Twig/Live Component member and lifecycle attributes; inherited public `#[LiveAction]` methods provide completion, exact PHP definition navigation, typed hover, persistent Find References, missing-action diagnostics, and typo fixes from static `live_action()` calls or modifier-aware `data-live-action-param` values; action arguments in helper hashes and `data-live-*-param` attributes resolve aliased `#[LiveArg]` parameters with duplicate-aware completion, exact parameter navigation, typed hover, diagnostics, and syntax-correct fixes; static PHP `emit()`/`emitUp()`/`emitSelf()` and Twig `live#emit`/`live#emitSelf` emissions resolve inherited repeatable `#[LiveListener]` declarations across completion, exact definition, typed hover, persistent cross-language Find References, diagnostics, and typo actions, while payload keys resolve typed and aliased `#[LiveArg]` listener parameters; cached `computed.*` getter completion, definition, and hover; named-block completion/navigation/diagnostics; mixed block/HTML syntax and invalid `_self` macro-import inspections; unsaved Twig overlays and cache restore |
-| Translations | YAML, XLIFF/XML, PHP-array, and compiled-catalog indexing; Twig and type-aware PHP key/domain completion, definition, hover, diagnostics, typo replacement and catalog insertion actions; parameter placeholder completion; interactive extraction of static Twig text or HTML attribute values into selected YAML/XLIFF locale resources with active-domain inference |
-| Console | Attribute, legacy class, method-command, `configure()`, modern parameter-attribute, and compiled-container indexing, including named/positional `AsCommand` alias arrays and literal local `self::` / `static::` command-name constants; context-aware `AsCommand` attribute completion for conventional, inherited, and typed-invokable command scopes; type-aware command/argument/option completion, definition, hover, missing-reference diagnostics, and typo actions; helper-name completion, class navigation, and hover for typed `HelperSet::get()` / `has()` and `Command::getHelper()` calls, discovered from persisted literal `getName()` returns; Symfony 7.3 `#[AsCommand]` `__invoke()` return-type/exit-code diagnostics with an `int` return-type action; current-document run code lenses for class-level, method-level, static-name, and `configure()->setName()` declarations execute the canonical command through the workspace `bin/console`; a searchable persistent command catalog exposes aliases, targets, descriptions, arguments, and options to the VS Code command-palette runner and future clients; contextual import-aware insertion of supported Console input/output, cursor, style, and application parameters into invokable commands while preserving optional/variadic parameter order; conservative whole-class migration of direct legacy `Command` subclasses with static `configure()` inputs to invokable commands, including Argument/Option attributes, input-read rewriting, import cleanup, parent-constructor removal, and exit-constant repair |
-| Embedded PHP strings | Native lossless JSON validation and semantic coloring for static strings passed to typed `JsonResponse::fromJsonString()` / `setJson()` calls, with alias/subclass resolution, conservative interpolation exclusion, PHP escape decoding, and byte-exact host range mapping; typed DomCrawler `filter()` / `children()` and `CssSelectorConverter::toXPath()` arguments receive native selector-delimiter validation and CSS-aware class, ID, element, attribute, pseudo-function, operator, string, and number coloration; a dedicated lossless XPath frontend structurally validates and colors typed DomCrawler `filterXPath()` / `evaluate()` expressions including axes, functions, element/attribute names, variables, operators, strings, and numbers; the three injection families share one PHP CST scan and one semantic receiver analysis per request; ORM DQL intelligence is outside the Shopware feature set |
-| HTTP client | Typed option-key completion, exact declaration navigation, and default/type hover for `HttpClientInterface::request()` and `withOptions()` arrays, backed by persisted semantic metadata for `OPTIONS_DEFAULTS` constant-array entries and unsaved receiver-type validation |
-| Events | Subscriber arrays, `AsEventListener`, XML/YAML/PHP service tags, dispatch sites, and cross-file event constants; type-aware event/listener-method completion, definition, references, hover, diagnostics, typo actions, and cross-file missing-method creation with inferred event parameter unions |
-| Messenger | Persistent message graphs from class/method `AsMessageHandler`, legacy `MessageSubscriberInterface`, and PHP/XML/YAML `messenger.message_handler` service tags; inferred and explicit message types including unions; typed `MessageBusInterface::dispatch()` sites; cross-language message/handler completion, definition, references, hover, diagnostics, typo actions, code lenses, cache restore, and stale removal |
-| Environment variables | Persistent declarations from `.env`, `.env.*`, `*.env`, Dockerfiles, and Compose environment mappings/sequences; PHP/XML/YAML `%env(...)%`, PHP `env('…')`, and direct `#[Autowire(env: '…')]` references with chained-processor parsing, completion for incomplete expressions, multi-target definition, Find References, secret-safe hover, cache restore, and stale removal |
-| Symfony configuration | Persistent root signatures from modern `new TreeBuilder('name')` and legacy `TreeBuilder->root('name')` `getConfigTreeBuilder()` methods; root-key completion, exact declaration navigation, and related code lenses from top-level and `when@environment` PHP arrays and YAML mappings; relative/globbed PHP `imports[].resource` and YAML `resource:` definition navigation and code lenses; bundle/current-directory resource completion in YAML and XML with conventional legacy/modern config and controller roots; cache restore and stale removal |
-| Serializer | `deserialize()` target indexing for class constants, string class names, array targets, and the supported `ClassName::class . '[]'` concatenation; definition, references, hover, missing-class diagnostics, typo actions, and class code lenses |
-| Validator | Inherited public constraint-option completion, definition, hover, diagnostics, and typo actions for option arrays; `validators`-domain messages in constraint objects/attributes/properties and violation builders; constraint-to-validator and constraint-message-to-catalog code lenses with unsaved PHP overlays |
-| Doctrine DBAL | Typed DBAL QueryBuilder/Connection table, column, and join-alias completion, definition, hover, diagnostics, and typo actions backed by Shopware DAL definitions; custom DBAL type registration discovery, class completion/navigation/hover/validation, and registration references; ORM/ODM and the Doctrine entity browser are intentionally outside the Shopware feature set |
-| Assets, AssetMapper, Encore, Assetic, and Vite | Static `public`/`web` and bundle `Resources/public` resources with dynamic-media pruning; `manifest.json`, `entrypoints.json`, Webpack Encore, `importmap.php`, installed AssetMapper modules, and `vite.config.js`/`.ts` Rollup input indexing including variable and spread maps; named packages from Symfony YAML, XML/PHP service tags, and inferred Shopware bundle packages, with package-aware bundle/base-path/theme resolution; native legacy Assetic `stylesheets`/`javascripts` blocks with direct file, directory, glob, bundle, and lazily refreshed compiled named-formula resolution; Twig `asset()`, `importmap()`, Encore, and Vite entry helpers plus type-aware PHP `Packages` calls; path, package, and entrypoint completion, definition, references, hover, diagnostics, typo actions, target-file code lenses, and persistent cache restore |
-| PHP | Workspace semantic graph, type inference, completion, definition, hover, references, signature help, rename, and diagnostics; persistent PHPDoc `#Class`, `#Interface`, and `#ClassInterface` parameter contracts with kind-filtered exact completion/navigation for function, constructor, and inherited method call arguments; context-aware Symfony `Response::HTTP_*` completion in status-code setters and comparisons |
-| Project navigation | Ranked and capped `workspace/symbol` search for Symfony services, route names and normalized concrete/absolute/partial route-URL matches, console commands, Twig templates/blocks/macros/functions/filters, Twig/Live Components, and translation keys, with exact declaration ranges where available; route symbols expose normalized endpoint method/path/controller metadata; bidirectional controller/template/route code lenses backed by indexed references; PHP, YAML, and XML route declarations expose portable endpoint code lenses that resolve direct, service, and invokable controller actions; structured route analytics catalogs power searchable editor browsers for endpoints/controllers/templates |
-| Project scaffolding | Portable command-palette and folder-context generators for Console commands, controllers, Twig extensions, compiler passes, kernel/web tests, and YAML/XML/PHP service configurations; most-specific Composer PSR-4 namespace resolution, indexed command-prefix reuse, Symfony/Twig-version-aware templates, native-parser validation, symlink-aware workspace boundaries, collision rejection, and atomic editor workspace edits |
-| Shopware | Snippets, feature flags, system config, theme config/icons, extensions, and Administration components |
+### Dependency injection
+
+- XML, YAML, fluent/array PHP configurator, attributes, and typed-container references
+- Persistent PHP-array parameters, explicit services, aliases, defaults, conditional
+  tags, deprecations, effective autowire state, and PSR-4 prototypes plus structural
+  completion/navigation/diagnostics for arguments, calls, factories, classes, tags,
+  parents, and decorators
+- Service, alias, parameter, tag, class, and container-constant completion/navigation
+- Persistent PHPDoc `#Service` and `#Parameter` contracts provide exact container-name
+  completion and definition navigation for matching function, constructor, and inherited
+  method call arguments
+- Exact YAML service-option completion for block/flow definitions and `_instanceof`
+  rules with duplicate filtering, legacy marking, scalar keywords, standard/config tags,
+  and Composer-version-aware DI argument tags
+- Inherited public-method completion and declaration navigation for YAML calls/tag
+  callbacks/modern or legacy factories and XML calls/factories, with exact edits and
+  receiver-aware validation
+- `AutowireLocator`, `AutowireServiceClosure`, `AutowireMethodOf`, and
+  `AutowireCallable` service intelligence plus public-instance callable-method
+  completion/navigation through service aliases or `::class`
+- Tag completion/navigation for PHP `tagged_iterator()` / `tagged_locator()` and
+  `TaggedIterator`, `TaggedLocator`, `Autoconfigure`, and `AutoconfigureTag`
+- Typed `ParameterBagInterface`/`ContainerBagInterface` `get()` and `has()` parameter
+  completion/navigation/missing diagnostics with service-container disambiguation
+- Missing-reference and local duplicate diagnostics
+- Global/inherited class/enum constant resolution with modern/legacy YAML syntax and
+  missing diagnostics
+- Deprecated service/class completion marking and hint diagnostics from source or
+  compiled-container metadata
+- Conventional XML/YAML service-tag class/interface contract diagnostics with
+  modern/legacy alternatives plus inheritance-aware actions that add missing inferred
+  tags while preserving block/flow syntax
+- Constructor-argument validation and insertion actions plus position/name-aware XML
+  argument rewrites for every type-compatible explicit, prototype, or compiled service
+- XML/YAML positional constructor/configured-method argument inlay hints with inherited
+  PHP parameter/type resolution
+- Undefined `$this->property` service-injection actions with name/method-ranked type
+  candidates, inherited-property suppression, import management, optional-parameter
+  ordering, and promoted/traditional/readonly constructor-style preservation
+- Interactive YAML/XML/PHP service-definition generation from PHP classes with inferred
+  constructor/setter services and tags
+- Interactive compiler-pass creation for bundle classes with import-aware `build()`
+  registration and atomic new-file workspace edits
+- YAML named-argument completion, PHP parameter navigation, invalid-key diagnostics, and
+  typo actions with inherited-constructor support plus name-only/typed `_defaults.bind`
+  navigation across explicit and prototype services
+- Configured XML/YAML service-method existence validation with typo and cross-file
+  create-method actions
+- Constructor and configured-method service-reference type validation across
+  XML/YAML/PHP configurator and legacy-array syntax with interface/inheritance/union
+  relations, unsaved local definitions, and syntax-preserving compatible-service fixes
+- Compiled-container fallback
+- PHP type inference
+- Persistent PHP/XML/YAML PSR-4 prototype expansion
+- PHP class-to-definition and effective-autowire constructor code lenses
+- Cross-format forward/reverse decorator and parent code lenses plus prototype-to-class
+  navigation
+- Structured service location by exact ID or class with alias/class resolution,
+  metadata, explicit/prototype/compiled provenance, bounded source previews, exact
+  locations, cache restore, and a searchable editor navigator
+
+### Routing
+
+- PHP attribute, fluent PHP `RoutingConfigurator`, YAML, and XML indexing, including
+  flow-sensitive local configurator/route aliases, inherited `namePrefix()`/`prefix()`
+  chains, direct/default controller targets, and HTTP methods
+- Exact-edit YAML route-option authoring in block/flow declarations with duplicate
+  filtering, legacy `pattern` marking, `requirements` key completion from sibling path
+  placeholders, and indexed route-pattern completion for `path` values
+- Indexed route-pattern completion in positional/named PHP `#[Route]` and legacy
+  `@Route` docblock paths plus conventional route-name suggestions derived from the
+  containing controller/action
+- Persistent PHPDoc `#Route` parameter contracts provide exact route-name completion and
+  definition navigation for matching function, constructor, and inherited method call
+  arguments
+- Reload-aware generated-route fallback from modern
+  `var/cache/*/url_generating_routes.php` and legacy `var/cache` or `app/cache`
+  `*UrlGenerator.php` static-property/constructor formats, with reversed-token path
+  reconstruction, controller defaults, canonical aliases, localized-name normalization,
+  and Assetic filtering while source declarations retain navigation priority
+- Receiver-typed PHP route-name intelligence covers controller `generateUrl()` /
+  `redirectToRoute()` helpers and `UrlGeneratorInterface::generate()` without accepting
+  unrelated same-name methods
+- Name and placeholder completion plus route-parameter navigation from PHP arrays and
+  quoted, unquoted, or shorthand Twig hashes
+- Definition, references, hover, missing-route and local duplicate diagnostics, with
+  every repeated same-file name/URL occurrence preserved across cache restore
+- Exact Twig `_route` equality/inequality, `same as`, and `in`/`not in` comparison
+  references across completion/navigation/hover/diagnostics/typo actions/persistent
+  usages, with prefix checks deliberately excluded
+- Clickable PHP/Twig route-name inlays expose resolved paths as the portable counterpart
+  of inline route folding and navigate to source declarations
+- Deprecated controller class/method diagnostics for direct targets and PHP/Twig route
+  usages
+- Controller target/method validation and navigation across route configuration and
+  static Twig `controller()` calls
+- Cached class/service-action completion, Twig hover/diagnostics, cross-language Find
+  References, create-controller-method actions, and bidirectional PHP↔Twig
+  controller-usage code lenses
+- Tag-aware Twig anchor/form completion with automatic `path()` insertion and reverse
+  navigation from concrete, absolute, protocol-relative, or partial URLs after
+  query/fragment normalization, including single-segment placeholder matches with dotted
+  and percent-encoded values
+- JavaScript/TypeScript route-path completion and reverse navigation in `fetch()`,
+  Axios, `Request()`, `url`, and Axios `baseURL` contexts
+- Segment-aware navigation from positional/named PHP `#[Route]` path prefixes to
+  matching indexed routes
+- Context-aware class/method `Route`, `IsGranted`, `Cache`, and `AsController` attribute
+  completion from lone or incomplete attribute groups with installed-class filtering and
+  conflict-safe imports
+- Contextual import-aware `#[Route]` insertion for public controller methods with
+  generated paths and names
+- Import-aware `Request`/`UserInterface` parameter insertion for public attribute- or
+  annotation-based route actions, including class-level invokable routes
+- Persistent bidirectional routing-resource definition navigation and code lenses
+  between scalar/nested YAML, XML imports, or typed PHP configurator imports and exact
+  direct, recursive, globbed, brace-expanded, or legacy `@Bundle` files, with bundle
+  roots cached from the PHP subtype graph plus cache restore and stale removal
+- Exact-edit resource completion across block/flow/nested YAML, XML, and typed PHP
+  imports from conventional bundle config/controller files and current-directory
+  files/folders
+
+### Twig templates
+
+- Shopware, standard Symfony, namespaced, and legacy bundle template aliases
+- Completion/navigation for extends/include/embed/use/import/from/form_theme,
+  `include()`/`source()`/`block()`, render APIs, and explicit `#[Template]` references
+- Inherited Twig-block completion, multi-target navigation, hover, diagnostics, and typo
+  actions for typed PHP `renderBlock()`/`renderBlockView()` calls, including positional
+  and named arguments
+- Interactive parent-template selection plus parent-chain block-override generation with
+  unsaved override exclusion and cursor-aware snippets
+- Persistent cross-language template usage indexing with Find References, unsaved
+  overlays, cache restore, and ambiguity-guarded `workspace/willRenameFiles` edits that
+  preserve logical-name style
+- Persistent include/embed input contracts with inherited-template and context-flow
+  analysis, key completion, definition, hover, PHP types, explicit-key subtraction, and
+  unsaved overlays
+- Modern colon and legacy equals named arguments
+- Persistent macro declarations, defaulted signatures, namespace/direct/self imports,
+  completion, definition, references, hover, signature help, diagnostics, and typo
+  actions
+- PHP enum completion, definition, case-aware hover, kind/missing diagnostics, and typo
+  actions for `enum()`/`enum_cases()`
+- `constant()` completion, PHP definition navigation, typed/deprecated hover, and
+  persistent PHP↔Twig references for namespaced globals, class constants, enum cases,
+  and statically typed object-relative constants
+- Persistent type-resolved Twig usages participate in PHP Find References and rename for
+  public properties, promoted properties, direct/getter-shortcut methods, direct and
+  `constant()` constants, enum cases, enum helpers, and both `@var` orders
+- Missing-template diagnostics for typed render calls plus explicit/empty
+  convention-guessed `#[Template]` declarations, with typo and safe standard-template
+  creation actions
+- Modern and legacy extension functions/filters plus
+  `#[AsTwigFunction]`/`#[AsTwigFilter]` methods, including attribute-only classes,
+  callable-option/callback-trigger deprecation metadata, import-aware
+  registry-to-attribute migration, PHPDoc/`#[Deprecated]` member inspection across typed
+  variables and callable return values, deprecated completion marking, definition,
+  hover, diagnostics, cache restore, and exact persistent Find References from either a
+  Twig symbol or its PHP/node-class callback
+- Persistent extension tests from `getTests()` / `TwigTest`, `Twig_SimpleTest`,
+  `Twig_Test`, `node_class`, and `#[AsTwigTest]` with ordinary `is` / `is not`
+  completion, PHP navigation, deprecation diagnostics, exact persistent Find References,
+  and source-aware `{% guard function|filter|test … %}` type/callable completion and
+  navigation
+- Persistent legacy `getOperators()` and Twig 3.21+/4 `getExpressionParsers()` custom
+  operators, including named/positional aliases and operand-aware completion that
+  excludes Twig-test positions
+- Conservative missing-member diagnostics across typed Twig chains, getter aliases,
+  constants, unions, and callable returns, with unknown/mixed/array/collection/magic
+  receivers excluded
+- Scope-aware Twig 3 fixed and Twig 4 `Twig\Runtime\LoopContext`-derived `loop.*`
+  completion
+- Persistent modern/legacy token-parser tags with completion, PHP definition navigation,
+  and opening/closing deprecation diagnostics
+- Block versioning
+- Typed controller variables from render contexts, local context builders, `@var`
+  comments, and `#[Template]` returns, including clickable top-of-template variable
+  catalogs with typed member navigation and print/conditional/loop insertion
+- Typed workspace globals from `twig.globals`, PHP extension `getGlobals()`, and
+  compiled-container `addGlobal()` registrations with completion, member inference,
+  definition, hover, shadowing, and cache restore
+
+### Symfony UX Twig Components
+
+- Persistent components from `#[AsTwigComponent]`/`#[AsLiveComponent]`, modern
+  `ux.twig_component` and legacy service tags, configured namespace/name-prefix/template
+  defaults and anonymous directories from YAML plus PHP root arrays, `App::config()`,
+  and returned `ContainerConfigurator::extension()` closures, and anonymous templates
+  including directory `index.html.twig`
+- Compiled `ux.twig_component.component_factory` metadata with class maps,
+  explicit-template precedence, runtime-only components, `template_from_method`
+  suppression of guessed templates, reverse template context, and reload-aware catalog
+  caching
+- `component()`, `{% component %}`, and `<twig:…>` completion, definition, references,
+  hover, diagnostics, and typo actions
+- Template-to-component-class/usage code lenses and component block-override navigation
+- Public PHP, custom `#[ExposeInTemplate]` mappings, writable `#[LiveProp]`, and `{%
+  props %}` type/default/doc intelligence in component templates and HTML attributes
+- Standard LSP semantic coloration for Symfony UX Toolkit `{# @prop name type
+  description #}` and `{# @block name description #}` annotations
+- Contextual completion and safe imports for Twig/Live Component member and lifecycle
+  attributes
+- Inherited public `#[LiveAction]` methods provide completion, exact PHP definition
+  navigation, typed hover, persistent Find References, missing-action diagnostics, and
+  typo fixes from static `live_action()` calls or modifier-aware
+  `data-live-action-param` values
+- Action arguments in helper hashes and `data-live-*-param` attributes resolve aliased
+  `#[LiveArg]` parameters with duplicate-aware completion, exact parameter navigation,
+  typed hover, diagnostics, and syntax-correct fixes
+- Static PHP `emit()`/`emitUp()`/`emitSelf()` and Twig `live#emit`/`live#emitSelf`
+  emissions resolve inherited repeatable `#[LiveListener]` declarations across
+  completion, exact definition, typed hover, persistent cross-language Find References,
+  diagnostics, and typo actions, while payload keys resolve typed and aliased
+  `#[LiveArg]` listener parameters
+- Cached `computed.*` getter completion, definition, and hover
+- Named-block completion/navigation/diagnostics
+- Mixed block/HTML syntax and invalid `_self` macro-import inspections
+- Unsaved Twig overlays and cache restore
+
+### Translations
+
+- YAML, XLIFF/XML, PHP-array, and compiled-catalog indexing
+- Twig and type-aware PHP key/domain completion, definition, hover, diagnostics, typo
+  replacement and catalog insertion actions
+- Parameter placeholder completion
+- Interactive extraction of static Twig text or HTML attribute values into selected
+  YAML/XLIFF locale resources with active-domain inference
+
+### Console
+
+- Attribute, legacy class, method-command, `configure()`, modern parameter-attribute,
+  and compiled-container indexing, including named/positional `AsCommand` alias arrays
+  and literal local `self::` / `static::` command-name constants
+- Context-aware `AsCommand` attribute completion for conventional, inherited, and
+  typed-invokable command scopes
+- Type-aware command/argument/option completion, definition, hover, missing-reference
+  diagnostics, and typo actions
+- Helper-name completion, class navigation, and hover for typed `HelperSet::get()` /
+  `has()` and `Command::getHelper()` calls, discovered from persisted literal
+  `getName()` returns
+- Symfony 7.3 `#[AsCommand]` `__invoke()` return-type/exit-code diagnostics with an
+  `int` return-type action
+- Current-document run code lenses for class-level, method-level, static-name, and
+  `configure()->setName()` declarations execute the canonical command through the
+  workspace `bin/console`
+- A searchable persistent command catalog exposes aliases, targets, descriptions,
+  arguments, and options to the VS Code command-palette runner and future clients
+- Contextual import-aware insertion of supported Console input/output, cursor, style,
+  and application parameters into invokable commands while preserving optional/variadic
+  parameter order
+- Conservative whole-class migration of direct legacy `Command` subclasses with static
+  `configure()` inputs to invokable commands, including Argument/Option attributes,
+  input-read rewriting, import cleanup, parent-constructor removal, and exit-constant
+  repair
+
+### Embedded PHP strings
+
+- Native lossless JSON validation and semantic coloring for static strings passed to
+  typed `JsonResponse::fromJsonString()` / `setJson()` calls, with alias/subclass
+  resolution, conservative interpolation exclusion, PHP escape decoding, and byte-exact
+  host range mapping
+- Typed DomCrawler `filter()` / `children()` and `CssSelectorConverter::toXPath()`
+  arguments receive native selector-delimiter validation and CSS-aware class, ID,
+  element, attribute, pseudo-function, operator, string, and number coloration
+- A dedicated lossless XPath frontend structurally validates and colors typed DomCrawler
+  `filterXPath()` / `evaluate()` expressions including axes, functions,
+  element/attribute names, variables, operators, strings, and numbers
+- The three injection families share one PHP CST scan and one semantic receiver analysis
+  per request
+- ORM DQL intelligence is outside the Shopware feature set
+
+### HTTP client
+
+- Typed option-key completion, exact declaration navigation, and default/type hover for
+  `HttpClientInterface::request()` and `withOptions()` arrays, backed by persisted
+  semantic metadata for `OPTIONS_DEFAULTS` constant-array entries and unsaved
+  receiver-type validation
+
+### Events
+
+- Subscriber arrays, `AsEventListener`, XML/YAML/PHP service tags, dispatch sites, and
+  cross-file event constants
+- Type-aware event/listener-method completion, definition, references, hover,
+  diagnostics, typo actions, and cross-file missing-method creation with inferred event
+  parameter unions
+
+### Messenger
+
+- Persistent message graphs from class/method `AsMessageHandler`, legacy
+  `MessageSubscriberInterface`, and PHP/XML/YAML `messenger.message_handler` service
+  tags
+- Inferred and explicit message types including unions
+- Typed `MessageBusInterface::dispatch()` sites
+- Cross-language message/handler completion, definition, references, hover, diagnostics,
+  typo actions, code lenses, cache restore, and stale removal
+
+### Environment variables
+
+- Persistent declarations from `.env`, `.env.*`, `*.env`, Dockerfiles, and Compose
+  environment mappings/sequences
+- PHP/XML/YAML `%env(...)%`, PHP `env('…')`, and direct `#[Autowire(env: '…')]`
+  references with chained-processor parsing, completion for incomplete expressions,
+  multi-target definition, Find References, secret-safe hover, cache restore, and stale
+  removal
+
+### Symfony configuration
+
+- Persistent root signatures from modern `new TreeBuilder('name')` and legacy
+  `TreeBuilder->root('name')` `getConfigTreeBuilder()` methods
+- Root-key completion, exact declaration navigation, and related code lenses from
+  top-level and `when@environment` PHP arrays and YAML mappings
+- Relative/globbed PHP `imports[].resource` and YAML `resource:` definition navigation
+  and code lenses
+- Bundle/current-directory resource completion in YAML and XML with conventional
+  legacy/modern config and controller roots
+- Cache restore and stale removal
+
+### Serializer
+
+- `deserialize()` target indexing for class constants, string class names, array
+  targets, and the supported `ClassName::class . '[]'` concatenation
+- Definition, references, hover, missing-class diagnostics, typo actions, and class code
+  lenses
+
+### Validator
+
+- Inherited public constraint-option completion, definition, hover, diagnostics, and
+  typo actions for option arrays
+- `validators`-domain messages in constraint objects/attributes/properties and violation
+  builders
+- Constraint-to-validator and constraint-message-to-catalog code lenses with unsaved PHP
+  overlays
+
+### Doctrine DBAL
+
+- Typed DBAL QueryBuilder/Connection table, column, and join-alias completion,
+  definition, hover, diagnostics, and typo actions backed by Shopware DAL definitions
+- Custom DBAL type registration discovery, class completion/navigation/hover/validation,
+  and registration references
+- ORM/ODM and the Doctrine entity browser are intentionally outside the Shopware feature
+  set
+
+### Assets, AssetMapper, Encore, Assetic, and Vite
+
+- Static `public`/`web` and bundle `Resources/public` resources with dynamic-media
+  pruning
+- `manifest.json`, `entrypoints.json`, Webpack Encore, `importmap.php`, installed
+  AssetMapper modules, and `vite.config.js`/`.ts` Rollup input indexing including
+  variable and spread maps
+- Named packages from Symfony YAML, XML/PHP service tags, and inferred Shopware bundle
+  packages, with package-aware bundle/base-path/theme resolution
+- Native legacy Assetic `stylesheets`/`javascripts` blocks with direct file, directory,
+  glob, bundle, and lazily refreshed compiled named-formula resolution
+- Twig `asset()`, `importmap()`, Encore, and Vite entry helpers plus type-aware PHP
+  `Packages` calls
+- Path, package, and entrypoint completion, definition, references, hover, diagnostics,
+  typo actions, target-file code lenses, and persistent cache restore
+
+### PHP
+
+- Workspace semantic graph, type inference, completion, definition, hover, references,
+  signature help, rename, and diagnostics
+- Persistent PHPDoc `#Class`, `#Interface`, and `#ClassInterface` parameter contracts
+  with kind-filtered exact completion/navigation for function, constructor, and
+  inherited method call arguments
+- Context-aware Symfony `Response::HTTP_*` completion in status-code setters and
+  comparisons
+
+### Project navigation
+
+- Ranked and capped `workspace/symbol` search for Symfony services, route names and
+  normalized concrete/absolute/partial route-URL matches, console commands, Twig
+  templates/blocks/macros/functions/filters, Twig/Live Components, and translation keys,
+  with exact declaration ranges where available
+- Route symbols expose normalized endpoint method/path/controller metadata
+- Bidirectional controller/template/route code lenses backed by indexed references
+- PHP, YAML, and XML route declarations expose portable endpoint code lenses that
+  resolve direct, service, and invokable controller actions
+- Structured route analytics catalogs power searchable editor browsers for
+  endpoints/controllers/templates
+
+### Project scaffolding
+
+- Portable command-palette and folder-context generators for Console commands,
+  controllers, Twig extensions, compiler passes, kernel/web tests, and YAML/XML/PHP
+  service configurations
+- Most-specific Composer PSR-4 namespace resolution, indexed command-prefix reuse,
+  Symfony/Twig-version-aware templates, native-parser validation, symlink-aware
+  workspace boundaries, collision rejection, and atomic editor workspace edits
+
+### Shopware
+
+- Snippets, feature flags, system config, theme config/icons, extensions, and
+  Administration components
+
+### Markers in PHPDoc
 
 PHPDoc assistant contracts from the plugin's `DocHashTagReferenceContributor`
 are persisted in the PHP semantic graph. `#Route`, `#Service`, `#Parameter`,

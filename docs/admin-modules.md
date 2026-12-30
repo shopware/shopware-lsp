@@ -4,6 +4,13 @@ A plugin describes the Administration modules it wants in one file. The
 server derives a list page, a detail page, roles and snippets from the
 entity, and keeps them in step with the description and the entity.
 
+- [What is derived](#what-is-derived)
+- [The format](#the-format)
+- [Adjusting a generated module](#adjusting-a-generated-module)
+- [Completion and schema](#completion-and-schema)
+- [Removing a module](#removing-a-module)
+- [Limits](#limits)
+
 ```yaml
 # src/Resources/shopware-lsp/admin-modules.yaml
 modules:

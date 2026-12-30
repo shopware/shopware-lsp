@@ -89,7 +89,7 @@ that leak into output are ordered (`BTreeMap`) or sorted before use.
   embedded with `include_str!`; editors reference the file.
 - `crates/php-stubs/data/phpstorm-stubs.msgpack`: PHP runtime stubs written
   by `crates/php-stubs-generate` from `third_party/phpstorm-stubs`.
-- `crates/cli/src/mcp/tools.json`: the source of truth for MCP tool names
+- `crates/mcp/src/tools.json`: the source of truth for MCP tool names
   and input schemas.
 
 ## Concurrency
@@ -97,7 +97,7 @@ that leak into output are ordered (`BTreeMap`) or sorted before use.
 Tokio runs at the I/O edges only (LSP and MCP transports, sockets, the CLI
 session); analysis, indexing and diagnostics stay synchronous on threads.
 Requests and document notifications execute in arrival order on one worker
-thread. See `docs/tokio-migration.md`.
+thread. See `docs/internals/tokio-migration.md`.
 
 ## Benchmarks and corpora
 

@@ -1,4 +1,7 @@
-# Shopware LSP Roadmap
+# PHP roadmap
+
+> [!NOTE]
+> A planning record. All seven phases are done, except for one item that waits for PHPCS diagnostics.
 
 This roadmap captures the PHP correctness and code-analytics work identified by
 comparing Shopware LSP with the reverse-engineered PhpStorm PHP implementation

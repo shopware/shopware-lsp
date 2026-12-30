@@ -63,7 +63,7 @@ Its contract tests exercise the locally built server and sibling VS Code manifes
 The Kotlin plugin for PhpStorm lives in `editors/phpstorm/`. It bundles a pinned
 server release, runs it in the `framework` presentation profile, and provides the
 settings, scaffold and entity-designer UI. See
-[`phpstorm-integration.md`](phpstorm-integration.md).
+[`phpstorm-integration.md`](../phpstorm-integration.md).
 
 ## Non-negotiable invariants
 
@@ -612,9 +612,9 @@ because every layer it needs already exists.
 | Add a code lens or code action | `crates/ide-<domain>/src/codelens`, `src/codeaction` | [lsp server](lsp-server.md) |
 | Add a quick fix or refactoring | `crates/rewrite`, `crates/ide-<domain>/src/inspections`, `crates/ide-<domain>/src/refactor` | [refactoring](refactoring-engine.md) |
 | Change PHP type or inference behavior | `crates/php-types`, `crates/php-resolver`, `crates/php-inference` | [php engine](php-semantic-engine.md) |
-| Add a setting, domain, or rule | `crates/projectconfig` (+ schema, + gating, + VS Code model) | [reference](reference.md#project-configuration) |
+| Add a setting, domain, or rule | `crates/projectconfig` (+ schema, + gating, + VS Code model) | [reference](../configuration.md) |
 | Add a CLI command | `crates/cli` (`src/args.rs` declares commands and flags) | — |
-| Change an editor client | `editors/vscode/src`, `editors/zed/src`, `editors/phpstorm/src` | [phpstorm integration](phpstorm-integration.md) |
+| Change an editor client | `editors/vscode/src`, `editors/zed/src`, `editors/phpstorm/src` | [phpstorm integration](../phpstorm-integration.md) |
 
 Two anti-patterns worth naming, because they are the ones newcomers reach for:
 
@@ -713,7 +713,7 @@ For a new contributor:
    - [`refactoring-engine.md`](refactoring-engine.md) — edits and workspace
      plans
    - [`php-semantic-engine.md`](php-semantic-engine.md) — the PHP pipeline
-4. [`AGENTS.md`](../AGENTS.md) — the contributor rulebook: conventions,
+4. [`AGENTS.md`](../../AGENTS.md) — the contributor rulebook: conventions,
    checklists, definition of done.
-5. [`reference.md`](reference.md) — the exhaustive feature, command, and
-   configuration catalog.
+5. [The documentation index](../README.md) — the features, commands and
+   configuration as users see them.

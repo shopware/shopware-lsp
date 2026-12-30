@@ -1,6 +1,6 @@
 //! Formats every PHP file below the directories given as arguments and
 //! reports what the formatter did: a development check, read-only. See
-//! `docs/php-formatter.md`.
+//! `docs/internals/php-formatter.md`.
 //!
 //! - `LAYOUT=lines` / `LAYOUT=flat` replace the white space of each file
 //!   first: every token on a line of its own, or all of them on one.

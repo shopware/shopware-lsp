@@ -604,7 +604,7 @@ if presentation.resolution == FixResolution::Eager || !resolve_support {
 
 ### Fix all in file and `source.fixAll`
 
-Two bulk fix actions live in [`crates/lsp/src/fix_all.rs`](../crates/lsp/src/fix_all.rs):
+Two bulk fix actions live in [`crates/lsp/src/fix_all.rs`](../../crates/lsp/src/fix_all.rs):
 
 - **Per-code quick fix (`quickfix`)**: when a document has at least two
   problems of one code offering the same rewrite fix, `inspection_code_actions`
@@ -681,7 +681,7 @@ is offered:
    the PhpStorm integration, inspections declared with
    `InspectionScope::Language` (`php.semantic`, `php.imports`,
    `symfony.embedded_language`) are withheld so generic PHP presentation stays
-   with the IDE. See [`phpstorm-integration.md`](phpstorm-integration.md).
+   with the IDE. See [`phpstorm-integration.md`](../phpstorm-integration.md).
 2. **Domain.** The definition's `domain` (`php`, `shopware.migrations`,
    `symfony.services`, …) can be switched off wholesale.
 3. **Inspection.** `diagnostics.inspections[<id>]` in project configuration can
@@ -703,7 +703,7 @@ path-scoped overrides into that policy, so `.config/shopware-lsp.yaml` can turn
 a rule to `off`, `hint`, `information`, `warning`, or `error` for a glob such as
 `custom/plugins/*/src/Generated/**`. Nested configuration files may only
 contain a `diagnostics` section. See
-[`reference.md#project-configuration`](reference.md#project-configuration).
+[Configuration](../configuration.md).
 
 The precedence, from the reporter's perspective: a configured rule severity
 wins over the problem's explicit severity, which wins over the declared
@@ -804,7 +804,7 @@ file) leaves it, and the inspections declaring it, alone.
 
 The declaration must be complete: an index, configuration or file read
 from disk left out leaves stale diagnostics on open documents after it
-changes. `crates/app/src/tests/inspection_inputs_test.rs` audits the
+changes. `crates/app/tests/workspace/tests/inspection_inputs_test.rs` audits the
 declarations with `Server::audit_inspections`: it edits one indexed file at
 a time and fails when an inspection reports something different although
 its declared revision did not change, naming the inspection and the file.
@@ -996,7 +996,7 @@ For complete copy-paste examples covering `RuleSpec`, built-in edits,
    (`crates/ide-<domain>/src/inspections/mod.rs`):
    `analyzer_inspection(Analyzer::new(…))` or
    `php_analyzer_inspection(Analyzer::new(…))`. Inline `RuleSpec` help is
-   registered automatically. Regenerate [`inspections.md`](inspections.md)
+   registered automatically. Regenerate [`inspections.md`](../inspections.md)
    with `SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference`;
    the test fails while it is out of date.
 5. **Declare its inputs** in `ProblemAnalyzer::input_revision` when the
@@ -1048,7 +1048,7 @@ registry, so the tree, line index, and parse errors are all populated.
 cache behavior end to end. Registry validation (duplicate codes, missing
 sources) fails at composition time, so every test that builds the production
 workspace in `swlsp-app` exercises it. The real-world
-`crates/app/src/tests/real_world/diagnostics_audit.rs` harness runs the PHP
+`crates/app/tests/real_world/diagnostics_audit.rs` harness runs the PHP
 diagnostics over a real checkout and groups the recurring findings.
 
 ### Performance
@@ -1098,9 +1098,9 @@ SHOPWARE_LSP_TRACE_DIAGNOSTICS=1 shopware-lsp
   command filtering that affects which fixes are offered
 - [`php-semantic-engine.md`](php-semantic-engine.md) — the semantic layer
   behind `php.semantic` diagnostics
-- [`phpstorm-integration.md`](phpstorm-integration.md) — the presentation
+- [`phpstorm-integration.md`](../phpstorm-integration.md) — the presentation
   profile that gates which inspections reach the client
-- [`reference.md#project-configuration`](reference.md#project-configuration) —
+- [Configuration](../configuration.md) —
   the configuration keys behind `DiagnosticPolicy`
-- [`shopware-rector-parity.md`](shopware-rector-parity.md) — the migration
+- [`shopware-rector-parity.md`](../shopware-rector-parity.md) — the migration
   inspections and their Rector counterparts
