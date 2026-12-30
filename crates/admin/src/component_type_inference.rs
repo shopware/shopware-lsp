@@ -45,15 +45,21 @@ impl AdminComponentIndexer {
             let mut changed = false;
             for member_index in 0..component.members.len() {
                 let member = &component.members[member_index];
-                if member.source_expression.is_empty()
-                    || !component_member_needs_inferred_type(member)
-                {
+                if !component_member_needs_inferred_type(member) {
                     continue;
                 }
                 let context = component_member_type_context(member, component);
-                let expression = member.source_expression.clone();
-                let (resolved, found) =
-                    self.resolve_component_expression_type(component, &expression, &context)?;
+                let (resolved, found) = if !member.source_expression.is_empty() {
+                    let expression = member.source_expression.clone();
+                    self.resolve_component_expression_type(component, &expression, &context)?
+                } else if member.kind == VueComponentMemberKind::Computed
+                    && member.type_.trim().is_empty()
+                {
+                    let returns = member.return_expressions.clone();
+                    self.resolve_guarded_returns_type(component, &returns, &context)?
+                } else {
+                    continue;
+                };
                 if !found || resolved.type_.is_empty() {
                     continue;
                 }
@@ -81,6 +87,36 @@ impl AdminComponentIndexer {
             }
         }
         Ok(())
+    }
+
+    /// The type behind the guards of a computed property
+    /// (`if (this.product) { return …; } return null;`). Empty returns are
+    /// left out, as the `null` a data property starts with is.
+    fn resolve_guarded_returns_type(
+        &self,
+        component: &VueComponent,
+        returns: &[String],
+        context_path: &str,
+    ) -> ResolvedExpression {
+        let mut result = ResolvedVueExpressionType::default();
+        for expression in returns {
+            if matches!(expression.as_str(), "null" | "undefined") {
+                continue;
+            }
+            let (resolved, found) =
+                self.resolve_component_expression_type(component, expression, context_path)?;
+            if !found || resolved.type_.is_empty() {
+                // One unresolved branch leaves the whole type open.
+                return not_found();
+            }
+            result.type_ = merge_vue_types(&[&result.type_, &resolved.type_]);
+            result.open_runtime_shape |= resolved.open_runtime_shape;
+            if result.context_path.is_empty() {
+                result.context_path = resolved.context_path;
+            }
+        }
+        let found = !result.type_.is_empty();
+        Ok((result, found))
     }
 
     pub(crate) fn enrich_effective_component_assignment_types(
@@ -310,9 +346,13 @@ impl AdminComponentIndexer {
         if transform.1 {
             return Ok(with_awaited(transform, awaited));
         }
-        let repository_type = vue_repository_expression_type(&expression);
-        if !repository_type.is_empty() {
-            return Ok((resolved(repository_type, context_path), true));
+        if let Some(argument) = vue_repository_entity_argument(&expression)
+            && let Some(entity) = self.repository_entity_name(component, argument, context_path)?
+        {
+            return Ok((
+                resolved(format!("Repository<'{entity}'>"), context_path),
+                true,
+            ));
         }
         if let Some(found) =
             self.resolve_shopware_context_expression_type(&expression, context_path)?
@@ -384,6 +424,39 @@ impl AdminComponentIndexer {
             return Ok((resolved(inferred, context_path), true));
         }
         not_found()
+    }
+
+    /// The entity name `argument` evaluates to: a literal, the `entity` of an
+    /// association (`this.product.media.entity`), or a fallback between them.
+    fn repository_entity_name(
+        &self,
+        component: &VueComponent,
+        argument: &str,
+        context_path: &str,
+    ) -> IndexResult<Option<String>> {
+        if let Some(name) = entity_name_literal(argument) {
+            return Ok(Some(name));
+        }
+        for operator in ["??", "||"] {
+            let Some((left, right)) = split_vue_top_level_operator(argument, operator) else {
+                continue;
+            };
+            // A literal fallback states the name, whatever the left side is.
+            if let Some(name) = entity_name_literal(&right) {
+                return Ok(Some(name));
+            }
+            let left = self.repository_entity_name(component, &left, context_path)?;
+            let right = self.repository_entity_name(component, &right, context_path)?;
+            return Ok(left.filter(|name| right.as_ref() == Some(name)));
+        }
+        let (resolved, found) =
+            self.resolve_component_expression_type(component, argument, context_path)?;
+        if !found {
+            return Ok(None);
+        }
+        Ok(entity_name_literal(&without_vue_nullish_type(
+            &resolved.type_,
+        )))
     }
 
     /// Conservatively resolves a standalone Administration JavaScript or

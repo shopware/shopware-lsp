@@ -689,7 +689,7 @@ impl AdminComponentIndexer {
             cache.misses = HashSet::new();
         }
         let mut effective = write_lock(&self.effective_cache);
-        effective.components = HashMap::new();
+        effective.components = Default::default();
         effective.tags = HashMap::new();
         effective.epoch += 1;
     }

@@ -132,3 +132,14 @@ impl AdminComponentIndexer {
         }))
     }
 }
+
+/// The entity name in a string literal, as an expression or as a type. Unions
+/// (`'a' | 'b'`) and template strings with placeholders name no entity.
+pub(crate) fn entity_name_literal(literal: &str) -> Option<String> {
+    let name = admin_type_string_literal(literal);
+    let valid = !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    valid.then_some(name)
+}

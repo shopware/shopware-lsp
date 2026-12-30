@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::passed_props::PassedPropType;
 use crate::*;
 
 impl AdminComponentIndexer {
@@ -239,27 +240,54 @@ impl AdminComponentIndexer {
         name: &str,
         resolving: &mut HashSet<String>,
     ) -> IndexResult<Option<Arc<VueComponent>>> {
+        self.effective_component_at(name, resolving, PASSED_PROP_LEVELS)
+    }
+
+    /// The effective component whose open props have the types that `level`
+    /// levels of parent templates tell. The levels end what would otherwise
+    /// be endless for components that render each other.
+    pub(crate) fn effective_component_at(
+        &self,
+        name: &str,
+        resolving: &mut HashSet<String>,
+        level: usize,
+    ) -> IndexResult<Option<Arc<VueComponent>>> {
         if name.is_empty() || resolving.contains(name) {
             return Ok(None);
         }
         self.follow_entity_schema();
         let epoch = {
             let cache = read_lock(&self.effective_cache);
-            if let Some(cached) = cache.components.get(name) {
+            if let Some(cached) = cache.components[level].get(name) {
                 return Ok(Some(cached.clone()));
             }
             cache.epoch
         };
-        resolving.insert(name.to_owned());
-        let result = self.assemble_effective_component(name, resolving);
-        resolving.remove(name);
-        let Some(result) = result? else {
+        let result = if level == 0 {
+            resolving.insert(name.to_owned());
+            let result = self.assemble_effective_component(name, resolving, &[]);
+            resolving.remove(name);
+            result?.map(Arc::new)
+        } else {
+            let Some(own) = self.effective_component_at(name, resolving, 0)? else {
+                return Ok(None);
+            };
+            let passed = self.passed_prop_types(&own, level)?;
+            if passed.is_empty() {
+                Some(own)
+            } else {
+                resolving.insert(name.to_owned());
+                let result = self.assemble_effective_component(name, resolving, &passed);
+                resolving.remove(name);
+                result?.map(Arc::new)
+            }
+        };
+        let Some(result) = result else {
             return Ok(None);
         };
-        let result = Arc::new(result);
         let mut cache = write_lock(&self.effective_cache);
         if cache.epoch == epoch {
-            cache.components.insert(name.to_owned(), result.clone());
+            cache.components[level].insert(name.to_owned(), result.clone());
         }
         Ok(Some(result))
     }
@@ -268,6 +296,7 @@ impl AdminComponentIndexer {
         &self,
         name: &str,
         resolving: &mut HashSet<String>,
+        passed: &[PassedPropType],
     ) -> IndexResult<Option<VueComponent>> {
         let mut components = self.get_runtime_component(name)?;
         if components.is_empty() {
@@ -291,7 +320,8 @@ impl AdminComponentIndexer {
             let mut own = self.component_with_mixins(component)?;
             if !own.extends_component.is_empty() {
                 let own_deprecated = own.deprecated.clone();
-                let parent = self.effective_component(&own.extends_component.clone(), resolving)?;
+                let parent =
+                    self.effective_component_at(&own.extends_component.clone(), resolving, 0)?;
                 if let Some(parent) = parent {
                     own = overlay_components(&parent, &own);
                     // Extending a deprecated component does not deprecate the
@@ -300,6 +330,12 @@ impl AdminComponentIndexer {
                 }
             }
             result = overlay_components(&result, &own);
+        }
+        for prop in &mut result.props {
+            if let Some(known) = passed.iter().find(|known| known.prop == prop.name) {
+                prop.passed_type.clone_from(&known.type_);
+                prop.passed_type_context.clone_from(&known.context_path);
+            }
         }
         self.enrich_effective_component_member_types(&mut result)?;
         Ok(Some(result))

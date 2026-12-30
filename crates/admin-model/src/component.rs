@@ -202,6 +202,24 @@ pub struct VueComponentProp {
     pub line: u32,
     /// Definition which owns the prop.
     pub file_path: String,
+    /// The type of what parent templates pass, when `type_` is as open as
+    /// `Object`. Derived when the effective component is assembled.
+    #[serde(skip)]
+    pub passed_type: String,
+    /// Declaration context in which `passed_type` must be resolved.
+    #[serde(skip)]
+    pub passed_type_context: String,
+}
+
+impl VueComponentProp {
+    /// `(type, context path)` as the component's own code sees the prop.
+    fn inner_type(&self, file_path: &str) -> (String, String) {
+        if self.passed_type.is_empty() {
+            (self.type_.clone(), file_path.to_owned())
+        } else {
+            (self.passed_type.clone(), self.passed_type_context.clone())
+        }
+    }
 }
 
 /// An event exposed by a Vue component.
@@ -511,15 +529,19 @@ impl VueComponent {
             } else {
                 prop.file_path.clone()
             };
+            let (type_, type_context_path) = prop.inner_type(&file_path);
+            // What parents pass is no contract, other members may exist.
+            let open_runtime_shape = !prop.passed_type.is_empty();
             if let Some(&index) = positions.get(&prop.name) {
                 let member = &mut result[index];
                 member.kind = VueComponentMemberKind::Prop;
-                if member.type_.is_empty() {
-                    member.type_ = prop.type_.clone();
+                if open_runtime_shape || member.type_.is_empty() {
+                    member.type_ = type_;
                 }
-                if member.type_context_path.is_empty() {
-                    member.type_context_path = file_path;
+                if open_runtime_shape || member.type_context_path.is_empty() {
+                    member.type_context_path = type_context_path;
                 }
+                member.open_runtime_shape |= open_runtime_shape;
                 if member.deprecated.is_empty() {
                     member.deprecated = prop.deprecated.clone();
                 }
@@ -531,12 +553,13 @@ impl VueComponent {
                 VueComponentMember {
                     name: prop.name.clone(),
                     kind: VueComponentMemberKind::Prop,
-                    type_: prop.type_.clone(),
+                    type_,
                     file_path: file_path.clone(),
                     line: prop.line,
                     deprecated: prop.deprecated.clone(),
                     name_range: prop.name_range.clone(),
-                    type_context_path: file_path,
+                    open_runtime_shape,
+                    type_context_path,
                     ..Default::default()
                 },
             );

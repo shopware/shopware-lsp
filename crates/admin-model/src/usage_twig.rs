@@ -32,6 +32,34 @@ pub fn parse_admin_twig_usages_with_source(
         Some(source) => std::borrow::Cow::Borrowed(source),
         None => std::borrow::Cow::Owned(root.text_string()),
     };
+    scan_admin_twig(root, content, file_path, line_index, None)
+}
+
+/// The usages of a template and the props it passes, from one pass over it.
+pub fn parse_admin_twig_template(
+    root: &SyntaxNode,
+    source: &str,
+    file_path: &str,
+    line_index: &LineIndex,
+) -> (Vec<AdminUsageSet>, TemplatePassedProps) {
+    let mut passed = TemplatePassedProps::new();
+    let usages = scan_admin_twig(
+        root,
+        std::borrow::Cow::Borrowed(source),
+        file_path,
+        line_index,
+        Some(&mut passed),
+    );
+    (usages, passed)
+}
+
+fn scan_admin_twig(
+    root: &SyntaxNode,
+    content: std::borrow::Cow<'_, str>,
+    file_path: &str,
+    line_index: &LineIndex,
+    passed_props: Option<&mut TemplatePassedProps>,
+) -> Vec<AdminUsageSet> {
     let vue_bindings = twig_vue_for_bindings(root, &content);
     let scoped_slots = twig_scoped_slots(root);
     let mut scanner = AdminTwigUsageScanner {
@@ -44,7 +72,7 @@ pub fn parse_admin_twig_usages_with_source(
         scoped_slots,
     };
     scanner.collect_registry_references();
-    scanner.collect_starting_tags();
+    scanner.collect_starting_tags(passed_props);
     scanner.collect_ending_tags();
     scanner.collect_instance_members();
     scanner.collector.values()
@@ -64,7 +92,7 @@ impl AdminTwigUsageScanner<'_> {
         }
     }
 
-    fn collect_starting_tags(&mut self) {
+    fn collect_starting_tags(&mut self, mut passed_props: Option<&mut TemplatePassedProps>) {
         let nodes: Vec<SyntaxNode> =
             twigquery::iterate_nodes(&self.root, &[twigsyntax::HTML_STARTING_TAG]).collect();
         for node in nodes {
@@ -75,6 +103,9 @@ impl AdminTwigUsageScanner<'_> {
                 continue;
             }
             self.collect_starting_tag(&node, &tag);
+            if let Some(passed_props) = &mut passed_props {
+                collect_passed_props(passed_props, &tag, &self.vue_bindings, &self.scoped_slots);
+            }
         }
     }
 
