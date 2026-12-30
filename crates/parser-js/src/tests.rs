@@ -464,3 +464,39 @@ fn method_return_types_hold_nested_type_arguments() {
             .all(|method| method.children().any(|child| child.kind() == JS_BLOCK))
     );
 }
+
+#[test]
+fn switch_cases_hold_statements() {
+    let source = r"switch (value) {
+    case 'a':
+        return this.first('x');
+    case Kind.B: case pick(c, { d: 1 }): {
+        this.second();
+        break;
+    }
+    default:
+        return this.third();
+}
+";
+    let parse = parse(source);
+    assert_eq!(parse.root().text().to_string(), source);
+    assert!(parse.errors.is_empty(), "{:?}", parse.errors);
+    let names: Vec<String> = query::iter_calls(&parse.root(), &[])
+        .filter_map(|call| query::call_name(&call))
+        .collect();
+    assert_eq!(names, ["this.first", "this.second", "this.third"]);
+    assert_eq!(nodes(&parse.root(), JS_RETURN_STATEMENT).len(), 2);
+}
+
+#[test]
+fn incomplete_switch_cases_are_lossless() {
+    for source in [
+        "switch (a) { case",
+        "switch (a) { case 'b' }",
+        "switch (a) { case b(",
+        "switch (a) { default: ",
+        "switch (a) { case b; c(); }",
+    ] {
+        assert_eq!(parse(source).root().text().to_string(), source);
+    }
+}

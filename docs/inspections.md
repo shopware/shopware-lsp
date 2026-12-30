@@ -705,7 +705,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 
 ## `shopware.admin.migration`
 
-Administration syntax to migrate: Twig components the Meteor component library replaces, once the project's Administration marks them deprecated or no longer registers them; deprecated slot syntax; and vue-i18n's `$tc`.
+Administration syntax to migrate: Twig components the Meteor component library replaces, once the project's Administration marks them deprecated or no longer registers them; deprecated slot syntax; and vue-i18n's `$tc` and old argument order.
 
 Languages: javascript, twig, vue. Domain: `administration`.
 
@@ -733,6 +733,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 | `admin.twig.migration.text-field` | warning | yes |
 | `admin.twig.migration.textarea-field` | warning | yes |
 | `admin.twig.migration.url-field` | warning | yes |
+| `admin.vue-i18n.legacy-argument-order` | warning | yes |
 | `admin.vue-i18n.tc-deprecated` | warning | yes |
 
 ### Rule `admin.slot-syntax-deprecated`
@@ -865,9 +866,16 @@ Languages: javascript, twig, vue. Domain: `administration`.
 - Exceptions: Reported from Shopware 6.7, in .html.twig templates, once the project's Administration marks the component deprecated or no longer registers it. A usage with constructs that have no direct counterpart (a bound variant, conflicting attributes, complex label slots) is reported without a quick fix.
 - Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
+### Rule `admin.vue-i18n.legacy-argument-order`
+
+- Fix: Pass the named parameters before the plural count: $t(key, named, plural). A quick fix swaps them.
+- Exceptions: Reported from Shopware 6.7 on. Shopware 6.9 stops accepting the old order.
+- Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
+
 ### Rule `admin.vue-i18n.tc-deprecated`
 
-- Fix: Call $t() with the same arguments; it handles pluralization. A quick fix renames the call.
+- Fix: Call $t(), which handles pluralization. A quick fix renames the call and moves named parameters and a locale to where $t() expects them.
+- Exceptions: Where the code still has to run below Shopware 6.7, only calls with just the key are reported. There is no quick fix when the third argument is a variable, because it may hold named parameters or a locale.
 - Docs: https://github.com/shopware/shopware/blob/trunk/UPGRADE-6.7.md
 
 ## `shopware.admin.module`

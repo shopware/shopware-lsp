@@ -123,6 +123,41 @@ fn parse_component_member_deprecations() {
 }
 
 #[test]
+fn component_deprecation_without_jsdoc() {
+    for (code, expected) in [
+        (
+            "export default { deprecated: { version: 'v6.8.0.0', comment: 'Use sw-new instead.' } };",
+            "tag:v6.8.0.0 - Use sw-new instead.",
+        ),
+        (
+            "export default Shopware.Component.wrapComponentConfig({ computed: { useMeteorComponent() {
+                // Use new meteor component in major
+                if (Shopware.Feature.isActive('V6_8_0_0')) { return true; }
+                // @deprecated tag:v6.8.0 - Use \"mt-loader\" instead.
+                return false;
+            } } });",
+            "tag:v6.8.0 - Use \"mt-loader\" instead.",
+        ),
+        // A note on a member does not deprecate the component.
+        (
+            "export default { computed: { other() {
+                // @deprecated tag:v6.8.0 - Will be removed.
+                return false;
+            } } };",
+            "",
+        ),
+        (
+            "/** @deprecated Use sw-a. */ export default { deprecated: { version: 'v6.8.0.0' } };",
+            "Use sw-a.",
+        ),
+    ] {
+        let definition =
+            parse_component_definition_with_line_index(&parse_js(code), &LineIndex::new(code));
+        assert_eq!(definition.deprecated, expected, "{code}");
+    }
+}
+
+#[test]
 fn effective_component_does_not_inherit_parent_deprecation() {
     let dir = temp_dir();
     let index = new_indexer(dir.path());

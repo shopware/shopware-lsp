@@ -25,7 +25,6 @@ use crate::inspections::{protocol_text_range, resolve_anchor};
 pub(super) const ADD_ADMIN_PROP_FIX_ID: &str = "add-admin-component-prop";
 pub(super) const BIND_ADMIN_PROP_FIX_ID: &str = "bind-admin-component-prop";
 pub(super) const REPLACE_ADMIN_COMPONENT_TAG_FIX_ID: &str = "replace-admin-component-tag";
-pub(super) const MIGRATE_ADMIN_I18N_TC_FIX_ID: &str = "migrate-admin-vue-i18n-tc";
 pub(super) const MIGRATE_ADMIN_TWIG_COMPONENT_FIX_ID: &str = "migrate-admin-twig-component";
 pub(super) const MIGRATE_ADMIN_SLOT_FIX_ID: &str = "migrate-admin-vue-slot";
 pub(super) const DECLARE_ADMIN_EMIT_FIX_ID: &str = "declare-admin-component-emit";
@@ -60,12 +59,6 @@ pub(super) struct AdminComponentTagPayload {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct AdminSlotReplacement {
-    #[serde(default)]
-    pub replacement: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(super) struct AdminI18nTcReplacement {
     #[serde(default)]
     pub replacement: String,
 }
@@ -329,52 +322,6 @@ impl RewriteQuickFix for AdminSlotMigrationFix {
             protocol_text_range(fix.document.line_index(), fix.diagnostic.range)?,
             payload.replacement,
         )?;
-        fix.finish_builder(&builder)
-    }
-}
-
-pub(super) struct AdminI18nTcFix;
-
-impl QuickFix for AdminI18nTcFix {
-    fn id(&self) -> FixId {
-        FixId::from(MIGRATE_ADMIN_I18N_TC_FIX_ID)
-    }
-
-    fn present(
-        &self,
-        _ctx: &Context,
-        fix: &FixContext,
-    ) -> Result<Option<FixPresentation>, BoxError> {
-        let payload: AdminI18nTcReplacement = fix.fix_payload()?;
-        if payload.replacement != "$t" {
-            return Ok(None);
-        }
-        Ok(Some(quick_fix(
-            "Replace deprecated $tc() with $t()".to_owned(),
-        )))
-    }
-
-    fn as_rewrite(&self) -> Option<&dyn RewriteQuickFix> {
-        Some(self)
-    }
-}
-
-impl RewriteQuickFix for AdminI18nTcFix {
-    fn build(&self, _ctx: &Context, fix: &FixContext) -> Result<WorkspacePlan, BoxError> {
-        let payload: AdminI18nTcReplacement = fix.fix_payload()?;
-        if payload.replacement != "$t" {
-            return Err("invalid Vue I18n replacement".into());
-        }
-        let element = resolve_anchor(fix)?;
-        let text = match &element {
-            SyntaxElement::Node(node) => node.text().to_string(),
-            SyntaxElement::Token(token) => token.text().to_owned(),
-        };
-        if text != "$tc" {
-            return Err(Box::new(HandleError::Stale));
-        }
-        let mut builder = Builder::new(fix.document.source());
-        builder.replace(&element, payload.replacement)?;
         fix.finish_builder(&builder)
     }
 }
