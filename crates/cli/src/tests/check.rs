@@ -735,3 +735,147 @@ fn github_annotations_escape_what_the_command_syntax_reserves() {
         "::warning file=src/a%2Cb%3Ac.php,line=1,endLine=3,title=rule%3Aone%2Ctwo::100%25 wrong%0Asecond line\n"
     );
 }
+
+fn baseline(root: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(root.join(".config/shopware-lsp-baseline.yaml"))
+        .ok()
+        .map(|text| {
+            text.lines()
+                .filter(|line| !line.starts_with('#'))
+                .map(|line| format!("{line}\n"))
+                .collect()
+        })
+}
+
+#[test]
+fn check_hides_known_findings_until_there_are_more() {
+    let (dir, root, imports) = fixable_workspace();
+    let check =
+        |arguments: &[&str]| run(&[&["--root", &root, "check"], arguments, &[&root]].concat());
+    let update = check(&["--update-baseline"]);
+    assert!(update.result.is_ok(), "{:?}", update.result);
+    assert_eq!(update.out, "");
+    assert!(
+        update.err.starts_with("Wrote 3 problems to "),
+        "{}",
+        update.err
+    );
+    let recorded = "src/Broken.php:\n  php.parse: 1\nsrc/Imports.php:\n  php.unusedImport: 2\n";
+    assert_eq!(baseline(dir.path()).as_deref(), Some(recorded));
+
+    // Known in every format, and no reason to fail.
+    let known = check(&[]);
+    assert!(known.result.is_ok(), "{:?}", known.result);
+    assert_eq!(known.out, "");
+    assert!(
+        known
+            .err
+            .ends_with("\n3 problems hidden by the baseline (--no-baseline shows them)\n"),
+        "{}",
+        known.err
+    );
+    assert_eq!(check(&["--format", "gitlab"]).out, "[]\n");
+    assert_eq!(check(&["--json"]).out.trim(), "[]");
+    let shown = check(&["--no-baseline"]);
+    assert_eq!(shown.out.lines().count(), 3);
+    assert_eq!(shown.result.unwrap_err().code, 1);
+
+    // One more: all findings of the rule in that file, nothing else.
+    write(
+        &imports,
+        &UNUSED_IMPORTS.replace("use App\\Used;", "use App\\Third;\nuse App\\Used;"),
+    );
+    let more = check(&[]);
+    assert_eq!(more.out.matches("[php.unusedImport]").count(), 3);
+    assert_eq!(more.out.lines().count(), 3);
+
+    // Fewer: a note only.
+    write(&imports, &UNUSED_IMPORTS.replace("use App\\First;\n", ""));
+    let fewer = check(&[]);
+    assert!(fewer.result.is_ok());
+    assert!(
+        fewer
+            .err
+            .contains("1 problem of the baseline no longer found (--update-baseline removes them)"),
+        "{}",
+        fewer.err
+    );
+}
+
+#[test]
+fn check_update_baseline_replaces_what_was_checked_only() {
+    let (dir, root, imports) = fixable_workspace();
+    let file = path(dir.path(), ".config/shopware-lsp-baseline.yaml");
+    write(
+        &file,
+        "src/Gone.php:\n  php.parse: 1\nsrc/Broken.php:\n  php.parse: 7\nsrc/Imports.php:\n  other.rule: 4\n",
+    );
+    let update = |arguments: &[&str]| {
+        let run = run(&[&["--root", &root, "check", "--update-baseline"], arguments].concat());
+        assert!(run.result.is_ok(), "{:?}", run.result);
+        baseline(dir.path())
+    };
+    assert_eq!(
+        update(&["--only", "php.unusedImport", &imports]).unwrap(),
+        "src/Broken.php:\n  php.parse: 7\nsrc/Imports.php:\n  other.rule: 4\n  php.unusedImport: 2\n"
+    );
+    assert_eq!(
+        update(&[&imports]).unwrap(),
+        "src/Broken.php:\n  php.parse: 7\nsrc/Imports.php:\n  php.unusedImport: 2\n"
+    );
+    write(&path(dir.path(), "src/Broken.php"), "<?php\n");
+    write(&imports, "<?php\n");
+    // Nothing left: no file.
+    assert_eq!(update(&[&root]), None);
+}
+
+#[test]
+fn an_extension_keeps_its_own_baseline() {
+    let root = temp_dir();
+    write(
+        &path(root.path(), ".config/shopware-lsp.yaml"),
+        "version: 1\n",
+    );
+    let plugin = root.path().join("custom/plugins/Acme");
+    write(&path(&plugin, "src/Broken.php"), "<?php function (\n");
+    write(&path(root.path(), "src/Broken.php"), "<?php function (\n");
+    let root_path = root.path().to_str().unwrap();
+    let update = run(&["--root", root_path, "check", "--update-baseline", root_path]);
+    assert!(update.result.is_ok(), "{:?}", update.result);
+    let recorded = Some("src/Broken.php:\n  php.parse: 1\n".to_owned());
+    assert_eq!(baseline(root.path()), recorded);
+    assert_eq!(baseline(&plugin), recorded);
+
+    // The plugin on its own reads the same file.
+    let plugin_path = plugin.to_str().unwrap();
+    let alone = run(&[
+        "--allow-unsupported-project",
+        "--root",
+        plugin_path,
+        "check",
+        plugin_path,
+    ]);
+    assert!(alone.result.is_ok(), "{:?} {}", alone.result, alone.out);
+    assert!(alone.err.contains("1 problem hidden"), "{}", alone.err);
+}
+
+#[test]
+fn check_rejects_a_baseline_it_cannot_trust() {
+    let (dir, root) = workspace();
+    let update = ["--root", &root, "check", "--update-baseline", &root];
+    write(
+        &path(dir.path(), "composer.json"),
+        r#"{"require":{"shopware/core":"*"}}"#,
+    );
+    assert_err_contains(&run(&update), "the baseline was not updated");
+    assert_eq!(baseline(dir.path()), None);
+
+    write(
+        &path(dir.path(), ".config/shopware-lsp-baseline.yaml"),
+        "src/Broken.php: 1\n",
+    );
+    assert_err_contains(
+        &run(&["--root", &root, "check", &root]),
+        "shopware-lsp-baseline.yaml: line 1: expected a file",
+    );
+}
