@@ -14,6 +14,8 @@ swlsp-lsp = { path = "../lsp" }
 swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-parser-php = { path = "../parser-php" }
+swlsp-parser-xml = { path = "../parser-xml" }
+swlsp-parser-yaml = { path = "../parser-yaml" }
 swlsp-php = { path = "../php" }
 swlsp-php-imports = { path = "../php-imports" }
 swlsp-php-project = { path = "../php-project" }
@@ -23,6 +25,7 @@ swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-types = { path = "../php-types" }
 swlsp-rewrite = { path = "../rewrite" }
 swlsp-shopware = { path = "../shopware" }
+swlsp-symfony = { path = "../symfony" }
 swlsp-syntax.workspace = true
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
