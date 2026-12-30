@@ -396,6 +396,7 @@ pub fn vue_method_return_expression(method: &SyntaxNode) -> String {
 }
 
 /// Returns owned by the method, excluding callbacks and nested functions.
+/// A local constant is replaced by its value.
 pub fn vue_method_return_expressions(method: &SyntaxNode) -> Vec<String> {
     use jssyntax::*;
     let method = vue_method_implementation(method);
@@ -409,7 +410,7 @@ pub fn vue_method_return_expressions(method: &SyntaxNode) -> Vec<String> {
                         if expression.is_empty() {
                             return false;
                         }
-                        result.push(expression);
+                        result.push(with_local_constants(&child, &expression));
                     }
                     JS_EXPRESSION_STATEMENT => {
                         if !green_contains_return_keyword(&child.green()) {
@@ -463,10 +464,11 @@ pub fn vue_loose_return_expressions(node: &SyntaxNode) -> Vec<String> {
     let range_end = u32::from(node_range.end());
     let text = node.text_string();
     let mut result = Vec::new();
-    let mut pending: Vec<u32> = Vec::new();
+    let mut pending: Vec<(u32, SyntaxNode)> = Vec::new();
     visit_vue_syntax_tokens(node, &mut |token: &SyntaxToken| {
         if token.kind() == jssyntax::TK_KEYWORD && token.text() == "return" {
-            pending.push(u32::from(token.text_range().end()));
+            let statement = token.parent().unwrap_or_else(|| node.clone());
+            pending.push((u32::from(token.text_range().end()), statement));
         }
         if token.kind() != jssyntax::TK_SEMICOLON || pending.is_empty() {
             return;
@@ -494,13 +496,14 @@ pub fn vue_loose_return_expressions(node: &SyntaxNode) -> Vec<String> {
 
 pub fn append_vue_loose_return_expressions(
     result: &mut Vec<String>,
-    starts: &[u32],
+    starts: &[(u32, SyntaxNode)],
     end: u32,
     range_start: u32,
     range_end: u32,
     text: &str,
 ) {
-    for &start in starts {
+    for (start, statement) in starts {
+        let start = *start;
         if start > end || start < range_start || end > range_end {
             continue;
         }
@@ -511,7 +514,7 @@ pub fn append_vue_loose_return_expressions(
         };
         let expression = trim_vue_source_expression(slice);
         if !expression.is_empty() {
-            result.push(expression);
+            result.push(with_local_constants(statement, &expression));
         }
     }
 }
@@ -1221,6 +1224,15 @@ pub fn vue_expression_text_type<'k>(
     }
     if value == "undefined" {
         return "undefined".to_owned();
+    }
+    // The `<` of `load() as Entity<'product'>` doesn't compare.
+    let asserted = vue_type_assertion(value);
+    if !asserted.is_empty()
+        && !["==", "!=", "&&", "||", "??"]
+            .iter()
+            .any(|operator| value.contains(operator))
+    {
+        return asserted;
     }
     if index_vue_top_level_operator(value, "=>").is_some() {
         return "Function".to_owned();

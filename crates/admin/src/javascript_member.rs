@@ -150,15 +150,8 @@ impl AdminComponentIndexer {
             };
             return self.follow_segments(bases, &segments, awaited);
         }
-        if let Some(created) = chain.strip_prefix("new ")
-            && let Some(open) = created.find('(')
-            && let Some(close) = matching_slot_delimiter(created, open, b'(', b')')
-            && let Some((segments, _)) = vue_static_expression_segments(created, close + 1)
-                .filter(|(_, end)| created[*end..].trim().is_empty())
-        {
-            // `new Map<string, Entity<'product'>>()`
-            let bases = resolved(created[..open].trim().to_owned());
-            return self.follow_segments(bases, &segments, awaited);
+        if let Some((created, segments)) = created_member_chain(chain) {
+            return self.follow_segments(resolved(created), &segments, awaited);
         }
         let root = leading_javascript_identifier(chain);
         let bases = if root == "this" {

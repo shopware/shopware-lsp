@@ -302,6 +302,41 @@ fn with_awaited(
     value
 }
 
+/// `(expression)` and the members read from it.
+fn parenthesized_member_chain(expression: &str) -> Option<(&str, Vec<VueStaticExpressionSegment>)> {
+    if !expression.starts_with('(') {
+        return None;
+    }
+    let close = matching_slot_delimiter(expression, 0, b'(', b')')?;
+    let (segments, end) = vue_static_expression_segments(expression, close + 1)?;
+    (!segments.is_empty() && expression[end..].trim().is_empty())
+        .then(|| (expression[1..close].trim(), segments))
+}
+
+/// The class of `new Map<string, Item>()` and what follows it. A new entity
+/// collection has the entity its constructor names.
+pub(crate) fn created_member_chain(
+    expression: &str,
+) -> Option<(String, Vec<VueStaticExpressionSegment>)> {
+    let created = expression.strip_prefix("new ")?;
+    let open = created.find('(')?;
+    let close = matching_slot_delimiter(created, open, b'(', b')')?;
+    let (segments, end) = vue_static_expression_segments(created, close + 1)?;
+    let class = created[..open].trim();
+    if class.is_empty() || !created[end..].trim().is_empty() {
+        return None;
+    }
+    let mut type_ = class.to_owned();
+    if class.rsplit('.').next() == Some("EntityCollection") {
+        let arguments = split_slot_top_level(&created[open + 1..close], b',');
+        let entity = arguments
+            .get(1)
+            .and_then(|name| entity_name_literal(name))?;
+        type_ = format!("EntityCollection<'{entity}'>");
+    }
+    Some((type_, segments))
+}
+
 /// `….create('product')` and what follows it.
 fn repository_member_chain(expression: &str) -> Option<(&str, Vec<VueStaticExpressionSegment>)> {
     let open = expression.find(".create(")? + ".create".len();
@@ -365,6 +400,34 @@ impl AdminComponentIndexer {
                 resolved(format!("Repository<'{entity}'>"), context_path),
                 true,
             ));
+        }
+        if let Some((inner, segments)) = parenthesized_member_chain(&expression) {
+            // `(await this.load()).items`, `(this.items ?? []).filter(…)`
+            let (inner, found) =
+                self.resolve_component_expression_type(component, inner, context_path)?;
+            if !found {
+                return not_found();
+            }
+            let result = self.resolve_vue_static_type_chain(
+                &inner.type_,
+                &inner.context_path,
+                &segments,
+                &[],
+            )?;
+            return Ok(with_awaited(result, awaited));
+        }
+        if let Some((created, segments)) = created_member_chain(&expression) {
+            // An unknown class says less than what is assigned later.
+            if self
+                .resolve_vue_type(&created, context_path, &[])?
+                .members
+                .is_empty()
+            {
+                return not_found();
+            }
+            let result =
+                self.resolve_vue_static_type_chain(&created, context_path, &segments, &[])?;
+            return Ok(with_awaited(result, awaited));
         }
         if let Some((repository, segments)) = repository_member_chain(&expression) {
             let (repository, found) =

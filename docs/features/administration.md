@@ -105,6 +105,11 @@ parameter that an action writes to it. A getter without one gets the type of the
 parameter: `const order = await this.orderRepository.get(id)`. Variables declared with `let` are
 not followed.
 
+**Functions** that return such a `const` have its type:
+`const criteria = new Criteria(1, 25); return criteria;`. An override that returns
+`this.$super('orderCriteria')` has the type of the member it overrides. The members of `Criteria`
+are built in, so they complete without an installed Administration.
+
 **Callback parameters** have the type of what the callback receives:
 `this.order.lineItems.map((item) => item.label)`. This covers the methods of arrays, collections,
 `Map` and `Set`, the result of a promise in `then`, `for (const item of items)`, and every function

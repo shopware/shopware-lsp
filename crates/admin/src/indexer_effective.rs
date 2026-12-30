@@ -748,9 +748,51 @@ pub(crate) fn overlay_members(
             if member.deprecated.is_empty() {
                 member.deprecated = current.deprecated.clone();
             }
+            inherit_super_value(current, &mut member);
             member
         },
     )
+}
+
+/// An override that returns `this.$super('name')` has the type of the member
+/// it overrides.
+fn inherit_super_value(base: &VueComponentMember, member: &mut VueComponentMember) {
+    if !component_member_needs_inferred_type(member) {
+        return;
+    }
+    let call = "this.$super";
+    let expression = member.source_expression.as_str();
+    let Some(close) = expression
+        .strip_prefix(call)
+        .and_then(|_| matching_slot_delimiter(expression, call.len(), b'(', b')'))
+    else {
+        return;
+    };
+    let arguments = split_slot_top_level(&expression[call.len() + 1..close], b',');
+    let written = arguments
+        .first()
+        .map(|argument| admin_type_string_literal(argument));
+    if written.as_deref().map(super_member_name) != Some(member.name.as_str()) {
+        return;
+    }
+    let rest = expression[close + 1..].trim();
+    if rest.is_empty() {
+        member.type_ = base.type_.clone();
+        member.source_expression = base.source_expression.clone();
+        member.return_expressions = base.return_expressions.clone();
+        member.returns_complete = base.returns_complete;
+        // The override can add to the value before it returns it.
+        member.open_runtime_shape = true;
+    } else if !base.source_expression.is_empty() {
+        member.source_expression = format!("({}){rest}", base.source_expression);
+    } else {
+        return;
+    }
+    member.type_context_path = if base.type_context_path.is_empty() {
+        base.file_path.clone()
+    } else {
+        base.type_context_path.clone()
+    };
 }
 
 pub(crate) fn overlay_slots(

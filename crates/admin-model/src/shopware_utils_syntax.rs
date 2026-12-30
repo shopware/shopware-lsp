@@ -221,6 +221,72 @@ pub fn visible_javascript_constant(
         .then_some((binding, declaration))
 }
 
+/// How many constants are followed (`const media = product.media`).
+const MAX_LOCAL_CONSTANTS: usize = 5;
+
+/// `expression` at `use_node` with the local constant it starts with replaced
+/// by the value: `state.product` becomes `Store.get('swOrder').product`. The
+/// value stays readable where the constant is out of scope.
+pub fn with_local_constants(use_node: &SyntaxNode, expression: &str) -> String {
+    let mut use_node = use_node.clone();
+    let mut expression = expression.to_owned();
+    for _ in 0..MAX_LOCAL_CONSTANTS {
+        let Some((value, declaration)) = with_local_constant(&use_node, &expression) else {
+            break;
+        };
+        expression = value;
+        use_node = declaration;
+    }
+    expression
+}
+
+fn with_local_constant(use_node: &SyntaxNode, expression: &str) -> Option<(String, SyntaxNode)> {
+    let name = leading_javascript_identifier(expression);
+    let rest = &expression[name.len()..];
+    if name.is_empty()
+        || matches!(name.as_str(), "this" | "Shopware" | "await" | "new")
+        || rest.trim_start().starts_with("=>")
+    {
+        return None;
+    }
+    let function = use_node
+        .ancestors()
+        .filter(|node| {
+            matches!(
+                node.kind(),
+                jssyntax::JS_METHOD | jssyntax::JS_FUNCTION | jssyntax::JS_ARROW_FUNCTION
+            )
+        })
+        .last()?;
+    let (binding, declaration) = visible_javascript_constant(use_node, &name, &function, None)?;
+    let mut value = binding.initializer;
+    // Code can add members to a literal before it is returned.
+    if value.starts_with('{') || value.starts_with('[') && value != "[]" {
+        return None;
+    }
+    if !binding.declared_type.is_empty() {
+        value = format!("{value} as {}", binding.declared_type);
+    }
+    let source = binding.source_name;
+    if source.is_empty() && rest.is_empty() {
+        return Some((value, declaration));
+    }
+    let root = leading_javascript_identifier(&value);
+    let is_chain = !root.is_empty()
+        && (root == value
+            || vue_static_expression_segments(&value, root.len())
+                .is_some_and(|(_, end)| value[end..].trim().is_empty()));
+    if !is_chain {
+        value = format!("({value})");
+    }
+    if source.starts_with(|first: char| first.is_ascii_digit()) {
+        value = format!("{value}[{source}]");
+    } else if !source.is_empty() {
+        value = format!("{value}.{source}");
+    }
+    Some((value + rest, declaration))
+}
+
 pub fn javascript_variable_binding_named(
     value: &str,
     identifier: &str,

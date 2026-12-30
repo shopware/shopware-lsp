@@ -207,6 +207,28 @@ impl VueTypeResolver<'_> {
         Ok(shape)
     }
 
+    /// Whether `name` is Shopware's `Criteria`, also under the name of an
+    /// `import type CriteriaType from 'src/core/data/criteria.data'`.
+    fn is_criteria_class(&self, name: &str) -> IndexResult<bool> {
+        if matches!(
+            name,
+            "Criteria" | "Data.Criteria" | "Shopware.Data.Criteria"
+        ) {
+            return Ok(true);
+        }
+        let file = self
+            .index
+            .admin_type_file_for_resolution(&self.context_path, self.live_files)?;
+        Ok(file.is_some_and(|file| {
+            file.imports.iter().any(|import| {
+                import.local_name == name
+                    && import.imported_name == "default"
+                    && (import.source.ends_with("/data/criteria.data")
+                        || import.source.ends_with("/data/Criteria"))
+            })
+        }))
+    }
+
     fn resolve_declaration(
         &self,
         value: &str,
@@ -230,6 +252,9 @@ impl VueTypeResolver<'_> {
             self.index
                 .resolve_admin_type_declaration(&self.context_path, name, self.live_files)?
         else {
+            if self.is_criteria_class(name)? {
+                return Ok(admin_criteria_shape(value));
+            }
             result.complete = admin_primitive_type(value);
             return Ok(result);
         };

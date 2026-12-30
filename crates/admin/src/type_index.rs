@@ -445,6 +445,62 @@ pub(crate) fn admin_named_string_generic(
     (!value.is_empty()).then_some(value)
 }
 
+/// Shopware's search criteria. The class is part of an npm package that a
+/// project without a built Administration doesn't have.
+pub(crate) fn admin_criteria_shape(type_expression: &str) -> VueTypeShape {
+    VueTypeShape {
+        type_: type_expression.to_owned(),
+        members: vec![
+            member("addAggregation", "(aggregation: Aggregation) => Criteria"),
+            member("addAssociation", "(path: string) => Criteria"),
+            member("addFields", "(...field: string[]) => Criteria"),
+            member("addFilter", "(filter: SingleFilter) => Criteria"),
+            member("addGroupField", "(groupField: GroupField) => Criteria"),
+            member("addGrouping", "(field: string) => Criteria"),
+            member("addIncludes", "(include: Include) => Criteria"),
+            member("addPostFilter", "(filter: SingleFilter) => Criteria"),
+            member(
+                "addQuery",
+                "(filter: SingleFilter, score: number, scoreField?: string | null) => Criteria",
+            ),
+            member("addSorting", "(sorting: Sorting) => Criteria"),
+            member("aggregations", "Aggregation[]"),
+            member("associations", "Association[]"),
+            member("fields", "string[]"),
+            member("filters", "SingleFilter[]"),
+            member("getAssociation", "(path: string) => Criteria"),
+            member(
+                "getAssociationCriteria",
+                "(part: string) => Criteria | null",
+            ),
+            member("getCriteriaData", "() => object"),
+            member("getLimit", "() => number"),
+            member("getPage", "() => number"),
+            member("getTitle", "() => string | null"),
+            member("groupFields", "GroupField[]"),
+            member("grouping", "string[]"),
+            member("ids", "string[]"),
+            member("includes", "Include | null"),
+            member("limit", "number | null"),
+            member("page", "number | null"),
+            member("parse", "() => RequestParams"),
+            member("postFilter", "SingleFilter[]"),
+            member("queries", "Query[]"),
+            member("setIds", "(ids: string[]) => Criteria"),
+            member("setLimit", "(limit: number) => Criteria"),
+            member("setPage", "(page: number) => Criteria"),
+            member("setTerm", "(term: string) => Criteria"),
+            member("setTitle", "(title: string) => Criteria"),
+            member("setTotalCountMode", "(mode: TotalCountMode) => Criteria"),
+            member("sortings", "Sorting[]"),
+            member("term", "string | null"),
+            member("title", "string | null"),
+            member("totalCountMode", "TotalCountMode | null"),
+        ],
+        complete: false,
+    }
+}
+
 pub(crate) fn admin_repository_shape(type_expression: &str, entity_name: &str) -> VueTypeShape {
     let entity = format!("Entity<'{entity_name}'>");
     let collection = format!("EntityCollection<'{entity_name}'>");
