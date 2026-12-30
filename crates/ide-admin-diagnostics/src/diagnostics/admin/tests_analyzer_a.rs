@@ -44,6 +44,50 @@ fn admin_analyzer_undefined_parent() {
 }
 
 #[test]
+fn admin_analyzer_reports_overrides_of_unknown_components() {
+    let fixture = Fixture::in_root();
+    let source = "src/Resources/app/administration/src";
+    let uri = "file:///project/src/Resources/app/administration/src/main.js";
+    let unknown = "Component.override('sw-order-detail-base', () => import('./index'));";
+    // The sources of Shopware are not indexed.
+    check(&fixture.analyzer(), uri, unknown);
+
+    fixture.index(
+        &fixture.path(&format!("{source}/component/index.js")),
+        "Component.register('sw-page', () => import('./page'));
+         Component.register('sw-order-detail', () => import('./detail'));
+         Component.extend('sw-order-list', 'sw-page', () => import('./list'));",
+    );
+    // The override of another extension does not make the component exist.
+    fixture.index(&fixture.path(&format!("{source}/other/index.js")), unknown);
+    let analyzer = fixture.analyzer();
+    let problems = check(
+        &analyzer,
+        uri,
+        "Component.override('{|admin.component.override-not-found:sw-order-detail-base|}', () => import('./index'));",
+    );
+    assert_eq!(
+        problems[0].message,
+        "Administration component 'sw-order-detail-base' does not exist, so this override has no effect"
+    );
+    check(&analyzer, &uri.replace("main.js", "main.spec.js"), unknown);
+    let problems = check(
+        &analyzer,
+        uri,
+        "Shopware.Component.override('{|admin.component.override-not-found:sw-order-detial|}', { template });",
+    );
+    assert!(format!("{:?}", problems[0].payload).contains("sw-order-detail"));
+    for known in [
+        "Component.override('sw-order-detail', () => import('./index'));",
+        "Component.override('sw-order-list', () => import('./index'));",
+        "Component.override('acme-optional', () => import('./index'));",
+        "Component.override(name, () => import('./index'));",
+    ] {
+        check(&analyzer, uri, known);
+    }
+}
+
+#[test]
 fn admin_analyzer_defined_parent() {
     let fixture = Fixture::in_root();
     fixture.index(

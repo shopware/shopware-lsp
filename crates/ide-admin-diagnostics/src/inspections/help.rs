@@ -104,6 +104,15 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "",
     ),
     help(
+        "admin.component.override-not-found",
+        "Move the change to the component that Shopware uses now, or correct the name; a quick \
+         fix offers close names. Shopware ignores an override of a component that does not exist.",
+        "Only names starting with sw- are checked, and only when the Administration sources of \
+         Shopware are indexed.",
+        "Suppress the finding if the extension also supports a Shopware version that has the \
+         component, or if another extension that is not installed registers it.",
+    ),
+    help(
         "admin.component.registry-not-found",
         "Use the name of a registered component; a quick fix offers close names.",
         "Nothing is reported while the component index is empty.",
