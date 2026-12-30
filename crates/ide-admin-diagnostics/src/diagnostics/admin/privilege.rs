@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use swlsp_admin::{
-    AdminSymbolKind, ComponentRegistrationKind, TwigBlock, is_vue_override_path,
+    AdminSymbolKind, ComponentRegistrationKind, TwigBlock, VueComponent, is_vue_override_path,
     native_block_references,
 };
 use swlsp_lsp::{BoxError, Context, Problem};
@@ -126,7 +126,55 @@ impl AdminAnalyzer {
             blocks.insert(block.name.clone(), block.clone());
             names.push(block.name.clone());
         }
-        find_block_tags(root, &parent.name, &blocks, &names, diagnostics);
+        let ineffective = match owner.kind {
+            ComponentRegistrationKind::Override | ComponentRegistrationKind::Extend => {
+                self.ineffective_block(root, owner, &parent)
+            }
+            _ => None,
+        };
+        find_block_tags(
+            root,
+            &parent.name,
+            &blocks,
+            &names,
+            ineffective.as_ref(),
+            diagnostics,
+        );
+    }
+
+    /// The first block of a template of which Shopware uses nothing, because
+    /// the component has none of its blocks.
+    fn ineffective_block(
+        &self,
+        root: &SyntaxNode,
+        owner: &VueComponent,
+        parent: &VueComponent,
+    ) -> Option<SyntaxNode> {
+        let indexer = self.indexer()?;
+        // An unresolved parent may have more blocks.
+        if parent.blocks.is_empty()
+            || !parent.extends_component.is_empty()
+                && !matches!(
+                    indexer.get_effective_component(&parent.extends_component),
+                    Ok(Some(_))
+                )
+        {
+            return None;
+        }
+        // Another extension may add the block, whichever comes first.
+        let mut known = indexer
+            .get_component_block_names(&parent.name, &owner.template_path)
+            .ok()??;
+        known.extend(parent.blocks.iter().map(|block| block.name.clone()));
+        let is_override = owner.kind == ComponentRegistrationKind::Override;
+        let mut blocks = twigquery::iterate_nodes(root, &[twigsyntax::TWIG_BLOCK])
+            // Shopware looks for the outer blocks of an override only.
+            .filter(|block| !is_override || !is_in_twig_tag(block));
+        let first = blocks.next()?;
+        let is_known = |block: &SyntaxNode| {
+            twigquery::block_name(block).is_none_or(|name| known.contains(&name))
+        };
+        (!is_known(&first) && !blocks.any(|block| is_known(&block))).then_some(first)
     }
 
     /// Checks `<sw-block extends>` names. Unlike a Twig override, such a
@@ -216,11 +264,23 @@ impl AdminAnalyzer {
     }
 }
 
+fn is_in_twig_tag(node: &SyntaxNode) -> bool {
+    node.ancestors().skip(1).any(|ancestor| {
+        [
+            twigsyntax::TWIG_BLOCK,
+            twigsyntax::TWIG_IF,
+            twigsyntax::TWIG_FOR,
+        ]
+        .contains(&ancestor.kind())
+    })
+}
+
 fn find_block_tags(
     node: &SyntaxNode,
     parent_name: &str,
     valid_blocks: &HashMap<String, TwigBlock>,
     block_names: &[String],
+    ineffective: Option<&SyntaxNode>,
     diagnostics: &mut Vec<Problem>,
 ) {
     for block_node in twigquery::iterate_nodes(node, &[twigsyntax::TWIG_BLOCK]) {
@@ -235,7 +295,8 @@ fn find_block_tags(
         }
         let Some(parent_block) = valid_blocks.get(&block_name) else {
             let suggestions = admin_nearby_suggestions(&block_name, block_names);
-            if suggestions.is_empty() {
+            let ineffective = ineffective == Some(&block_node);
+            if suggestions.is_empty() && !ineffective {
                 // Component.extend/override templates may introduce their
                 // own extensibility blocks; absence from the parent is not
                 // itself an error. Only a close parent-block spelling gives
@@ -244,9 +305,16 @@ fn find_block_tags(
             }
             diagnostics.push(Problem {
                 range: name_token.text_range(),
-                message: format!(
-                    "Block '{block_name}' does not exist in parent component '{parent_name}'"
-                ),
+                message: if ineffective {
+                    format!(
+                        "Block '{block_name}' does not exist in component '{parent_name}', and \
+                         neither does any other block of this template, so it has no effect"
+                    )
+                } else {
+                    format!(
+                        "Block '{block_name}' does not exist in parent component '{parent_name}'"
+                    )
+                },
                 source: "shopware-lsp".into(),
                 severity: Some(DiagnosticSeverity::WARNING),
                 id: "admin.component.block-not-found".into(),

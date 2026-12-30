@@ -145,8 +145,9 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "admin.component.block-not-found",
         "Correct the block name to one the parent component's template defines; a quick fix \
          offers the close name.",
-        "In a Twig template, reported only for a name close to a parent block, since the \
-         template may define blocks of its own. An .override.vue file can't, so there every \
+        "In a Twig template, reported for a name close to a parent block, and once when the \
+         component has none of the blocks, since Shopware then ignores the whole template. Other \
+         names are not reported, since the template may define blocks of its own. An .override.vue file can't, so there every \
          unknown <sw-block extends> name is reported.",
         "",
     ),
