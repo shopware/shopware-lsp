@@ -16,7 +16,7 @@ serde_json = { version = "1", features = ["alloc", "float_roundtrip", "raw_value
 log = { version = "0.4", features = ["std"] }
 inventory = "0.3"
 swlsp-syntax = { path = "crates/syntax" }
-# Async I/O edges (docs/tokio-migration.md): the analysis core stays
+# Async I/O edges (docs/internals/tokio-migration.md): the analysis core stays
 # synchronous.
 tokio = { version = "1.54", features = ["rt-multi-thread", "io-std", "io-util", "net", "sync", "time", "macros"] }
 tokio-util = { version = "0.7.20", features = ["rt", "io-util"] }

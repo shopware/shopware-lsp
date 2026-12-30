@@ -5,10 +5,10 @@ edit — a one-token quick fix, a cross-file rename, a scaffolded new class —
 flows through the same three stages: resolve an element in an immutable
 snapshot, compile byte edits, validate the result before the editor sees it.
 
-The core is [`swlsp-rewrite`](../crates/rewrite), with language-aware
-editors in [`swlsp-php-rewrite`](../crates/php-rewrite),
-[`swlsp-js-rewrite`](../crates/js-rewrite), and
-[`swlsp-twig-rewrite`](../crates/twig-rewrite), and callers in
+The core is [`swlsp-rewrite`](../../crates/rewrite), with language-aware
+editors in [`swlsp-php-rewrite`](../../crates/php-rewrite),
+[`swlsp-js-rewrite`](../../crates/js-rewrite), and
+[`swlsp-twig-rewrite`](../../crates/twig-rewrite), and callers in
 `crates/ide-*`.
 
 ## Table of contents
@@ -431,8 +431,8 @@ independent operations at the same offset behave.
 
 ### JavaScript/TypeScript and Twig/HTML editors
 
-[`swlsp-js-rewrite`](../crates/js-rewrite) (`JsEditor`) and
-[`swlsp-twig-rewrite`](../crates/twig-rewrite) (`TwigEditor`) follow the same
+[`swlsp-js-rewrite`](../../crates/js-rewrite) (`JsEditor`) and
+[`swlsp-twig-rewrite`](../../crates/twig-rewrite) (`TwigEditor`) follow the same
 pattern over the JS and Twig CSTs:
 
 - **`JsEditor`** covers `remove_statement`, `replace_import_with_global`,
@@ -474,7 +474,7 @@ A rename provider must therefore be confident about ownership — return `None`
 unless the symbol under the cursor is clearly yours.
 
 Rename providers live in the `refactor` modules of the domain crates
-(`crates/ide-twig/src/refactor`, `crates/ide-admin/src/refactor`):
+(`crates/ide-twig/src/refactor`, `crates/ide-admin-authoring/src/refactor`):
 
 - `php_twig_rename.rs` — a PHP symbol whose name also appears in Twig
 - `twig_template_rename.rs` — template paths and block names
@@ -620,7 +620,7 @@ eyeball a rewrite against a real project.
 - [`lsp-server.md`](lsp-server.md) — command filtering and client capabilities
 - [`php-semantic-engine.md`](php-semantic-engine.md) — the semantic information
   PHP rewrites depend on
-- [`shopware-rector-parity.md`](shopware-rector-parity.md) — the migration
+- [`shopware-rector-parity.md`](../shopware-rector-parity.md) — the migration
   rewrites and their Rector counterparts
 
 ## Interactive Twig and snippet commands

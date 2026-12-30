@@ -4,7 +4,7 @@ This document explains how Shopware Language Server discovers files, decides
 which ones changed, hands them to indexers, and persists what they extract —
 plus how to write an indexer that behaves well on a Shopware monorepo.
 
-Everything here lives in [`crates/indexer`](../crates/indexer) (`swlsp-indexer`)
+Everything here lives in [`crates/indexer`](../../crates/indexer) (`swlsp-indexer`)
 and the domain crates that use it. For the shape of the whole system, see
 [`architecture.md`](architecture.md).
 
@@ -57,7 +57,7 @@ $SHOPWARE_LSP_CACHE_DIR (or the user cache dir)/shopware-lsp/<sha256 of root>/
 ```
 
 The directory name is the SHA-256 of the normalized absolute workspace root
-(`crates/app/src/cache.rs`), so each root gets its own directory without
+(`crates/store/src/cache.rs`), so each root gets its own directory without
 aliasing or path-length problems. On Linux the directory is marked
 no-copy-on-write (`FS_NOCOW_FL`), which files created in it inherit: on btrfs
 every page SQLite rewrites is otherwise copied, checksummed and possibly
@@ -104,7 +104,7 @@ Values are serde types encoded as MessagePack with field names
 (`rmp_serde::encode::write_named`, so `#[serde(default)]` fields stay
 compatible), through a per-thread reusable buffer to keep cold-index
 allocation bounded. Values of 256 bytes or more are stored **LZ4-compressed**
-when that is smaller (`crates/indexer/src/value_codec.rs`): `0xc1` (a byte
+when that is smaller (`crates/store/src/value_codec.rs`): `0xc1` (a byte
 MessagePack never uses), the uncompressed length, then one LZ4 block. Named
 MessagePack repeats every field name in every value, so this more than halves
 the repository values of a Shopware checkout; decoding is transparent to every
@@ -112,7 +112,7 @@ read API. A repository whose values are already compressed opts out with
 `without_value_compression()` (the PHP workspace graphs, which are LZ4 blocks
 of their own binary codec).
 
-Pragmas set at open time (`crates/indexer/src/store.rs`):
+Pragmas set at open time (`crates/store/src/store.rs`):
 
 ```
 journal_mode=WAL          concurrent readers during a write
@@ -470,7 +470,7 @@ store, waiting (and re-checking cancellation) while another mutation holds it,
 then runs `BEGIN IMMEDIATE`:
 
 ```rust
-// crates/indexer/src/store.rs
+// crates/store/src/store.rs
 let mut slot = lock(&self.inner.writer);
 loop {
     cancel.check()?;
@@ -1001,24 +1001,24 @@ Always use a `tempfile::tempdir()` (or an explicit cache base such as
 
 `crates/indexer/src/tests/scanner.rs` covers discovery, change detection,
 batching, and failure bisection. The opt-in real-world suite behind the
-`integration` feature of `swlsp-app` (`crates/app/src/tests/real_world`)
+`integration` feature of `swlsp-app` (`crates/app/tests/real_world`)
 measures cold and warm indexing against an actual Shopware checkout:
 
 ```bash
 SHOPWARE_LSP_REAL_WORLD_ROOT=/path/to/sw-trunk \
-  cargo test --release -p swlsp-app --features integration --lib -- \
-  --exact tests::real_world::indexing_main::shopware_trunk_indexing
+  cargo test --release -p swlsp-app --features integration --test real_world -- \
+  --exact indexing_main::shopware_trunk_indexing
 
 SHOPWARE_LSP_REAL_WORLD_ROOT=/path/to/sw-trunk \
 SHOPWARE_LSP_PROFILE_CACHE_DIR=/path/to/isolated-cache \
-  cargo test --release -p swlsp-app --features integration --lib \
+  cargo test --release -p swlsp-app --features integration --test real_world \
   shopware_trunk_indexing_profile -- --nocapture
 ```
 
 The profile test reports construction, cold-index and warm-scan time, RSS, and
 on-disk cache size; `SHOPWARE_LSP_PROFILE_WORKERS` and the other
 `SHOPWARE_LSP_PROFILE_*` knobs in
-`crates/app/src/tests/real_world/index_profile.rs` tune it. Use isolated cache
+`crates/app/tests/real_world/index_profile.rs` tune it. Use isolated cache
 directories and reverse the run order when comparing revisions.
 
 ## Further reading
@@ -1028,5 +1028,5 @@ directories and reverse the run order when comparing revisions.
 - [`lsp-server.md`](lsp-server.md) — how providers consume indexes
 - [`php-semantic-engine.md`](php-semantic-engine.md) — the largest index, with
   its own persisted graph
-- [`AGENTS.md`](../AGENTS.md#indexing-and-persistence) — the contributor
+- [`AGENTS.md`](../../AGENTS.md#indexing-and-persistence) — the contributor
   checklist

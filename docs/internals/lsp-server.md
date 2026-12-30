@@ -4,9 +4,9 @@ This document explains the protocol layer: how a JSON-RPC request becomes a
 response, how open documents are managed, how feature providers are declared
 and registered, and how capabilities and gating work.
 
-Everything here lives in [`crates/lsp`](../crates/lsp) (`swlsp-lsp`) and the
+Everything here lives in [`crates/lsp`](../../crates/lsp) (`swlsp-lsp`) and the
 `crates/ide-<domain>` domain crates, wired together by
-[`crates/app`](../crates/app). For the
+[`crates/app`](../../crates/app). For the
 system-wide picture see [`architecture.md`](architecture.md).
 
 ## Table of contents
@@ -616,7 +616,7 @@ Under the `framework` profile the server withholds generic PHP presentation
 (`php.semantic`, `symfony.embedded_language` inspections) and leaves it to the
 host IDE, keeping only Shopware and Symfony intelligence. This is what the
 PhpStorm integration uses; see
-[`phpstorm-integration.md`](phpstorm-integration.md).
+[`phpstorm-integration.md`](../phpstorm-integration.md).
 
 `supportedCommands` drives command filtering. A code action or code lens whose
 command the client cannot execute is either stripped of its command (when it
@@ -677,7 +677,7 @@ at `start`. Entries are reachable both as direct JSON-RPC methods and through
 configuration methods, which stay available so a client can always inspect and
 fix its configuration).
 
-See [`custom-commands.md`](custom-commands.md) for the custom-method contract and a Neovim example.
+See [`custom-commands.md`](../custom-commands.md) for the custom-method contract and a Neovim example.
 
 ## Shutdown
 
@@ -701,7 +701,7 @@ result or write after a close.
 
 ## The CLI and MCP frontends
 
-`crates/cli` builds a real in-process LSP session (`crates/cli/src/session.rs`)
+`crates/cli` builds a real in-process LSP session (`crates/cli-core/src/session.rs`)
 served over an in-memory Tokio stream: the same `swlsp_app::Application`, the same server, the
 same providers. Feature commands are LSP requests, and their output is the protocol
 response rendered as text or JSON.
@@ -714,8 +714,8 @@ Consequences that are easy to get wrong:
   `lsp rename` preview a unified diff and write only with an explicit `-w`/`--write`.
 - **MCP tools must validate every path against the workspace root.**
 - **MCP is served by the official Rust SDK (`rmcp`) over stdio**
-  (`crates/cli/src/mcp/mod.rs`). Tool definitions and input schemas come from
-  `crates/cli/src/mcp/tools.json`; arguments are validated against them before
+  (`crates/mcp/src/lib.rs`). Tool definitions and input schemas come from
+  `crates/mcp/src/tools.json`; arguments are validated against them before
   a tool runs on a blocking thread against the shared `CliSession`. Each call
   has its own cancellation (`ToolCall`), cancelled by the client's
   `notifications/cancelled` or the CLI; a cancelled session request sends
@@ -727,25 +727,25 @@ Consequences that are easy to get wrong:
   Both return metadata and file manifests. Clients can also use
   `resources/list` and `resources/read` to browse and read the Markdown.
   Discovery and reads do not start the workspace session.
-  To add a skill, such as a [review skill](store-review-rules.md#review-skills), put a
+  To add a skill, such as a [review skill](../store-review-rules.md#review-skills), put a
   self-contained `SKILL.md` in `crates/cli/skills/<name>/` and include it
-  in `crates/cli/src/mcp/skills.rs`. The native YAML parser reads the frontmatter
+  in `crates/mcp/src/skills.rs`. The native YAML parser reads the frontmatter
   and `rmcp` computes the manifest from the same embedded bytes served to clients.
-- **MCP prompts** (`crates/cli/src/mcp/prompts.rs`) offer a skill as something
+- **MCP prompts** (`crates/mcp/src/prompts.rs`) offer a skill as something
   the user starts, for example as a slash command. A prompt is named after its
   skill and sends the same Markdown, preceded by the scope from its arguments.
   Listing and getting a prompt do not start the workspace session. To offer
   another skill this way, add it to `PROMPTS`.
-- **MCP Administration components** (`crates/cli/src/mcp/admin_components.rs`)
+- **MCP Administration components** (`crates/mcp/src/admin_components.rs`)
   are two tools and the same data as Markdown resources, because clients decide
   whether a model ever sees a resource. Both call `shopware/admin/components/*`.
   `resources/list` names one overview and `resources/templates/list` one
   template, never each component, and neither starts the workspace session.
-- **MCP DAL entities** (`crates/cli/src/mcp/dal_entities.rs`) are one tool over
+- **MCP DAL entities** (`crates/mcp/src/dal_entities.rs`) are one tool over
   `shopware/dal/entities/*`. A tool over a catalog command names its
-  configuration domain in `crates/cli/src/mcp/catalog.rs`, so it is hidden
+  configuration domain in `crates/mcp/src/catalog.rs`, so it is hidden
   when the command is not registered.
-- **MCP extension points** (`crates/cli/src/mcp/extension_points.rs`) are one
+- **MCP extension points** (`crates/mcp/src/extension_points.rs`) are one
   tool over `shopware/extension-points/get`. The scaffolds in its answer are
   arguments of `shopware_scaffold`, so a new way needs a scaffold kind first.
 - **MCP run order** (`crates/mcp/src/run_order.rs`) is one tool over
@@ -763,9 +763,9 @@ Consequences that are easy to get wrong:
   every tool call.
 
 Commands and their GNU-style flags are declared with `usage-rs` in
-`crates/cli/src/args.rs`; `shopware-lsp help` and `shopware-lsp lsp api-json`
+`crates/cli-core/src/args.rs`; `shopware-lsp help` and `shopware-lsp lsp api-json`
 enumerate them authoritatively. See
-[`reference.md#command-line-interface`](reference.md#command-line-interface).
+[Command line](../cli.md).
 
 ## Testing
 
@@ -827,6 +827,6 @@ mise run rust-test
   which replaces the provider pattern for diagnostics
 - [`refactoring-engine.md`](refactoring-engine.md) — how providers return edits
 - [`indexing.md`](indexing.md) — where provider data comes from
-- [`custom-commands.md`](custom-commands.md) — custom methods and a Neovim configuration example
-- [`phpstorm-integration.md`](phpstorm-integration.md) — the versioned client
+- [`custom-commands.md`](../custom-commands.md) — custom methods and a Neovim configuration example
+- [`phpstorm-integration.md`](../phpstorm-integration.md) — the versioned client
   contract and the framework presentation profile

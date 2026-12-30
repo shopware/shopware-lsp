@@ -1,7 +1,7 @@
 # Performance reviews
 
 - [2026-11-08: indexing and storage](#2026-11-08-indexing-and-storage)
-- [2026-09-06: operation profiles](#2026-09-06-operation-profiles)
+- [Reproducing measurements](#reproducing-measurements)
 
 ## 2026-11-08: indexing and storage
 
@@ -114,7 +114,7 @@ and `shopware-lsp check src/Core/Checkout` reports identical diagnostics in
   request mix on a real checkout and records index time, RSS, and per-request
   latency; `scripts/bench/compare.py` diffs two runs.
 - The real-world index profile is
-  `crates/app/src/tests/real_world/index_profile.rs`
+  `crates/app/tests/real_world/index_profile.rs`
   (`shopware_trunk_indexing_profile`).
 
 For timing comparisons, build each variant once, run them sequentially and in

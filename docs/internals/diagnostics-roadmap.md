@@ -220,9 +220,9 @@ across refreshes.
 - **Inspection descriptions and a generated reference.** Every definition
   carries a description, registration rejects an empty one, the
   configuration catalog exposes it with the domain, and
-  [`inspections.md`](inspections.md) is generated from the registry.
+  [`inspections.md`](../inspections.md) is generated from the registry.
 - **Fix all in file**, applied sequentially (see
-  [diagnostics-pipeline.md](diagnostics-pipeline.md#fix-all-in-file)).
+  [diagnostics-pipeline.md](diagnostics-pipeline.md#fix-all-in-file-and-sourcefixall)).
 - **Diagnostics benchmark** in `crates/bench` covering every inspection on a
   PHP and a Twig document.
 

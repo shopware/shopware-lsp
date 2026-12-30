@@ -5,7 +5,7 @@ inside a subdirectory only when that area needs additional rules.
 
 This file is the rulebook: what to do and what not to do. For the *why* — how
 each subsystem actually works — see [`docs/README.md`](docs/README.md), starting
-with [`docs/architecture.md`](docs/architecture.md).
+with [`docs/internals/architecture.md`](docs/internals/architecture.md).
 
 ## Product and architectural invariants
 
@@ -288,7 +288,7 @@ provider.
 ## Diagnostics and code actions
 
 New diagnostics should use the typed inspection system, not an independent
-code-action rediscovery pass. See [`docs/writing-diagnostics.md`](docs/writing-diagnostics.md)
+code-action rediscovery pass. See [`docs/internals/writing-diagnostics.md`](docs/internals/writing-diagnostics.md)
 for copy-paste recipes covering `RuleSpec`, built-in edits, `PhpRuleSet`,
 table-driven PHP matchers, `JsEditor`/`TwigEditor`, and `SimpleRewriteFix`.
 
@@ -339,7 +339,7 @@ table-driven PHP matchers, `JsEditor`/`TwigEditor`, and `SimpleRewriteFix`.
     behavior, configuration override, and MCP/CLI path when externally useful.
     Write diagnostic and fix tests with the fixture markup helpers
     (`check_problems`, `check_diagnostics`, `check_only_fix`, `check_fix`; see
-    `docs/diagnostics-pipeline.md#debugging-and-testing`).
+    `docs/internals/diagnostics-pipeline.md#debugging-and-testing`).
 
 Diagnostic ranges and edits must be derived from CST elements or validated byte
 ranges. Never construct UTF-16 offsets by counting bytes. Code actions must not
@@ -504,11 +504,33 @@ a regression.
 - Do not modify `target`, `node_modules`, generated release outputs, or a
   user's external Shopware/plugin checkout unless explicitly requested.
 - Update documentation when behavior, commands, configuration, or user-facing
-  defaults change.
+  defaults change (see [Documentation](#documentation)).
 - Use Conventional Commits when asked to commit, for example
   `feat(twig): add block version diagnostics` or
   `fix(indexer): clear stale file records`.
 - Do not commit or push unless explicitly requested.
+
+## Documentation
+
+[`docs/README.md`](docs/README.md) lists every page. Put a change where its reader
+looks for it:
+
+- `docs/features/<area>.md`: what a feature does for a user;
+- `docs/cli.md`, `docs/configuration.md`, `docs/diagnostics.md`,
+  `docs/ai-agents.md`: commands and flags, settings, suppression, MCP tools;
+- `docs/custom-commands.md`: `shopware/…` protocol methods;
+- `docs/internals/`: how the server works, for contributors.
+
+User pages say what someone can do and where to find it. Use short sentences,
+one topic for each section, and an example or a table rather than a long bullet.
+Leave out crate names, index details and history. Add a new page to
+`docs/README.md`.
+
+`docs/reference.md` only redirects old links. Do not add content there.
+`docs/inspections.md` is generated. Released versions link to
+`docs/inspections.md`, `docs/store-review-rules.md`, `docs/twig-markup-rules.md`,
+`docs/shopware-rector-parity.md` and `docs/admin-modules.md`: keep these paths and
+their headings.
 
 ## Definition of done
 
