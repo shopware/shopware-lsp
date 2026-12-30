@@ -67,20 +67,22 @@ pub fn enrich_definition_member_types(object: &SyntaxNode, definition: &mut Comp
             if name.is_empty() {
                 continue;
             }
-            let member_type = vue_method_return_type(&method, Some(&known));
+            let returns = vue_method_return_expressions(&method);
+            let member_type = return_type_of(&method, Some(&known), &returns);
             set_definition_member_inference(
                 definition,
                 VueComponentMemberKind::Computed,
                 &name,
                 &member_type,
-                &vue_method_return_expression(&method),
-                vue_method_has_inferred_object_shape(&method),
+                single_return(&returns),
+                has_inferred_object_shape(&method, &returns),
             );
             set_definition_member_returns(
                 definition,
                 VueComponentMemberKind::Computed,
                 &name,
                 &method,
+                returns,
             );
             set_definition_member_cms_registry(
                 definition,
@@ -101,19 +103,21 @@ pub fn enrich_definition_member_types(object: &SyntaxNode, definition: &mut Comp
             if name.is_empty() {
                 continue;
             }
+            let returns = vue_method_return_expressions(&method);
             set_definition_member_inference(
                 definition,
                 VueComponentMemberKind::Method,
                 &name,
-                &vue_method_signature(&method, Some(&known)),
-                &vue_method_return_expression(&method),
-                vue_method_has_inferred_object_shape(&method),
+                &signature_of(&method, Some(&known), &returns),
+                single_return(&returns),
+                has_inferred_object_shape(&method, &returns),
             );
             set_definition_member_returns(
                 definition,
                 VueComponentMemberKind::Method,
                 &name,
                 &method,
+                returns,
             );
             set_definition_member_cms_registry(
                 definition,
@@ -148,13 +152,14 @@ pub fn set_definition_member_returns(
     kind: VueComponentMemberKind,
     name: &str,
     method: &SyntaxNode,
+    returns: Vec<String>,
 ) {
     if let Some(member) = definition
         .members
         .iter_mut()
         .find(|member| member.kind == kind && member.name == name)
     {
-        member.return_expressions = vue_method_return_expressions(method);
+        member.return_expressions = returns;
         member.returns_complete = vue_method_returns_complete(method);
     }
 }
@@ -204,7 +209,7 @@ pub fn vue_property_has_inferred_object_shape(property: &SyntaxNode) -> bool {
     jsquery::property_value(property).is_some_and(|value| value.kind() == jssyntax::JS_OBJECT)
 }
 
-pub fn vue_method_has_inferred_object_shape(method: &SyntaxNode) -> bool {
+fn has_inferred_object_shape(method: &SyntaxNode, returns: &[String]) -> bool {
     let text = method.text_string();
     if VUE_JSDOC_RETURN_PATTERN.is_match(&text) {
         return false;
@@ -214,7 +219,7 @@ pub fn vue_method_has_inferred_object_shape(method: &SyntaxNode) -> bool {
     {
         return false;
     }
-    vue_runtime_object_literal_expression(&vue_method_return_expression(method))
+    vue_runtime_object_literal_expression(single_return(returns))
 }
 
 /// Strips balanced outer parentheses repeatedly.
@@ -350,7 +355,15 @@ pub fn vue_method_return_type<'k>(
     method: &SyntaxNode,
     known: impl Into<Option<&'k HashMap<String, String>>>,
 ) -> String {
-    let known: Option<&HashMap<String, String>> = known.into();
+    return_type_of(method, known.into(), &vue_method_return_expressions(method))
+}
+
+/// The return type of `method`, which returns `expressions`.
+fn return_type_of(
+    method: &SyntaxNode,
+    known: Option<&HashMap<String, String>>,
+    expressions: &[String],
+) -> String {
     let method = vue_method_implementation(method);
     let text = method.text_string();
     if let Some(captures) = VUE_JSDOC_RETURN_PATTERN.captures(&text) {
@@ -361,12 +374,8 @@ pub fn vue_method_return_type<'k>(
     {
         return return_type;
     }
-    let expressions = vue_method_return_expressions(&method);
-    if expressions.is_empty() {
-        return String::new();
-    }
     let mut result = String::new();
-    for expression in &expressions {
+    for expression in expressions {
         let inferred = vue_expression_text_type(expression, known);
         // One unresolved branch makes the complete return contract open. The
         // fields of several literals are only known with the whole component.
@@ -391,11 +400,14 @@ pub fn vue_method_declared_return_type(method: &SyntaxNode) -> String {
 /// One unconditional top-level return value; branch-dependent and multiple
 /// returns are ignored.
 pub fn vue_method_return_expression(method: &SyntaxNode) -> String {
-    let mut expressions = vue_method_return_expressions(method);
-    if expressions.len() != 1 {
-        return String::new();
+    single_return(&vue_method_return_expressions(method)).to_owned()
+}
+
+fn single_return(returns: &[String]) -> &str {
+    match returns {
+        [expression] => expression,
+        _ => "",
     }
-    expressions.pop().unwrap_or_default()
 }
 
 /// Returns owned by the method, excluding callbacks and nested functions.
@@ -785,12 +797,19 @@ pub fn vue_method_signature<'k>(
     method: &SyntaxNode,
     known: impl Into<Option<&'k HashMap<String, String>>>,
 ) -> String {
-    let known: Option<&HashMap<String, String>> = known.into();
+    signature_of(method, known.into(), &vue_method_return_expressions(method))
+}
+
+fn signature_of(
+    method: &SyntaxNode,
+    known: Option<&HashMap<String, String>>,
+    returns: &[String],
+) -> String {
     let Some((parameters, mut return_type)) = vue_method_header(&method.text_string()) else {
         return String::new();
     };
     if return_type.is_empty() {
-        return_type = vue_method_return_type(method, known);
+        return_type = return_type_of(method, known, returns);
     }
     if return_type.is_empty() {
         return_type = "unknown".to_owned();
