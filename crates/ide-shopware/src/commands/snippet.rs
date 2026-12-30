@@ -294,7 +294,7 @@ impl Inner {
             .into_iter()
             .filter(|path| {
                 filepath::ext(path) == ".json"
-                    && (!admin || filepath::base(&dir(path)) == "snippet")
+                    && (!admin || swlsp_snippet::is_admin_snippet_file(path))
             })
             .map(|path| SnippetFile {
                 name: filepath::base(&path),

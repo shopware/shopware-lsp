@@ -113,7 +113,7 @@ impl ProblemAnalyzer for SnippetFileAnalyzer {
 }
 
 /// Whether `path` is a storefront snippet file (below `Resources/snippet/`)
-/// or an Administration one (in a `snippet` directory of the Administration
+/// or an Administration one (see `is_admin_snippet_file`) of the Administration
 /// sources).
 pub(crate) fn is_snippet_file(path: &str) -> bool {
     path.ends_with(".json")
