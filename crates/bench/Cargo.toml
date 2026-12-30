@@ -10,6 +10,11 @@ description = "CodSpeed benchmarks for the Rust server's hot paths."
 path = "src/lib.rs"
 test = false
 
+# The allocator of the released Linux binary (see crates/cli/Cargo.toml).
+[target.'cfg(target_os = "linux")'.dependencies.mimalloc]
+version = "0.1"
+default-features = false
+
 [dev-dependencies]
 criterion = { package = "codspeed-criterion-compat", version = "6" }
 swlsp-admin = { path = "../admin" }

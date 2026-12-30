@@ -108,9 +108,10 @@ prebuilt builder (`.goreleaser.yaml`: archives, packages, checksums) and
 
 Benchmarks live in `crates/bench` (criterion-compatible benches under
 `crates/bench/benches`) and run in CI through CodSpeed
-(`.github/workflows/codspeed.yml`, `cargo codspeed build -p swlsp-bench`
-then `cargo codspeed run`). Run them locally with
-`cargo bench -p swlsp-bench`.
+(`.github/workflows/codspeed.yml`, `cargo codspeed build -m simulation -p
+swlsp-bench` then `cargo codspeed run`). CI simulates the CPU, so results do
+not depend on the host, but time in system calls and gains from running in
+parallel do not show. Measure those locally with `cargo bench -p swlsp-bench`.
 
 Every benchmark case costs CI time on every run, so benchmarks are for
 tracking production code paths. Keep A/B comparisons against rejected or

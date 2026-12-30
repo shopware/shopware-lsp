@@ -4,6 +4,11 @@
 
 use std::path::Path;
 
+// Measure with the allocator of the released binary.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Writes one fixture file, creating its directories.
 pub fn write_file(root: &Path, relative: &str, content: &str) {
     let path = root.join(relative);
