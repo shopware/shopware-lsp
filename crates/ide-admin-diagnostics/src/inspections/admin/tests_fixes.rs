@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use swlsp_uriutil::filepath::join;
 
+use swlsp_admin::VueComponentProp;
 use swlsp_lsp::{Context, Inspection, TextDocument};
 use swlsp_shopware::ResolvedVersion;
 use swlsp_uriutil::file_uri as uri;
@@ -186,6 +187,66 @@ fn admin_twig_migration_inspection_follows_the_registered_component() {
 
     // Registered without a deprecation note: nothing to report.
     check_diagnostics(inspection.as_ref(), &uri, "<sw-loader />");
+}
+
+#[test]
+fn admin_inspection_adapts_what_a_renamed_tag_kept() {
+    let fixture = Fixture::new();
+    let prop = |name: &str| VueComponentProp {
+        name: name.into(),
+        ..Default::default()
+    };
+    fixture.save(vue_component! {
+        name: "mt-text-field".into(),
+        file_path: fixture.path("MtTextField.d.ts"),
+        props: vec![prop("modelValue"), prop("label")],
+    });
+    fixture.save(vue_component! {
+        name: "mt-button".into(),
+        file_path: fixture.path("MtButton.d.ts"),
+        props: vec![
+            VueComponentProp {
+                type_: "string".into(),
+                allowed_values: vec!["primary".into(), "critical".into()],
+                allowed_values_complete: true,
+                ..prop("variant")
+            },
+            prop("ghost"),
+        ],
+    });
+    // Nothing is known about its props.
+    fixture.save(vue_component! {
+        name: "mt-textarea".into(),
+        file_path: fixture.path("MtTextarea.d.ts"),
+    });
+    let uri = uri(&fixture.path("src/Resources/app/administration/src/component.html.twig"));
+    let inspection: Arc<dyn Inspection> = Arc::new(crate::inspections::test_support::Combined(
+        new_admin_inspections(Some(fixture.index.clone()), known_version(6, 7, 0)),
+    ));
+    for (before, after) in [
+        (
+            r#"<mt-text-field {|admin.component.replaced-api::value|}="a" />"#,
+            r#"<mt-text-field :model-value="a" />"#,
+        ),
+        (
+            r#"<mt-button variant="{|admin.component.invalid-prop-value:ghost|}">a</mt-button>"#,
+            r#"<mt-button variant="primary" ghost>a</mt-button>"#,
+        ),
+        (
+            r#"<mt-button variant="{|admin.component.invalid-prop-value:ghost-danger|}" ghost />"#,
+            r#"<mt-button variant="critical" ghost />"#,
+        ),
+        (
+            r#"<mt-button variant="{|admin.component.invalid-prop-value:danger|}" />"#,
+            r#"<mt-button variant="critical" />"#,
+        ),
+    ] {
+        let (_, problems) = check_diagnostics(inspection.as_ref(), &uri, before);
+        assert_eq!(problems[0].fixes.len(), 1, "{before}");
+        let fix = problems[0].fixes[0].id.0.clone();
+        check_fix(inspection.as_ref(), &uri, before, &fix, after);
+    }
+    check_diagnostics(inspection.as_ref(), &uri, r#"<mt-textarea :value="a" />"#);
 }
 
 #[test]

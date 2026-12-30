@@ -42,6 +42,12 @@ fn compile_administration_twig_migrations() {
             r#"<mt-button variant="critical" @click="$router.push(detailRoute)" ghost>Open</mt-button>"#,
         ),
         (
+            "button ghost",
+            "button",
+            r#"<sw-button variant="ghost">Open</sw-button>"#,
+            r#"<mt-button variant="primary" ghost>Open</mt-button>"#,
+        ),
+        (
             "card",
             "card",
             r#"<sw-card>Content</sw-card>"#,
@@ -189,6 +195,131 @@ fn compile_rejects_lossy_upstream_fixes() {
         assert!(!tags.is_empty());
         let error = compile(source, &tags[0], rule).expect_err(source);
         assert!(error.is_unsafe(), "{source}: {error}");
+    }
+}
+
+/// The messages for the one element of `source`, and the element after all
+/// of their edits.
+fn leftovers_of(source: &str, declared: &[Api<'_>]) -> (Vec<String>, String) {
+    let mut result = source.to_owned();
+    let mut messages: Vec<String> = Vec::new();
+    loop {
+        let root = swlsp_parser_twig::parse(&result).root();
+        let tag = twigquery::nodes(&root, &[HTML_TAG]).remove(0);
+        let found = leftovers(&result, &tag, &|api| declared.contains(&api));
+        if messages.is_empty() {
+            messages = found
+                .iter()
+                .map(|leftover| leftover.message.clone())
+                .collect();
+        }
+        let Some(edits) = found.into_iter().find_map(|leftover| leftover.edits) else {
+            return (messages, result);
+        };
+        result = swlsp_rewrite::apply(&result, &edits).expect("apply");
+    }
+}
+
+#[test]
+fn leftovers_of_the_old_components() {
+    use Api::{Prop, Slot};
+    let value = &[Prop("modelValue"), Prop("label")][..];
+    for (source, declared, messages, expected) in [
+        (
+            r#"<mt-text-field :value="a" @update:value="b" is-invalid><template #label>{{ $t('c') }}</template></mt-text-field>"#,
+            value,
+            &[
+                "mt-text-field has no prop 'value'; use 'model-value'",
+                "mt-text-field does not emit 'update:value'; use 'update:model-value'",
+                "mt-text-field has no prop 'isInvalid'; pass an 'error' object",
+                "mt-text-field has no slot 'label'; use the prop 'label'",
+            ][..],
+            r#"<mt-text-field :model-value="a" @update:model-value="b" is-invalid :label="$t('c')"></mt-text-field>"#,
+        ),
+        (
+            r#"<mt-select v-model:value="a"><option value="b">c</option></mt-select>"#,
+            value,
+            &[
+                "mt-select has no prop 'value'; use 'v-model' for 'model-value'",
+                "mt-select does not render <option>; use the prop 'options'",
+            ],
+            r#"<mt-select v-model="a" :options="[{ label: 'c', value: 'b' }]"></mt-select>"#,
+        ),
+        (
+            r#"<mt-checkbox v-bind:value="a" partlyChecked padded><template #hint>b</template></mt-checkbox>"#,
+            &[Prop("checked"), Prop("partial")],
+            &[
+                "mt-checkbox has no prop 'value'; use 'checked'",
+                "mt-checkbox has no prop 'partlyChecked'; use 'partial'",
+                "mt-checkbox has no prop 'padded'",
+                "mt-checkbox has no slot 'hint'; use the prop 'help-text'",
+            ],
+            r#"<mt-checkbox :checked="a" partial><template #hint>b</template></mt-checkbox>"#,
+        ),
+        (
+            r#"<mt-banner appearance="default" :showIcon="a || b"><template #actions>c</template></mt-banner>"#,
+            &[Prop("hideIcon")],
+            &[
+                "mt-banner has no prop 'appearance'",
+                "mt-banner has no prop 'showIcon'; use 'hide-icon' for the opposite",
+                "mt-banner has no slot 'actions'; put the actions into its content",
+            ],
+            r#"<mt-banner :hide-icon="!(a || b)"><template #actions>c</template></mt-banner>"#,
+        ),
+        (
+            r#"<mt-banner :show-icon="false" />"#,
+            &[],
+            &["mt-banner has no prop 'showIcon'; use 'hide-icon' for the opposite"],
+            r#"<mt-banner hide-icon />"#,
+        ),
+        (
+            r#"<mt-icon name="a" small />"#,
+            &[],
+            &["mt-icon has no prop 'small'; use size=\"16px\""],
+            r#"<mt-icon name="a" size="16px" />"#,
+        ),
+        (
+            r#"<mt-icon name="a" :large="b" />"#,
+            &[],
+            &["mt-icon has no prop 'large'; use size=\"32px\""],
+            r#"<mt-icon name="a" :large="b" />"#,
+        ),
+        (
+            r#"<mt-button variant="danger" :router-link="{ name: 'a' }" />"#,
+            &[],
+            &["mt-button has no prop 'routerLink'; use @click with $router.push()"],
+            r#"<mt-button variant="danger" @click="$router.push({ name: 'a' })" />"#,
+        ),
+        // Both spellings at once need a decision.
+        (
+            r#"<mt-url-field :value="a" :model-value="b" />"#,
+            value,
+            &["mt-url-field has no prop 'value'; use 'model-value'"],
+            r#"<mt-url-field :value="a" :model-value="b" />"#,
+        ),
+        // The component of the project has the last word.
+        (
+            r#"<mt-text-field :value="a" @update:value="b" />"#,
+            &[],
+            &[],
+            r#"<mt-text-field :value="a" @update:value="b" />"#,
+        ),
+        (
+            r#"<mt-checkbox padded><template #hint>a</template></mt-checkbox>"#,
+            &[Prop("padded"), Slot("hint")],
+            &[],
+            r#"<mt-checkbox padded><template #hint>a</template></mt-checkbox>"#,
+        ),
+        (
+            r#"<mt-text-field id="a" v-if="b" label="c" /><acme-field value="d" />"#,
+            value,
+            &[],
+            r#"<mt-text-field id="a" v-if="b" label="c" /><acme-field value="d" />"#,
+        ),
+    ] {
+        let (found, result) = leftovers_of(source, declared);
+        assert_eq!(found, messages, "{source}");
+        assert_eq!(result, expected);
     }
 }
 
