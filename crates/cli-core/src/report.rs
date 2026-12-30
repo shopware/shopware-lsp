@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use swlsp_uriutil::filepath;
 
-use crate::CliError;
 use crate::session::{DiagnosticOutput, diagnostic_severity_value};
 use crate::terminal::{BLUE, BOLD, DIM, GREEN, HEADER, RED, Style, YELLOW, short_duration};
 use crate::workspace_commands::{code_text, severity_label};
+use crate::{CliError, GithubJob};
 use swlsp_textutil::number::grouped;
 
 /// `check --format`.
@@ -53,6 +53,7 @@ impl Format {
 #[derive(Debug, Clone, Default)]
 pub struct DisplayPaths {
     bases: Vec<String>,
+    github: Option<GithubJob>,
 }
 
 impl DisplayPaths {
@@ -71,19 +72,69 @@ impl DisplayPaths {
                 .filter(|base| !base.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            github: None,
+        }
+    }
+
+    /// Paths GitHub finds in the pull request: relative to the checkout of
+    /// the job's repository. That is the workspace, or a directory below it
+    /// when the job checks an extension out into a Shopware project.
+    pub fn for_github(job: Option<&GithubJob>, root: &str) -> Self {
+        Self {
+            github: job.cloned(),
+            ..Self::below(job.map(|job| job.workspace.as_str()), root)
         }
     }
 
     pub fn display(&self, uri: &str) -> String {
         let path = swlsp_uriutil::path(uri).unwrap_or_else(|_| uri.to_owned());
-        self.bases
+        self.nested_checkout(&path)
             .iter()
+            .chain(&self.bases)
             .find_map(|base| filepath::rel_within(base, &path).filter(|relative| relative != "."))
             .map_or_else(
                 || filepath::to_slash(&path),
                 |relative| filepath::to_slash(&relative),
             )
     }
+}
+
+impl DisplayPaths {
+    /// The checkout `path` is in, when that is one of the job's repository
+    /// strictly below the workspace.
+    fn nested_checkout(&self, path: &str) -> Option<String> {
+        let job = self.github.as_ref()?;
+        if job.workspace.is_empty() || job.repository.is_empty() {
+            return None;
+        }
+        filepath::rel_within(&job.workspace, path)?;
+        let checkout = std::path::Path::new(path)
+            .ancestors()
+            .skip(1)
+            .find(|directory| directory.join(".git").exists())?;
+        let checkout_path = checkout.to_string_lossy();
+        let relative = filepath::rel_within(&job.workspace, &checkout_path)?;
+        if relative == "." {
+            return None;
+        }
+        let config = std::fs::read_to_string(checkout.join(".git/config")).ok()?;
+        has_remote(&config, &job.repository).then(|| checkout_path.into_owned())
+    }
+}
+
+/// Whether a Git configuration has a remote for `repository` (`owner/name`),
+/// over HTTPS or SSH.
+fn has_remote(config: &str, repository: &str) -> bool {
+    config
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(key, _)| key.trim().eq_ignore_ascii_case("url"))
+        .any(|(_, url)| {
+            let url = url.trim().trim_end_matches('/');
+            let url = url.strip_suffix(".git").unwrap_or(url).to_lowercase();
+            url.strip_suffix(&repository.to_lowercase())
+                .is_some_and(|host| host.ends_with(['/', ':']))
+        })
 }
 
 const SEVERITIES: [(&str, &str, &str); 4] = [

@@ -37,5 +37,8 @@ similar = "3.2"
 # `serve --listen-timeout` durations and the human-readable timings.
 humantime = "2.3"
 
+[dev-dependencies]
+tempfile = "3"
+
 [target.'cfg(unix)'.dependencies]
 pprof = { version = "0.15", default-features = false, features = ["prost-codec"], optional = true }

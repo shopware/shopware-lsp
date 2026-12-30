@@ -19,7 +19,7 @@ fn compile_source(source: &str, rule: &Rule) -> String {
             .and_then(twigquery::html_tag_name)
             .is_some_and(|name| name == rule.source_tag)
         {
-            let edits = compile(source, &tag, rule).expect("compile");
+            let edits = compile(source, &tag, rule, "acme-card.html.twig").expect("compile");
             return swlsp_rewrite::apply(source, &edits).expect("apply");
         }
     }
@@ -29,6 +29,29 @@ fn compile_source(source: &str, rule: &Rule) -> String {
 #[test]
 fn compile_administration_twig_migrations() {
     let tests = [
+        (
+            "empty state",
+            "empty-state",
+            r#"<sw-empty-state title="a" subline="b" icon="c" />"#,
+            r#"<mt-empty-state headline="a" description="b" icon="c" centered />"#,
+        ),
+        (
+            "radio field",
+            "radio-field",
+            r#"<sw-radio-field :options="a" />"#,
+            r#"<mt-radio-group-root>
+    <mt-radio-group-list>
+        <mt-radio-group-item
+            v-for="(option, index) in a"
+            :id="`acme-card-radio-1-${index}`"
+            :key="index"
+            :value="option.value"
+            :label="option.name"
+            :disabled="option.disabled"
+        />
+    </mt-radio-group-list>
+</mt-radio-group-root>"#,
+        ),
         (
             "alert variant",
             "alert",
@@ -187,8 +210,171 @@ fn compile_rejects_lossy_upstream_fixes() {
         assert!(parse.errors.is_empty());
         let tags = twigquery::nodes(&parse.root(), &[HTML_TAG]);
         assert!(!tags.is_empty());
-        let error = compile(source, &tags[0], rule).expect_err(source);
+        let error = compile(source, &tags[0], rule, "acme-card.html.twig").expect_err(source);
         assert!(error.is_unsafe(), "{source}: {error}");
+    }
+}
+
+#[test]
+fn empty_state_passes_the_module_fallbacks() {
+    let rule = rule_by_id("empty-state").expect("rule");
+    for (source, expected) in [
+        (
+            r#"<sw-empty-state v-else :title="$tc('a')" :absolute="false" color="red" auto-height />"#,
+            r#"<mt-empty-state v-else :headline="$tc('a')" :description="$t($route.meta.$module.description)" :icon="$route.meta.$module.icon" centered />"#,
+        ),
+        (
+            r#"<sw-empty-state title="a" subline="b" icon="regular-box" />"#,
+            r#"<mt-empty-state headline="a" description="b" icon="regular-box" centered />"#,
+        ),
+        // The old component replaces null and undefined, too.
+        (
+            r#"<sw-empty-state :title="a" :subline="$t('b')" :icon="entity.icon" />"#,
+            r#"<mt-empty-state :headline="a" :description="$t('b')" :icon="entity.icon ?? $route.meta.$module.icon" centered />"#,
+        ),
+        (
+            r#"<sw-empty-state title="a" :subline="b || c" icon="d" centered />"#,
+            r#"<mt-empty-state headline="a" :description="(b || c) ?? $t($route.meta.$module.description)" icon="d" centered />"#,
+        ),
+        (
+            r#"<sw-empty-state title="a" :subline="b ? $t('c') : 'd'" :icon="$route.meta.$module.icon" />"#,
+            r#"<mt-empty-state headline="a" :description="b ? $t('c') : 'd'" :icon="$route.meta.$module.icon" centered />"#,
+        ),
+        (
+            r#"<sw-empty-state title="a" subline="b" icon="c" :show-description="false" />"#,
+            r#"<mt-empty-state headline="a" description="" icon="c" centered />"#,
+        ),
+        (
+            r#"<sw-empty-state title="a" subline="it's" icon="c" :showDescription="total > 1" />"#,
+            r#"<mt-empty-state headline="a" :description="(total > 1) ? 'it\'s' : ''" icon="c" centered />"#,
+        ),
+        (
+            r#"<sw-empty-state title="a" icon="c"><p> No {# note #}
+            </p></sw-empty-state>"#,
+            "",
+        ),
+        (
+            r#"<sw-empty-state title="a" icon="c"><p> No
+                orders </p></sw-empty-state>"#,
+            r#"<mt-empty-state headline="a" icon="c" description="No orders" centered></mt-empty-state>"#,
+        ),
+        (
+            r#"<sw-empty-state title="a" icon="b" subline="c"><template #icon><mt-icon :name="icon" size="60px" /></template><template #default>{{ "d" + e }}</template><template v-if="f" #actions><mt-button /></template></sw-empty-state>"#,
+            r#"<mt-empty-state headline="a" :icon="icon" :description="&quot;d&quot; + e" centered><template v-if="f" #button><mt-button /></template></mt-empty-state>"#,
+        ),
+        (
+            r#"<sw-empty-state title="a"><template #icon><img src="b"></template></sw-empty-state>"#,
+            "",
+        ),
+        (
+            r#"<sw-empty-state title="a"><template v-if="b" #icon><mt-icon name="c" /></template></sw-empty-state>"#,
+            "",
+        ),
+        (
+            r#"<sw-empty-state title="a"><i18n-t tag="p" keypath="b" /></sw-empty-state>"#,
+            "",
+        ),
+        (
+            r#"<sw-empty-state title="a"><template #[slot]>b</template></sw-empty-state>"#,
+            "",
+        ),
+        (
+            r#"<sw-empty-state title="a">{% block b %}<template #actions></template>{% endblock %}</sw-empty-state>"#,
+            "",
+        ),
+        (r#"<sw-empty-state title="a" subline="<b>b</b>" />"#, ""),
+        (r#"<sw-empty-state v-bind="props" />"#, ""),
+    ] {
+        check_migration(source, rule, expected);
+    }
+}
+
+/// An empty `expected` stands for a refused migration.
+fn check_migration(source: &str, rule: &Rule, expected: &str) {
+    let root = swlsp_parser_twig::parse(source).root();
+    let tag = twigquery::nodes(&root, &[HTML_TAG])
+        .into_iter()
+        .find(|tag| {
+            HtmlTag::cast(tag.clone())
+                .and_then(|tag| tag.name())
+                .is_some_and(|name| name.text() == rule.source_tag)
+        })
+        .expect(source);
+    match compile(source, &tag, rule, "file:///acme/acme-card.html.twig") {
+        Ok(edits) => {
+            let result = swlsp_rewrite::apply(source, &edits).expect(source);
+            assert_eq!(result, expected, "{source}");
+            assert!(swlsp_parser_twig::parse(&result).errors.is_empty());
+        }
+        Err(error) => {
+            assert!(error.is_unsafe(), "{source}: {error}");
+            assert_eq!(expected, "", "{source}: {error}");
+        }
+    }
+}
+
+#[test]
+fn radio_field_gets_an_item_for_each_option() {
+    let rule = rule_by_id("radio-field").expect("rule");
+    check_migration(
+        r#"<div>
+    <sw-radio-field
+        v-model:value="mode"
+        class="acme"
+        bordered
+        :description="$t('a')"
+        :options="modes"
+        @update:value="save" />
+</div>"#,
+        rule,
+        r#"<div>
+    <mt-radio-group-root
+        v-model="mode"
+        class="acme"
+        :hint="$t('a')"
+        @update:model-value="save"
+    >
+        <mt-radio-group-list>
+            <mt-radio-group-item
+                v-for="(option, index) in modes"
+                :id="`acme-card-radio-1-${index}`"
+                :key="index"
+                :value="option.value"
+                :label="option.name"
+                :disabled="option.disabled"
+            />
+        </mt-radio-group-list>
+    </mt-radio-group-root>
+</div>"#,
+    );
+    check_migration(
+        r#"<mt-radio-group-root /><sw-radio-field :value="mode" block :options='[{ value: "a" }]'></sw-radio-field>"#,
+        rule,
+        r#"<mt-radio-group-root /><mt-radio-group-root :model-value="mode">
+    <mt-radio-group-list>
+        <mt-radio-group-card-item
+            v-for='(option, index) in [{ value: "a" }]'
+            :id="`acme-card-radio-2-${index}`"
+            :key="index"
+            :value="option.value"
+            :label="option.name"
+            :disabled="option.disabled"
+            :description="option.description"
+        />
+    </mt-radio-group-list>
+</mt-radio-group-root>"#,
+    );
+    for source in [
+        r#"<sw-radio-field v-model:value="a" />"#,
+        r#"<sw-radio-field v-model:value="a" :options="b" v-bind="$attrs" />"#,
+        r#"<sw-radio-field v-model:value="a" :options="b" :block="c" />"#,
+        r#"<sw-radio-field :value="a" :options="b" :is-inherited="c" />"#,
+        r#"<sw-radio-field :value="a" :options="b" @inheritance-remove="c" />"#,
+        r#"<sw-radio-field :value="a" :options="b"><template #label>c</template></sw-radio-field>"#,
+        r#"<div v-for="a in b"><sw-radio-field :value="a" :options="b" /></div>"#,
+        r##"<a><template #a="{ c }"><sw-radio-field :value="c" :options="b" /></template></a>"##,
+    ] {
+        check_migration(source, rule, "");
     }
 }
 
@@ -293,7 +479,7 @@ fn administration_twig_migrations_on_trunk() {
             };
             let total = counts.entry(rule.id).or_default();
             total.0 += 1;
-            let edits = match compile(&source, &node, rule) {
+            let edits = match compile(&source, &node, rule, "acme-card.html.twig") {
                 Ok(edits) => edits,
                 Err(error) if error.is_unsafe() => {
                     total.2 += 1;

@@ -192,6 +192,9 @@ pull request when you run the following step.
 - run: shopware-lsp check src
 ```
 
+The exit code is 1 when an error is found. Use `--fail-on warning` to be
+stricter, or `--fail-on off` to only report.
+
 Commands that change files preview a diff and write only when asked. Run
 `shopware-lsp help` for every command, and see the
 [CLI reference](docs/reference.md#command-line-interface) for what `check`

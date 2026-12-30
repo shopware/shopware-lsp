@@ -91,7 +91,7 @@
       "additionalProperties": false,
       "properties": {
         "severity": { "enum": ["hint", "information", "warning", "error"] },
-        "failOn": { "$ref": "#/$defs/ruleSeverity" }
+        "failOn": { "$ref": "#/$defs/ruleSeverity", "default": "error" }
       }
     }
   },

@@ -11,6 +11,7 @@
 pub mod args;
 mod autofix;
 mod cache;
+mod dependencies;
 #[doc(hidden)]
 pub mod edit;
 mod features_read;
@@ -54,9 +55,17 @@ pub struct Options {
     pub version: String,
     pub license: String,
     pub third_party_notices: String,
-    /// The checkout of the GitHub Actions job the command runs in
-    /// (`GITHUB_WORKSPACE`, possibly empty); `None` outside of one.
-    pub github_workspace: Option<String>,
+    /// The GitHub Actions job the command runs in; `None` outside of one.
+    pub github: Option<GithubJob>,
+}
+
+/// What a GitHub Actions job says about itself; either may be empty.
+#[derive(Debug, Clone, Default)]
+pub struct GithubJob {
+    /// The directory annotation paths are relative to (`GITHUB_WORKSPACE`).
+    pub workspace: String,
+    /// The `owner/name` the workflow runs for (`GITHUB_REPOSITORY`).
+    pub repository: String,
 }
 
 /// Cancellation shared by a command and its session. Children

@@ -70,6 +70,10 @@ fn parse_statement(p: &mut P<'_>) {
         parse_if_statement(p);
     } else if at_keyword(p, &["for", "while", "switch", "with"]) {
         parse_conditional_block(p);
+    } else if at_keyword(p, &["case"])
+        || at_keyword(p, &["default"]) && next_non_trivia_text(p) == ":"
+    {
+        parse_switch_label(p);
     } else if at_keyword(p, &["try"]) {
         parse_try_statement(p);
     } else if at_keyword(p, &["do"]) {
@@ -124,6 +128,37 @@ fn parse_conditional_block(p: &mut P<'_>) {
     p.bump();
     parse_control_condition(p);
     parse_statement_body(p);
+    p.complete(statement, JS_EXPRESSION_STATEMENT);
+}
+
+/// `case value:` or `default:`. The statements after it are siblings. The
+/// value stays plain tokens apart from its strings: an expression would read
+/// the colon as the start of a type annotation.
+fn parse_switch_label(p: &mut P<'_>) {
+    let statement = p.start();
+    p.bump();
+    let mut nested = 0u32;
+    while !p.at_end() && !p.at(TK_SEMICOLON) && (nested > 0 || !p.at(TK_CLOSE_BRACE)) {
+        if p.at(TK_COLON) && nested == 0 {
+            p.bump();
+            // `case value: { … }`: an expression would read the block as an
+            // object.
+            if p.at(TK_OPEN_BRACE) {
+                parse_block(p);
+            }
+            break;
+        }
+        if p.at(TK_STRING) || p.at(TK_TEMPLATE) {
+            parse_string(p);
+            continue;
+        }
+        if p.at(TK_OPEN_PAREN) || p.at(TK_OPEN_BRACKET) || p.at(TK_OPEN_BRACE) {
+            nested += 1;
+        } else if p.at(TK_CLOSE_PAREN) || p.at(TK_CLOSE_BRACKET) || p.at(TK_CLOSE_BRACE) {
+            nested = nested.saturating_sub(1);
+        }
+        p.bump();
+    }
     p.complete(statement, JS_EXPRESSION_STATEMENT);
 }
 
