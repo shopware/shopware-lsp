@@ -3243,6 +3243,7 @@ name = "swlsp-bench"
 version = "0.1.0"
 dependencies = [
  "codspeed-criterion-compat",
+ "mimalloc",
  "serde_json",
  "swlsp-admin",
  "swlsp-app",

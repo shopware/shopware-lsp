@@ -15,6 +15,7 @@ on:
       - '.github/actions/setup-rust/**'
       - '.github/workflows/actions.lock'
       - '.github/workflows/codspeed.yml'
+      - '.github/runs-on.yml'
   pull_request:
     branches: [ main, feat/next-gen ]
     paths: *benchmark-paths
@@ -31,7 +32,11 @@ jobs:
   benchmarks:
     name: Benchmarks
     if: ${{ github.repository == 'shopware/shopware-lsp' }}
-    runs-on: codspeed-macro
+    # Simulation counts instructions and cache misses, so results do not depend
+    # on the EC2 host. Walltime does: threads, page mappings and file access are
+    # 12-25% slower on some m8g hosts. Keep the architecture fixed, because
+    # another one executes other instructions.
+    runs-on: runs-on=${{ github.run_id }}/cpu=4/family=m8g.xlarge/image=ubuntu24-full-arm64/extras=s3-cache/spot=price-capacity-optimized
     timeout-minutes: 30
     env:
       CARGO_CODSPEED_VERSION: '6.0.0'
@@ -40,34 +45,25 @@ jobs:
       id-token: write # required for OIDC authentication with CodSpeed
 
     steps:
+      - name: Set up RunsOn Magic Cache
+        uses: runs-on/action@v2.7.1
+
       - name: Checkout code
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl mold
-          case "$(uname -m)" in
-            x86_64)  rustflags_var=CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
-            aarch64) rustflags_var=CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
-            *)       rustflags_var="" ;;
-          esac
-          if [ -n "$rustflags_var" ]; then
-            echo "${rustflags_var}=-C linker-features=-lld -C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
-          fi
-          if [ -x "$HOME/.cargo/bin/rustup" ]; then
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          elif ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
-
       - name: Set up Rust
         uses: $/.github/actions/setup-rust
         with:
           cache-key: codspeed
+          # Backed by RunsOn S3 Magic Cache (no 10 GB GitHub quota cap), so
+          # save a fresh target tree per main commit and let PRs restore their
+          # base commit's compiled workspace crates directly.
+          primary-key: mbx-codspeed-v4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: |
+            mbx-codspeed-v4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*') }}-
+            mbx-codspeed-v4-${{ runner.os }}-${{ runner.arch }}-
 
       # Reuse the tool independently of Cargo.lock changes.
       - name: Restore cargo-codspeed
@@ -83,10 +79,13 @@ jobs:
 
       - name: Build the benchmarks
         # Only swlsp-bench defines benchmarks.
-        run: mbx codspeed build -m walltime -p swlsp-bench
+        run: mbx codspeed build -m simulation -p swlsp-bench
 
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@v5.6.0
+        env:
+          # Keep benchmark tempdirs and SQLite databases in RAM.
+          TMPDIR: /dev/shm
         with:
-          mode: walltime
-          run: mbx codspeed run -m walltime -p swlsp-bench
+          mode: simulation
+          run: mbx codspeed run -m simulation -p swlsp-bench

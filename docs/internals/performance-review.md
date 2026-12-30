@@ -108,8 +108,9 @@ and `shopware-lsp check src/Core/Checkout` reports identical diagnostics in
   parser throughput and PHP parsing, binding, and semantic analysis on
   `crates/bench/data/01.php`, indexing, diagnostics, and editor requests on
   generated projects. Run it locally with `cargo bench -p swlsp-bench`,
-  or with `cargo codspeed build -m walltime -p swlsp-bench && cargo codspeed run -m walltime -p swlsp-bench`
-  as CI does.
+  or with `cargo codspeed build -m walltime -p swlsp-bench && cargo codspeed run -m walltime -p swlsp-bench`.
+  CI uses `simulation` instead of `walltime`: it counts user-space work only,
+  without system calls or gains from parallel threads.
 - `scripts/bench/lsp_bench.py` drives a server binary over stdio with a fixed
   request mix on a real checkout and records index time, RSS, and per-request
   latency; `scripts/bench/compare.py` diffs two runs.
