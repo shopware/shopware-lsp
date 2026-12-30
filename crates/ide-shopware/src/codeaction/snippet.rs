@@ -140,9 +140,11 @@ impl ActionProvider for SnippetCopyCodeActionProvider {
 }
 
 fn is_shopware_snippet_json(uri: &str) -> bool {
-    let path = lowercase(&swlsp_uriutil::filepath::to_slash(uri));
-    path.contains("/resources/snippet/")
-        || path.contains("/resources/app/administration/") && path.contains("/snippet/")
+    let path = swlsp_uriutil::filepath::to_slash(uri);
+    let lower = lowercase(&path);
+    lower.contains("/resources/snippet/")
+        || lower.contains("/resources/app/administration/") && lower.contains("/snippet/")
+        || swlsp_snippet::is_admin_snippet_file(&path)
 }
 
 fn json_pair_key(pair: &SyntaxNode) -> String {
