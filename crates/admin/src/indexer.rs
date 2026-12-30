@@ -365,13 +365,13 @@ impl AdminComponentIndexer {
                 &parse_override_blocks(&tree.root(), file.line_index()),
                 |block| block.name.clone(),
             ));
-            prepared.passed_props = Some(parse_passed_props(&tree.root(), file.source()));
-            let usages = parse_admin_twig_usages_with_source(
+            let (usages, passed_props) = parse_admin_twig_template(
                 &tree.root(),
-                Some(file.source()),
+                file.source(),
                 file_path,
                 file.line_index(),
             );
+            prepared.passed_props = Some(passed_props);
             self.save_usages(&mut prepared, usages);
             return prepared;
         }

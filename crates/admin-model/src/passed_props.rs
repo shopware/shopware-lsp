@@ -32,52 +32,46 @@ pub struct VuePassedPropAlias {
 }
 
 /// The passed props of a template by the tag name of the component.
-pub fn parse_passed_props(root: &SyntaxNode, content: &str) -> BTreeMap<String, VuePassedProps> {
-    let mut result: BTreeMap<String, VuePassedProps> = BTreeMap::new();
-    let mut scopes: Option<(Vec<TwigVueBinding>, Vec<TwigScopedSlot>)> = None;
-    for node in twigquery::iterate_nodes(root, &[twigsyntax::HTML_STARTING_TAG]) {
-        let Some(tag) = twigast::HtmlStartingTag::cast(node) else {
+pub type TemplatePassedProps = BTreeMap<String, VuePassedProps>;
+
+/// Adds what one starting tag passes. `bindings` and `slots` are those of the
+/// whole template.
+pub(crate) fn collect_passed_props(
+    result: &mut TemplatePassedProps,
+    tag: &twigast::HtmlStartingTag,
+    bindings: &[TwigVueBinding],
+    slots: &[TwigScopedSlot],
+) {
+    let Some(component) = tag.name().filter(|name| is_component_tag(name.text())) else {
+        return;
+    };
+    for attribute in tag.attributes() {
+        let Some(name) = bound_prop(&attribute) else {
             continue;
         };
-        let Some(component) = tag.name().filter(|name| is_component_tag(name.text())) else {
+        let Some((value, range)) = static_html_attribute_value_range(&attribute) else {
             continue;
         };
-        for attribute in tag.attributes() {
-            let Some(name) = bound_prop(&attribute) else {
-                continue;
-            };
-            let Some((value, range)) = static_html_attribute_value_range(&attribute) else {
-                continue;
-            };
-            if is_value_literal(&value) {
-                continue;
-            }
-            let (bindings, slots) = scopes.get_or_insert_with(|| {
-                (
-                    twig_vue_for_bindings(root, content),
-                    twig_scoped_slots(root),
-                )
-            });
-            let offset = u32::from(range.start());
-            let mut visible = twig_vue_bindings_at_offset_impl(bindings, offset);
-            let slots = twig_scoped_slots_at_offset_impl(slots, offset);
-            let aliases = passed_aliases(&value, &mut visible, &slots);
-            let (expression, aliases) = match aliases {
-                Some(aliases) => (value, aliases),
-                None => Default::default(),
-            };
-            let passed = VuePassedProp {
-                name,
-                expression,
-                aliases,
-            };
-            let props = &mut result.entry(component.text().to_owned()).or_default().props;
-            if !props.contains(&passed) {
-                props.push(passed);
-            }
+        if is_value_literal(&value) {
+            continue;
+        }
+        let offset = u32::from(range.start());
+        let mut visible = twig_vue_bindings_at_offset_impl(bindings, offset);
+        let slots = twig_scoped_slots_at_offset_impl(slots, offset);
+        let (expression, aliases) = match passed_aliases(&value, &mut visible, &slots) {
+            Some(aliases) => (value, aliases),
+            None => Default::default(),
+        };
+        let passed = VuePassedProp {
+            name,
+            expression,
+            aliases,
+        };
+        let props = &mut result.entry(component.text().to_owned()).or_default().props;
+        if !props.contains(&passed) {
+            props.push(passed);
         }
     }
-    result
 }
 
 fn bound_prop(attribute: &twigast::HtmlAttribute) -> Option<String> {
@@ -142,7 +136,8 @@ mod tests {
 
     fn passed(source: &str) -> Vec<(String, String, String, Vec<String>)> {
         let root = swlsp_parser_twig::parse(source).root();
-        parse_passed_props(&root, source)
+        parse_admin_twig_template(&root, source, "", &LineIndex::new(source))
+            .1
             .into_iter()
             .flat_map(|(component, passed)| {
                 passed.props.into_iter().map(move |prop| {
