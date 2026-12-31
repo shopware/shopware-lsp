@@ -1095,7 +1095,11 @@ fn php_import_alias_conflict(root: &SyntaxNode, current: &SyntaxNode, alias: &st
 
 /// The source range of `target` inside a `use` declaration, including a leading
 /// backslash.
-fn php_use_target_range(declaration: &SyntaxNode, target: &str, source: &str) -> Option<TextRange> {
+pub(super) fn php_use_target_range(
+    declaration: &SyntaxNode,
+    target: &str,
+    source: &str,
+) -> Option<TextRange> {
     if target.is_empty() {
         return None;
     }

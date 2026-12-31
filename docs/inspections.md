@@ -51,7 +51,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.decoration`](#shopwaredecoration) | php | 1 |
 | [`shopware.entity_snapshot`](#shopwareentity_snapshot) | json | 7 |
 | [`shopware.javascript.debug_output`](#shopwarejavascriptdebug_output) | javascript | 1 |
-| [`shopware.migration.announced`](#shopwaremigrationannounced) | php | 13 |
+| [`shopware.migration.announced`](#shopwaremigrationannounced) | php | 15 |
 | [`shopware.migration.api`](#shopwaremigrationapi) | php | 6 |
 | [`shopware.migration.behavior`](#shopwaremigrationbehavior) | php | 12 |
 | [`shopware.migration.cookie_provider`](#shopwaremigrationcookie_provider) | php | 1 |
@@ -1463,13 +1463,15 @@ Languages: javascript. Domain: `shopware`.
 
 ## `shopware.migration.announced`
 
-Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, return and property types that are widened, and classes that get another parent class.
+Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, return and property types that are widened, classes that get another parent class or an experimental successor, and exceptions that are no longer thrown.
 
 Languages: php. Domain: `shopware.migrations`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
 | `shopware.migration.announced.abstract` | warning | yes |
+| `shopware.migration.announced.exception` | warning | yes |
+| `shopware.migration.announced.experimental` | hint | yes |
 | `shopware.migration.announced.final` | warning | yes |
 | `shopware.migration.announced.hierarchy` | warning | yes |
 | `shopware.migration.announced.internal` | warning | yes |
@@ -1487,6 +1489,18 @@ Languages: php. Domain: `shopware.migrations`.
 
 - Fix: Implement the method in the subclass now; an implementation is valid before and after the change.
 - Exceptions: A subclass that inherits an implementation from a class in between is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
+
+### Rule `shopware.migration.announced.exception`
+
+- Fix: Handle what the method does instead: catch the announced exception as well as the current one, or check the returned value when it stops throwing.
+- Exceptions: Only a catch of exactly the exception that goes away is reported, inside the function with the call. It is read from @throws or the description of the change. A try that also catches the announced exceptions, or \Throwable, is not reported.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
+
+### Rule `shopware.migration.announced.experimental`
+
+- Fix: Nothing has to change yet. Avoid building more on the class, and move to the named successor once Shopware declares it stable.
+- Exceptions: A hint, shown once per file: at the import, or else at the first use.
 - Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
 ### Rule `shopware.migration.announced.final`

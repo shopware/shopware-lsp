@@ -6,6 +6,8 @@
 //! attribute is made. They are the checks of phpstan-shopware's
 //! future-compatibility rules, read from the same attributes.
 
+mod exceptions;
+mod experimental;
 mod hierarchy;
 
 use std::collections::HashSet;
@@ -50,6 +52,8 @@ pub(super) const PROPERTY_TYPE_CODE: &str = "shopware.migration.announced.proper
 pub(super) const PROPERTY_REDECLARED_CODE: &str =
     "shopware.migration.announced.property.redeclared";
 pub(super) const TYPE_WIDENED_CODE: &str = "shopware.migration.announced.type.widened";
+pub(super) const EXCEPTION_CODE: &str = "shopware.migration.announced.exception";
+pub(super) const EXPERIMENTAL_CODE: &str = "shopware.migration.announced.experimental";
 pub(super) const HIERARCHY_CODE: &str = "shopware.migration.announced.hierarchy";
 
 /// The property changes a redeclaration cannot follow.
@@ -112,6 +116,7 @@ impl ShopwareMigrationAnalyzer {
             run.check_class(&class);
         }
         run.check_hierarchy_changes(ctx);
+        run.check_experimental_replacements(ctx, document.source());
         let widened = std::mem::take(&mut run.widened);
         let mut problems = run.problems;
         if !widened.is_empty() && !ctx.is_cancelled() {
@@ -618,6 +623,12 @@ impl Run<'_> {
                         &format!("Shopware {label}: ${parameter} of {symbol} requires"),
                     );
                 }
+                "exceptionchange" => self.check_exception_change(
+                    node,
+                    method,
+                    attribute,
+                    &format!("Shopware {label}: {symbol}"),
+                ),
                 "returntypewidening" => {
                     let current = if method.return_type.is_unknown() {
                         &method.native_type

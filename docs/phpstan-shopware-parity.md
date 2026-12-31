@@ -100,6 +100,8 @@ Shopware's own packages may keep using what becomes internal.
 | `BecomesReadonly`, `PropertyTypeNarrowing`, `PropertyTypeWidening`, private `VisibilityChange` | `propertyRedeclaration` | `shopware.migration.announced.property.redeclared` |
 | `ReturnTypeWidening`, `PropertyTypeWidening` | none; see type extensions | `shopware.migration.announced.type.widened` |
 | `ClassHierarchyChange` with a `newParentClass` | none | `shopware.migration.announced.hierarchy`, with a quick fix for `EntitySearchResult` |
+| `ExceptionChange` | none | `shopware.migration.announced.exception` |
+| `ExperimentalReplacement` | none | `shopware.migration.announced.experimental`, as a hint |
 | `NewOptionalParameter` | `missingNewOptionalParameterInOverride` | `shopware.migration.declaration.parameter.add`, with a quick fix |
 | `ParameterTypeWidening` | `parameterTypeWideningInOverride` | `shopware.migration.declaration.type`, with a quick fix |
 | `ReturnTypeNarrowing` | `returnTypeNarrowingInOverride` | `shopware.migration.declaration.type`, with a quick fix |
@@ -126,6 +128,14 @@ no longer extends `EntityCollection`, so a search result passed to an
 `EntityCollection` parameter throws a `TypeError`. The quick fix adds
 `->getEntities()`. A change announced without `newParentClass` is not
 checked, because the attribute only describes it in prose.
+
+`ExceptionChange` is checked where a `try` around the call catches exactly the
+exception that goes away, as named by `@throws` or the description of the
+change. A `try` that also catches the announced exceptions is left alone.
+
+`ExperimentalReplacement` marks classes whose successor is not stable yet, such
+as Shopware's document classes. Nothing has to change now, so the hint appears
+once per file, at the import, and names the successor.
 
 ## Type extensions
 
