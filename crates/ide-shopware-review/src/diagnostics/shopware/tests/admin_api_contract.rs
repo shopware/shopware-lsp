@@ -67,6 +67,14 @@ class SwagController
 
         return $this->service->forward($data);
     }}
+
+    #[Route(path: '/api/_action/swag/upload', name: 'api.action.swag.upload', methods: ['POST'])]
+    public function upload(Request $request): JsonResponse
+    {{
+        $name = $request->query->getString('fileName', '');
+
+        return $this->service->upload($request, $name);
+    }}
 }}"
     );
     let php = PhpIndex::open(cache.path().join("php"), None).unwrap();
@@ -131,6 +139,11 @@ class SwagApiService extends ApiService {
     // The controller hands the bag on: any key may be read.
     forward() {
         return this.httpClient.post('/_action/swag/forward', { other: 1 });
+    }
+
+    // The controller hands the request on: any query key may be read.
+    upload(data) {
+        return this.httpClient.post('/_action/swag/upload', data, { params: { extension: 'png' } });
     }
 
     // A resolver of its own takes a request of another form.

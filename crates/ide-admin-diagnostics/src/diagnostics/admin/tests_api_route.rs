@@ -118,7 +118,7 @@ const SERVICE: &str = r"class SwagApiService extends ApiService {
         this.httpClient.get(name);
         this.httpClient.get(`${name}/run`);
         this.httpClient.get('/_action/' + name);
-        this.httpClient.get(`${this.getApiBasePath(id)}/unknown`);
+        this.httpClient.get(`${this.getApiBasePath(id, name)}/status`);
         this.httpClient.get('https://example.com/_action/unknown');
         other.get('/_action/unknown');
     }
@@ -126,6 +126,7 @@ const SERVICE: &str = r"class SwagApiService extends ApiService {
     unknown() {
         this.httpClient.get({|admin.api.route-not-found:'/_action/swag/unknown'|});
         this.httpClient.get({|admin.api.route-not-found:'/_info/unknown'|});
+        this.httpClient.get({|admin.api.route-not-found:`${this.getApiBasePath(id)}/unknown`|});
         client.httpClient.get({|admin.api.route-not-found:`/_action/swag/${id}/unknown`|});
         this.httpClient.get({|admin.api.route-not-found:`/${this.apiEndpoint}/gone`|});
     }
@@ -148,6 +149,7 @@ fn admin_requests_are_matched_against_the_declared_routes() {
             "The route /api/_action/swag/run answers POST, not DELETE",
             "No Admin API route answers GET /api/_action/swag/unknown",
             "No Admin API route answers GET /api/_info/unknown",
+            "No Admin API route answers GET /api/_action/swag/{…}/unknown",
             "No Admin API route answers GET /api/_action/swag/{…}/unknown",
             "No Admin API route answers GET /api/_action/swag/gone",
         ]

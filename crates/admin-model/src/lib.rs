@@ -77,6 +77,7 @@ macro_rules! string_enum {
     };
 }
 
+mod api_request_syntax;
 mod application_container_syntax;
 mod attrs_fallthrough;
 mod builtin_directives;
@@ -132,6 +133,7 @@ mod vue_scope_inference;
 mod vue_scope_members;
 mod vue_scope_types;
 
+pub use api_request_syntax::*;
 #[allow(unused_imports)]
 pub use application_container_syntax::*;
 #[allow(unused_imports)]

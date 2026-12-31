@@ -160,6 +160,13 @@ impl VueTypeResolver<'_> {
             // A function returning a service is declared as that service.
             return Some(self.resolve_declaration(value, function.trim(), &[]));
         }
+        if name == API_RESPONSE_TYPE {
+            return Some(
+                self.index
+                    .with_api_responses(value)
+                    .and_then(|response| self.resolve(&response.type_)),
+            );
+        }
         if (name == "Pick" || name == "Omit") && arguments.len() == 2 {
             return Some(self.resolve_pick_or_omit(value, name, arguments));
         }

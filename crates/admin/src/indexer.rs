@@ -62,6 +62,7 @@ pub struct AdminComponentIndexer {
     /// Component names by normalized definition path for one catalog view.
     pub(crate) definition_paths: std::sync::Mutex<Option<DefinitionPathIndex>>,
     pub(crate) entity_schema: EntitySchemaSource,
+    pub(crate) api_responses: ApiResponseSource,
 }
 
 #[derive(Debug)]
@@ -193,6 +194,7 @@ impl AdminComponentIndexer {
             merged_components: std::sync::Mutex::default(),
             definition_paths: std::sync::Mutex::default(),
             entity_schema: EntitySchemaSource::default(),
+            api_responses: ApiResponseSource::default(),
         };
         let mut repos: HashMap<u128, u16> = HashMap::new();
         fn hydrate<T>(
@@ -1446,6 +1448,7 @@ impl swlsp_store::Revisioned for AdminComponentIndexer {
         .iter()
         .sum::<u64>()
             + self.entity_schema_revision()
+            + self.api_responses_revision()
             + self
                 .live_revision
                 .load(std::sync::atomic::Ordering::Acquire)

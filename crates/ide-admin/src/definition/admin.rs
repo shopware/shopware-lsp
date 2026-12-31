@@ -14,6 +14,7 @@ use swlsp_language::LanguageId;
 use swlsp_lsp::{Context, DefinitionRequest, GotoDefinitionProvider, effective_syntax_language};
 use swlsp_lsp_protocol::{self as protocol, Location, Position, Range};
 use swlsp_parser_js::query as jsquery;
+use swlsp_parser_php::query as phpquery;
 use swlsp_parser_twig::query as twigquery;
 use swlsp_parser_twig::syntax::{TWIG_ACCESSOR, TWIG_VAR};
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, SyntaxToken};
@@ -653,9 +654,13 @@ impl AdminDefinitionProvider {
             && let Ok(Some(access)) = self.admin.resolve_member_access(&path, node)
             && let Some(member) = access.member()
             && !member.definition_path.is_empty()
-            && member.definition_line > 0
         {
-            return vec![member_definition_location(member)];
+            if member.definition_line > 0 {
+                return vec![member_definition_location(member)];
+            }
+            if let Some(field) = response_field_location(member) {
+                return vec![field];
+            }
         }
         if admin::is_service_reference(node) {
             return self.service_definition(&jsquery::string_value(node));
@@ -1186,6 +1191,29 @@ fn emitted_event_definition(owners: &[VueComponent], name: &str) -> Vec<Location
         }
     }
     locations
+}
+
+/// The `'name' => …` in the controller a response field comes from, when it
+/// is the only one there.
+fn response_field_location(member: &admin::TwigVueMember) -> Option<Location> {
+    if !member.definition_path.ends_with(".php") {
+        return None;
+    }
+    let source = std::fs::read_to_string(&member.definition_path).ok()?;
+    let mut keys = phpquery::arrays(&swlsp_parser_php::parse(&source).root())
+        .iter()
+        .flat_map(phpquery::array_items)
+        .filter_map(|item| phpquery::array_item_key(&item))
+        .filter(|key| phpquery::string_value(key) == member.name)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let key = keys.next().filter(|_| keys.next().is_none())?;
+    let start = usize::from(key.range_trimmed_trivia().start());
+    let line = source[..start].matches('\n').count() + 1;
+    Some(line_location(
+        &member.definition_path,
+        u32::try_from(line).ok()?,
+    ))
 }
 
 fn member_definition_location(member: &admin::TwigVueMember) -> Location {

@@ -104,8 +104,12 @@ parameter that an action writes to it. A getter without one gets the type of the
 **Services** offer the members of the class or object behind them, in `this.mediaService.` as well as
 in `Shopware.Service('mediaService').`. Your own services work too when they are registered with
 `addServiceProvider`. A method has the type it declares or that is evident from its code, such as
-`this.httpClient.get<Item>(url)`. The fields of an API response are only known when the service
-states its type. Inside a class, `this.` offers the members of the class and of those it extends.
+`this.httpClient.get<Item>(url)`. When nothing in the code says what an API request answers, the
+type comes from the PHP controller of the route: `new JsonResponse(['total' => $total])` offers
+`total` after `(await this.reportService.load()).`, and `userService.getUser()` answers the `user`
+entity. Go to definition on such a field opens the controller. Files, empty responses and data
+the PHP code gives no type for stay unknown. Inside a class, `this.` offers the members of the
+class and of those it extends.
 
 **Variables** keep the type of their value: `const order = await this.orderRepository.get(id)`.
 For a `let` variable, the assignments before the cursor count. When several are possible, such as

@@ -410,6 +410,19 @@ fn service_method_signature(method: &SyntaxNode) -> String {
     let Some((parameters, mut return_type)) = vue_method_header(&text) else {
         return String::new();
     };
+    // `@returns {Promise<T>}` of a generic JSDoc block says nothing either.
+    let stated = if return_type.is_empty() {
+        vue_method_return_type(method, None)
+    } else {
+        return_type.clone()
+    };
+    if says_nothing(&stated)
+        && let Some(known) = vue_method_return_expressions(method)
+            .iter()
+            .find_map(|value| returned_promise(value, method))
+    {
+        return_type = known;
+    }
     if return_type.is_empty() {
         let promise = |type_: &str| type_.starts_with("Promise<") || type_ == "Promise";
         return_type = vue_method_return_type(method, None);
@@ -421,7 +434,7 @@ fn service_method_signature(method: &SyntaxNode) -> String {
             } else if return_type.is_empty() {
                 return_type = returned
                     .iter()
-                    .find_map(|value| returned_promise(value))
+                    .find_map(|value| returned_promise(value, method))
                     .unwrap_or_else(|| "unknown".to_owned());
             }
         }
@@ -436,6 +449,14 @@ fn service_method_signature(method: &SyntaxNode) -> String {
     format!("({parameters}) => {return_type}")
 }
 
+fn says_nothing(return_type: &str) -> bool {
+    let value = admin_type_generic_inner(return_type, "Promise");
+    matches!(
+        value.as_deref().unwrap_or(return_type).trim(),
+        "T" | "any" | "*" | "unknown" | "Promise" | "Object" | "object"
+    )
+}
+
 /// What an HTTP request resolves to when nothing reads the response first.
 fn http_response(data: &str) -> String {
     format!(
@@ -444,8 +465,8 @@ fn http_response(data: &str) -> String {
     )
 }
 
-/// The type of an expression that is evidently a promise.
-fn returned_promise(expression: &str) -> Option<String> {
+/// The type of an expression that is evidently a promise, returned by `method`.
+fn returned_promise(expression: &str, method: &SyntaxNode) -> Option<String> {
     let unknown = "Promise<unknown>".to_owned();
     if expression.starts_with("new Promise") || expression.starts_with("Promise.") {
         return Some(unknown);
@@ -474,20 +495,72 @@ fn returned_promise(expression: &str) -> Option<String> {
     {
         segments.pop();
     }
-    let data = arguments.first().map_or("unknown", String::as_str);
+    let data = |handled: bool| {
+        let stated = arguments
+            .first()
+            .filter(|type_| !matches!(type_.as_str(), "any" | "unknown" | "$TSFixMe"));
+        stated
+            .cloned()
+            .or_else(|| api_response_type(method, handled))
+            .unwrap_or_else(|| "unknown".to_owned())
+    };
     match segments.last() {
         Some(last) if last.name == "then" => {
-            // `.then((response) => ApiService.handleResponse(response))`
-            let reads_data = last.arguments.contains("handleResponse")
-                || last.arguments.trim_end().ends_with(".data");
-            if request.is_some() && segments.len() == 2 && reads_data {
-                return Some(format!("Promise<{data}>"));
+            if request.is_some()
+                && segments.len() == 2
+                && let Some(read) = read_response(&last.arguments)
+            {
+                let type_ = match read {
+                    ReadResponse::As(type_) => type_,
+                    ReadResponse::Handled => data(true),
+                    ReadResponse::Data => data(false),
+                };
+                return Some(format!("Promise<{type_}>"));
             }
             Some(format!("Promise<{}>", callback_result(&last.arguments)))
         }
-        Some(_) if request.is_some() && segments.len() == 1 => Some(http_response(data)),
+        Some(_) if request.is_some() && segments.len() == 1 => Some(http_response(&data(false))),
         _ => (segments.len() < handled).then_some(unknown),
     }
+}
+
+/// How a callback hands on the response it is given.
+enum ReadResponse {
+    /// `response.data`
+    Data,
+    /// `ApiService.handleResponse(response)`
+    Handled,
+    /// Either of them with a type.
+    As(String),
+}
+
+/// What `callback` makes of a response; `None` when it does anything else.
+fn read_response(callback: &str) -> Option<ReadResponse> {
+    let body = callback.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ';' | '}'));
+    if callback.matches("return ").count() > 1 {
+        return None;
+    }
+    if let Some(type_) = body
+        .rsplit_once(".data as ")
+        .map(|(_, type_)| type_.trim())
+        .filter(|type_| !type_.is_empty())
+    {
+        // The trimmed braces can belong to the type.
+        return (!type_.contains('{')).then(|| ReadResponse::As(type_.to_owned()));
+    }
+    if body.ends_with(".data") {
+        return Some(ReadResponse::Data);
+    }
+    let start = body.rfind("handleResponse")?;
+    let (call, types) = without_type_arguments(&body[start..]);
+    let read = !call.contains(';')
+        && (call == "handleResponse"
+            || call.starts_with("handleResponse(") && call.ends_with(')')
+            || call.starts_with("handleResponse.bind("));
+    read.then(|| match types.into_iter().next() {
+        Some(type_) => ReadResponse::As(type_),
+        None => ReadResponse::Handled,
+    })
 }
 
 /// `client.get<T>(url)` without its type arguments, and those.

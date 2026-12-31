@@ -11,6 +11,7 @@ mod precedence {
 mod tests {
     mod support;
 
+    mod admin_api_responses_test;
     mod admin_entity_fields_test;
     mod admin_service_types_test;
     mod admin_store_fields_test;

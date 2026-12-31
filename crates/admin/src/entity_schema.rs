@@ -52,9 +52,10 @@ impl AdminComponentIndexer {
     }
 
     /// Drops effective components whose member types were inferred from
-    /// entity fields that have changed since.
+    /// entity fields or Admin API routes that have changed since.
     pub(crate) fn follow_entity_schema(&self) {
-        let revision = self.entity_schema_revision();
+        // Both only grow, so the sum changes with either of them.
+        let revision = self.entity_schema_revision() + self.api_responses_revision();
         let applied = &self.entity_schema.applied;
         if applied.swap(revision, std::sync::atomic::Ordering::AcqRel) != revision {
             self.invalidate_template_component_cache();
