@@ -510,7 +510,18 @@ impl Run<'_> {
         };
         values
             .iter()
-            .flat_map(|value| self.expression_strings(Some(value)))
+            .flat_map(|value| {
+                let verbs = self.expression_strings(Some(value));
+                if !verbs.is_empty() {
+                    return verbs;
+                }
+                // `Request::METHOD_GET` says it without the class at hand.
+                let text = value.text().to_string();
+                text.trim()
+                    .rsplit_once("::METHOD_")
+                    .map(|(_, verb)| vec![verb.to_owned()])
+                    .unwrap_or_default()
+            })
             .map(|verb| swlsp_textutil::uppercase(&verb))
             .collect()
     }

@@ -2,6 +2,7 @@
 
 use swlsp_textutil::{lowercase_char, uppercase_first};
 
+use super::client::CLIENT_TAG;
 use super::shape::{Shape, is_identifier};
 use crate::diagnostics::{ApiAction, ApiController};
 
@@ -103,6 +104,14 @@ impl Types {
         text
     }
 
+    /// The aliases with their declarations.
+    pub(crate) fn sources(&self) -> Vec<(String, String)> {
+        self.aliases
+            .iter()
+            .map(|(name, text)| (name.clone(), format!("export type {name} = {text};\n")))
+            .collect()
+    }
+
     pub(crate) fn source(&self) -> String {
         self.aliases
             .iter()
@@ -159,11 +168,17 @@ impl ServiceNames {
     }
 }
 
-pub(crate) fn service_source(controller: &ApiController, flavour: Flavour) -> String {
-    let names = ServiceNames::of(controller);
+/// The service of `controllers`, named after the first.
+pub(crate) fn service_source(controllers: &[ApiController], flavour: Flavour) -> String {
+    let Some(first) = controllers.first() else {
+        return String::new();
+    };
+    let names = ServiceNames::of(first);
     let mut types = Types::default();
     let methods = methods_source(
-        &controller.actions,
+        controllers
+            .iter()
+            .flat_map(|controller| &controller.actions),
         flavour,
         Style::TYPESCRIPT,
         &mut types,
@@ -185,12 +200,21 @@ pub(crate) fn service_source(controller: &ApiController, flavour: Flavour) -> St
     }
     source.push_str(&types.source());
     source.push_str(&format!(
-        "/**\n * Gateway to the Admin API actions of {controller}.\n */\n\
+        "/**\n * Gateway to the Admin API actions of {controller}.\n *\n \
+         *{tags}\n */\n\
          export default class {class} extends ApiService {{\n    \
          constructor(httpClient: HttpClient, loginService: LoginService, apiEndpoint = '{endpoint}') {{\n        \
          super(httpClient, loginService, apiEndpoint);\n        \
          this.name = '{service}';\n    }}\n\n{methods}}}\n",
-        controller = controller.class_name,
+        controller = match controllers {
+            [controller] => controller.class_name.as_str(),
+            _ => "these controllers",
+        },
+        tags = controllers
+            .iter()
+            .map(|controller| format!(" {CLIENT_TAG} {}", controller.qualified_name))
+            .collect::<Vec<_>>()
+            .join("\n *"),
         class = names.class,
         endpoint = names.endpoint,
         service = names.service,
@@ -209,7 +233,6 @@ pub(crate) fn service_source(controller: &ApiController, flavour: Flavour) -> St
     source
 }
 
-/// Generated methods and the names they got.
 /// How the methods of a service are written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Style {
@@ -227,8 +250,11 @@ impl Style {
     };
 }
 
+/// Generated methods and the names they got.
 pub(crate) struct Methods {
     pub source: String,
+    /// The source of each method.
+    pub sources: Vec<String>,
     pub names: Vec<String>,
 }
 
@@ -243,6 +269,7 @@ pub(crate) fn methods_source<'a>(
 ) -> Methods {
     let mut methods = Methods {
         source: String::new(),
+        sources: Vec::new(),
         names: Vec::new(),
     };
     for action in actions {
@@ -266,9 +293,9 @@ pub(crate) fn methods_source<'a>(
         if !methods.source.is_empty() {
             methods.source.push('\n');
         }
-        methods
-            .source
-            .push_str(&method_source(action, &name, style, types));
+        let source = method_source(action, &name, style, types);
+        methods.source.push_str(&source);
+        methods.sources.push(source);
         methods.names.push(name);
     }
     methods

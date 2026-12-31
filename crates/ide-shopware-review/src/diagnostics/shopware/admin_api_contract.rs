@@ -12,6 +12,9 @@
 //! hands its request on, or reads a key that is not a literal, takes any key
 //! and is not checked.
 //!
+//! A service file tagged `@admin-api-client` with its controller is compared
+//! with what would be generated from it; see [`crate::api_service`].
+//!
 //! The controller is read from disk, once per revision of the PHP index.
 
 use std::collections::HashMap;
@@ -36,18 +39,25 @@ use swlsp_symfony::{Route, RouteIndexer};
 use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt, SyntaxToken, TextRange};
 
 use super::php_api_contract::{ApiAction, ApiController, api_controller};
-use crate::api_service::{Field, Shape, property_key};
+use crate::api_service::{
+    Field, Shape, client_controllers, client_tags, client_update, controller_named, joined,
+    property_key,
+};
 use crate::diagnostics::ProblemAnalyzer;
 
 pub const ADMIN_API_REQUEST_UNKNOWN_KEY_CODE: &str = "admin.api.request-unknown-key";
 pub const ADMIN_API_REQUEST_MISSING_KEY_CODE: &str = "admin.api.request-missing-key";
 pub const ADMIN_API_RESPONSE_TYPE_CODE: &str = "admin.api.response-type";
+pub const ADMIN_API_CLIENT_OUTDATED_CODE: &str = "admin.api.client-outdated";
+pub const ADMIN_API_CLIENT_CONTROLLER_CODE: &str = "admin.api.client-controller";
 
 /// Every code of [`AdminApiContractAnalyzer`].
 pub const ADMIN_API_CONTRACT_CODES: &[&str] = &[
     ADMIN_API_REQUEST_UNKNOWN_KEY_CODE,
     ADMIN_API_REQUEST_MISSING_KEY_CODE,
     ADMIN_API_RESPONSE_TYPE_CODE,
+    ADMIN_API_CLIENT_OUTDATED_CODE,
+    ADMIN_API_CLIENT_CONTROLLER_CODE,
 ];
 
 type Controllers = Arc<Vec<ApiController>>;
@@ -90,6 +100,57 @@ impl AdminApiContractAnalyzer {
         let controllers = Arc::new(read_controllers(php, path).unwrap_or_default());
         memo.1.insert(path.to_owned(), controllers.clone());
         controllers
+    }
+
+    /// A service file that names the controller it is generated from, and
+    /// no longer matches it.
+    fn check_client(&self, document: &TextDocument, root: &SyntaxNode) -> Vec<Problem> {
+        let tags = client_tags(root, document.source());
+        let (Some(first), Some(php)) = (tags.first(), &self.php) else {
+            return Vec::new();
+        };
+        let controllers = match client_controllers(&tags, |name| controller_named(php, name)) {
+            Ok(controllers) => controllers,
+            Err(tag) => {
+                let message = if tag.controller.is_empty() {
+                    "Name the PHP controller this service is generated from".to_owned()
+                } else {
+                    format!("{} is no controller with Admin API actions", tag.controller)
+                };
+                return vec![problem_with(
+                    tag.range,
+                    ADMIN_API_CLIENT_CONTROLLER_CODE,
+                    message,
+                    None,
+                )];
+            }
+        };
+        let names: Vec<&str> = controllers
+            .iter()
+            .map(|controller| controller.class_name.as_str())
+            .collect();
+        let names = joined(&names);
+        let (message, fix) = match client_update(document, &controllers) {
+            Ok(None) => return Vec::new(),
+            Ok(Some(update)) if update.created => (
+                format!("The service is not generated from {names} yet"),
+                Some(format!("Generate from {names}")),
+            ),
+            Ok(Some(update)) => (
+                format!("The service does not match {names}: {}", update.summary()),
+                Some(format!("Update from {names}")),
+            ),
+            Err(error) => (
+                format!("The service cannot be generated from {names}: {error}"),
+                None,
+            ),
+        };
+        vec![problem_with(
+            first.range,
+            ADMIN_API_CLIENT_OUTDATED_CODE,
+            message,
+            fix.map(|title| json!({ "updateClient": title })),
+        )]
     }
 
     /// The action that answers `request`, when one controller method does.
@@ -158,12 +219,15 @@ impl ProblemAnalyzer for AdminApiContractAnalyzer {
         let (Some(index), Some(root)) = (&self.routes, document.root()) else {
             return Ok(Vec::new());
         };
-        if !is_api_request_file(&document.uri) || !document.source().contains("httpClient") {
+        if !is_api_request_file(&document.uri) {
             return Ok(Vec::new());
+        }
+        let mut problems: Vec<Problem> = self.check_client(document, &root);
+        if !document.source().contains("httpClient") {
+            return Ok(problems);
         }
         let routes = index.get_routes_view()?;
         let aliases = type_aliases(&root);
-        let mut problems: Vec<Problem> = Vec::new();
         for call in jsquery::iter_calls(&root, &[]) {
             ctx.check()?;
             let Some(request) = api_request(&call) else {

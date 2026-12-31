@@ -155,7 +155,7 @@ class SwagExampleController
 }}"
     );
     let controller = controller(&source);
-    let generated = service_source(&controller, Flavour::Extension);
+    let generated = service_source(std::slice::from_ref(&controller), Flavour::Extension);
     // The server only creates files its parser reads without errors.
     assert_eq!(swlsp_parser_js::parse(&generated).errors, []);
     assert_eq!(
@@ -193,6 +193,8 @@ export type ExportQuery = {
 
 /**
  * Gateway to the Admin API actions of SwagExampleController.
+ *
+ * @admin-api-client Swag\Example\Controller\SwagExampleController
  */
 export default class SwagExampleApiService extends ApiService {
     constructor(httpClient: HttpClient, loginService: LoginService, apiEndpoint = 'swag-example') {
@@ -298,7 +300,7 @@ class DocumentController
 }}"
     );
     let controller = controller(&source);
-    let generated = service_source(&controller, Flavour::Core);
+    let generated = service_source(std::slice::from_ref(&controller), Flavour::Core);
     assert_eq!(swlsp_parser_js::parse(&generated).errors, []);
     assert_eq!(
         generated,
@@ -319,6 +321,8 @@ export type CreateResponse = {
 
 /**
  * Gateway to the Admin API actions of DocumentController.
+ *
+ * @admin-api-client Swag\Example\Controller\DocumentController
  */
 export default class DocumentApiService extends ApiService {
     constructor(httpClient: HttpClient, loginService: LoginService, apiEndpoint = 'document') {

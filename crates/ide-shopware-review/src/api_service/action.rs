@@ -33,6 +33,9 @@ use swlsp_rewrite::{Builder, CreateFilePlan, DocumentPlan, WorkspacePlan};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_uriutil::{file_uri, filepath as paths};
 
+use super::client::{
+    ClientUpdate, client_controllers, client_tags, client_update, controller_named, replacement,
+};
 use super::generate::{Flavour, ServiceNames, Style, Types, methods_source, service_source};
 use crate::diagnostics::{ApiAction, ApiController, api_controller};
 
@@ -121,6 +124,35 @@ impl ServiceTarget {
             .collect()
     }
 
+    /// The changes that bring a service generated from `controller` in step
+    /// with it.
+    fn update(
+        &self,
+        php: Option<&PhpIndex>,
+        controller: &ApiController,
+    ) -> Result<Option<ClientUpdate>, BoxError> {
+        let Some(document) = self.existing.as_ref().map(|service| &service.document) else {
+            return Ok(None);
+        };
+        let tags = document
+            .root()
+            .map(|root| client_tags(&root, document.source()))
+            .unwrap_or_default();
+        let is_this = |name: &str| name.eq_ignore_ascii_case(&controller.qualified_name);
+        if !tags.iter().any(|tag| is_this(&tag.controller)) {
+            return Ok(None);
+        }
+        // This one as it is in the editor, the others as saved.
+        let controllers = client_controllers(&tags, |name| {
+            if is_this(name) {
+                return Some(controller.clone());
+            }
+            controller_named(php?, name)
+        })
+        .map_err(|tag| format!("{} is no controller with Admin API actions", tag.controller))?;
+        client_update(document, &controllers)
+    }
+
     fn file_name(&self) -> String {
         let path = self
             .existing
@@ -133,7 +165,7 @@ impl ServiceTarget {
 
 #[derive(Clone)]
 pub struct ApiServiceProvider {
-    php_index: Option<PhpIndex>,
+    pub(super) php_index: Option<PhpIndex>,
     extensions: Arc<ExtensionIndexer>,
     requests: Option<Arc<ApiRequestIndex>>,
     host: Option<Arc<dyn WorkspaceEditHost>>,
@@ -338,7 +370,7 @@ impl ApiServiceProvider {
         let Some(service) = &target.existing else {
             plan.creates.push(CreateFilePlan {
                 uri: file_uri(&target.path),
-                content: service_source(&controller, target.flavour),
+                content: service_source(std::slice::from_ref(&controller), target.flavour),
             });
             // The Administration loads its own services by directory.
             if target.flavour == Flavour::Extension {
@@ -359,6 +391,26 @@ impl ApiServiceProvider {
                 methods: methods.names,
             });
         };
+        if request.method.is_empty()
+            && let Some(update) = target.update(self.php_index.as_ref(), &controller)?
+        {
+            let source = service.document.source();
+            let (range, text) = replacement(source, &update.source);
+            let mut builder = Builder::new(source);
+            builder.replace_range(range, text)?;
+            plan.documents.push(DocumentPlan::new(
+                service.document.uri.clone(),
+                service.version,
+                service.document.source_arc().clone(),
+                builder.finish()?,
+            ));
+            return Ok(ApiServiceResponse {
+                edit: Some(host.workspace_edit(ctx, &plan)?),
+                primary_file_uri: service.document.uri.clone(),
+                created: false,
+                methods: [update.added, update.changed].concat(),
+            });
+        }
         let mut missing = target.missing(&controller);
         if !request.method.is_empty() {
             if !controller
@@ -458,8 +510,19 @@ impl ActionProvider for ApiServiceProvider {
                 "",
             )];
         }
-        let missing = target.missing(&controller);
         let file = target.file_name();
+        if selected.is_none()
+            && matches!(
+                target.update(self.php_index.as_ref(), &controller),
+                Ok(Some(_))
+            )
+        {
+            return vec![action(
+                format!("Shopware: Update Administration API service {file}"),
+                "",
+            )];
+        }
+        let missing = target.missing(&controller);
         match selected {
             Some(method) if missing.iter().any(|action| action.method == method) => {
                 vec![action(
@@ -539,7 +602,7 @@ fn import_service(
 }
 
 /// Whether `node` is a class.
-fn is_class(node: &SyntaxNode) -> bool {
+pub(super) fn is_class(node: &SyntaxNode) -> bool {
     node.kind() == JS_FUNCTION
         && node
             .children_with_tokens()
@@ -549,7 +612,7 @@ fn is_class(node: &SyntaxNode) -> bool {
 
 /// Whether the file names `ApiService` on its own, as an import or a
 /// constant does, and not only as `Shopware.Classes.ApiService`.
-fn api_service_in_scope(root: &SyntaxNode) -> bool {
+pub(super) fn api_service_in_scope(root: &SyntaxNode) -> bool {
     let mut previous: Option<String> = None;
     for token in root
         .descendants_with_tokens()
