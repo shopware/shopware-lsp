@@ -373,7 +373,7 @@ fn updated(project: &Project, before: &str) -> (String, String) {
     let (document, problems) = check_diagnostics(&*project.inspection, &project.uri, before);
     let controller =
         controller_named(&project.php, "Swag\\Example\\Controller\\ClientController").unwrap();
-    let after = client_update(&document, &controller)
+    let after = client_update(&document, &[controller])
         .unwrap()
         .unwrap()
         .source;
@@ -510,5 +510,123 @@ fn a_tag_has_to_name_a_controller() {
         &*project.inspection,
         &project.uri,
         "const tag = '@admin-api-client Swag\\\\Example\\\\Other';\n",
+    );
+}
+
+const OTHER_CONTROLLER: &str = r"<?php
+namespace Swag\Example\Controller;
+
+use Shopware\Core\Framework\Routing\ApiRouteScope;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\Routing\Attribute\Route;
+
+#[Route(defaults: ['_routeScope' => [ApiRouteScope::ID]])]
+class OtherController
+{
+    #[Route(path: '/api/_action/other', name: 'api.action.other', methods: ['GET'])]
+    public function status(): JsonResponse
+    {
+        return new JsonResponse(['other' => true, 'more' => 1]);
+    }
+}
+";
+
+#[test]
+fn one_service_covers_several_controllers() {
+    let project = client_project();
+    let path = project
+        ._root
+        .path()
+        .join("src/Controller/OtherController.php");
+    std::fs::write(&path, OTHER_CONTROLLER).unwrap();
+    project
+        .php
+        .index(&ParsedFile::new(
+            path.to_str().unwrap().to_owned(),
+            OTHER_CONTROLLER.as_bytes().to_vec(),
+        ))
+        .unwrap();
+    let find = |name: &str| controller_named(&project.php, name).unwrap();
+    let controllers = [
+        find("Swag\\Example\\Controller\\ClientController"),
+        find("Swag\\Example\\Controller\\OtherController"),
+    ];
+    let other = "@admin-api-client Swag\\Example\\Controller\\OtherController";
+    let fixed = |before: &str, title: &str| {
+        let (document, _) = check_diagnostics(&*project.inspection, &project.uri, before);
+        let after = client_update(&document, &controllers)
+            .unwrap()
+            .unwrap()
+            .source;
+        let fix = check_fix(
+            &*project.inspection,
+            &project.uri,
+            before,
+            UPDATE_API_CLIENT_FIX_ID,
+            &after,
+        );
+        assert_eq!(fix.title, title);
+        check_diagnostics(&*project.inspection, &project.uri, &after);
+        after
+    };
+    let generated = fixed(
+        &format!("// {CLIENT_TAG}\n// {other}\n"),
+        "Generate from ClientController and OtherController",
+    );
+    // One class with both tags, and no tag left above it.
+    assert!(generated.starts_with("const { ApiService }"), "{generated}");
+    assert_eq!(generated.matches("@admin-api-client").count(), 2);
+    for part in [
+        "actions of these controllers.",
+        "class ClientApiService",
+        "async status(id: string",
+        // The second action of that name, with a type of its own.
+        "async statusGet(",
+        "Promise<StatusGetResponse>",
+    ] {
+        assert!(generated.contains(part), "{part}\n{generated}");
+    }
+
+    // A second controller is added to a service, and removed from it.
+    let one = client_update(
+        &check_diagnostics(
+            &*project.inspection,
+            &project.uri,
+            &format!("// {CLIENT_TAG}\n"),
+        )
+        .0,
+        &controllers[..1],
+    )
+    .unwrap()
+    .unwrap()
+    .source;
+    let line = " * @admin-api-client Swag\\Example\\Controller\\ClientController\n";
+    let title = "Update from ClientController and OtherController";
+    let both = fixed(
+        &outdated(&one.replace(line, &format!("{line} * {other}\n"))),
+        title,
+    );
+    assert_eq!(
+        both,
+        generated.replace(
+            "actions of these controllers",
+            "actions of ClientController"
+        )
+    );
+    let (document, problems) = check_diagnostics(
+        &*project.inspection,
+        &project.uri,
+        &outdated(&both.replace(&format!(" * {other}\n"), "")),
+    );
+    assert_eq!(
+        problems[0].message,
+        "The service does not match ClientController: statusGet() has no action"
+    );
+    assert_eq!(
+        client_update(&document, &controllers[..1])
+            .unwrap()
+            .unwrap()
+            .source,
+        one
     );
 }

@@ -33,7 +33,9 @@ use swlsp_rewrite::{Builder, CreateFilePlan, DocumentPlan, WorkspacePlan};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_uriutil::{file_uri, filepath as paths};
 
-use super::client::{ClientUpdate, client_tag, client_update, replacement};
+use super::client::{
+    ClientUpdate, client_controllers, client_tags, client_update, controller_named, replacement,
+};
 use super::generate::{Flavour, ServiceNames, Style, Types, methods_source, service_source};
 use crate::diagnostics::{ApiAction, ApiController, api_controller};
 
@@ -124,21 +126,31 @@ impl ServiceTarget {
 
     /// The changes that bring a service generated from `controller` in step
     /// with it.
-    fn update(&self, controller: &ApiController) -> Result<Option<ClientUpdate>, BoxError> {
+    fn update(
+        &self,
+        php: Option<&PhpIndex>,
+        controller: &ApiController,
+    ) -> Result<Option<ClientUpdate>, BoxError> {
         let Some(document) = self.existing.as_ref().map(|service| &service.document) else {
             return Ok(None);
         };
-        let tagged = document
+        let tags = document
             .root()
-            .and_then(|root| client_tag(&root, document.source()))
-            .is_some_and(|tag| {
-                tag.controller
-                    .eq_ignore_ascii_case(&controller.qualified_name)
-            });
-        if !tagged {
+            .map(|root| client_tags(&root, document.source()))
+            .unwrap_or_default();
+        let is_this = |name: &str| name.eq_ignore_ascii_case(&controller.qualified_name);
+        if !tags.iter().any(|tag| is_this(&tag.controller)) {
             return Ok(None);
         }
-        client_update(document, controller)
+        // This one as it is in the editor, the others as saved.
+        let controllers = client_controllers(&tags, |name| {
+            if is_this(name) {
+                return Some(controller.clone());
+            }
+            controller_named(php?, name)
+        })
+        .map_err(|tag| format!("{} is no controller with Admin API actions", tag.controller))?;
+        client_update(document, &controllers)
     }
 
     fn file_name(&self) -> String {
@@ -153,7 +165,7 @@ impl ServiceTarget {
 
 #[derive(Clone)]
 pub struct ApiServiceProvider {
-    php_index: Option<PhpIndex>,
+    pub(super) php_index: Option<PhpIndex>,
     extensions: Arc<ExtensionIndexer>,
     requests: Option<Arc<ApiRequestIndex>>,
     host: Option<Arc<dyn WorkspaceEditHost>>,
@@ -358,7 +370,7 @@ impl ApiServiceProvider {
         let Some(service) = &target.existing else {
             plan.creates.push(CreateFilePlan {
                 uri: file_uri(&target.path),
-                content: service_source(&controller, target.flavour),
+                content: service_source(std::slice::from_ref(&controller), target.flavour),
             });
             // The Administration loads its own services by directory.
             if target.flavour == Flavour::Extension {
@@ -380,7 +392,7 @@ impl ApiServiceProvider {
             });
         };
         if request.method.is_empty()
-            && let Some(update) = target.update(&controller)?
+            && let Some(update) = target.update(self.php_index.as_ref(), &controller)?
         {
             let source = service.document.source();
             let (range, text) = replacement(source, &update.source);
@@ -499,7 +511,12 @@ impl ActionProvider for ApiServiceProvider {
             )];
         }
         let file = target.file_name();
-        if selected.is_none() && matches!(target.update(&controller), Ok(Some(_))) {
+        if selected.is_none()
+            && matches!(
+                target.update(self.php_index.as_ref(), &controller),
+                Ok(Some(_))
+            )
+        {
             return vec![action(
                 format!("Shopware: Update Administration API service {file}"),
                 "",

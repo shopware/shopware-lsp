@@ -213,6 +213,10 @@ A generated service names its controller in a comment:
   the action is **Update Administration API service**.
 - **Starting from the script** works too: write only the comment into a new `.ts` file and apply the
   fix. Import the file from `main.ts` yourself in that case.
+- **Several controllers** share one service with a line for each. The service is named after the
+  first; an action whose name is taken gets its HTTP method appended, such as `statusGet`.
+- **The comment is completed:** the tag after `@`, and the controllers of the project after it,
+  those of your own bundle first. Go to definition on a name opens the controller.
 - **Your own code stays.** A method is generated when its comment names its route, such as
   `POST /api/_action/example/run`. All other methods, types and statements are kept. To write a
   generated method yourself, remove the route from its comment.

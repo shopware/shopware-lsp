@@ -528,3 +528,106 @@ fn a_generated_service_is_updated_from_the_controller() {
         ["Shopware: Add 1 missing action to Administration API service sync.api.service.ts"]
     );
 }
+
+#[test]
+fn the_tag_and_its_controllers_are_completed() {
+    use swlsp_ide::completion::test_support::request_with_cursor;
+    use swlsp_lsp::{CompletionProvider, DefinitionRequest, GotoDefinitionProvider};
+
+    let project = project_of(TWO_ACTIONS, &[]);
+    let cache = tempfile::tempdir().unwrap();
+    let routes = swlsp_symfony::RouteIndexer::new(cache.path(), None).unwrap();
+    let other = TWO_ACTIONS
+        .replace("SyncController", "OtherController")
+        .replace("Swag\\Example", "Acme");
+    let store_api = TWO_ACTIONS
+        .replace("SyncController", "StoreController")
+        .replace("'/api/", "'/store-api/");
+    for (path, source) in [
+        (project.controller.as_str(), TWO_ACTIONS),
+        ("/other/OtherController.php", other.as_str()),
+        ("/other/StoreController.php", store_api.as_str()),
+    ] {
+        routes
+            .index(&ParsedFile::new(path, source.as_bytes().to_vec()))
+            .unwrap();
+    }
+    let php = project.provider.php_index.clone();
+    let provider = super::ClientTagProvider::new(php, Arc::new(routes));
+    let uri = swlsp_uriutil::file_uri(&filepath::join(&[
+        project.administration.as_str(),
+        "service/sync.api.service.ts",
+    ]));
+    // The label, the text the completion replaces and the text it writes.
+    let complete = |source: &str| {
+        let plain = source.replacen('|', "", 1);
+        let mut items =
+            provider.get_completions(&Context::background(), &request_with_cursor(&uri, source));
+        items.sort_by(|left, right| left.sort_text.cmp(&right.sort_text));
+        items
+            .into_iter()
+            .map(|item| {
+                let edit = item.text_edit.unwrap();
+                let line = plain
+                    .lines()
+                    .nth(edit.range.start.line as usize)
+                    .unwrap_or_default();
+                let old =
+                    &line[edit.range.start.character as usize..edit.range.end.character as usize];
+                (item.label, old.to_owned(), edit.new_text)
+            })
+            .collect::<Vec<_>>()
+    };
+    let item =
+        |label: &str, old: &str, new: &str| (label.to_owned(), old.to_owned(), new.to_owned());
+    let sync = "Swag\\Example\\Controller\\SyncController";
+    let acme = "Acme\\Controller\\OtherController";
+    let tag = [item("@admin-api-client", "@adm", "@admin-api-client ")];
+    assert_eq!(complete("/**\n * @adm|\n */\n"), tag);
+    assert_eq!(complete("// @adm|\n"), tag);
+    // Those of the plugin first, and no Store API routes.
+    assert_eq!(
+        complete("/**\n * @admin-api-client |\n */\n"),
+        [
+            item("SyncController", "", sync),
+            item("OtherController", "", acme)
+        ]
+    );
+    assert_eq!(
+        complete("// @admin-api-client Swag\\Exa|mple\\Old\n")[0],
+        item("SyncController", "Swag\\Example\\Old", sync)
+    );
+    // Each controller once.
+    assert_eq!(
+        complete(&format!(
+            "/**\n * @admin-api-client {sync}\n * @admin-api-client |\n */\n"
+        )),
+        [item("OtherController", "", acme)]
+    );
+    for nothing in [
+        "const a = '@adm|';\n",
+        "@adm|\n",
+        "/** @admin-api-client */ |\n",
+        "// An @admin-api-client and |\n",
+    ] {
+        assert_eq!(complete(nothing), [], "{nothing}");
+    }
+
+    let completion = request_with_cursor(
+        &uri,
+        "// @admin-api-client Swag\\Ex|ample\\Controller\\SyncController\n",
+    );
+    let mut definition = DefinitionRequest {
+        params: Default::default(),
+        syntax: completion.syntax.clone(),
+    };
+    definition.params.text_document.uri = uri.clone();
+    definition.params.position = completion.params.position;
+    let locations = provider.get_definition(&Context::background(), &definition);
+    assert_eq!(locations.len(), 1);
+    assert_eq!(
+        locations[0].uri,
+        swlsp_uriutil::file_uri(&project.controller)
+    );
+    assert_eq!(locations[0].range.start.line, 8);
+}

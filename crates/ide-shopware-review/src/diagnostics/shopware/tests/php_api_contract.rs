@@ -155,7 +155,7 @@ class SwagExampleController
 }}"
     );
     let controller = controller(&source);
-    let generated = service_source(&controller, Flavour::Extension);
+    let generated = service_source(std::slice::from_ref(&controller), Flavour::Extension);
     // The server only creates files its parser reads without errors.
     assert_eq!(swlsp_parser_js::parse(&generated).errors, []);
     assert_eq!(
@@ -300,7 +300,7 @@ class DocumentController
 }}"
     );
     let controller = controller(&source);
-    let generated = service_source(&controller, Flavour::Core);
+    let generated = service_source(std::slice::from_ref(&controller), Flavour::Core);
     assert_eq!(swlsp_parser_js::parse(&generated).errors, []);
     assert_eq!(
         generated,

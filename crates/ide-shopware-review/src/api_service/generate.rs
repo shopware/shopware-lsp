@@ -168,11 +168,17 @@ impl ServiceNames {
     }
 }
 
-pub(crate) fn service_source(controller: &ApiController, flavour: Flavour) -> String {
-    let names = ServiceNames::of(controller);
+/// The service of `controllers`, named after the first.
+pub(crate) fn service_source(controllers: &[ApiController], flavour: Flavour) -> String {
+    let Some(first) = controllers.first() else {
+        return String::new();
+    };
+    let names = ServiceNames::of(first);
     let mut types = Types::default();
     let methods = methods_source(
-        &controller.actions,
+        controllers
+            .iter()
+            .flat_map(|controller| &controller.actions),
         flavour,
         Style::TYPESCRIPT,
         &mut types,
@@ -195,13 +201,20 @@ pub(crate) fn service_source(controller: &ApiController, flavour: Flavour) -> St
     source.push_str(&types.source());
     source.push_str(&format!(
         "/**\n * Gateway to the Admin API actions of {controller}.\n *\n \
-         * {CLIENT_TAG} {qualified}\n */\n\
+         *{tags}\n */\n\
          export default class {class} extends ApiService {{\n    \
          constructor(httpClient: HttpClient, loginService: LoginService, apiEndpoint = '{endpoint}') {{\n        \
          super(httpClient, loginService, apiEndpoint);\n        \
          this.name = '{service}';\n    }}\n\n{methods}}}\n",
-        controller = controller.class_name,
-        qualified = controller.qualified_name,
+        controller = match controllers {
+            [controller] => controller.class_name.as_str(),
+            _ => "these controllers",
+        },
+        tags = controllers
+            .iter()
+            .map(|controller| format!(" {CLIENT_TAG} {}", controller.qualified_name))
+            .collect::<Vec<_>>()
+            .join("\n *"),
         class = names.class,
         endpoint = names.endpoint,
         service = names.service,

@@ -8,6 +8,8 @@
 //!  */
 //! ```
 //!
+//! A file with several controllers has one such line for each.
+//!
 //! The methods that carry the route they request in their comment
 //! (`POST /api/…`, as the generator writes it) are generated, with the types
 //! they name. Everything else in the file is written by hand and stays as it
@@ -44,37 +46,57 @@ pub(crate) struct ClientTag {
     comment: Range<usize>,
 }
 
-/// The tag of a service file.
-pub(crate) fn client_tag(root: &SyntaxNode, source: &str) -> Option<ClientTag> {
+/// The tags of a service file: one for each controller it covers.
+pub(crate) fn client_tags(root: &SyntaxNode, source: &str) -> Vec<ClientTag> {
     if !source.contains(CLIENT_TAG) {
-        return None;
+        return Vec::new();
     }
     root.descendants_with_tokens()
         .filter_map(|element| element.into_token())
-        .filter(|token| token.kind().is_trivia())
-        .find_map(|token| {
+        .filter(|token| token.kind().is_trivia() && token.text().contains(CLIENT_TAG))
+        .flat_map(|token| {
             let start = usize::from(token.text_range().start());
-            let at = token.text().find(CLIENT_TAG)?;
-            let after = &token.text()[at + CLIENT_TAG.len()..];
-            // `@admin-api-clients` is another tag.
-            if after.starts_with(|next: char| next.is_alphanumeric() || next == '-') {
-                return None;
-            }
-            let line = after.lines().next().unwrap_or_default();
-            let name = line.trim().trim_end_matches("*/").trim_end();
-            let name = name.split_whitespace().next().unwrap_or_default();
-            let range = if name.is_empty() {
-                start + at..start + at + CLIENT_TAG.len()
-            } else {
-                let begin = start + at + CLIENT_TAG.len() + line.find(name)?;
-                begin..begin + name.len()
-            };
-            Some(ClientTag {
-                controller: name.trim_start_matches('\\').to_owned(),
-                range: text_range(range),
-                comment: start..usize::from(token.text_range().end()),
-            })
+            let comment = start..usize::from(token.text_range().end());
+            token
+                .text()
+                .match_indices(CLIENT_TAG)
+                .filter_map(|(at, _)| tag_at(token.text(), start, at, comment.clone()))
+                .collect::<Vec<_>>()
         })
+        .collect()
+}
+
+/// The tag at `at` of a comment that starts at `start` of the file.
+fn tag_at(text: &str, start: usize, at: usize, comment: Range<usize>) -> Option<ClientTag> {
+    let end = at + CLIENT_TAG.len();
+    let after = &text[end..];
+    // `@admin-api-clients` is another tag.
+    if after.starts_with(|next: char| next.is_alphanumeric() || next == '-') {
+        return None;
+    }
+    let line = after.lines().next().unwrap_or_default();
+    let name = line.trim().trim_end_matches("*/").trim_end();
+    let name = name.split_whitespace().next().unwrap_or_default();
+    let range = if name.is_empty() {
+        at..end
+    } else {
+        let begin = end + line.find(name)?;
+        begin..begin + name.len()
+    };
+    Some(ClientTag {
+        controller: name.trim_start_matches('\\').to_owned(),
+        range: text_range(start + range.start..start + range.end),
+        comment,
+    })
+}
+
+/// `A`, `A and B`, `A, B and C`
+pub(crate) fn joined(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [name] => (*name).to_owned(),
+        [names @ .., last] => format!("{} and {last}", names.join(", ")),
+    }
 }
 
 /// The controller `class_name` as it is saved on disk; `None` when there is
@@ -95,6 +117,25 @@ pub(crate) fn controller_named(php: &PhpIndex, class_name: &str) -> Option<ApiCo
         .into_iter()
         .filter(|class| phpquery::class_name(class).eq_ignore_ascii_case(short))
         .find_map(|class| api_controller(&state.document, &state.snapshot, &class))
+}
+
+/// The controllers of `tags`, each once; the first tag that names none
+/// otherwise.
+pub(crate) fn client_controllers(
+    tags: &[ClientTag],
+    find: impl Fn(&str) -> Option<ApiController>,
+) -> Result<Vec<ApiController>, &ClientTag> {
+    let mut controllers: Vec<ApiController> = Vec::new();
+    for tag in tags {
+        let controller = find(&tag.controller).ok_or(tag)?;
+        if !controllers
+            .iter()
+            .any(|known| known.qualified_name == controller.qualified_name)
+        {
+            controllers.push(controller);
+        }
+    }
+    Ok(controllers)
 }
 
 /// Whether a service file belongs to the Administration itself.
@@ -254,30 +295,38 @@ fn service_class(root: &SyntaxNode, tag: Option<&ClientTag>) -> Option<SyntaxNod
         .cloned()
 }
 
-/// The source of a tagged service file that matches `controller`; `None`
+/// The source of a tagged service file that matches `controllers`; `None`
 /// when the file already does.
 pub(crate) fn client_update(
     document: &TextDocument,
-    controller: &ApiController,
+    controllers: &[ApiController],
 ) -> Result<Option<ClientUpdate>, BoxError> {
     let root = document.root().ok_or("the service has no syntax tree")?;
     let source = document.source();
-    let tag = client_tag(&root, source);
+    let tags = client_tags(&root, source);
     let path = swlsp_uriutil::path(&document.uri)?;
     let flavour = flavour_of(&path);
     let typed = !path.ends_with(".js");
-    let Some(class) = service_class(&root, tag.as_ref()) else {
+    let Some(class) = service_class(&root, tags.first()) else {
         if !typed {
             return Err("only a TypeScript file can be generated".into());
         }
-        let (before, after) = tag.map_or((source, ""), |tag| {
-            (&source[..tag.comment.start], &source[tag.comment.end..])
-        });
-        let mut text = before.to_owned();
-        text.push_str(&service_source(controller, flavour));
+        // The generated class carries the tags: their comments go.
+        let first = tags.first().map_or(source.len(), |tag| tag.comment.start);
+        let mut text = source[..first].to_owned();
+        text.push_str(&service_source(controllers, flavour));
+        let mut after = String::new();
+        let mut end = first;
+        for tag in &tags {
+            if tag.comment.end > end {
+                after.push_str(source[end..tag.comment.start].trim_start());
+                end = tag.comment.end;
+            }
+        }
+        after.push_str(source[end..].trim_start());
         if !after.trim().is_empty() {
             text.push('\n');
-            text.push_str(after.trim_start());
+            text.push_str(&after);
         }
         return Ok(Some(ClientUpdate {
             source: text,
@@ -326,9 +375,9 @@ pub(crate) fn client_update(
         };
         // Also the type a deleted method left behind.
         let left_behind = || {
-            controller
-                .actions
+            controllers
                 .iter()
+                .flat_map(|controller| &controller.actions)
                 .any(|action| is_type_of(name, &action.method))
                 && words(source).filter(|word| *word == name).count() == 1
         };
@@ -360,9 +409,9 @@ pub(crate) fn client_update(
         .filter(|call| !in_old_method(trimmed_range(call).start))
         .filter_map(|call| api_request(&call))
         .collect();
-    let actions: Vec<&ApiAction> = controller
-        .actions
+    let actions: Vec<&ApiAction> = controllers
         .iter()
+        .flat_map(|controller| &controller.actions)
         .filter(|action| {
             !requests.iter().any(|request| {
                 request.verb.eq_ignore_ascii_case(&action.verb)

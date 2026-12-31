@@ -363,7 +363,7 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "Apply the quick fix, which writes the generated methods and their types again, or \
          run shopware-lsp check --fix.",
         "Checked for an Administration service file with a comment @admin-api-client and the \
-         class name of a PHP controller. A method is generated when its comment names the \
+         class name of a PHP controller, one line for each controller. A method is generated when its comment names the \
          route it requests, such as POST /api/_action/example/run; everything else in the \
          file is kept as it is. To write a generated method by hand, remove that comment. \
          Formatting is not compared. The controller is read as saved on disk.",

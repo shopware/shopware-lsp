@@ -39,7 +39,10 @@ use swlsp_symfony::{Route, RouteIndexer};
 use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt, SyntaxToken, TextRange};
 
 use super::php_api_contract::{ApiAction, ApiController, api_controller};
-use crate::api_service::{Field, Shape, client_tag, client_update, controller_named, property_key};
+use crate::api_service::{
+    Field, Shape, client_controllers, client_tags, client_update, controller_named, joined,
+    property_key,
+};
 use crate::diagnostics::ProblemAnalyzer;
 
 pub const ADMIN_API_REQUEST_UNKNOWN_KEY_CODE: &str = "admin.api.request-unknown-key";
@@ -102,52 +105,48 @@ impl AdminApiContractAnalyzer {
     /// A service file that names the controller it is generated from, and
     /// no longer matches it.
     fn check_client(&self, document: &TextDocument, root: &SyntaxNode) -> Vec<Problem> {
-        let Some(tag) = client_tag(root, document.source()) else {
+        let tags = client_tags(root, document.source());
+        let (Some(first), Some(php)) = (tags.first(), &self.php) else {
             return Vec::new();
         };
-        let Some(php) = &self.php else {
-            return Vec::new();
+        let controllers = match client_controllers(&tags, |name| controller_named(php, name)) {
+            Ok(controllers) => controllers,
+            Err(tag) => {
+                let message = if tag.controller.is_empty() {
+                    "Name the PHP controller this service is generated from".to_owned()
+                } else {
+                    format!("{} is no controller with Admin API actions", tag.controller)
+                };
+                return vec![problem_with(
+                    tag.range,
+                    ADMIN_API_CLIENT_CONTROLLER_CODE,
+                    message,
+                    None,
+                )];
+            }
         };
-        let Some(controller) = controller_named(php, &tag.controller) else {
-            let message = if tag.controller.is_empty() {
-                "Name the PHP controller this service is generated from".to_owned()
-            } else {
-                format!("{} is no controller with Admin API actions", tag.controller)
-            };
-            return vec![problem_with(
-                tag.range,
-                ADMIN_API_CLIENT_CONTROLLER_CODE,
-                message,
-                None,
-            )];
-        };
-        let (message, fix) = match client_update(document, &controller) {
+        let names: Vec<&str> = controllers
+            .iter()
+            .map(|controller| controller.class_name.as_str())
+            .collect();
+        let names = joined(&names);
+        let (message, fix) = match client_update(document, &controllers) {
             Ok(None) => return Vec::new(),
             Ok(Some(update)) if update.created => (
-                format!(
-                    "The service is not generated from {} yet",
-                    controller.class_name
-                ),
-                Some(format!("Generate from {}", controller.class_name)),
+                format!("The service is not generated from {names} yet"),
+                Some(format!("Generate from {names}")),
             ),
             Ok(Some(update)) => (
-                format!(
-                    "The service does not match {}: {}",
-                    controller.class_name,
-                    update.summary()
-                ),
-                Some(format!("Update from {}", controller.class_name)),
+                format!("The service does not match {names}: {}", update.summary()),
+                Some(format!("Update from {names}")),
             ),
             Err(error) => (
-                format!(
-                    "The service cannot be generated from {}: {error}",
-                    controller.class_name
-                ),
+                format!("The service cannot be generated from {names}: {error}"),
                 None,
             ),
         };
         vec![problem_with(
-            tag.range,
+            first.range,
             ADMIN_API_CLIENT_OUTDATED_CODE,
             message,
             fix.map(|title| json!({ "updateClient": title })),

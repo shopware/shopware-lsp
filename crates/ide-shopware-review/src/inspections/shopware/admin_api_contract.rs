@@ -14,7 +14,9 @@ use swlsp_php::PhpIndex;
 use swlsp_rewrite::{Builder, HandleError, WorkspacePlan};
 use swlsp_symfony::RouteIndexer;
 
-use crate::api_service::{client_tag, client_update, controller_named, replacement};
+use crate::api_service::{
+    client_controllers, client_tags, client_update, controller_named, replacement,
+};
 use crate::diagnostics::{ADMIN_API_CONTRACT_CODES, AdminApiContractAnalyzer};
 use crate::inspections::inspection::{BindProblems, BoundInspection};
 use crate::inspections::{SimpleRewriteFix, rewrite_node_bound_fixes, simple_fix};
@@ -115,10 +117,11 @@ impl SimpleRewriteFix for UpdateClientFix {
         fix.resolve_anchor()?;
         let document = &fix.document;
         let root = document.root().ok_or(HandleError::Stale)?;
-        let tag = client_tag(&root, document.source()).ok_or(HandleError::Stale)?;
+        let tags = client_tags(&root, document.source());
         let php = self.0.as_ref().ok_or(HandleError::Stale)?;
-        let controller = controller_named(php, &tag.controller).ok_or(HandleError::Stale)?;
-        let update = client_update(document, &controller)?.ok_or(HandleError::Stale)?;
+        let controllers = client_controllers(&tags, |name| controller_named(php, name))
+            .map_err(|_| HandleError::Stale)?;
+        let update = client_update(document, &controllers)?.ok_or(HandleError::Stale)?;
         let (range, text) = replacement(document.source(), &update.source);
         let mut builder = Builder::new(document.source());
         builder.replace_range(range, text)?;

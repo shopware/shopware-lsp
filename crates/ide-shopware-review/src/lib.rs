@@ -28,6 +28,12 @@ fn register(server: &Registrar<'_>, s: &Services) {
         admin_api_requests,
         Some(Arc::new(server.server.downgrade())),
     ));
+    let client_tags = Arc::new(api_service::ClientTagProvider::new(
+        s.php(),
+        s.require::<swlsp_symfony::RouteIndexer>(),
+    ));
+    server.completion(client_tags.clone());
+    server.definition(client_tags);
     server.action(api_services.clone());
     server.command(api_services);
 }
