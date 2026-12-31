@@ -28,8 +28,10 @@ swlsp-php-resolver = { path = "../php-resolver" }
 swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-php-types = { path = "../php-types" }
 swlsp-rewrite = { path = "../rewrite" }
+swlsp-shopware = { path = "../shopware" }
 swlsp-store = { path = "../store" }
 swlsp-suggestion = { path = "../suggestion" }
+swlsp-symfonyconfig = { path = "../symfonyconfig" }
 swlsp-textutil = { path = "../textutil" }
 swlsp-uriutil = { path = "../uriutil" }
 regex = "1"
