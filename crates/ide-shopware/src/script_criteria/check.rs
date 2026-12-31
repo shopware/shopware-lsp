@@ -1,5 +1,5 @@
 //! Validate only references whose criteria and entity are unambiguous.
-use crate::dal_criteria::check::{PathCheck, UnknownField, check_path, closest};
+use crate::dal_criteria::check::{DeprecatedField, PathCheck, UnknownField, closest, walk_path};
 use crate::dal_criteria::choices::{Checks, ChoiceIssue};
 use swlsp_lsp::{BoxError, Context, TextDocument};
 use swlsp_shopware_dal::{Definition, association_target, unique_entity_definition};
@@ -13,6 +13,7 @@ use super::{Role, ScriptCriteria, association_scope, field_paths, scoped_definit
 #[derive(Default)]
 pub(crate) struct CriteriaIssues {
     pub fields: Vec<UnknownField>,
+    pub deprecated: Vec<DeprecatedField>,
     pub structure: Vec<super::StructureIssue>,
     pub choices: Vec<ChoiceIssue>,
 }
@@ -83,7 +84,7 @@ impl ScriptCriteria {
                     sales_channel,
                     document.source(),
                     &entry,
-                    &mut result.fields,
+                    &mut result,
                 );
             }
             for (path, object) in nested_literal_hashes(&hash) {
@@ -132,7 +133,7 @@ fn check_entry(
     sales_channel: bool,
     source: &str,
     entry: &LiteralCompletion,
-    result: &mut Vec<UnknownField>,
+    result: &mut CriteriaIssues,
 ) {
     let Some((definition, role)) = resolve_entry(definitions, entity, entry) else {
         return;
@@ -141,34 +142,48 @@ fn check_entry(
         return;
     }
     let qualified = matches!(role, Role::Fields | Role::SimpleSort | Role::BucketSort);
+    // The script reads a selected field from the result by its name.
+    let selected = matches!(role, Role::Selection(_))
+        || matches!(
+            association_scope(&entry.path).1,
+            [swlsp_twig::LiteralStep::Key(key), ..] if key == "fields"
+        );
+    // Never rewrite a Twig hash key into a duplicate.
+    let duplicates = |path: &swlsp_shopware_dal::FieldPath<'_>, range: TextRange, name: &str| {
+        let mut key = path.value.to_owned();
+        let from = usize::from(range.start() - path.start);
+        key.replace_range(from..from + usize::from(range.len()), name);
+        entry.key_hash.is_some() && entry.supplied_keys().contains(&key)
+    };
     for path in field_paths(source, entry.range, matches!(role, Role::SimpleSort)) {
         if matches!(role, Role::BucketSort) && path.value == "_count" {
             continue;
         }
-        let Some(PathCheck::Unknown(mut field)) = check_path(
+        let first = result.deprecated.len();
+        let check = walk_path(
             definitions,
             definition,
             path,
             qualified,
             matches!(role, Role::Associations),
-        ) else {
+            &mut result.deprecated,
+        );
+        for field in &mut result.deprecated[first..] {
+            field.replacement = field
+                .replacement
+                .take()
+                .filter(|name| !selected && !duplicates(&path, field.range, name));
+        }
+        let Some(PathCheck::Unknown(mut field)) = check else {
             continue;
         };
         if sales_channel && field.is_sales_channel_field(definitions) {
             continue;
         }
-        // Never rewrite a Twig hash key into a duplicate.
-        if entry.key_hash.is_some()
-            && let Some(candidate) = &field.suggestion
-        {
-            let mut key = path.value.to_owned();
-            let from = usize::from(field.range.start() - path.start);
-            key.replace_range(from..from + field.name.len(), candidate);
-            if entry.supplied_keys().contains(&key) {
-                field.suggestion = None;
-            }
-        }
-        result.push(field);
+        field.suggestion = field
+            .suggestion
+            .filter(|name| !duplicates(&path, field.range, name));
+        result.fields.push(field);
     }
 }
 

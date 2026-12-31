@@ -109,8 +109,9 @@ impl<'a, 'd> Scopes<'a, 'd> {
         reference: &PhpFieldReference,
         definitions: &'d [Definition],
         path: swlsp_shopware_dal::FieldPath<'_>,
+        deprecated: &mut Vec<super::check::DeprecatedField>,
     ) -> Option<super::check::PathCheck<'d>> {
-        use super::check::{check_path, check_unscoped};
+        use super::check::{check_unscoped, walk_path};
         if let Some(scope) = self
             .resolve(ctx, literal, reference, definitions)
             .filter(|scope| scope.repository.confirmed)
@@ -118,19 +119,20 @@ impl<'a, 'd> Scopes<'a, 'd> {
             scope
                 .owner(definitions)
                 .and_then(|owner| {
-                    check_path(
+                    walk_path(
                         definitions,
                         owner,
                         path,
                         scope.allow_entity_prefix,
                         *reference == PhpFieldReference::Association,
+                        deprecated,
                     )
                 })
                 .filter(|issue| {
                     !scope.repository.sales_channel || !issue.is_sales_channel_field(definitions)
                 })
         } else if matches!(reference, PhpFieldReference::Filter(_)) {
-            check_unscoped(definitions, path, || ctx.is_cancelled())
+            check_unscoped(definitions, path, || ctx.is_cancelled(), deprecated)
         } else {
             None
         }

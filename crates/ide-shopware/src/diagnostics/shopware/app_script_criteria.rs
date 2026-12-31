@@ -10,6 +10,7 @@ use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 use crate::script_criteria::{Choice, ScriptCriteria, StructureIssue};
 
 const UNKNOWN: &str = "app_script.unknown-field";
+const DEPRECATED: &str = "app_script.deprecated-field";
 const UNKNOWN_AGGREGATION: &str = "app_script.unknown-aggregation-result";
 const MISSING: &str = "app_script.missing-criteria-property";
 const AGGREGATION_TYPE: &str = "app_script.invalid-aggregation-type";
@@ -25,13 +26,14 @@ pub(crate) struct AppScriptCriteria(pub Option<Arc<ScriptCriteria>>);
 impl DeclaredAnalyzer for AppScriptCriteria {
     const INSPECTION: InspectionSpec = InspectionSpec {
         id: "shopware.app_script.criteria",
-        description: "Checks DAL fields, required properties, filters, aggregations, sorting and aggregation result names in Twig app scripts.",
+        description: "Checks DAL fields, deprecated fields, required properties, filters, aggregations, sorting and aggregation result names in Twig app scripts.",
         domain: "shopware.appScripts",
         scope: InspectionScope::Framework,
         languages: &[LanguageId::Twig],
         source: "shopware-lsp",
         codes: &[
             UNKNOWN,
+            DEPRECATED,
             UNKNOWN_AGGREGATION,
             MISSING,
             AGGREGATION_TYPE,
@@ -76,6 +78,13 @@ impl ProblemAnalyzer for AppScriptCriteria {
             .into_iter()
             .map(|field| super::dal_field::field_problem(UNKNOWN, field))
             .collect();
+        // An app states no Shopware version: only the installed one counts.
+        problems.extend(
+            issues
+                .deprecated
+                .into_iter()
+                .map(|field| super::dal_field::deprecated_problem(DEPRECATED, field, true)),
+        );
         problems.extend(issues.choices.into_iter().map(|issue| {
             super::dal_field::choice_problem(
                 document,

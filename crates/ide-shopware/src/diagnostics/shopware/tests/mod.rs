@@ -29,3 +29,24 @@ class ManufacturerDefinition extends EntityDefinition {
     ]);}
 }")).unwrap();
 }
+
+/// A sales channel whose list was renamed, with a removed association.
+fn index_deprecated_fields(dal: &swlsp_shopware_dal::Index) {
+    use swlsp_store::{Indexer, ParsedFile};
+    dal.index(&ParsedFile::from_source("/project/ChannelDefinition.php", r"<?php
+class ChannelDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'channel';
+    protected function defineFields() {return new FieldCollection([
+        (new ListField('ip_whitelist', 'ipWhitelist'))->addFlags(new Deprecated('v6.7.13.0', 'v6.8.0.0', 'ipAllowlist')),
+        new ListField('ip_allowlist', 'ipAllowlist'),
+        (new ListField('states', 'states'))->addFlags(new Deprecated('v6.7.6.0', 'v6.8.0.0', 'type')),
+        new StringField('type', 'type'),
+        (new StringField('vat', 'vat'))->addFlags(new Deprecated('v6.7.6.0', 'v6.8.0.0')),
+        (new ManyToOneAssociationField('kind', 'kind_id', KindDefinition::class))->addFlags(new Deprecated('v6.7.14.0', 'v6.9.0.0', 'type')),
+    ]);}
+}
+class KindDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'channel_kind';
+    protected function defineFields() {return new FieldCollection([new StringField('name', 'name')]);}
+}")).unwrap();
+}

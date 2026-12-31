@@ -24,7 +24,7 @@ class ManufacturerDefinition extends EntityDefinition
     protected function defineFields(): FieldCollection
     {
         return new FieldCollection([
-            new StringField('name', 'name'),
+            (new StringField('name', 'name'))->addFlags(new Deprecated('v6.7.6.0', 'v6.8.0.0', 'title')),
         ]);
     }
 }",
@@ -41,6 +41,7 @@ class ManufacturerDefinition extends EntityDefinition
     assert!(value.contains("Shopware DAL field"));
     assert!(value.contains("product_manufacturer"));
     assert!(value.contains("StringField"));
+    assert!(value.contains("**Deprecated** since 6.7.6, removed in 6.8. Use `title` instead."));
 }
 
 #[test]

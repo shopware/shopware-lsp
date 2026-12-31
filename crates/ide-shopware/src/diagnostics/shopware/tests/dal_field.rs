@@ -5,6 +5,7 @@ use swlsp_ide::inspections::test_support::{
 };
 use swlsp_ide::inspections::{SUGGESTION_FIX_ID, analyzer_inspection};
 use swlsp_lsp::{Context, Inspection, TextDocument};
+use swlsp_lsp_protocol::{DiagnosticSeverity, DiagnosticTag};
 use swlsp_store::{Indexer, ParsedFile};
 
 use crate::dal_criteria::CriteriaEntities;
@@ -384,4 +385,90 @@ this.repositoryFactory.create('listing').search(c);"#,
     );
     php.close().unwrap();
     dal.close().unwrap();
+}
+
+#[allow(clippy::field_reassign_with_default)]
+fn with_deprecated_fields(minimum: Option<(i64, i64, i64)>, test: impl FnOnce(&dyn Inspection)) {
+    let cache = tempfile::tempdir().unwrap();
+    let dal = Arc::new(swlsp_shopware_dal::Index::new(cache.path(), None).unwrap());
+    super::index_deprecated_fields(&dal);
+    let mut criteria = CriteriaEntities::new(dal.clone());
+    if let Some((major, minor, patch)) = minimum {
+        let mut version = swlsp_shopware::ResolvedVersion::default();
+        version.known = true;
+        version.version.major = major;
+        version.version.minor = minor;
+        version.version.patch = patch;
+        criteria.versions = version.into();
+    }
+    let inspection = crate::inspections::filter_inspection(DalFieldAnalyzer(criteria));
+    test(inspection.as_ref());
+    dal.close().unwrap();
+}
+
+#[test]
+fn deprecated_fields_name_the_replacement_and_rename_only_equal_types() {
+    with_deprecated_fields(Some((6, 7, 14)), |inspection| {
+        const BEFORE: &str = r"<?php
+new EqualsFilter('channel.{|shopware.dal.deprecated-field:ipWhitelist|}', null);
+new EqualsFilter('channel.ipAllowlist', null);";
+        let (doc, problems) = check_diagnostics(inspection, PHP, BEFORE);
+        assert_eq!(
+            problems[0].message,
+            "DAL field 'ipWhitelist' on entity 'channel' is deprecated since 6.7.13 and will be removed in 6.8. Use 'ipAllowlist' instead."
+        );
+        assert_eq!(problems[0].severity, Some(DiagnosticSeverity::WARNING));
+        assert_eq!(problems[0].tags, [DiagnosticTag::DEPRECATED]);
+        let after = doc.source().replace("ipWhitelist", "ipAllowlist");
+        check_fix(inspection, PHP, BEFORE, SUGGESTION_FIX_ID, &after);
+
+        let (_, problems) = check_diagnostics(
+            inspection,
+            PHP,
+            r"<?php
+new EqualsAnyFilter('channel.{|shopware.dal.deprecated-field:states|}', []);
+new EqualsFilter('channel.{|shopware.dal.deprecated-field:vat|}', '');
+new EqualsFilter('channel.{|shopware.dal.deprecated-field:kind|}.name', '');
+new EqualsFilter('channel.{|shopware.dal.deprecated-field:kind|}.{|shopware.dal.unknown-field:nme|}', '');
+new EqualsFilter('vat', '');",
+        );
+        assert!(problems[1].message.ends_with("will be removed in 6.8."));
+        assert!(problems[2].message.starts_with("DAL association 'kind'"));
+        assert!(problems[..4].iter().all(|problem| problem.fixes.is_empty()));
+    });
+}
+
+#[test]
+fn deprecated_fields_in_administration_criteria() {
+    with_deprecated_fields(None, |inspection| {
+        let (_, problems) = check_diagnostics(
+            inspection,
+            JS,
+            "const criteria = new Criteria();
+criteria.addAssociation('{|shopware.dal.deprecated-field:kind|}');
+criteria.addFilter(Criteria.equals('{|shopware.dal.deprecated-field:ipWhitelist|}', null));
+criteria.addFields('type', '{|shopware.dal.deprecated-field:ipWhitelist|}');
+this.repositoryFactory.create('channel').search(criteria);",
+        );
+        assert!(problems[0].fixes.is_empty());
+        assert_eq!(problems[1].fixes.len(), 1);
+        // The caller reads the selected field by its name.
+        assert!(problems[2].fixes.is_empty());
+    });
+}
+
+#[test]
+fn deprecated_fields_are_hints_while_older_versions_need_them() {
+    with_deprecated_fields(Some((6, 7, 12)), |inspection| {
+        let (_, problems) = check_diagnostics(
+            inspection,
+            PHP,
+            r"<?php
+new EqualsFilter('channel.{|shopware.dal.deprecated-field:ipWhitelist|}', null);
+new EqualsFilter('channel.{|shopware.dal.deprecated-field:states|}', null);",
+        );
+        assert_eq!(problems[0].severity, Some(DiagnosticSeverity::HINT));
+        assert!(problems[0].fixes.is_empty());
+        assert_eq!(problems[1].severity, Some(DiagnosticSeverity::WARNING));
+    });
 }

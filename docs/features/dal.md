@@ -29,6 +29,7 @@ $criteria->getAssociation('manufacturer')->addFields(['name']);
 | Rule | Reports |
 |---|---|
 | `shopware.dal.unknown-field` | The first part of a path that does not exist |
+| `shopware.dal.deprecated-field` | A field that Shopware will remove, with its replacement. Only a hint while your extension supports versions without the replacement |
 | `shopware.dal.invalid-filter-choice` | A value that is not one of the field's choices |
 
 **How the entity is found.** The server follows the criteria to the repository it is searched

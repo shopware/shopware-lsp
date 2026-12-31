@@ -89,6 +89,7 @@ fn register(server: &Registrar<'_>, s: &Services) {
         repositories: Some(repositories),
         admin,
         scripts,
+        versions: s.value::<swlsp_shopware::SupportedVersions>().clone(),
     };
     if server.domain_enabled("shopware.appScripts") {
         xml.register(server);

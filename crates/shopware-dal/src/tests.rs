@@ -1669,3 +1669,58 @@ class SampleDefinition extends EntityDefinition {
     assert!(idx.definition("sample").unwrap().is_empty());
     idx.close().unwrap();
 }
+
+#[test]
+fn deprecated_flag_survives_storage_with_versions_and_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = Index::new(dir.path(), None).unwrap();
+    index(
+        r"<?php
+class SampleDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'sample';
+    protected function defineFields() {
+        $fields = new FieldCollection([
+            (new ListField('old', 'old'))->addFlags(new ApiAware(), new Deprecated('v6.7.13.0', 'v6.8.0.0', 'new'))->setDescription('Old'),
+            new ListField('new', 'new'),
+            (new StringField('kind', 'kind'))->addFlags(new Deprecated(willBeRemovedIn: 'v6.9.0.0', deprecatedSince: 'v6.7.14.0')),
+            (new StringField('dynamic', 'dynamic'))->addFlags(new Deprecated(self::SINCE, 'v6.9.0.0')),
+        ]);
+        if (!Feature::isActive('v6.8.0.0')) {
+            $fields->add((new ListField('states', 'states'))->addFlags(new Deprecated('v6.7.6.0', 'v6.8.0.0', 'kind')));
+        }
+        return $fields;
+    }
+}",
+        "/project/SampleDefinition.php",
+        &idx,
+    );
+    idx.close().unwrap();
+    let idx = Index::new(dir.path(), None).unwrap();
+    let def = idx.definition("sample").unwrap().pop().unwrap();
+    let field = |name: &str| def.fields.iter().find(|f| f.name == name).unwrap();
+    let old = field("old").deprecated.as_deref().unwrap();
+    assert_eq!(
+        (old.since_label(), old.removed_in_label()),
+        ("6.7.13", "6.8")
+    );
+    assert_eq!(old.since_version(), Some((6, 7, 13)));
+    assert_eq!(old.replaced_by, "new");
+    assert_eq!(
+        field("kind").deprecated.as_deref().unwrap().removed_in,
+        "v6.9.0.0"
+    );
+    assert!(field("new").deprecated.is_none());
+    assert!(field("dynamic").deprecated.is_none());
+    let replacement = |name| {
+        def.equivalent_replacement(field(name))
+            .map(|f| f.name.as_str())
+    };
+    assert_eq!(replacement("old"), Some("new"));
+    // A list cannot be renamed to a string.
+    assert_eq!(
+        field("states").deprecated.as_deref().unwrap().replaced_by,
+        "kind"
+    );
+    assert_eq!(replacement("states"), None);
+    idx.close().unwrap();
+}

@@ -135,6 +135,8 @@ pub struct Field {
     /// Most fields have no finite choice set. Only store references to
     /// PHP declarations so editing an enum does not reindex its consumers.
     pub write_options: Option<Box<crate::WriteOptions>>,
+    /// Flagged `Deprecated`: removed in a later version.
+    pub deprecated: Option<Box<crate::Deprecation>>,
     /// The file of the entity extension that added the field; empty for a
     /// field of the definition itself. Set when extensions are applied.
     #[serde(skip)]
@@ -1349,6 +1351,7 @@ fn parse_fields_with_versions(
             write_options: flags
                 .write_options(&creation, short_type, resolver)
                 .map(Box::new),
+            deprecated: flags.deprecated.map(Box::new),
         });
     }
     (fields, reference_versions)

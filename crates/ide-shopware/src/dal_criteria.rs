@@ -62,6 +62,7 @@ pub(crate) struct CriteriaEntities {
     pub(crate) admin: Option<Arc<AdminComponentIndexer>>,
     pub(crate) scripts: Option<Arc<ScriptCriteria>>,
     pub(crate) writer: Option<Arc<crate::script_writer::ScriptWriter>>,
+    pub(crate) versions: swlsp_shopware::SupportedVersions,
 }
 
 pub(crate) struct Fields<'d, 's> {
@@ -121,6 +122,7 @@ impl CriteriaEntities {
             admin: None,
             scripts: None,
             writer: None,
+            versions: Default::default(),
         }
     }
 

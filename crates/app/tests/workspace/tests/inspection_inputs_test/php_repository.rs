@@ -626,3 +626,49 @@ class ProductDefinition extends EntityDefinition {
         }
     });
 }
+
+#[test]
+fn php_criteria_report_deprecated_fields_of_the_repository() {
+    with_reader("", |client, uri, _| {
+        let definition = uri.replace("Reader.php", "ProductDefinition.php");
+        client.open(
+            &definition,
+            1,
+            r"<?php
+namespace App;
+class ProductDefinition extends EntityDefinition {
+    const ENTITY_NAME = 'product';
+    protected function defineFields() {return new FieldCollection([
+        (new ManyToOneAssociationField('cover', 'cover_id', MediaDefinition::class))->addFlags(new Deprecated('v6.7.0.0', 'v6.8.0.0', 'media')),
+        (new StringField('number', 'number'))->addFlags(new Deprecated('v6.7.0.0', 'v6.8.0.0', 'productNumber')),
+        new StringField('product_number', 'productNumber'),
+    ]);}
+    public function getEntityClass(): string {return Item::class;}
+    public function getCollectionClass(): string {return ItemList::class;}
+}",
+        );
+        client.change(
+            uri,
+            2,
+            &criteria_query("$c->addAssociation('cover')->addFields(['number', 'productNumber']);"),
+        );
+        let result = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        let found: Vec<_> = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "shopware.dal.deprecated-field")
+            .map(|d| d["message"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "DAL association 'cover' on entity 'product' is deprecated since 6.7 and will be removed in 6.8. Use 'media' instead.",
+                "DAL field 'number' on entity 'product' is deprecated since 6.7 and will be removed in 6.8. Use 'productNumber' instead.",
+            ]
+        );
+    });
+}

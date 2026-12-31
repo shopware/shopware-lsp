@@ -109,6 +109,12 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "Suppress this warning on the lookup if an extension supplies the result at runtime.",
     ),
     help(
+        "app_script.deprecated-field",
+        "Use the replacement named in the warning; without one, remove the field from the criteria. The quick fix renames the field when the replacement holds the same kind of value.",
+        "Reads the Deprecated flag of the entity definitions in the installed Shopware version. Only literal paths on known repository or store entities are checked. The fix is not offered for fields and includes, because the script reads those fields from the result by name.",
+        "Suppress the warning while the app has to support Shopware versions without the replacement.",
+    ),
+    help(
         "app_script.unknown-field",
         "Use a DAL property name from the entity at this point in the criteria path. The quick fix replaces the misspelled segment when one close match stands out.",
         "Only literal paths on known repository or store entities are checked. Dynamic criteria, ambiguous bindings, unresolved association targets and runtime keys are skipped.",
@@ -215,6 +221,12 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "Use a backed enum value or one of the strict DAL choices shown in the warning. Select the quick fix for a unique close spelling in a quoted string.",
         "Checks PHP equality filters and Administration Criteria.equals and Criteria.equalsAny when the field is known. Skips dynamic values, nulls, incomplete sets, documentation-only lists and partial-match filters.",
         "Suppress this warning for an intentional query for a legacy value.",
+    ),
+    help(
+        "shopware.dal.deprecated-field",
+        "Use the replacement named in the warning; without one, remove the field from the criteria. The quick fix renames the field when the replacement holds the same kind of value.",
+        "Reads the Deprecated flag of the entity definitions in the installed Shopware version, for the same paths as shopware.dal.unknown-field. Shown as a hint without a fix while the extension supports Shopware versions older than the deprecation, which lack the replacement. The fix is not offered in addFields, because the code reads those fields from the result by name.",
+        "",
     ),
     help(
         "shopware.dal.unknown-field",

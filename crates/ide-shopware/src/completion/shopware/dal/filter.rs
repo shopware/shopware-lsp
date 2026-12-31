@@ -70,8 +70,14 @@ pub(super) fn php(
     let values = Values::php(&literal, kind)?;
     let edit = position(ctx, request, &values)?;
     let snapshot = criteria.catalog.snapshot(ctx)?;
-    let PathCheck::Scalar(owner, field) =
-        scopes.check(ctx, &literal, &reference, &snapshot.definitions, path)?
+    let PathCheck::Scalar(owner, field) = scopes.check(
+        ctx,
+        &literal,
+        &reference,
+        &snapshot.definitions,
+        path,
+        &mut Vec::new(),
+    )?
     else {
         return None;
     };
@@ -98,7 +104,7 @@ pub(super) fn js(
     let root = criteria.js_root(&literal)?;
     let snapshot = criteria.catalog.snapshot(ctx)?;
     let PathCheck::Scalar(owner, field) =
-        check_criteria_path(&snapshot.definitions, &root, path, false)?
+        check_criteria_path(&snapshot.definitions, &root, path, false, &mut Vec::new())?
     else {
         return None;
     };

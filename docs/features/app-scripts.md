@@ -123,6 +123,7 @@ its type.
 |---|---|
 | `app_script.unknown-entity` | An entity that does not exist |
 | `app_script.unknown-field` | A field or association in the criteria that does not exist |
+| `app_script.deprecated-field` | A field or association in the criteria that Shopware will remove |
 | `app_script.missing-criteria-property` | A filter or aggregation without a property it needs |
 | `app_script.invalid-filter-type`, `app_script.invalid-filter-operator`, `app_script.invalid-sort-direction` | An unknown filter type, operator or sort direction |
 | `app_script.invalid-filter-value` | A value that the filter type cannot use |
