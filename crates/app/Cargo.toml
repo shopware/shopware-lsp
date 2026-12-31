@@ -61,6 +61,9 @@ swlsp-parser-xml = { path = "../parser-xml" }
 swlsp-parser-yaml = { path = "../parser-yaml" }
 swlsp-php = { path = "../php" }
 swlsp-php-inference = { path = "../php-inference" }
+swlsp-php-resolver = { path = "../php-resolver" }
+swlsp-php-semantic = { path = "../php-semantic" }
+swlsp-php-types = { path = "../php-types" }
 swlsp-serializer = { path = "../serializer" }
 swlsp-shopware = { path = "../shopware" }
 swlsp-shopware-dal = { path = "../shopware-dal" }
@@ -87,6 +90,5 @@ swlsp-language = { path = "../language" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }
 swlsp-lsp-phpanalysis = { path = "../lsp-phpanalysis" }
 tempfile = "3"
-swlsp-php-semantic = { path = "../php-semantic" }
 swlsp-rewrite = { path = "../rewrite" }
 swlsp-httpclient = { path = "../httpclient" }

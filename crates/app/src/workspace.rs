@@ -9,6 +9,7 @@ use swlsp_indexer::{FileScanner, Indexer, Store, WorkspaceSymbolCatalog};
 use swlsp_lsp::{BoxError, Context, Server, WorkspaceFactory, WorkspaceRuntime};
 use swlsp_php::PhpIndex;
 
+use crate::admin_api_responses::AdminApiResponses;
 use crate::admin_entities::AdminEntities;
 use crate::cache_manage;
 use crate::services::WorkspaceServices;
@@ -431,6 +432,11 @@ fn build(
         twig.set_dal_provider(Arc::new(TwigDal(dal.clone())));
         if let Some(admin) = &admin {
             admin.set_entity_schema(Arc::new(AdminEntities::new(dal.clone())));
+            admin.set_api_responses(Arc::new(AdminApiResponses::new(
+                php.clone(),
+                routes.clone(),
+                dal.clone(),
+            )));
         }
     }
     let entity_schema_sources = partial.push(

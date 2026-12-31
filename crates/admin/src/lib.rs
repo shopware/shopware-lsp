@@ -30,6 +30,7 @@ pub(crate) use swlsp_uriutil::filepath;
 pub use swlsp_admin_model::*;
 
 mod api_request;
+mod api_responses;
 mod application_container;
 mod attrs_fallthrough;
 mod cms_config;
@@ -59,6 +60,7 @@ mod workspace_symbols;
 
 #[allow(unused_imports)]
 pub use api_request::*;
+pub use api_responses::*;
 #[allow(unused_imports)]
 pub use application_container::*;
 #[allow(unused_imports)]

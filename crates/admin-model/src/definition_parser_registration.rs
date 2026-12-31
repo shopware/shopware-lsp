@@ -250,6 +250,11 @@ pub fn parse_component_assignments(
             component_promise_callback_expression(&statement, &expression)
         {
             expression = callback;
+        } else if !is_static_vue_identifier(&expression)
+            && let [value] = with_local_values(&statement, &expression).as_slice()
+        {
+            // `const user = await load(); this.name = user.name;`
+            expression.clone_from(value);
         }
         result.push(VueComponentAssignment {
             target,

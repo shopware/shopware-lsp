@@ -665,6 +665,7 @@ impl AdminComponentIndexer {
         live_files: &[AdminTypeFile],
     ) -> ResolvedExpression {
         let mut current = resolved(root_type.to_owned(), context_path);
+        self.follow_api_responses(&mut current)?;
         for segment in segments {
             let mut receiver_type = current.type_.clone();
             if optional || segment.optional {
@@ -708,6 +709,7 @@ impl AdminComponentIndexer {
                 };
                 current.type_ = called_type;
             }
+            self.follow_api_responses(&mut current)?;
             optional = optional || segment.optional;
         }
         if optional && !current.type_.is_empty() {

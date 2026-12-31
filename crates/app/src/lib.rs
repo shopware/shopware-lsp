@@ -11,6 +11,7 @@
 //! providers is `precedence`. [`Workspace::registrations`] records what was
 //! applied.
 
+mod admin_api_responses;
 mod admin_entities;
 mod cache_manage;
 mod domains;

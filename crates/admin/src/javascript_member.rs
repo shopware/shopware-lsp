@@ -72,6 +72,14 @@ impl AdminComponentIndexer {
                 result.receiver_type = resolved.type_;
             }
         }
+        for member in &mut result.members {
+            // Completing a service would analyze a controller per method.
+            member.type_ = if member.name == result.name {
+                self.with_api_responses(&member.type_)?.type_
+            } else {
+                without_api_responses(&member.type_)
+            };
+        }
         Ok((!result.members.is_empty()).then_some(result))
     }
 

@@ -387,6 +387,7 @@ impl Run<'_> {
             return;
         };
         // A request or bag passed to another call may be read there.
+        let mut request_passed_on = false;
         for variable in phpquery::nodes(&block, &[PHP_VARIABLE]) {
             let Some(source) = source_of(&variable) else {
                 continue;
@@ -400,8 +401,13 @@ impl Run<'_> {
             match source.kind {
                 SourceKind::Bag(Target::Query) => query.open = true,
                 SourceKind::Bag(Target::Body) => body.open = true,
-                SourceKind::Request if default_target == Target::Query => query.open = true,
-                SourceKind::Request => body.open = true,
+                SourceKind::Request => {
+                    request_passed_on = true;
+                    match default_target {
+                        Target::Query => query.open = true,
+                        Target::Body => body.open = true,
+                    }
+                }
             }
         }
         for call in phpquery::nodes(&block, &[PHP_MEMBER_CALL]) {
@@ -454,6 +460,12 @@ impl Run<'_> {
                 (shape, _) => shape,
             };
             reads.add(key, shape, optional || has_default);
+        }
+        // The action has a query and a body: the other call may read more of both.
+        if request_passed_on {
+            for reads in [query, body] {
+                reads.open |= !reads.fields.is_empty();
+            }
         }
     }
 
