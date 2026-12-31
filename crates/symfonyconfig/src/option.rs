@@ -27,6 +27,11 @@ pub struct ConfigOption {
     pub values: Vec<OptionValue>,
     pub required: bool,
     pub deprecation: Option<Deprecation>,
+    /// Keys accepted below it that are no options, such as those that
+    /// `beforeNormalization()` rewrites.
+    pub extra_keys: Vec<String>,
+    /// Whether it may accept more keys than the ones that were found.
+    pub open: bool,
 }
 
 impl ConfigOption {

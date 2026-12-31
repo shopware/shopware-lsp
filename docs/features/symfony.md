@@ -100,6 +100,11 @@ Symfony and every other installed bundle with a `getConfigTreeBuilder()`:
 
 Options that a bundle declares in `AbstractBundle::configure()` are not read yet.
 
+`symfony.config.unknown` reports options that no installed bundle declares, for example
+`shopware.cahce`. Symfony refuses to start with them. A quick fix offers the option with a
+similar name. Nothing is reported where a bundle accepts any key or changes the keys with its
+own code.
+
 `symfony.config.deprecated` reports YAML options that a bundle has deprecated, such as
 `shopware.cache.cache_compression`. It reads them from the `setDeprecated()` calls of the
 installed bundles. A quick fix renames the option when its replacement stands beside it, or

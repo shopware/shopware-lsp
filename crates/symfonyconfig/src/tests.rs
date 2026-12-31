@@ -498,6 +498,91 @@ fn options_are_found_by_the_keys_in_a_config_file() {
 }
 
 #[test]
+fn unknown_keys_are_told_only_where_the_tree_shows_every_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Index::new(dir.path(), None).unwrap();
+    let source = r#"<?php
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('acme');
+        $root = $treeBuilder->getRootNode();
+        $known = $root->children()->arrayNode('captured');
+        $known->children()->scalarNode('one')->end();
+        $add = function () use ($known) { $known->children()->scalarNode('two')->end(); };
+        $root->children()
+            ->append($this->section())
+            ->arrayNode('extra')->ignoreExtraKeys()->children()->scalarNode('one')->end()->end()->end()
+            ->arrayNode('computed')->children()->scalarNode('one')->end()->scalarNode($this->name)->end()->end()->end()
+            ->arrayNode('foreign')->children()->scalarNode('one')->end()->append(Other::section())->end()->end()
+            ->arrayNode('legacy')
+                ->beforeNormalization()->always()->then(static function ($value) {
+                    if (\array_key_exists('old', $value)) { unset($value['old']); }
+                    return $value;
+                })->end()
+                ->children()->scalarNode('one')->end()->end()
+            ->end()
+            ->arrayNode('rewritten')
+                ->beforeNormalization()->ifArray()->then(static function ($value) {
+                    foreach ($value as $key => $entry) { $value[strtolower($key)] = $entry; }
+                    return $value;
+                })->end()
+                ->children()->scalarNode('one')->end()->end()
+            ->end()
+            ->arrayNode('named')->useAttributeAsKey('id')->arrayPrototype()
+                ->children()->scalarNode('one')->end()->end()
+            ->end()->end()
+            ->arrayNode('any')->end()
+            ->scalarNode('scalar')->end()
+        ->end();
+        $passed = $root->children()->arrayNode('passed');
+        $passed->children()->scalarNode('one')->end();
+        (new Extender())->extend($passed);
+        return $treeBuilder;
+    }
+    private function section() {
+        $node = (new TreeBuilder('section'))->getRootNode();
+        $node->children()->scalarNode('one')->end()->end();
+        return $node;
+    }
+}
+"#;
+    index
+        .index(&ParsedFile::from_source("/project/C.php", source))
+        .unwrap();
+    let options = index.options("acme").unwrap();
+    let choices = |keys: &str| {
+        let mut keys: Vec<&str> = keys.split('.').collect();
+        let key = keys.pop().unwrap();
+        let parent: KeyPath = keys.iter().map(|key| Some((*key).to_owned())).collect();
+        options.choices_instead_of(&parent, key)
+    };
+    assert!(choices("acme.sectoin").unwrap().contains(&"section"));
+    assert_eq!(choices("acme.section.two"), Some(vec!["one"]));
+    assert_eq!(choices("acme.captured.three"), Some(vec!["one", "two"]));
+    assert_eq!(choices("acme.legacy.two"), Some(vec!["one"]));
+    assert_eq!(choices("acme.named.entry.two"), Some(vec!["one"]));
+    for accepted in [
+        "acme.section",
+        "acme.section.one",
+        "acme.extra.two",
+        "acme.computed.two",
+        "acme.foreign.two",
+        "acme.passed.two",
+        "acme.legacy.old",
+        "acme.rewritten.two",
+        "acme.named.entry",
+        "acme.named.entry.id",
+        "acme.any.two",
+        "acme.scalar.two",
+        "acme.missing.two",
+    ] {
+        assert_eq!(choices(accepted), None, "{accepted}");
+    }
+    index.close().unwrap();
+}
+
+#[test]
 fn cursor_finds_the_place_of_what_is_typed() {
     let key = |path: &str, siblings: &[&str]| Some((path.to_owned(), siblings.join(","), "key"));
     let item = |path: &str| Some((path.to_owned(), String::new(), "item"));

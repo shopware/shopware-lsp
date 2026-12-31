@@ -39,23 +39,47 @@ impl Options {
         result
     }
 
+    /// The options to choose from below `parent` when none of them is `key`.
+    /// `None` when the key is known, or when the bundle may accept more keys
+    /// there than its tree shows.
+    pub fn choices_instead_of(&self, parent: &[Option<String>], key: &str) -> Option<Vec<&str>> {
+        let mut result = Vec::new();
+        for root in &self.0 {
+            let Some(found) = find_in(root, parent) else {
+                continue;
+            };
+            let option = found.option;
+            if found.step(Some(key)).is_some()
+                || option.open
+                || option.kind != NodeKind::Array
+                || option.extra_keys.iter().any(|extra| same_key(extra, key))
+            {
+                return None;
+            }
+            result.extend(found.children().map(ConfigOption::name));
+        }
+        (!result.is_empty()).then_some(result)
+    }
+
     /// The option that `keys` lead to, starting with the root. `None` stands
     /// for an item of a list.
     pub fn find(&self, keys: &[Option<String>]) -> Option<DeclaredOption<'_>> {
-        let (Some(name), keys) = keys.split_first()? else {
-            return None;
-        };
-        self.0.iter().find_map(|root| {
-            let option = root
-                .options
-                .iter()
-                .find(|option| matches!(&*option.path, [root] if same_key(root, name)))?;
-            keys.iter()
-                .try_fold(DeclaredOption { root, option }, |parent, key| {
-                    parent.step(key.as_deref())
-                })
-        })
+        self.0.iter().find_map(|root| find_in(root, keys))
     }
+}
+
+fn find_in<'a>(root: &'a Root, keys: &[Option<String>]) -> Option<DeclaredOption<'a>> {
+    let (Some(name), keys) = keys.split_first()? else {
+        return None;
+    };
+    let option = root
+        .options
+        .iter()
+        .find(|option| matches!(&*option.path, [root] if same_key(root, name)))?;
+    keys.iter()
+        .try_fold(DeclaredOption { root, option }, |parent, key| {
+            parent.step(key.as_deref())
+        })
 }
 
 impl<'a> DeclaredOption<'a> {

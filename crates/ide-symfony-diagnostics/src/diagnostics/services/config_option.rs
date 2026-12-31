@@ -1,4 +1,4 @@
-//! Deprecated bundle options in YAML configuration files.
+//! Deprecated and unknown bundle options in YAML configuration files.
 
 use std::sync::Arc;
 
@@ -13,13 +13,15 @@ use swlsp_parser_yaml::query as yaml;
 use swlsp_parser_yaml::syntax::{TK_COMMENT, TK_INDENT, TK_LINE_BREAK, TK_WHITESPACE};
 use swlsp_shopware::SupportedVersions;
 use swlsp_symfonyconfig::{
-    ANY_KEY, ConfigOption, Deprecation, Index, is_config_file, root_reference_at, same_key,
+    ANY_KEY, ConfigOption, Deprecation, Index, KeyPath, Options, is_config_file, option_key_at,
+    root_reference_at, same_key,
 };
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
 use super::{deprecated_tags, problem};
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 
+const UNKNOWN: &str = "symfony.config.unknown";
 const DEPRECATED: &str = "symfony.config.deprecated";
 
 pub struct ConfigOptionAnalyzer {
@@ -47,7 +49,7 @@ impl ConfigOptionAnalyzer {
 impl DeclaredAnalyzer for ConfigOptionAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec {
         id: "symfony.config",
-        description: "Options in YAML configuration files that the installed bundles deprecate, such as those of Shopware.",
+        description: "Options in YAML configuration files that the installed bundles, such as those of Shopware, deprecate or do not know.",
         domain: "symfony",
         scope: InspectionScope::Framework,
         languages: &[LanguageId::Yaml],
@@ -60,6 +62,13 @@ impl DeclaredAnalyzer for ConfigOptionAnalyzer {
     )
     .exceptions(
         "Reads the setDeprecated() calls of getConfigTreeBuilder() in the installed bundles. Only YAML files in a config directory are checked. Shown as a hint without a fix in an extension that supports Shopware versions older than the installed one.",
+    ),
+    RuleSpec::warning(
+        UNKNOWN,
+        "Correct the name of the option. Symfony cannot build the container with an option that the bundle does not declare. A quick fix offers the declared option with a similar name.",
+    )
+    .exceptions(
+        "Reads getConfigTreeBuilder() in the installed bundles. Only YAML files in a config directory are checked, without those for routes. Nothing is reported below an option that accepts any key, whose keys the bundle rewrites with code, or whose options are partly declared elsewhere.",
     )];
 }
 
@@ -84,6 +93,7 @@ impl ProblemAnalyzer for ConfigOptionAnalyzer {
             return Ok(Vec::new());
         };
         let mut used = Vec::new();
+        let mut unknown = Vec::new();
         for pair in yaml::pairs(&root) {
             ctx.check()?;
             let below = yaml::pair_key(&pair)
@@ -91,22 +101,32 @@ impl ProblemAnalyzer for ConfigOptionAnalyzer {
             match yaml::pair_value(&pair) {
                 Some(value) if below => {
                     for pair in yaml::pairs(&value) {
-                        self.check_root(&pair, &mut used)?;
+                        self.check_root(&pair, &mut used, &mut unknown)?;
                     }
                 }
-                _ => self.check_root(&pair, &mut used)?,
+                _ => self.check_root(&pair, &mut used, &mut unknown)?,
             }
+        }
+        // The root keys are names of routes there.
+        if document.uri.contains("/config/rout") {
+            unknown.clear();
         }
         let older = !used.is_empty() && self.supports_older(&document.uri);
         Ok(used
             .into_iter()
             .map(|option| option.problem(document.source(), older))
+            .chain(unknown)
             .collect())
     }
 }
 
 impl ConfigOptionAnalyzer {
-    fn check_root(&self, pair: &SyntaxNode, used: &mut Vec<UsedOption>) -> Result<(), BoxError> {
+    fn check_root(
+        &self,
+        pair: &SyntaxNode,
+        used: &mut Vec<UsedOption>,
+        unknown: &mut Vec<Problem>,
+    ) -> Result<(), BoxError> {
         let Some(root) = yaml::pair_key(pair).and_then(|key| root_reference_at(&key)) else {
             return Ok(());
         };
@@ -119,7 +139,59 @@ impl ConfigOptionAnalyzer {
         if !deprecated.is_empty() {
             visit_pair(pair, &deprecated, used);
         }
+        if let Some(value) = yaml::pair_value(pair) {
+            find_unknown(&options, &mut vec![Some(root.name)], &value, unknown);
+        }
         Ok(())
+    }
+}
+
+/// Reports the keys below `value` that lead to no option. `path` leads to the
+/// value.
+fn find_unknown(
+    options: &Options,
+    path: &mut KeyPath,
+    value: &SyntaxNode,
+    problems: &mut Vec<Problem>,
+) {
+    for item in yaml::items(value).filter_map(|item| yaml::item_value(&item)) {
+        path.push(None);
+        find_unknown(options, path, &item, problems);
+        path.pop();
+    }
+    for pair in yaml::pairs(value) {
+        let Some(key) = yaml::pair_key(&pair) else {
+            continue;
+        };
+        let name = yaml::scalar_value(&key);
+        if name == "<<" {
+            continue;
+        }
+        if let Some(mut choices) = options.choices_instead_of(path, &name) {
+            // An option that is set already cannot be the one that was meant.
+            choices.retain(|choice| {
+                !yaml::pairs(value)
+                    .filter_map(|pair| yaml::pair_key(&pair))
+                    .any(|key| same_key(&yaml::scalar_value(&key), choice))
+            });
+            let parent: Vec<&str> = path
+                .iter()
+                .map(|key| key.as_deref().unwrap_or(ANY_KEY))
+                .collect();
+            problems.push(
+                problem(
+                    UNKNOWN,
+                    content_range(&key),
+                    format!("Unknown option \"{name}\" under \"{}\"", parent.join(".")),
+                    DiagnosticSeverity::WARNING,
+                )
+                .with_suggestions(swlsp_suggestion::similar(&name, &choices)),
+            );
+        } else if let Some(value) = yaml::pair_value(&pair) {
+            path.push(Some(name));
+            find_unknown(options, path, &value, problems);
+            path.pop();
+        }
     }
 }
 
@@ -192,7 +264,7 @@ impl UsedOption {
             key,
         } = self;
         let shopware = deprecation.package.starts_with("shopware/");
-        let range = content_range(source, &key);
+        let range = content_range(&key);
         let severity = if older {
             DiagnosticSeverity::HINT
         } else {
@@ -236,13 +308,8 @@ impl UsedOption {
 }
 
 /// The key without its quotes.
-fn content_range(source: &str, key: &SyntaxNode) -> TextRange {
-    let range = key.range_trimmed_trivia();
-    if source[range].len() > 2 && source[range].starts_with(['"', '\'']) {
-        let quote = TextSize::from(1);
-        return TextRange::new(range.start() + quote, range.end() - quote);
-    }
-    range
+fn content_range(key: &SyntaxNode) -> TextRange {
+    option_key_at(key).map_or_else(|| key.range_trimmed_trivia(), |(_, range)| range)
 }
 
 /// The lines of the option, when it has them to itself and nothing refers to
