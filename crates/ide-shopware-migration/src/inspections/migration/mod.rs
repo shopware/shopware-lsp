@@ -85,6 +85,9 @@ const BEHAVIOR_CODES: &[&str] = &[
     "shopware.migration.reflection_helper.native",
 ];
 
+/// Nothing has to change yet, so this one is only a hint.
+const EXPERIMENTAL_CODE: &str = "shopware.migration.announced.experimental";
+
 const ANNOUNCED_CODES: &[&str] = &[
     "shopware.migration.announced.internal",
     "shopware.migration.announced.final",
@@ -99,6 +102,8 @@ const ANNOUNCED_CODES: &[&str] = &[
     "shopware.migration.announced.property.redeclared",
     "shopware.migration.announced.type.widened",
     "shopware.migration.announced.hierarchy",
+    "shopware.migration.announced.exception",
+    EXPERIMENTAL_CODE,
 ];
 
 /// The Shopware migration inspections, split by kind of change. They share one
@@ -126,7 +131,11 @@ pub fn new_shopware_migration_inspections(
                         ProblemDefinition::new(
                             *code,
                             "shopware-rector",
-                            protocol::DiagnosticSeverity::WARNING,
+                            if *code == EXPERIMENTAL_CODE {
+                                protocol::DiagnosticSeverity::HINT
+                            } else {
+                                protocol::DiagnosticSeverity::WARNING
+                            },
                         )
                     })
                     .collect(),
@@ -155,7 +164,7 @@ pub fn new_shopware_migration_inspections(
         ),
         inspection(
             "shopware.migration.announced",
-            "Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, return and property types that are widened, and classes that get another parent class.",
+            "Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, return and property types that are widened, classes that get another parent class or an experimental successor, and exceptions that are no longer thrown.",
             ANNOUNCED_CODES,
         ),
     ]

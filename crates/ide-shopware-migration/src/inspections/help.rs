@@ -125,6 +125,22 @@ pub(crate) const ANNOUNCED: &[RuleHelp] = &[
          also accepts the class after the change is not reported.",
         "",
     ),
+    announced(
+        "shopware.migration.announced.exception",
+        "Handle what the method does instead: catch the announced exception as well as the \
+         current one, or check the returned value when it stops throwing.",
+        "Only a catch of exactly the exception that goes away is reported, inside the function \
+         with the call. It is read from @throws or the description of the change. A try that \
+         also catches the announced exceptions, or \\Throwable, is not reported.",
+        "",
+    ),
+    announced(
+        "shopware.migration.announced.experimental",
+        "Nothing has to change yet. Avoid building more on the class, and move to the named \
+         successor once Shopware declares it stable.",
+        "A hint, shown once per file: at the import, or else at the first use.",
+        "",
+    ),
 ];
 
 const MIGRATION_SCOPE: &str = "Reported only when the Shopware target version is known \
