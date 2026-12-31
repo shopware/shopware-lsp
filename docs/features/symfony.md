@@ -88,6 +88,12 @@ The root keys of bundles complete in YAML and PHP configuration and lead to the
 `getConfigTreeBuilder()` that defines them, also below `when@environment`. Paths in imports
 complete, and Go to Definition opens the file.
 
+`symfony.config.deprecated` reports YAML options that a bundle has deprecated, such as
+`shopware.cache.cache_compression`. It reads them from the `setDeprecated()` calls of the
+installed bundles. A quick fix renames the option when its replacement stands beside it, or
+removes the option when it no longer has an effect. In an extension that supports an older
+Shopware version than the installed one, it is only a hint without a fix.
+
 ## Creating files
 
 **Shopware: New File…** creates controllers, commands, Twig

@@ -73,6 +73,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.theme_texts`](#shopwaretheme_texts) | json | 1 |
 | [`shopware.twig_versioning`](#shopwaretwig_versioning) | twig | 6 |
 | [`symfony.asset`](#symfonyasset) | php, twig | 5 |
+| [`symfony.config`](#symfonyconfig) | yaml | 1 |
 | [`symfony.console`](#symfonyconsole) | php | 3 |
 | [`symfony.console.invoke`](#symfonyconsoleinvoke) | php | 2 |
 | [`symfony.container_constant`](#symfonycontainer_constant) | xml, yaml | 1 |
@@ -2531,6 +2532,21 @@ Languages: php, twig. Domain: `symfony.assets`.
 ### Rule `symfony.vite.entry.missing`
 
 - Fix: Use an entry name the Vite configuration declares; a quick fix offers close names.
+
+## `symfony.config`
+
+Options in YAML configuration files that the installed bundles deprecate, such as those of Shopware.
+
+Languages: yaml. Domain: `symfony`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `symfony.config.deprecated` | warning | yes |
+
+### Rule `symfony.config.deprecated`
+
+- Fix: Follow the message of the bundle: use the option it names, or remove the option. A quick fix renames the option when the replacement stands beside it with the same type, and removes it when the message says that it has no effect.
+- Exceptions: Reads the setDeprecated() calls of getConfigTreeBuilder() in the installed bundles. Only YAML files in a config directory are checked. Shown as a hint without a fix in an extension that supports Shopware versions older than the installed one.
 
 ## `symfony.console`
 

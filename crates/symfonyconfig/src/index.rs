@@ -9,6 +9,7 @@ use swlsp_store::{
 };
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
+use crate::deprecation::DeprecatedOption;
 use crate::parser::{Root, roots_in_php};
 
 /// All configuration roots of one file.
@@ -76,6 +77,21 @@ impl Index {
             }
         }
         Ok(seen.into_values().collect())
+    }
+
+    /// The deprecated options below the root `name`, one per path.
+    pub fn deprecated_options(&self, name: &str) -> Result<Vec<DeprecatedOption>> {
+        let mut result: Vec<DeprecatedOption> = Vec::new();
+        for option in self
+            .roots(name)?
+            .into_iter()
+            .flat_map(|root| root.deprecated)
+        {
+            if !result.iter().any(|known| known.path == option.path) {
+                result.push(option);
+            }
+        }
+        Ok(result)
     }
 
     fn has_path(&self, path: &str) -> bool {
@@ -224,5 +240,11 @@ impl TransactionalClearer for Index {
     fn clear_in(&self, mutation: &Mutation) -> Result<()> {
         self.records.clear_in(Some(mutation))?;
         self.publish(Some(mutation), HashSet::clear)
+    }
+}
+
+impl swlsp_store::Revisioned for Index {
+    fn revision(&self) -> u64 {
+        self.records.revision()
     }
 }

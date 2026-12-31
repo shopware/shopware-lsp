@@ -1,6 +1,7 @@
 //! Symfony service, routing, controller, event and console diagnostics
 //! analyzers.
 
+mod config_option;
 mod container_constant;
 mod controller;
 mod duplicate;
@@ -15,6 +16,7 @@ mod tagged_service;
 #[cfg(test)]
 mod tests;
 
+pub use config_option::ConfigOptionAnalyzer;
 pub use container_constant::ContainerConstantAnalyzer;
 pub use controller::ControllerAnalyzer;
 pub use duplicate::DuplicateAnalyzer;

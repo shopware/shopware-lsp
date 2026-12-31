@@ -224,3 +224,130 @@ fn resource_files_resolve_relative_paths_and_globs() {
         [swlsp_uriutil::filepath::join(&[packages, "sub/d.yaml"])]
     );
 }
+
+fn deprecated(source: &str) -> Vec<DeprecatedOption> {
+    let file = ParsedFile::new(
+        "/project/src/DependencyInjection/Configuration.php",
+        source.as_bytes().to_vec(),
+    );
+    roots_in_php(file.path(), &file.syntax_tree().unwrap().root())
+        .into_iter()
+        .flat_map(|root| root.deprecated)
+        .collect()
+}
+
+#[test]
+fn deprecated_options_follow_appended_sections_and_leave_closed_nodes() {
+    let options = deprecated(
+        r"<?php
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('shopware');
+        $rootNode = $treeBuilder->getRootNode();
+        $rootNode->children()
+            ->append($this->createCacheSection())
+            ->append($this->createTelemetrySection())
+        ->end();
+        return $treeBuilder;
+    }
+    private function createCacheSection(): ArrayNodeDefinition {
+        $rootNode = (new TreeBuilder('cache'))->getRootNode();
+        $rootNode
+            ->beforeNormalization()
+                ->always()->then(static function ($config) { return $config; })
+            ->end()
+            ->children()
+                ->booleanNode('cache_compression')
+                    ->defaultNull()
+                    ->setDeprecated('shopware/core', '6.8.0', 'The `cache_compression` option is deprecated. Please use the `compress` option instead.')
+                ->end()
+                ->booleanNode('compress')->defaultTrue()->end()
+                ->booleanNode('debug')->setDeprecated('shopware/core', '6.8.0', 'Use per-pool `compress` instead.')->end()
+                ->scalarNode('limit')->setDeprecated('shopware/core', '6.8.0', 'Use `compress` instead.')->end()
+                ->arrayNode('invalidation')->children()
+                    ->arrayNode('http_cache')
+                        ->setDeprecated('shopware/core', '6.8.0', 'The \'%node%\' option has no effect.')
+                        ->prototype('scalar')->end()
+                    ->end()
+                ->end()->end()
+                ->scalarNode($dynamic)->setDeprecated('shopware/core', '6.8.0')->end()
+                ->append($this->createNested())
+            ->end();
+        return $rootNode;
+    }
+    private function createNested() {
+        return (new TreeBuilder('nested'))->getRootNode()->children()
+            ->scalarNode('deep')->setDeprecated('shopware/core', '6.8.0')->end()
+        ->end();
+    }
+    private function createTelemetrySection(): ArrayNodeDefinition {
+        $treeBuilder = new TreeBuilder('telemetry');
+        $rootNode = $treeBuilder->getRootNode();
+        $rootNode->children()->arrayNode('definitions')->arrayPrototype()->children()
+            ->scalarNode('type')->validate()->ifTrue()->thenInvalid('x')->end()->end()
+            ->scalarNode('unit')->setDeprecated('shopware/core', '6.8.0')->end();
+        return $rootNode;
+    }
+    private function createUnused() {
+        $rootNode = (new TreeBuilder('unused'))->getRootNode();
+        $rootNode->children()->scalarNode('a')->setDeprecated('shopware/core', '6.8.0')->end();
+    }
+}",
+    );
+    let found: Vec<_> = options
+        .iter()
+        .map(|option| (option.path.join("."), option.replacement.as_deref()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "shopware.cache.cache_compression".to_owned(),
+                Some("compress")
+            ),
+            ("shopware.cache.debug".to_owned(), None),
+            ("shopware.cache.invalidation.http_cache".to_owned(), None),
+            // Another type.
+            ("shopware.cache.limit".to_owned(), None),
+            ("shopware.cache.nested.deep".to_owned(), None),
+            ("shopware.telemetry.definitions.*.unit".to_owned(), None),
+        ]
+    );
+    assert_eq!(options[0].package, "shopware/core");
+    assert_eq!(options[0].version, "6.8.0");
+    assert_eq!(
+        options[4].message,
+        "The child node \"deep\" at path \"shopware.cache.nested\" is deprecated."
+    );
+}
+
+#[test]
+fn deprecated_options_follow_the_root_node_passed_to_a_method() {
+    let options = deprecated(
+        r#"<?php
+namespace Symfony\Bundle\FrameworkBundle\DependencyInjection;
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('framework');
+        $rootNode = $treeBuilder->getRootNode();
+        $rootNode->children()->scalarNode('ide')
+            ->setDeprecated('symfony/framework-bundle', '8.2', 'Setting the "%path%.%node%" configuration option is deprecated.')
+        ->end()->end();
+        $this->addProfilerSection($rootNode, true);
+        return $treeBuilder;
+    }
+    private function addProfilerSection(ArrayNodeDefinition $rootNode, bool $enabled): void {
+        $rootNode->children()->arrayNode('profiler')->canBeEnabled()->children()
+            ->enumNode('collect')->setDeprecated('symfony/framework-bundle', '8.1')->end();
+    }
+}"#,
+    );
+    let paths: Vec<_> = options.iter().map(|option| option.path.join(".")).collect();
+    assert_eq!(paths, ["framework.ide", "framework.profiler.collect"]);
+    assert_eq!(
+        options[0].message,
+        "Setting the \"framework.ide\" configuration option is deprecated."
+    );
+}
