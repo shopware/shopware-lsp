@@ -19,7 +19,7 @@ import javax.swing.JList
 /** Categories are presentation only; available artifacts and fields come from the server catalog. */
 internal fun scaffoldCategory(definition: JsonObject): String = when {
     definition.string("family") == "symfony" -> "Symfony"
-    definition.string("kind") in setOf("plugin", "system-config") -> "Plugin"
+    definition.string("kind") in setOf("plugin", "test-setup", "system-config") -> "Plugin"
     definition.string("kind").startsWith("app") -> "App"
     definition.string("kind").startsWith("admin-") || definition.string("kind").startsWith("cms-") -> "Administration"
     else -> "PHP"

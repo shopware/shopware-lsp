@@ -757,8 +757,11 @@ def run_scaffold(args, binary):
         )
         return
 
-    placeholder = entry.get("namePlaceholder") or "Example"
-    name = args.name or input(f"name [{placeholder}]: ").strip() or placeholder
+    # A scaffold without a placeholder takes no name.
+    placeholder = entry.get("namePlaceholder", "")
+    name = args.name or ""
+    if placeholder and not name:
+        name = input(f"name [{placeholder}]: ").strip() or placeholder
     directory = os.path.abspath(args.target or args.root)
     request = {
         "kind": entry["kind"],

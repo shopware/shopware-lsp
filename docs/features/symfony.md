@@ -120,6 +120,25 @@ command palette and the context menu of a folder.
 You see a preview first. The namespace follows your `composer.json`, the code style follows
 your Symfony and Twig versions, and existing files are never overwritten.
 
+### Testing and CI for a plugin
+
+**Plugin Skeleton** also writes `phpunit.xml.dist`, `tests/TestBootstrap.php` and the GitHub
+workflow `.github/workflows/ci.yml`, unless you leave them out. **Testing and CI Setup** adds
+them to an existing plugin. It writes only what is missing and lists what it left alone.
+
+The workflow checks the code style, validates the plugin against the lowest and the highest
+Shopware version it supports, and runs PHPUnit on the latest release of every minor version
+that `composer.json` allows, from 6.5 to 6.7. In a new plugin the validation fails until you
+add an icon and descriptions of the length the Shopware Store asks for.
+
+- No workflow is added when the plugin has a `ci.yml`, another workflow that validates it, or
+  GitLab or Bitbucket pipelines. The same goes for a plugin in `custom/static-plugins` without
+  its own repository, because GitHub reads only the workflows at the root of a repository.
+- The workflow does not run PHPUnit when another one does, or when its configuration is not in
+  the root of the plugin.
+- Linters get no configuration. shopware-cli brings its own, and a `phpstan.neon` in the
+  plugin would replace it.
+
 ## Console commands
 
 Code lenses run a command from its class. **Symfony: Run Console Command…** lists all commands

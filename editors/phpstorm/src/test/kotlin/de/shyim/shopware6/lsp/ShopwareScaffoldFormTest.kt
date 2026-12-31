@@ -84,6 +84,14 @@ class ShopwareScaffoldFormTest : BasePlatformTestCase() {
         assertNull(form.validate())
     }
 
+    fun testScaffoldWithoutPlaceholderTakesNoName() {
+        val form = form("test-setup", "Testing and CI Setup", "", emptyList())
+        assertNull(form.validate())
+        assertNull(form.name.parent)
+        assertEquals("", form.parameters().string("name"))
+        render(form, "test-setup")
+    }
+
     private fun field(name: String, label: String, type: String = "string", default: Any? = null) = json("name" to name, "label" to label, "type" to type).apply {
         if (default != null) add("default", ShopwareProtocol.gson.toJsonTree(default))
     }

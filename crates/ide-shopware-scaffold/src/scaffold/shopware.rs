@@ -14,6 +14,7 @@ use crate::scaffold::entity_pages::{STORE_API_ROUTE, STOREFRONT_PAGE};
 use crate::scaffold::paths::{self, FileError, Stat};
 use crate::scaffold::placement::is_admin_kind;
 use crate::scaffold::symfony::{ensure_scaffold_target_available, namespace_for_directory};
+use crate::scaffold::test_setup::{self, TEST_SETUP};
 use crate::scaffold::{Provider, Result, Sorted, errorf, pascal_name};
 
 pub use swlsp_scaffold_protocol::{ShopwareRequest, ShopwareResponse};
@@ -36,6 +37,9 @@ pub(super) struct Scaffold {
 
 /// What the scaffold of a plugin cannot know.
 const PLUGIN_NOTE: &str = "Fill in \"extra\" of the composer.json: manufacturerLink and supportLink are examples, and label and description are the same text in de-DE and en-GB.";
+
+/// What the validation in the workflow of a new plugin reports.
+const VALIDATION_NOTE: &str = "The validation in the workflow fails until the plugin has an icon in src/Resources/config/plugin.png and descriptions of 150 to 185 characters.";
 
 pub(super) fn generated(path: String, content: impl Into<String>) -> GeneratedFile {
     GeneratedFile {
@@ -76,7 +80,8 @@ impl Provider {
         request.kind = request.kind.trim().to_lowercase();
         let directory = self.artifact_directory(directory, &request.kind);
         request.name = request.name.trim().to_owned();
-        if !valid_scaffold_name(&request.name) {
+        // The setup belongs to a plugin that has a name.
+        if request.kind != TEST_SETUP && !valid_scaffold_name(&request.name) {
             return Err(errorf!("invalid Shopware scaffold name {:?}", request.name));
         }
         let Scaffold {
@@ -88,15 +93,20 @@ impl Provider {
             STORE_API_ROUTE | STOREFRONT_PAGE => {
                 self.entity_pages(&request.kind, &directory, &request.name)?
             }
+            TEST_SETUP => self.test_setup(&directory)?,
             _ => {
-                let (files, primary) = self.shopware_files(&directory, &request)?;
+                let (mut files, primary) = self.shopware_files(&directory, &request)?;
+                let mut notes = Vec::new();
+                if request.kind == "plugin" {
+                    notes.push(PLUGIN_NOTE.to_owned());
+                    if option_bool(&request.options, "testSetup", true) {
+                        notes.extend(self.new_plugin_test_setup(&directory, &request, &mut files));
+                    }
+                }
                 Scaffold {
                     files,
                     primary,
-                    notes: match request.kind.as_str() {
-                        "plugin" => vec![PLUGIN_NOTE.to_owned()],
-                        _ => Vec::new(),
-                    },
+                    notes,
                     ..Scaffold::default()
                 }
             }
@@ -196,10 +206,11 @@ impl Provider {
                 let lower = class_name.to_lowercase();
                 let package_name = option_string(options, "package", &format!("{lower}/{lower}"));
                 let both = |value: &str| json!({"de-DE": value, "en-GB": value});
-                let composer = json!({
+                let mut composer = json!({
                     "name": package_name,
                     "description": description,
                     "type": "shopware-platform-plugin",
+                    "version": "0.1.0",
                     "license": license,
                     "authors": [{"name": author}],
                     "require": {"shopware/core": version},
@@ -212,6 +223,9 @@ impl Provider {
                         "supportLink": both("https://example.com"),
                     },
                 });
+                if option_bool(options, "testSetup", true) {
+                    composer["autoload-dev"] = json!({"psr-4": {test_setup::namespace(&namespace): test_setup::DIRECTORY}});
+                }
                 let primary = paths::join(&[&root, "src", &format!("{class_name}.php")]);
                 Ok((
                     vec![
@@ -400,6 +414,31 @@ impl Provider {
         }
     }
 
+    /// Adds the test setup to the files of a new plugin and returns what to
+    /// know about it.
+    fn new_plugin_test_setup(
+        &self,
+        directory: &str,
+        request: &ShopwareRequest,
+        files: &mut Vec<GeneratedFile>,
+    ) -> Vec<String> {
+        let name = pascal_name(&request.name);
+        let version = self.shopware_version();
+        let plugin = test_setup::Plugin {
+            root: paths::join(&[directory, &name]),
+            source: "src".to_owned(),
+            constraint: (!version.is_empty()).then_some(version),
+            name,
+        };
+        let mut notes = Vec::new();
+        files.extend(plugin.test_files());
+        if let Some(workflow) = plugin.workflow(true, &mut notes) {
+            files.push(workflow);
+            notes.push(VALIDATION_NOTE.to_owned());
+        }
+        notes
+    }
+
     pub(crate) fn shopware_version(&self) -> String {
         #[derive(Default, Deserialize)]
         #[serde(default)]
@@ -486,6 +525,8 @@ pub(super) fn option_string(options: &Map<String, Value>, key: &str, fallback: &
 fn option_bool(options: &Map<String, Value>, key: &str, fallback: bool) -> bool {
     match options.get(key) {
         Some(Value::Bool(value)) => *value,
+        // A command line passes every option as text.
+        Some(Value::String(value)) => value.trim().parse().unwrap_or(fallback),
         _ => fallback,
     }
 }
@@ -512,16 +553,16 @@ fn plugin_php(namespace: &str, class: &str) -> String {
 fn plugin_services_yaml(namespace: &str, class: &str) -> String {
     format!(
         "services:
-  _defaults:
-    autowire: true
-    autoconfigure: true
+    _defaults:
+        autowire: true
+        autoconfigure: true
 
-  {namespace}\\:
-    resource: '../../'
-    exclude:
-      - '../../Resources/'
-      - '../../Migration/'
-      - '../../{class}.php'
+    {namespace}\\:
+        resource: '../../'
+        exclude:
+            - '../../Resources/'
+            - '../../Migration/'
+            - '../../{class}.php'
 "
     )
 }

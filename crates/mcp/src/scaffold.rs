@@ -215,7 +215,11 @@ fn scaffold_tool(runtime: &ToolCall<'_>, input: ScaffoldInput) -> Result<Scaffol
         return Err(CliError::fail("kind is required"));
     }
     let directory = runtime.resolve_path(&input.directory)?;
-    if input.name.trim().is_empty() {
+    // A scaffold without a placeholder takes no name.
+    let named = !swlsp_integration::scaffolds()
+        .iter()
+        .any(|scaffold| scaffold.kind == kind && scaffold.name_placeholder.is_empty());
+    if named && input.name.trim().is_empty() {
         return Err(CliError::fail("name is required"));
     }
     runtime.with_session(|session| {

@@ -142,6 +142,10 @@ most plugin files, the plugin directory is enough. The server puts a migration i
 `src/Migration`, and an Administration component below
 `src/Resources/app/administration/src`.
 
+`test-setup` adds [PHPUnit and a GitHub workflow](features/symfony.md#testing-and-ci-for-a-plugin)
+to an existing plugin and needs no name. A new plugin has both, unless the option `testSetup` is
+`false`.
+
 ### Showing an entity to customers
 
 Two generators take a plugin directory and an entity name:
