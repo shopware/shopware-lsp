@@ -101,6 +101,12 @@ fields that extensions add under `extensions`.
 `this` and `state` inside the store. State without a declared type gets the type of the typed
 parameter that an action writes to it. A getter without one gets the type of the state it returns.
 
+**Services** offer the members of the class or object behind them, in `this.mediaService.` as well as
+in `Shopware.Service('mediaService').`. Your own services work too when they are registered with
+`addServiceProvider`. A method has the type it declares or that is evident from its code, such as
+`this.httpClient.get<Item>(url)`. The fields of an API response are only known when the service
+states its type. Inside a class, `this.` offers the members of the class and of those it extends.
+
 **Variables** keep the type of their value: `const order = await this.orderRepository.get(id)`.
 For a `let` variable, the assignments before the cursor count. When several are possible, such as
 in an `if`, you get the members of all of them. Object and array literals have the type of what is

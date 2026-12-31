@@ -41,6 +41,16 @@ impl AdminComponentIndexer {
         if component.members.is_empty() {
             return Ok(());
         }
+        for member in &mut component.members {
+            if member.kind != VueComponentMemberKind::Inject || !member.type_.is_empty() {
+                continue;
+            }
+            if let Some(service) = self.service_type(&member.name)? {
+                member.type_ = service.type_;
+                member.type_context_path = service.context_path;
+                member.open_runtime_shape = true;
+            }
+        }
         for _pass in 0..component.members.len() {
             let mut changed = false;
             for member_index in 0..component.members.len() {
@@ -493,6 +503,18 @@ impl AdminComponentIndexer {
                 self.store_expression_has_open_runtime_shape(&store_name, &segments);
             let found = !result.type_.is_empty();
             return Ok((result, found));
+        }
+        if let Some((service, segments)) = vue_static_service_expression(&expression) {
+            let Some(service) = self.service_type(&service)? else {
+                return not_found();
+            };
+            let result = self.resolve_vue_static_type_chain(
+                &service.type_,
+                &service.context_path,
+                &segments,
+                &[],
+            )?;
+            return Ok(with_awaited(result, awaited));
         }
         if let Some(segments) = vue_static_this_expression(&expression)
             && !segments.is_empty()

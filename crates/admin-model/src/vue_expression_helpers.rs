@@ -194,11 +194,41 @@ pub fn vue_static_this_expression(expression: &str) -> Option<Vec<VueStaticExpre
 pub fn vue_static_store_expression(
     expression: &str,
 ) -> Option<(String, Vec<VueStaticExpressionSegment>)> {
+    vue_static_registry_expression(expression, &["Shopware.Store.get", "Store.get"])
+}
+
+/// `Shopware.Service('name')` or `Application.getContainer('service').name`
+/// and the segments behind it.
+pub fn vue_static_service_expression(
+    expression: &str,
+) -> Option<(String, Vec<VueStaticExpressionSegment>)> {
+    if let Some(service) =
+        vue_static_registry_expression(expression, &["Shopware.Service", "Service"])
+    {
+        return Some(service);
+    }
+    let (container, mut segments) = vue_static_registry_expression(
+        expression,
+        &[
+            "Shopware.Application.getContainer",
+            "Application.getContainer",
+        ],
+    )?;
+    if container != "service" || segments.is_empty() || segments[0].called || segments[0].indexed {
+        return None;
+    }
+    Some((segments.remove(0).name, segments))
+}
+
+fn vue_static_registry_expression(
+    expression: &str,
+    prefixes: &[&str],
+) -> Option<(String, Vec<VueStaticExpressionSegment>)> {
     let expression = expression.trim();
     let bytes = expression.as_bytes();
-    let prefix = ["Shopware.Store.get", "Store.get"]
-        .into_iter()
-        .find(|prefix| expression.starts_with(prefix))?;
+    let prefix = prefixes
+        .iter()
+        .find(|prefix| expression.starts_with(**prefix))?;
     let start = skip_javascript_spaces_from(bytes, prefix.len());
     if start >= bytes.len() || bytes[start] != b'(' {
         return None;

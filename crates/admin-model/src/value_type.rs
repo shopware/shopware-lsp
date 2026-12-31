@@ -369,7 +369,8 @@ fn return_type_of(
     if let Some(captures) = VUE_JSDOC_RETURN_PATTERN.captures(&text) {
         return captures[1].trim().to_owned();
     }
-    if let Some((_, return_type)) = vue_method_header(&text)
+    // Parentheses in a comment are not the parameters.
+    if let Some((_, return_type)) = vue_method_header(&javascript_trimmed_node_text(&method))
         && !return_type.is_empty()
     {
         return return_type;
@@ -805,7 +806,9 @@ fn signature_of(
     known: Option<&HashMap<String, String>>,
     returns: &[String],
 ) -> String {
-    let Some((parameters, mut return_type)) = vue_method_header(&method.text_string()) else {
+    let Some((parameters, mut return_type)) =
+        vue_method_header(&javascript_trimmed_node_text(method))
+    else {
         return String::new();
     };
     if return_type.is_empty() {
@@ -1297,6 +1300,16 @@ pub fn vue_expression_text_type<'k>(
 
 pub fn vue_has_top_level_comparison(value: &str) -> bool {
     let bytes = value.as_bytes();
+    if let Some(open) = index_vue_top_level_operator(value, "<")
+        && open > 0
+        && is_vue_identifier_part(bytes[open - 1])
+        && let Some(close) = matching_slot_delimiter(value, open, b'<', b'>')
+        && value[close + 1..].starts_with('(')
+    {
+        // The type arguments of `request<Item>(url)`.
+        return vue_has_top_level_comparison(&value[..open])
+            || vue_has_top_level_comparison(&value[close + 1..]);
+    }
     for operator in ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] {
         let Some(position) = index_vue_top_level_operator(value, operator) else {
             continue;

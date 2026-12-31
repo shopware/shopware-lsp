@@ -53,13 +53,18 @@ impl AdminComponentIndexer {
         let Some((node, receiver, name)) = member_access(node) else {
             return Ok(None);
         };
-        if receiver == "this" && enclosing_javascript_store(&node).is_none() {
-            return Ok(None);
-        }
         let mut result = JavascriptMemberAccess {
             name,
             ..Default::default()
         };
+        if receiver == "this" && enclosing_javascript_store(&node).is_none() {
+            let Some((class, members)) = self.class_instance(path, &node)? else {
+                return Ok(None);
+            };
+            result.receiver_type = class;
+            result.members = members;
+            return Ok((!result.members.is_empty()).then_some(result));
+        }
         for resolved in self.javascript_expression_types(path, &node, &receiver, MAX_VARIABLES)? {
             let shape = self.resolve_vue_type(&resolved.type_, &resolved.context_path, &[])?;
             result.members = merge_twig_vue_members(&result.members, &shape.members);
@@ -171,6 +176,12 @@ impl AdminComponentIndexer {
             return self.follow_segments(resolved(created), &segments, awaited);
         }
         let root = leading_javascript_identifier(chain);
+        if root == "this"
+            && enclosing_javascript_store(node).is_none()
+            && let Some((_, members)) = self.class_instance(path, node)?
+        {
+            return self.class_member_types(path, &members, chain, awaited);
+        }
         let bases = if root == "this" {
             enclosing_javascript_store(node).map(|(store, _)| vec![store_type(&store, path)])
         } else {
@@ -186,6 +197,57 @@ impl AdminComponentIndexer {
             return Ok(Vec::new());
         };
         self.follow_segments(bases, &segments, awaited)
+    }
+
+    /// The name of the class around `node` and what `this` offers in it.
+    fn class_instance(
+        &self,
+        path: &str,
+        node: &SyntaxNode,
+    ) -> IndexResult<Option<(String, Vec<TwigVueMember>)>> {
+        let line_index = || LineIndex::new(javascript_root(node).text_string());
+        let Some(class) = enclosing_javascript_class(node, path, line_index) else {
+            return Ok(None);
+        };
+        let mut members = Vec::new();
+        for base in &class.extends {
+            members = self.resolve_vue_type(base, path, &[])?.members;
+        }
+        members = merge_twig_vue_members(&members, &class.members);
+        Ok(Some((class.name, members)))
+    }
+
+    /// The type of `this.member.a.b()` in a class with these members.
+    fn class_member_types(
+        &self,
+        path: &str,
+        members: &[TwigVueMember],
+        chain: &str,
+        awaited: bool,
+    ) -> IndexResult<Vec<ResolvedVueExpressionType>> {
+        let Some(segments) = vue_static_this_expression(chain) else {
+            return Ok(Vec::new());
+        };
+        let Some((first, rest)) = segments.split_first() else {
+            return Ok(Vec::new());
+        };
+        let Some(member) = members.iter().find(|member| member.name == first.name) else {
+            return Ok(Vec::new());
+        };
+        let type_ = twig_vue_receiver_type(&member.type_, first.called).unwrap_or_default();
+        if type_.is_empty() {
+            return Ok(Vec::new());
+        }
+        let base = ResolvedVueExpressionType {
+            type_,
+            context_path: if member.definition_path.is_empty() {
+                path.to_owned()
+            } else {
+                member.definition_path.clone()
+            },
+            ..Default::default()
+        };
+        self.follow_segments(vec![base], rest, awaited)
     }
 
     /// The types behind `.a.b()` of each base.
@@ -218,8 +280,10 @@ impl AdminComponentIndexer {
         name: &str,
         variables: usize,
     ) -> IndexResult<Option<Vec<ResolvedVueExpressionType>>> {
-        // `const { Store } = Shopware;` names the same store registry.
-        if !is_static_vue_identifier(name) || matches!(name, "Shopware" | "Store") {
+        // `const { Store } = Shopware;` names the same registry.
+        if !is_static_vue_identifier(name)
+            || matches!(name, "Shopware" | "Store" | "Service" | "Application")
+        {
             return Ok(None);
         }
         let scope = node.ancestors().find_map(|ancestor| {

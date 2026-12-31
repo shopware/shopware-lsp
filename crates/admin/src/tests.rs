@@ -18,6 +18,7 @@ mod privilege_test;
 mod runtime_context_test;
 mod runtime_registry_test;
 mod script_setup_test;
+mod service_shapes_test;
 mod shopware_context_test;
 mod shopware_utils_test;
 mod slot_parser_test;

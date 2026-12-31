@@ -135,7 +135,10 @@ impl AdminComponentIndexer {
         };
         match filepath::ext(&file_path).to_lowercase().as_str() {
             ".ts" => {
-                let type_file = parse_admin_type_file(&file_path, source, Some(line_index));
+                let type_file = match root {
+                    Some(root) => parse_admin_script_types(&file_path, root, source, line_index),
+                    None => parse_admin_type_file(&file_path, source, Some(line_index)),
+                };
                 let legacy =
                     root.map(|root| parse_live_legacy_document(&file_path, root, line_index));
                 {
@@ -153,9 +156,11 @@ impl AdminComponentIndexer {
                 let Some(root) = root else {
                     return;
                 };
+                let type_file = parse_admin_script_types(&file_path, root, source, line_index);
                 let legacy = parse_live_legacy_document(&file_path, root, line_index);
                 {
                     let mut live = self.live_mut();
+                    live.type_files.insert(file_path.clone(), type_file);
                     live.legacy_documents
                         .insert(file_path.clone(), Arc::new(legacy));
                     live.legacy_generation += 1;
