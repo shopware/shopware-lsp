@@ -19,7 +19,14 @@ fn compile_source(source: &str, rule: &Rule) -> String {
             .and_then(twigquery::html_tag_name)
             .is_some_and(|name| name == rule.source_tag)
         {
-            let edits = compile(source, &tag, rule, "acme-card.html.twig").expect("compile");
+            let edits = compile(
+                source,
+                &tag,
+                rule,
+                "acme-card.html.twig",
+                CheckboxModel::Checked,
+            )
+            .expect("compile");
             return swlsp_rewrite::apply(source, &edits).expect("apply");
         }
     }
@@ -216,7 +223,14 @@ fn compile_rejects_lossy_upstream_fixes() {
         assert!(parse.errors.is_empty());
         let tags = twigquery::nodes(&parse.root(), &[HTML_TAG]);
         assert!(!tags.is_empty());
-        let error = compile(source, &tags[0], rule, "acme-card.html.twig").expect_err(source);
+        let error = compile(
+            source,
+            &tags[0],
+            rule,
+            "acme-card.html.twig",
+            CheckboxModel::Checked,
+        )
+        .expect_err(source);
         assert!(error.is_unsafe(), "{source}: {error}");
     }
 }
@@ -224,12 +238,20 @@ fn compile_rejects_lossy_upstream_fixes() {
 /// The messages for the one element of `source`, and the element after all
 /// of their edits.
 fn leftovers_of(source: &str, declared: &[Api<'_>]) -> (Vec<String>, String) {
+    leftovers_with(source, declared, CheckboxModel::Checked)
+}
+
+fn leftovers_with(
+    source: &str,
+    declared: &[Api<'_>],
+    checkbox: CheckboxModel,
+) -> (Vec<String>, String) {
     let mut result = source.to_owned();
     let mut messages: Vec<String> = Vec::new();
     loop {
         let root = swlsp_parser_twig::parse(&result).root();
         let tag = twigquery::nodes(&root, &[HTML_TAG]).remove(0);
-        let found = leftovers(&result, &tag, &|api| declared.contains(&api));
+        let found = leftovers(&result, &tag, checkbox, &|api| declared.contains(&api));
         if messages.is_empty() {
             messages = found
                 .iter()
@@ -313,7 +335,20 @@ fn leftovers_of_the_old_components() {
             &["mt-button has no prop 'routerLink'; use @click with $router.push()"],
             r#"<mt-button variant="danger" @click="$router.push({ name: 'a' })" />"#,
         ),
-        // Both spellings at once need a decision.
+        (
+            r#"<mt-button :routerLink="{ name: 'a' }" />"#,
+            &[],
+            &["mt-button has no prop 'routerLink'; use @click with $router.push()"],
+            r#"<mt-button @click="$router.push({ name: 'a' })" />"#,
+        ),
+        // The old name goes when the new one says the same.
+        (
+            r#"<mt-text-field v-model:value="a" v-model="a" label="b" />"#,
+            value,
+            &["mt-text-field has no prop 'value'; use 'v-model' for 'model-value'"],
+            r#"<mt-text-field v-model="a" label="b" />"#,
+        ),
+        // Different values at once need a decision.
         (
             r#"<mt-url-field :value="a" :model-value="b" />"#,
             value,
@@ -431,7 +466,13 @@ fn check_migration(source: &str, rule: &Rule, expected: &str) {
                 .is_some_and(|name| name.text() == rule.source_tag)
         })
         .expect(source);
-    match compile(source, &tag, rule, "file:///acme/acme-card.html.twig") {
+    match compile(
+        source,
+        &tag,
+        rule,
+        "file:///acme/acme-card.html.twig",
+        CheckboxModel::Checked,
+    ) {
         Ok(edits) => {
             let result = swlsp_rewrite::apply(source, &edits).expect(source);
             assert_eq!(result, expected, "{source}");
@@ -610,7 +651,13 @@ fn administration_twig_migrations_on_trunk() {
             };
             let total = counts.entry(rule.id).or_default();
             total.0 += 1;
-            let edits = match compile(&source, &node, rule, "acme-card.html.twig") {
+            let edits = match compile(
+                &source,
+                &node,
+                rule,
+                "acme-card.html.twig",
+                CheckboxModel::Checked,
+            ) {
                 Ok(edits) => edits,
                 Err(error) if error.is_unsafe() => {
                     total.2 += 1;
@@ -656,4 +703,149 @@ fn administration_twig_migrations_on_trunk() {
     );
     assert_eq!(all.0, all.1 + all.2);
     eprintln!("total: reported={} fixed={} manual={}", all.0, all.1, all.2);
+}
+
+#[test]
+fn migration_keeps_the_link_of_a_button() {
+    let rule = rule_by_id("button").expect("rule");
+    for (before, after) in [
+        (
+            r#":routerLink="{ name: 'a' }""#,
+            "$router.push({ name: 'a' })",
+        ),
+        (r#"v-bind:routerLink="a""#, "$router.push(a)"),
+        (r#"routerLink="a.b""#, "$router.push('a.b')"),
+    ] {
+        assert_eq!(
+            compile_source(&format!("<sw-button {before}>b</sw-button>"), rule),
+            format!(r#"<mt-button @click="{after}">b</mt-button>"#)
+        );
+    }
+}
+
+/// Templates for Shopware 6.6 and 6.7 bind both names.
+#[test]
+fn migration_merges_equal_bindings() {
+    let rule = rule_by_id("text-field").expect("rule");
+    for (before, after) in [
+        (
+            r#"<sw-text-field v-model:value="a" v-model="a" label="b" />"#,
+            r#"<mt-text-field v-model="a" label="b" />"#,
+        ),
+        (
+            "<sw-text-field\n    v-model=\"a\"\n    v-model:value=\"a\"\n    label=\"b\"\n/>",
+            "<mt-text-field\n    v-model=\"a\"\n    label=\"b\"\n/>",
+        ),
+        (
+            r#"<sw-text-field :value="a" v-bind:modelValue="a" @update:value="b" @update:modelValue="b" />"#,
+            r#"<mt-text-field v-bind:modelValue="a" @update:modelValue="b" />"#,
+        ),
+    ] {
+        assert_eq!(compile_source(before, rule), after);
+    }
+    for source in [
+        r#"<sw-text-field v-model:value="a" v-model="b" />"#,
+        r#"<sw-text-field v-model:value="a" v-model.trim="a" />"#,
+    ] {
+        let tag = twigquery::nodes(&swlsp_parser_twig::parse(source).root(), &[HTML_TAG]).remove(0);
+        let error = compile(source, &tag, rule, "a.html.twig", CheckboxModel::Checked);
+        assert!(error.expect_err(source).is_unsafe(), "{source}");
+    }
+}
+
+#[test]
+fn checkbox_uses_v_model_where_every_release_has_it() {
+    let rule = rule_by_id("checkbox-field").expect("rule");
+    let source =
+        r#"<sw-checkbox-field v-model:value="a" v-model="a" @update:value="b" partlyChecked />"#;
+    let tag = twigquery::nodes(&swlsp_parser_twig::parse(source).root(), &[HTML_TAG]).remove(0);
+    for (checkbox, expected) in [
+        (
+            CheckboxModel::Checked,
+            r#"<mt-checkbox v-model:checked="a" @update:checked="b" partial />"#,
+        ),
+        (
+            CheckboxModel::ModelValue,
+            r#"<mt-checkbox v-model="a" @update:model-value="b" partial />"#,
+        ),
+    ] {
+        let edits = compile(source, &tag, rule, "a.html.twig", checkbox).expect("compile");
+        assert_eq!(
+            swlsp_rewrite::apply(source, &edits).expect("apply"),
+            expected
+        );
+    }
+
+    use Api::Prop;
+    let source = r#"<mt-checkbox v-model:value="a" />"#;
+    let old = r#"<mt-checkbox v-model:checked="a" />"#;
+    let new = r#"<mt-checkbox v-model="a" />"#;
+    let both = &[Prop("checked"), Prop("modelValue")][..];
+    for (declared, checkbox, expected) in [
+        (both, CheckboxModel::Checked, old),
+        (both, CheckboxModel::ModelValue, new),
+        (&[Prop("checked")], CheckboxModel::ModelValue, old),
+        (&[Prop("modelValue")], CheckboxModel::Checked, new),
+    ] {
+        assert_eq!(leftovers_with(source, declared, checkbox).1, expected);
+    }
+}
+
+#[test]
+fn bindings_that_are_there_twice() {
+    for (source, messages, expected) in [
+        (
+            r#"<mt-switch v-model="a" v-model="a" label="b" />"#,
+            &["mt-switch binds 'v-model' twice"][..],
+            r#"<mt-switch v-model="a" label="b" />"#,
+        ),
+        (
+            r#"<mt-checkbox :model-value="a" :modelValue="a" @update:modelValue="b" @update:model-value="b" />"#,
+            &[
+                "mt-checkbox binds 'model-value' twice",
+                "mt-checkbox binds '@update:model-value' twice",
+            ],
+            r#"<mt-checkbox :model-value="a" @update:modelValue="b" />"#,
+        ),
+        (
+            r#"<mt-select v-model="a" v-model="b" />"#,
+            &[
+                "mt-select binds 'v-model' twice with different values; keep the one the field should use",
+            ],
+            r#"<mt-select v-model="a" v-model="b" />"#,
+        ),
+        (
+            r#"<mt-text-field v-model.trim="a" v-model="a" />"#,
+            &[
+                "mt-text-field binds 'v-model' twice with different values; keep the one the field should use",
+            ],
+            r#"<mt-text-field v-model.trim="a" v-model="a" />"#,
+        ),
+        (
+            r#"<mt-data-table v-model="a" v-model:page="b" />"#,
+            &[],
+            r#"<mt-data-table v-model="a" v-model:page="b" />"#,
+        ),
+        (
+            r#"<sw-text-field v-model="a" v-model="a" />"#,
+            &[],
+            r#"<sw-text-field v-model="a" v-model="a" />"#,
+        ),
+    ] {
+        let tag = twigquery::nodes(&swlsp_parser_twig::parse(source).root(), &[HTML_TAG]).remove(0);
+        let found = duplicate_bindings(source, &tag);
+        // From the last to the first, so that the ranges stay right.
+        let mut result = source.to_owned();
+        for edits in found.iter().rev().filter_map(|found| found.edits.as_ref()) {
+            result = swlsp_rewrite::apply(&result, edits).expect("apply");
+        }
+        assert_eq!(
+            found
+                .iter()
+                .map(|duplicate| &duplicate.message)
+                .collect::<Vec<_>>(),
+            messages
+        );
+        assert_eq!(result, expected);
+    }
 }

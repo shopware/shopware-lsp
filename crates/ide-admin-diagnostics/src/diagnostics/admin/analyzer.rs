@@ -13,6 +13,7 @@ use swlsp_admin::{
 use swlsp_lsp::{BoxError, Context, Problem, TextDocument};
 use swlsp_lsp_protocol::DiagnosticSeverity;
 use swlsp_parser_js::{query as jsquery, syntax as jssyntax};
+use swlsp_shopware::SupportedVersions;
 use swlsp_syntax::{LineIndex, SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::lowercase;
 use swlsp_uriutil::filepath;
@@ -27,6 +28,7 @@ use crate::diagnostics::common::{admin_nearby_suggestions, javascript_string_con
 pub struct AdminAnalyzer {
     pub(super) admin_indexer: Option<Arc<AdminComponentIndexer>>,
     pub(super) suppressed_component_diagnostics: HashSet<String>,
+    pub(super) versions: SupportedVersions,
 }
 
 impl AdminAnalyzer {
@@ -34,7 +36,14 @@ impl AdminAnalyzer {
         Self {
             admin_indexer,
             suppressed_component_diagnostics: HashSet::new(),
+            versions: SupportedVersions::default(),
         }
+    }
+
+    /// The Shopware releases that the extensions of the project support.
+    pub fn with_versions(mut self, versions: SupportedVersions) -> Self {
+        self.versions = versions;
+        self
     }
 
     /// Lets a more specific, version-aware migration diagnostic own selected

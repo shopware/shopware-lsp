@@ -12,13 +12,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use swlsp_admin::AdminComponentIndexer;
-use swlsp_admin_twigmigration as twigmigration;
+use swlsp_admin_twigmigration::{self as twigmigration, CheckboxModel};
 use swlsp_language::LanguageId;
 use swlsp_lsp::{BoxError, Context, Problem, TextDocument};
 use swlsp_lsp_protocol::{DiagnosticSeverity, DiagnosticTag};
 use swlsp_parser_twig::ast::{AstNode, HtmlTag};
 use swlsp_parser_twig::{query as twigquery, syntax as twigsyntax};
-use swlsp_shopware::SupportedVersions;
+use swlsp_shopware::{ResolvedVersion, SupportedVersions};
 use swlsp_syntax::SyntaxElement;
 use swlsp_textutil::lowercase;
 use swlsp_uriutil::filepath;
@@ -40,12 +40,25 @@ pub struct AdminTwigMigrationPayload {
     /// The fix is offered, but not applied without a look at it.
     #[serde(default)]
     pub needs_review: bool,
+    /// Every supported release has `v-model` on `mt-checkbox`.
+    #[serde(default)]
+    pub checkbox_model_value: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct AdminTwigMigrationAnalyzer {
     index: Option<Arc<AdminComponentIndexer>>,
     versions: SupportedVersions,
+}
+
+/// How an extension binds `mt-checkbox` whose oldest Shopware is `minimum`.
+pub(super) fn checkbox_model(minimum: &ResolvedVersion) -> CheckboxModel {
+    let (major, minor, patch) = CheckboxModel::MODEL_VALUE_SINCE;
+    if minimum.at_least(major, minor, patch) {
+        CheckboxModel::ModelValue
+    } else {
+        CheckboxModel::Checked
+    }
 }
 
 /// What the project's Administration says about a replaced component.
@@ -123,6 +136,7 @@ impl ProblemAnalyzer for AdminTwigMigrationAnalyzer {
         {
             return Ok(Vec::new());
         }
+        let checkbox = checkbox_model(&minimum);
         let mut problems = Vec::new();
         let mut states: HashMap<&str, Legacy> = HashMap::new();
         for node in twigquery::iterate_nodes(&root, &[twigsyntax::HTML_TAG]) {
@@ -143,7 +157,8 @@ impl ProblemAnalyzer for AdminTwigMigrationAnalyzer {
                 Legacy::Deprecated(note) => rule.deprecated_message(note),
                 Legacy::Supported => continue,
             };
-            let compiled = twigmigration::compile(document.source(), &node, rule, &document.uri);
+            let compiled =
+                twigmigration::compile(document.source(), &node, rule, &document.uri, checkbox);
             if let Err(error) = &compiled
                 && !error.is_unsafe()
             {
@@ -159,6 +174,7 @@ impl ProblemAnalyzer for AdminTwigMigrationAnalyzer {
                 target_tag: rule.target_tag.to_owned(),
                 safe: compiled.is_ok(),
                 needs_review: rule.needs_review || !available,
+                checkbox_model_value: checkbox == CheckboxModel::ModelValue,
             };
             problems.push(Problem {
                 id: format!("admin.twig.migration.{}", rule.id).as_str().into(),

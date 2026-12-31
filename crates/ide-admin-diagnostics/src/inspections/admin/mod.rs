@@ -103,6 +103,7 @@ const COMPONENT_API_CODES: &[&str] = &[
     "admin.component.bound-prop-type",
     "admin.component.deprecated-prop",
     "admin.component.replaced-api",
+    "admin.component.duplicate-binding",
     "admin.component.unknown-event",
     "admin.component.unknown-slot",
     "admin.component.unknown-slot-prop",
@@ -167,7 +168,7 @@ pub(super) fn admin_inspections_with_snippets(
     snippets: Option<Arc<swlsp_snippet::SnippetIndexer>>,
 ) -> Vec<Arc<dyn Inspection>> {
     let version = versions.installed();
-    let mut admin_analyzer = AdminAnalyzer::new(index.clone());
+    let mut admin_analyzer = AdminAnalyzer::new(index.clone()).with_versions(versions.clone());
     if version.at_least(6, 7, 0) {
         let names: Vec<&str> = twigmigration::rules()
             .iter()
@@ -338,6 +339,10 @@ fn bind_admin_problem(code: &DiagnosticId, payload: &Map<String, Value>) -> Vec<
             target_tag: map_string(payload, "targetTag"),
             safe: matches!(payload.get("safe"), Some(Value::Bool(true))),
             needs_review: matches!(payload.get("needsReview"), Some(Value::Bool(true))),
+            checkbox_model_value: matches!(
+                payload.get("checkboxModelValue"),
+                Some(Value::Bool(true))
+            ),
         };
         if !value.safe
             || value.rule.is_empty()

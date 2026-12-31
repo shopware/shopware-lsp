@@ -32,7 +32,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.admin.block_override`](#shopwareadminblock_override) | javascript, twig, vue | 5 |
 | [`shopware.admin.code_quality`](#shopwareadmincode_quality) | javascript, twig, vue | 9 |
 | [`shopware.admin.component`](#shopwareadmincomponent) | javascript, twig, vue | 11 |
-| [`shopware.admin.component_api`](#shopwareadmincomponent_api) | javascript, twig, vue | 13 |
+| [`shopware.admin.component_api`](#shopwareadmincomponent_api) | javascript, twig, vue | 14 |
 | [`shopware.admin.component_loading`](#shopwareadmincomponent_loading) | javascript | 1 |
 | [`shopware.admin.dataset`](#shopwareadmindataset) | javascript, vue | 2 |
 | [`shopware.admin.member`](#shopwareadminmember) | javascript, twig, vue | 12 |
@@ -634,6 +634,7 @@ Languages: javascript, twig, vue. Domain: `administration`.
 |---|---|---|
 | `admin.component.bound-prop-type` | warning | yes |
 | `admin.component.deprecated-prop` | hint | yes |
+| `admin.component.duplicate-binding` | warning | yes |
 | `admin.component.invalid-prop-value` | warning | yes |
 | `admin.component.missing-required-prop` | warning | yes |
 | `admin.component.model-not-assignable` | warning | yes |
@@ -654,6 +655,11 @@ Languages: javascript, twig, vue. Domain: `administration`.
 ### Rule `admin.component.deprecated-prop`
 
 - Fix: Use the prop the deprecation note names.
+
+### Rule `admin.component.duplicate-binding`
+
+- Fix: Keep one binding. When both are equal, a quick fix removes the second one.
+- Exceptions: Only the value of mt-* components is checked: v-model, model-value, checked and their update events. Different spellings of one name count as the same.
 
 ### Rule `admin.component.invalid-prop-value`
 

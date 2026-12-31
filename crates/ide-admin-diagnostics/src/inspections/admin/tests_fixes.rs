@@ -283,6 +283,10 @@ fn admin_inspection_adapts_what_a_renamed_tag_kept() {
             r#"<mt-text-field :model-value="a" />"#,
         ),
         (
+            r#"<mt-text-field v-model="a" {|admin.component.duplicate-binding:v-model|}="a" />"#,
+            r#"<mt-text-field v-model="a" />"#,
+        ),
+        (
             r#"<mt-button variant="{|admin.component.invalid-prop-value:ghost|}">a</mt-button>"#,
             r#"<mt-button variant="primary" ghost>a</mt-button>"#,
         ),
@@ -301,6 +305,35 @@ fn admin_inspection_adapts_what_a_renamed_tag_kept() {
         check_fix(inspection.as_ref(), &uri, before, &fix, after);
     }
     check_diagnostics(inspection.as_ref(), &uri, r#"<mt-textarea :value="a" />"#);
+}
+
+#[test]
+fn admin_checkbox_binding_depends_on_the_oldest_release() {
+    let fixture = Fixture::new();
+    let prop = |name: &str| VueComponentProp {
+        name: name.into(),
+        ..Default::default()
+    };
+    fixture.save(vue_component! {
+        name: "mt-checkbox".into(),
+        file_path: fixture.path("MtCheckbox.d.ts"),
+        props: vec![prop("checked"), prop("modelValue")],
+    });
+    let uri = uri(&fixture.path("src/Resources/app/administration/src/component.html.twig"));
+    for (patch, model) in [(4, "v-model:checked"), (5, "v-model")] {
+        let inspection: Arc<dyn Inspection> = Arc::new(crate::inspections::test_support::Combined(
+            new_admin_inspections(Some(fixture.index.clone()), known_version(6, 7, patch)),
+        ));
+        for before in [
+            r#"<{|admin.twig.migration.checkbox-field:sw-checkbox-field|} v-model:value="a" />"#,
+            r#"<mt-checkbox {|admin.component.replaced-api:v-model:value|}="a" />"#,
+        ] {
+            let (_, problems) = check_diagnostics(inspection.as_ref(), &uri, before);
+            let fix = problems[0].fixes[0].id.0.clone();
+            let after = format!(r#"<mt-checkbox {model}="a" />"#);
+            check_fix(inspection.as_ref(), &uri, before, &fix, &after);
+        }
+    }
 }
 
 #[test]
