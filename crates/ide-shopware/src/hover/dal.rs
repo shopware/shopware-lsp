@@ -224,6 +224,17 @@ fn field_hover(
             "\n\n- `{}` — `{}` (`{}`)",
             definition.name, field.type_, definition.class
         );
+        if let Some(deprecation) = &field.deprecated {
+            let _ = write!(
+                markdown,
+                "\n  \n  **Deprecated** since {}, removed in {}.",
+                deprecation.since_label(),
+                deprecation.removed_in_label()
+            );
+            if !deprecation.replaced_by.is_empty() {
+                let _ = write!(markdown, " Use `{}` instead.", deprecation.replaced_by);
+            }
+        }
     }
     if fields.len() > LIMIT {
         let _ = write!(

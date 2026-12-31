@@ -12,6 +12,7 @@ pub(crate) struct FieldFlags {
     pub primary: bool,
     pub runtime: bool,
     pub computed: bool,
+    pub deprecated: Option<crate::Deprecation>,
     pub(super) protected: bool,
     pub(super) choice: Option<SyntaxNode>,
     required: bool,
@@ -38,6 +39,7 @@ impl FieldFlags {
                 };
                 match short_name(&query::object_class_name(&flag)) {
                     "Choice" => flags.choice = Some(flag),
+                    "Deprecated" => flags.deprecated = crate::Deprecation::read(&flag),
                     "PrimaryKey" => flags.primary = true,
                     "Runtime" => flags.runtime = true,
                     "Computed" => flags.computed = true,

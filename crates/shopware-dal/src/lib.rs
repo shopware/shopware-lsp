@@ -7,6 +7,7 @@
 mod composed_name;
 pub mod context;
 mod criteria_scope;
+mod deprecation;
 mod extension;
 mod field_path;
 mod index;
@@ -22,6 +23,7 @@ pub use criteria_scope::{
     BaseCriteria, JsCriteriaScopes, js_criteria_definition, js_criteria_members, js_criteria_root,
     js_criteria_root_with,
 };
+pub use deprecation::Deprecation;
 pub use extension::DEFINITION_KIND_EXTENSION;
 pub use field_path::CriteriaRoot as JsCriteriaRoot;
 pub use field_path::{

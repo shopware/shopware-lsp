@@ -41,17 +41,17 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.admin.route_privilege`](#shopwareadminroute_privilege) | php | 1 |
 | [`shopware.admin_module`](#shopwareadmin_module) | yaml | 2 |
 | [`shopware.app_script`](#shopwareapp_script) | twig | 7 |
-| [`shopware.app_script.criteria`](#shopwareapp_scriptcriteria) | twig | 10 |
+| [`shopware.app_script.criteria`](#shopwareapp_scriptcriteria) | twig | 11 |
 | [`shopware.app_script.writer`](#shopwareapp_scriptwriter) | twig | 7 |
 | [`shopware.criteria`](#shopwarecriteria) | php | 1 |
 | [`shopware.dal.definition`](#shopwaredaldefinition) | php | 5 |
 | [`shopware.dal.entity`](#shopwaredalentity) | javascript, vue | 1 |
-| [`shopware.dal.field`](#shopwaredalfield) | php, javascript, vue | 2 |
+| [`shopware.dal.field`](#shopwaredalfield) | php, javascript, vue | 3 |
 | [`shopware.dal.write`](#shopwaredalwrite) | php | 1 |
 | [`shopware.decoration`](#shopwaredecoration) | php | 1 |
 | [`shopware.entity_snapshot`](#shopwareentity_snapshot) | json | 7 |
 | [`shopware.javascript.debug_output`](#shopwarejavascriptdebug_output) | javascript | 1 |
-| [`shopware.migration.announced`](#shopwaremigrationannounced) | php | 12 |
+| [`shopware.migration.announced`](#shopwaremigrationannounced) | php | 13 |
 | [`shopware.migration.api`](#shopwaremigrationapi) | php | 6 |
 | [`shopware.migration.behavior`](#shopwaremigrationbehavior) | php | 12 |
 | [`shopware.migration.cookie_provider`](#shopwaremigrationcookie_provider) | php | 1 |
@@ -1118,12 +1118,13 @@ Languages: twig. Domain: `shopware.appScripts`.
 
 ## `shopware.app_script.criteria`
 
-Checks DAL fields, required properties, filters, aggregations, sorting and aggregation result names in Twig app scripts.
+Checks DAL fields, deprecated fields, required properties, filters, aggregations, sorting and aggregation result names in Twig app scripts.
 
 Languages: twig. Domain: `shopware.appScripts`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `app_script.deprecated-field` | warning | yes |
 | `app_script.invalid-aggregation-type` | warning | yes |
 | `app_script.invalid-aggregation-value` | warning | yes |
 | `app_script.invalid-filter-choice` | warning | yes |
@@ -1134,6 +1135,12 @@ Languages: twig. Domain: `shopware.appScripts`.
 | `app_script.missing-criteria-property` | warning | yes |
 | `app_script.unknown-aggregation-result` | warning | yes |
 | `app_script.unknown-field` | warning | yes |
+
+### Rule `app_script.deprecated-field`
+
+- Fix: Use the replacement named in the warning; without one, remove the field from the criteria. The quick fix renames the field when the replacement holds the same kind of value.
+- Exceptions: Reads the Deprecated flag of the entity definitions in the installed Shopware version. Only literal paths on known repository or store entities are checked. The fix is not offered for fields and includes, because the script reads those fields from the result by name.
+- Opt out: Suppress the warning while the app has to support Shopware versions without the replacement.
 
 ### Rule `app_script.invalid-aggregation-type`
 
@@ -1323,14 +1330,20 @@ Languages: javascript, vue. Domain: `shopware`.
 
 ## `shopware.dal.field`
 
-Checks literal DAL paths and equality filter choices in PHP filters, PHP Criteria and Administration Criteria.
+Checks literal DAL paths, deprecated fields and equality filter choices in PHP filters, PHP Criteria and Administration Criteria.
 
 Languages: php, javascript, vue. Domain: `shopware.dal`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `shopware.dal.deprecated-field` | warning | yes |
 | `shopware.dal.invalid-filter-choice` | warning | yes |
 | `shopware.dal.unknown-field` | warning | yes |
+
+### Rule `shopware.dal.deprecated-field`
+
+- Fix: Use the replacement named in the warning; without one, remove the field from the criteria. The quick fix renames the field when the replacement holds the same kind of value.
+- Exceptions: Reads the Deprecated flag of the entity definitions in the installed Shopware version, for the same paths as shopware.dal.unknown-field. Shown as a hint without a fix while the extension supports Shopware versions older than the deprecation, which lack the replacement. The fix is not offered in addFields, because the code reads those fields from the result by name.
 
 ### Rule `shopware.dal.invalid-filter-choice`
 
@@ -1436,7 +1449,7 @@ Languages: javascript. Domain: `shopware`.
 
 ## `shopware.migration.announced`
 
-Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, and return and property types that are widened.
+Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, return and property types that are widened, and classes that get another parent class.
 
 Languages: php. Domain: `shopware.migrations`.
 
@@ -1444,6 +1457,7 @@ Languages: php. Domain: `shopware.migrations`.
 |---|---|---|
 | `shopware.migration.announced.abstract` | warning | yes |
 | `shopware.migration.announced.final` | warning | yes |
+| `shopware.migration.announced.hierarchy` | warning | yes |
 | `shopware.migration.announced.internal` | warning | yes |
 | `shopware.migration.announced.parameter.removed` | warning | yes |
 | `shopware.migration.announced.parameter.renamed` | warning | yes |
@@ -1465,6 +1479,12 @@ Languages: php. Domain: `shopware.migrations`.
 
 - Fix: Stop extending the class; decorate the service or use its extension points. There is no declaration that works before and after the change.
 - Opt out: Mark the subclass @deprecated tag:<version> when it is removed with the change.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
+
+### Rule `shopware.migration.announced.hierarchy`
+
+- Fix: Pass, return or store a value that still has the expected type, or accept the class itself. For an EntitySearchResult the quick fix uses getEntities(), which works in every version.
+- Exceptions: Only native types are checked, because PHP does not enforce PHPDoc types. A type that also accepts the class after the change is not reported.
 - Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
 ### Rule `shopware.migration.announced.internal`

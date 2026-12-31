@@ -480,3 +480,33 @@ fn filter_choices_in_shorthand_lists_and_nested_queries() {
         php.close().unwrap();
     });
 }
+
+#[test]
+fn criteria_report_deprecated_fields_and_keep_existing_keys() {
+    with_indexes(|dal, twig| {
+        super::index_deprecated_fields(&dal);
+        let scripts = ScriptCriteria::new(
+            Arc::new(crate::dal_criteria::Catalog::new(dal, None)),
+            twig,
+            None,
+        );
+        let inspection =
+            crate::inspections::filter_inspection(AppScriptCriteria(Some(Arc::new(scripts))));
+        let inspection = inspection.as_ref();
+        const BEFORE: &str = "{% do services.repository.search('channel', {filter: [{type: 'equals', field: '{|app_script.deprecated-field:ipWhitelist|}', value: null}]}) %}";
+        let (doc, _) = check_diagnostics(inspection, URI, BEFORE);
+        let after = doc.source().replace("ipWhitelist", "ipAllowlist");
+        check_fix(inspection, URI, BEFORE, SUGGESTION_FIX_ID, &after);
+        let (_, problems) = check_diagnostics(
+            inspection,
+            URI,
+            "{% do services.repository.search('channel', {
+    associations: {{|app_script.deprecated-field:kind|}: {}},
+    fields: ['{|app_script.deprecated-field:ipWhitelist|}'],
+    includes: {channel: ['{|app_script.deprecated-field:ipWhitelist|}']},
+    filter: {{|app_script.deprecated-field:ipWhitelist|}: 'a', ipAllowlist: 'b'}
+}) %}",
+        );
+        assert!(problems.iter().all(|problem| problem.fixes.is_empty()));
+    });
+}

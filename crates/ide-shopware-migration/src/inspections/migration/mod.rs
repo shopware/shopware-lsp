@@ -98,6 +98,7 @@ const ANNOUNCED_CODES: &[&str] = &[
     "shopware.migration.announced.property.type",
     "shopware.migration.announced.property.redeclared",
     "shopware.migration.announced.type.widened",
+    "shopware.migration.announced.hierarchy",
 ];
 
 /// The Shopware migration inspections, split by kind of change. They share one
@@ -154,7 +155,7 @@ pub fn new_shopware_migration_inspections(
         ),
         inspection(
             "shopware.migration.announced",
-            "Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, and return and property types that are widened.",
+            "Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, return and property types that are widened, and classes that get another parent class.",
             ANNOUNCED_CODES,
         ),
     ]
@@ -187,9 +188,8 @@ fn bind_migration_fix(code: &DiagnosticId, payload: &Map<String, Value>) -> Vec<
         return Vec::new();
     }
     let fix_id = match code.as_str() {
-        "shopware.migration.entity_search_result.get_entities" => {
-            ENTITY_SEARCH_RESULT_GET_ENTITIES_FIX_ID
-        }
+        "shopware.migration.entity_search_result.get_entities"
+        | "shopware.migration.announced.hierarchy" => ENTITY_SEARCH_RESULT_GET_ENTITIES_FIX_ID,
         "shopware.migration.entity_extension.entity_name" => ENTITY_EXTENSION_ENTITY_NAME_FIX_ID,
         "shopware.migration.reverse_proxy.ban_all" => REVERSE_PROXY_BAN_ALL_FIX_ID,
         "shopware.migration.scheduled_task.exception_logger" => SCHEDULED_TASK_LOGGER_FIX_ID,
@@ -435,6 +435,18 @@ impl RewriteQuickFix for EntitySearchResultGetEntitiesFix {
                 builder.insert(
                     expression.range_trimmed_trivia().end().into(),
                     "->getEntities()",
+                )?;
+            }
+            "value" => {
+                if !can_append_php_member_call_for_fix(&node)
+                    || !["->getEntities()", "?->getEntities()"]
+                        .contains(&payload.replacement.as_str())
+                {
+                    return Err(invalid("EntitySearchResult value changed"));
+                }
+                builder.insert(
+                    node.range_trimmed_trivia().end().into(),
+                    payload.replacement.as_str(),
                 )?;
             }
             other => {

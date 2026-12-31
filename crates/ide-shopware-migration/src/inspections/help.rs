@@ -116,6 +116,15 @@ pub(crate) const ANNOUNCED: &[RuleHelp] = &[
          such as !== null.",
         "",
     ),
+    announced(
+        "shopware.migration.announced.hierarchy",
+        "Pass, return or store a value that still has the expected type, or accept the class \
+         itself. For an EntitySearchResult the quick fix uses getEntities(), which works in \
+         every version.",
+        "Only native types are checked, because PHP does not enforce PHPDoc types. A type that \
+         also accepts the class after the change is not reported.",
+        "",
+    ),
 ];
 
 const MIGRATION_SCOPE: &str = "Reported only when the Shopware target version is known \

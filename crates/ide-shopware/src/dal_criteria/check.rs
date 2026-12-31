@@ -1,6 +1,6 @@
 //! Shared field-path validation for repository criteria in every language.
 use swlsp_shopware_dal::{
-    CriteriaRoot, Definition, Field, FieldPath, association_target, entity_candidates,
+    CriteriaRoot, Definition, Deprecation, Field, FieldPath, association_target, entity_candidates,
     follow_associations, unique_entity_definition,
 };
 use swlsp_suggestion::{Case, unique_closest_by};
@@ -35,6 +35,17 @@ impl UnknownField {
     }
 }
 
+/// A field on a checked path that Shopware flags as deprecated.
+pub(crate) struct DeprecatedField {
+    pub entity: String,
+    pub name: String,
+    pub range: TextRange,
+    pub association: bool,
+    pub deprecation: Deprecation,
+    /// The replacement, when it can take the place of the name in a filter.
+    pub replacement: Option<String>,
+}
+
 fn identifier(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -53,6 +64,7 @@ pub(crate) fn check_unscoped<'d>(
     definitions: &'d [Definition],
     path: FieldPath<'_>,
     cancelled: impl Fn() -> bool,
+    deprecated: &mut Vec<DeprecatedField>,
 ) -> Option<PathCheck<'d>> {
     let (head, suffix) = path.split_first()?;
     if !identifier(head) || runtime_property(head) {
@@ -81,7 +93,7 @@ pub(crate) fn check_unscoped<'d>(
     };
     // PHP filters don't say whether the repository belongs to the sales
     // channel. A property declared by either definition is possible.
-    check_path(definitions, owner, suffix, false, false)
+    walk_path(definitions, owner, suffix, false, false, deprecated)
         .filter(|issue| !issue.is_sales_channel_field(definitions))
 }
 
@@ -92,15 +104,17 @@ pub(crate) fn check_criteria_path<'d>(
     root: &CriteriaRoot,
     path: FieldPath<'_>,
     associations_only: bool,
+    deprecated: &mut Vec<DeprecatedField>,
 ) -> Option<PathCheck<'d>> {
     if let Some(definition) = unique_entity_definition(definitions, &root.entity) {
         let owner = follow_associations(definitions, definition, &root.associations)?;
-        return check_path(
+        return walk_path(
             definitions,
             owner,
             path,
             root.associations.is_empty(),
             associations_only,
+            deprecated,
         );
     }
 
@@ -137,7 +151,14 @@ pub(crate) fn check_criteria_path<'d>(
         target = Some(next);
     }
     let owner = follow_associations(definitions, target?, hops)?;
-    check_path(definitions, owner, suffix, false, associations_only)
+    walk_path(
+        definitions,
+        owner,
+        suffix,
+        false,
+        associations_only,
+        deprecated,
+    )
 }
 
 /// Stop at the first missing segment. Everything after a value field can
@@ -148,6 +169,25 @@ pub(crate) fn check_path<'d>(
     path: FieldPath<'_>,
     qualified: bool,
     associations_only: bool,
+) -> Option<PathCheck<'d>> {
+    walk_path(
+        definitions,
+        definition,
+        path,
+        qualified,
+        associations_only,
+        &mut Vec::new(),
+    )
+}
+
+/// [`check_path`] that also collects the deprecated fields it passes.
+pub(crate) fn walk_path<'d>(
+    definitions: &'d [Definition],
+    definition: &'d Definition,
+    path: FieldPath<'_>,
+    qualified: bool,
+    associations_only: bool,
+    deprecated: &mut Vec<DeprecatedField>,
 ) -> Option<PathCheck<'d>> {
     if !path.segments().all(|part| identifier(part.name)) {
         return None;
@@ -165,6 +205,21 @@ pub(crate) fn check_path<'d>(
         }
         let association = associations_only || step.segment.has_suffix;
         if let Some(field) = step.field {
+            if let Some(deprecation) = &field.deprecated
+                && (field.association || !associations_only)
+            {
+                deprecated.push(DeprecatedField {
+                    entity: definition.name.clone(),
+                    name: name.to_owned(),
+                    range,
+                    association: field.association,
+                    deprecation: deprecation.as_ref().clone(),
+                    replacement: (!step.segment.has_suffix)
+                        .then(|| definition.equivalent_replacement(field))
+                        .flatten()
+                        .map(|other| other.name.clone()),
+                });
+            }
             if field.association {
                 continue;
             }

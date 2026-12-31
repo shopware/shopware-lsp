@@ -99,6 +99,7 @@ Shopware's own packages may keep using what becomes internal.
 | `PropertyTypeNarrowing` | `propertyTypeNarrowing` | `shopware.migration.announced.property.type` |
 | `BecomesReadonly`, `PropertyTypeNarrowing`, `PropertyTypeWidening`, private `VisibilityChange` | `propertyRedeclaration` | `shopware.migration.announced.property.redeclared` |
 | `ReturnTypeWidening`, `PropertyTypeWidening` | none; see type extensions | `shopware.migration.announced.type.widened` |
+| `ClassHierarchyChange` with a `newParentClass` | none | `shopware.migration.announced.hierarchy`, with a quick fix for `EntitySearchResult` |
 | `NewOptionalParameter` | `missingNewOptionalParameterInOverride` | `shopware.migration.declaration.parameter.add`, with a quick fix |
 | `ParameterTypeWidening` | `parameterTypeWideningInOverride` | `shopware.migration.declaration.type`, with a quick fix |
 | `ReturnTypeNarrowing` | `returnTypeNarrowingInOverride` | `shopware.migration.declaration.type`, with a quick fix |
@@ -118,6 +119,13 @@ the extra argument today (PHPStan's
 
 `ParameterDefaultValueChange` is checked for constructor calls, the only
 place Shopware uses it.
+
+`ClassHierarchyChange` is checked where PHP itself checks a type: native
+parameter, return and property types. In Shopware 6.8, `EntitySearchResult`
+no longer extends `EntityCollection`, so a search result passed to an
+`EntityCollection` parameter throws a `TypeError`. The quick fix adds
+`->getEntities()`. A change announced without `newParentClass` is not
+checked, because the attribute only describes it in prose.
 
 ## Type extensions
 
