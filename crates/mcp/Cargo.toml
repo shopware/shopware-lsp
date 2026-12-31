@@ -12,8 +12,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+similar = "3.2"
 swlsp-cli-core = { path = "../cli-core" }
 swlsp-entityschema-model = { path = "../entityschema-model" }
+swlsp-indexer = { path = "../indexer" }
 swlsp-integration = { path = "../integration" }
 swlsp-lsp = { path = "../lsp" }
 swlsp-lsp-protocol = { path = "../lsp-protocol" }

@@ -65,6 +65,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
     assert_eq!(catalog, registered);
     for name in [
         "shopware_diagnostics",
+        "shopware_check_changes",
         "shopware_code_actions",
         "shopware_apply_code_action",
         "shopware_hover",
@@ -94,6 +95,7 @@ fn mcp_server_advertises_analysis_and_write_tools() {
     }
     for (tool, property) in [
         ("shopware_diagnostics", "diagnostics"),
+        ("shopware_check_changes", "problems"),
         ("shopware_code_actions", "actions"),
         ("shopware_apply_code_action", "diff"),
         ("shopware_hover", "hover"),

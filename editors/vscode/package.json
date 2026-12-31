@@ -131,6 +131,7 @@
           "additionalProperties": false,
           "properties": {
             "shopware_diagnostics": {"type": "boolean"},
+            "shopware_check_changes": {"type": "boolean"},
             "shopware_code_actions": {"type": "boolean"},
             "shopware_apply_code_action": {"type": "boolean"},
             "shopware_hover": {"type": "boolean"},

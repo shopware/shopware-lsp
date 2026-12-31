@@ -21,7 +21,7 @@ const ADMINISTRATION_DIRECTORIES: [&str; 4] = [
 ];
 
 /// What is missing below `root` to check `files`.
-pub(crate) fn notices(root: &str, files: &[String]) -> Vec<String> {
+pub fn notices(root: &str, files: &[String]) -> Vec<String> {
     let root = Path::new(root);
     if !composer_installed(root) {
         return vec![COMPOSER_NOTICE.to_owned()];

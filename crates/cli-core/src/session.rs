@@ -503,6 +503,12 @@ impl CliSession {
             .map_err(|error| CliError::fail(format!("resolve document path: {error}")))?;
         let content = std::fs::read(&absolute)
             .map_err(|error| CliError::fail(format!("read document {absolute}: {error}")))?;
+        self.open_source(absolute, String::from_utf8_lossy(&content).into_owned())
+    }
+
+    /// Opens `source` as the document at the absolute `path`, which does not
+    /// have to exist, such as the earlier content of a file.
+    pub fn open_source(&self, absolute: String, source: String) -> Result<CliDocument, CliError> {
         let extension = swlsp_uriutil::filepath::ext(&absolute).to_lowercase();
         let mut language_id = extension.trim_start_matches('.').to_owned();
         if let Some(language) = language_for(&absolute) {
@@ -511,7 +517,7 @@ impl CliSession {
         let document = CliDocument {
             uri: swlsp_uriutil::file_uri(&absolute),
             path: absolute,
-            source: String::from_utf8_lossy(&content).into_owned(),
+            source,
             version: 1,
         };
         self.client
