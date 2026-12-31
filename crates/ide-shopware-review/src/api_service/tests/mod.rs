@@ -495,3 +495,36 @@ fn a_service_without_a_class_is_not_extended() {
         "sync.api.service.ts: the service declares no class"
     );
 }
+
+#[test]
+fn a_generated_service_is_updated_from_the_controller() {
+    // Generated while the controller had one action.
+    let (path, generated) = generate(&project(&[])).remove(0);
+    assert!(generated.contains(" * @admin-api-client Swag\\Example\\Controller\\SyncController\n"));
+    let before = generated.replace("synced: number;", "synced: string;");
+    let project = project_of(TWO_ACTIONS, &[(&path, &before)]);
+    assert_eq!(
+        titles_at(&project, TWO_ACTIONS, "SyncController"),
+        ["Shopware: Update Administration API service sync.api.service.ts"]
+    );
+    let uri = swlsp_uriutil::file_uri(&project.controller);
+    let response = project
+        .provider
+        .generate(&Context::background(), Some(&json!({ "uri": uri })))
+        .unwrap();
+    assert!(!response.created);
+    assert_eq!(response.methods, ["status", "sync"]);
+
+    // One action can still be added on its own, and a file without the tag
+    // only gets the missing ones.
+    assert_eq!(
+        titles_at(&project, TWO_ACTIONS, "status(string"),
+        ["Shopware: Add status to Administration API service sync.api.service.ts"]
+    );
+    let untagged = before.replace(" * @admin-api-client", " * From");
+    let project = project_of(TWO_ACTIONS, &[(&path, &untagged)]);
+    assert_eq!(
+        titles_at(&project, TWO_ACTIONS, "SyncController"),
+        ["Shopware: Add 1 missing action to Administration API service sync.api.service.ts"]
+    );
+}

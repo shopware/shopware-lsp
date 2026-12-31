@@ -27,7 +27,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`scss.import`](#scssimport) | scss | 2 |
 | [`scss.mixin`](#scssmixin) | scss | 3 |
 | [`scss.variable`](#scssvariable) | scss | 1 |
-| [`shopware.admin.api_contract`](#shopwareadminapi_contract) | javascript | 3 |
+| [`shopware.admin.api_contract`](#shopwareadminapi_contract) | javascript | 5 |
 | [`shopware.admin.api_route`](#shopwareadminapi_route) | javascript | 2 |
 | [`shopware.admin.block_override`](#shopwareadminblock_override) | javascript, twig, vue | 5 |
 | [`shopware.admin.code_quality`](#shopwareadmincode_quality) | javascript, twig, vue | 9 |
@@ -380,15 +380,27 @@ Languages: scss. Domain: `scss`.
 
 ## `shopware.admin.api_contract`
 
-Administration requests to an Admin API action that send a key the controller does not read or leave out one it reads, and service methods whose declared response type differs from what the controller answers.
+Administration requests to an Admin API action that send a key the controller does not read or leave out one it reads, and service methods whose declared response type differs from what the controller answers. Services generated from a controller (`@admin-api-client`) that no longer match it.
 
 Languages: javascript. Domain: `administration`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `admin.api.client-controller` | warning | yes |
+| `admin.api.client-outdated` | warning | yes |
 | `admin.api.request-missing-key` | warning | yes |
 | `admin.api.request-unknown-key` | warning | yes |
 | `admin.api.response-type` | warning | yes |
+
+### Rule `admin.api.client-controller`
+
+- Fix: Write the class name of the controller with its namespace after @admin-api-client.
+- Exceptions: The class has to exist in the project and to have a route of the api scope below /api/.
+
+### Rule `admin.api.client-outdated`
+
+- Fix: Apply the quick fix, which writes the generated methods and their types again, or run shopware-lsp check --fix.
+- Exceptions: Checked for an Administration service file with a comment @admin-api-client and the class name of a PHP controller. A method is generated when its comment names the route it requests, such as POST /api/_action/example/run; everything else in the file is kept as it is. To write a generated method by hand, remove that comment. Formatting is not compared. The controller is read as saved on disk.
 
 ### Rule `admin.api.request-missing-key`
 

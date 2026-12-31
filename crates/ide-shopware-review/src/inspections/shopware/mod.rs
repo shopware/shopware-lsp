@@ -12,7 +12,9 @@ use swlsp_lsp::Inspection;
 use swlsp_php::PhpIndex;
 use swlsp_shopware::SupportedVersions;
 
-pub use admin_api_contract::{ADD_API_TYPE_MEMBER_FIX_ID, new_admin_api_contract};
+pub use admin_api_contract::{
+    ADD_API_TYPE_MEMBER_FIX_ID, UPDATE_API_CLIENT_FIX_ID, new_admin_api_contract,
+};
 pub use services_xml_migration::{
     CONVERT_IMPORTED_SERVICES_XML_FIX_ID, CONVERT_SERVICES_XML_FIX_ID, new_services_xml_migration,
 };

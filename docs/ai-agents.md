@@ -139,7 +139,9 @@ regenerates what the file describes.
 
 `shopware_admin_api_service` takes a PHP controller and generates its
 [typed API service](features/administration.md#generating-api-services), or adds missing
-actions. `method` selects one action.
+actions. A service it generated is
+[updated](features/administration.md#keeping-a-service-in-step-with-its-controller) after the
+controller changed. `method` selects one action.
 
 ## Creating and changing entities
 

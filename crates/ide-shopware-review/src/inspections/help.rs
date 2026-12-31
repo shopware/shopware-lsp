@@ -359,6 +359,24 @@ pub(crate) const PROJECT: &[RuleHelp] = &[
         "",
     ),
     help(
+        "admin.api.client-outdated",
+        "Apply the quick fix, which writes the generated methods and their types again, or \
+         run shopware-lsp check --fix.",
+        "Checked for an Administration service file with a comment @admin-api-client and the \
+         class name of a PHP controller. A method is generated when its comment names the \
+         route it requests, such as POST /api/_action/example/run; everything else in the \
+         file is kept as it is. To write a generated method by hand, remove that comment. \
+         Formatting is not compared. The controller is read as saved on disk.",
+        "",
+    ),
+    help(
+        "admin.api.client-controller",
+        "Write the class name of the controller with its namespace after @admin-api-client.",
+        "The class has to exist in the project and to have a route of the api scope below \
+         /api/.",
+        "",
+    ),
+    help(
         "shopware.decoration.abstraction",
         "Type-hint the abstract class the message names: another extension may decorate \
          the service, and its decorator is not an instance of the concrete class.",

@@ -196,6 +196,29 @@ service registers itself, is declared on the `ServiceContainer` type and is impo
   API service**. JavaScript services get the same methods without types.
 - **Names** that `ApiService` already uses get the HTTP method appended, such as `deletePost`.
 
+### Keeping a service in step with its controller
+
+A generated service names its controller in a comment:
+
+```ts
+/**
+ * @admin-api-client Swag\Example\Controller\SyncController
+ */
+```
+
+- **An outdated service is reported** on that line, with what differs: `status() is missing, run()
+  is outdated`. The quick fix updates the file. `shopware-lsp check --fix` does it from a terminal,
+  and `shopware-lsp check` fails in CI when somebody forgot it (see
+  [`admin.api.client-outdated`](../inspections.md#rule-adminapiclient-outdated)). On the PHP class,
+  the action is **Update Administration API service**.
+- **Starting from the script** works too: write only the comment into a new `.ts` file and apply the
+  fix. Import the file from `main.ts` yourself in that case.
+- **Your own code stays.** A method is generated when its comment names its route, such as
+  `POST /api/_action/example/run`. All other methods, types and statements are kept. To write a
+  generated method yourself, remove the route from its comment.
+- Formatting does not count as a difference, so Prettier can run over the file.
+- Without the comment, the service is yours and never reported.
+
 Other editors need a client for `shopware.generateAdminApiService`, or can call
 `shopware/admin/api-service/generate` (see [custom commands](../custom-commands.md)). AI agents
 use `shopware_admin_api_service`.
@@ -232,6 +255,8 @@ The same knowledge checks the requests your Administration sends, for example in
 |---|---|
 | `admin.api.request-unknown-key` | A key of the payload or of `params` the controller does not read |
 | `admin.api.request-missing-key` | A key the controller reads without a default that a request with known keys leaves out |
+| `admin.api.client-outdated` | A service with `@admin-api-client` that differs from its controller |
+| `admin.api.client-controller` | An `@admin-api-client` that names no controller with Admin API actions |
 | `admin.api.response-type` | A member of the declared `Promise<Name>` type the controller does not answer, or answers as another of `string`, `number`, `boolean` |
 
 - The keys of a request are known for an object literal, a constant that holds one, and a

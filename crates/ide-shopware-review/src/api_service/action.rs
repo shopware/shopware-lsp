@@ -33,6 +33,7 @@ use swlsp_rewrite::{Builder, CreateFilePlan, DocumentPlan, WorkspacePlan};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_uriutil::{file_uri, filepath as paths};
 
+use super::client::{ClientUpdate, client_tag, client_update, replacement};
 use super::generate::{Flavour, ServiceNames, Style, Types, methods_source, service_source};
 use crate::diagnostics::{ApiAction, ApiController, api_controller};
 
@@ -119,6 +120,25 @@ impl ServiceTarget {
                 })
             })
             .collect()
+    }
+
+    /// The changes that bring a service generated from `controller` in step
+    /// with it.
+    fn update(&self, controller: &ApiController) -> Result<Option<ClientUpdate>, BoxError> {
+        let Some(document) = self.existing.as_ref().map(|service| &service.document) else {
+            return Ok(None);
+        };
+        let tagged = document
+            .root()
+            .and_then(|root| client_tag(&root, document.source()))
+            .is_some_and(|tag| {
+                tag.controller
+                    .eq_ignore_ascii_case(&controller.qualified_name)
+            });
+        if !tagged {
+            return Ok(None);
+        }
+        client_update(document, controller)
     }
 
     fn file_name(&self) -> String {
@@ -359,6 +379,26 @@ impl ApiServiceProvider {
                 methods: methods.names,
             });
         };
+        if request.method.is_empty()
+            && let Some(update) = target.update(&controller)?
+        {
+            let source = service.document.source();
+            let (range, text) = replacement(source, &update.source);
+            let mut builder = Builder::new(source);
+            builder.replace_range(range, text)?;
+            plan.documents.push(DocumentPlan::new(
+                service.document.uri.clone(),
+                service.version,
+                service.document.source_arc().clone(),
+                builder.finish()?,
+            ));
+            return Ok(ApiServiceResponse {
+                edit: Some(host.workspace_edit(ctx, &plan)?),
+                primary_file_uri: service.document.uri.clone(),
+                created: false,
+                methods: [update.added, update.changed].concat(),
+            });
+        }
         let mut missing = target.missing(&controller);
         if !request.method.is_empty() {
             if !controller
@@ -458,8 +498,14 @@ impl ActionProvider for ApiServiceProvider {
                 "",
             )];
         }
-        let missing = target.missing(&controller);
         let file = target.file_name();
+        if selected.is_none() && matches!(target.update(&controller), Ok(Some(_))) {
+            return vec![action(
+                format!("Shopware: Update Administration API service {file}"),
+                "",
+            )];
+        }
+        let missing = target.missing(&controller);
         match selected {
             Some(method) if missing.iter().any(|action| action.method == method) => {
                 vec![action(
@@ -539,7 +585,7 @@ fn import_service(
 }
 
 /// Whether `node` is a class.
-fn is_class(node: &SyntaxNode) -> bool {
+pub(super) fn is_class(node: &SyntaxNode) -> bool {
     node.kind() == JS_FUNCTION
         && node
             .children_with_tokens()
@@ -549,7 +595,7 @@ fn is_class(node: &SyntaxNode) -> bool {
 
 /// Whether the file names `ApiService` on its own, as an import or a
 /// constant does, and not only as `Shopware.Classes.ApiService`.
-fn api_service_in_scope(root: &SyntaxNode) -> bool {
+pub(super) fn api_service_in_scope(root: &SyntaxNode) -> bool {
     let mut previous: Option<String> = None;
     for token in root
         .descendants_with_tokens()

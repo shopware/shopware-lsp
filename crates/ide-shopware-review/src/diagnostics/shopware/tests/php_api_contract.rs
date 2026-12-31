@@ -193,6 +193,8 @@ export type ExportQuery = {
 
 /**
  * Gateway to the Admin API actions of SwagExampleController.
+ *
+ * @admin-api-client Swag\Example\Controller\SwagExampleController
  */
 export default class SwagExampleApiService extends ApiService {
     constructor(httpClient: HttpClient, loginService: LoginService, apiEndpoint = 'swag-example') {
@@ -319,6 +321,8 @@ export type CreateResponse = {
 
 /**
  * Gateway to the Admin API actions of DocumentController.
+ *
+ * @admin-api-client Swag\Example\Controller\DocumentController
  */
 export default class DocumentApiService extends ApiService {
     constructor(httpClient: HttpClient, loginService: LoginService, apiEndpoint = 'document') {

@@ -59,6 +59,8 @@ const MAX_CLASS_DEPTH: usize = 4;
 pub(crate) struct ApiController {
     /// The class name without its namespace.
     pub class_name: String,
+    /// The class name with its namespace.
+    pub qualified_name: String,
     pub actions: Vec<ApiAction>,
 }
 
@@ -95,6 +97,9 @@ pub(crate) fn api_controller(
     let actions = run.api_actions(class);
     (!actions.is_empty()).then(|| ApiController {
         class_name: phpquery::class_name(class),
+        qualified_name: format!("{}\\{}", semantic.namespace, phpquery::class_name(class))
+            .trim_start_matches('\\')
+            .to_owned(),
         actions,
     })
 }
