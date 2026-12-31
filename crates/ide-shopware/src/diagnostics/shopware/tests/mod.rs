@@ -6,6 +6,7 @@ mod app_script_writer;
 mod dal_definition;
 mod dal_entity;
 mod dal_field;
+mod primary_order;
 mod snippet_files;
 
 fn index_product_fields(dal: &swlsp_shopware_dal::Index) {

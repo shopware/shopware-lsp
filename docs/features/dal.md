@@ -54,6 +54,27 @@ $taxRepository->create([['name' => $name]], $context);  // taxRate and position 
 - `upsert()` is checked only for rows without an ID, because one with an ID can be an update.
 - Rows in variables, spreads, computed keys and nested rows are skipped.
 
+## The main delivery and transaction of an order
+
+An order can have several deliveries and transactions. Since Shopware 6.7.1 it names the ones
+to show, and Shopware 6.8 recommends reading those. `shopware.order.primary-reference` reports
+code that takes the first or last entry instead, in PHP, Twig and the Administration:
+
+| Instead of | Use |
+|---|---|
+| `order.deliveries.first`, `$order->getDeliveries()->first()` | `primaryOrderDelivery` |
+| `order.transactions.last`, `$order->getTransactions()->last()` | `primaryOrderTransaction` |
+
+A quick fix replaces the read. Load the association too, or the value stays empty:
+
+```php
+$criteria->addAssociation('primaryOrderTransaction.paymentMethod');
+```
+
+The first transaction is also reported, but without a fix. It is the oldest payment attempt,
+so check which one your code needs. In an extension that supports versions before 6.7.1, the
+rule is only a hint without a fix.
+
 ## Fields in the Administration
 
 Repositories and criteria in JavaScript, TypeScript and Vue scripts work in the same way:

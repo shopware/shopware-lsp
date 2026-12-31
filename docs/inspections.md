@@ -58,6 +58,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.migration.signature`](#shopwaremigrationsignature) | php | 6 |
 | [`shopware.migration_step`](#shopwaremigration_step) | php | 4 |
 | [`shopware.migration_step.timestamps`](#shopwaremigration_steptimestamps) | php | 1 |
+| [`shopware.order`](#shopwareorder) | php, twig, javascript, vue | 1 |
 | [`shopware.php.local`](#shopwarephplocal) | php | 9 |
 | [`shopware.php.route`](#shopwarephproute) | php | 8 |
 | [`shopware.php.semantic`](#shopwarephpsemantic) | php | 29 |
@@ -1803,6 +1804,21 @@ Languages: php. Domain: `shopware`.
 - Fix: Generate new steps with bin/console database:create-migration. Keep the timestamps of released migrations unchanged.
 - Exceptions: Requires a regular sequence of at least three literal timestamps in the same directory. An isolated round number is accepted.
 - Opt out: Suppress the hint for deliberately sequenced or already shipped migrations.
+
+## `shopware.order`
+
+Reads of the first or last delivery or transaction of an order in PHP, storefront and Administration code, where the order names its primary one.
+
+Languages: php, twig, javascript, vue. Domain: `shopware.dal`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `shopware.order.primary-reference` | information | yes |
+
+### Rule `shopware.order.primary-reference`
+
+- Fix: Read `primaryOrderDelivery` or `primaryOrderTransaction` of the order, and load the association in the criteria. The quick fix replaces the first delivery and the last transaction, but does not change the criteria.
+- Exceptions: Reported when the installed Shopware has these associations (6.7.1). PHP needs a value of the type OrderEntity; Twig and JavaScript a variable or property named `order`. The first transaction has no quick fix: it is the oldest payment attempt, not the current one. Shown as a hint without a fix in an extension that supports versions before 6.7.1. Code below a check of the v6.8.0.0 feature flag, and fallbacks behind the primary reference, are not reported.
 
 ## `shopware.php.local`
 
