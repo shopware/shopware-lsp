@@ -6,6 +6,8 @@
 //! attribute is made. They are the checks of phpstan-shopware's
 //! future-compatibility rules, read from the same attributes.
 
+mod hierarchy;
+
 use std::collections::HashSet;
 use swlsp_php::DocumentTypeExt as _;
 
@@ -18,7 +20,7 @@ use swlsp_parser_php::syntax::{
     PHP_SCOPED_ACCESS, PHP_SCOPED_CALL, TK_ELLIPSIS, TK_OBJECT_OPERATOR,
 };
 use swlsp_php_semantic::{
-    Attribute, Document, Flags, NameKind, Reference, Snapshot, Symbol, SymbolKind,
+    Attribute, Document, Flags, NameKind, Parameter, Reference, Snapshot, Symbol, SymbolKind,
 };
 use swlsp_php_types::{Kind as TypeKind, Relations, Type};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
@@ -48,6 +50,7 @@ pub(super) const PROPERTY_TYPE_CODE: &str = "shopware.migration.announced.proper
 pub(super) const PROPERTY_REDECLARED_CODE: &str =
     "shopware.migration.announced.property.redeclared";
 pub(super) const TYPE_WIDENED_CODE: &str = "shopware.migration.announced.type.widened";
+pub(super) const HIERARCHY_CODE: &str = "shopware.migration.announced.hierarchy";
 
 /// The property changes a redeclaration cannot follow.
 const PROPERTY_CONTRACT_CHANGES: &[&str] = &[
@@ -108,6 +111,7 @@ impl ShopwareMigrationAnalyzer {
             }
             run.check_class(&class);
         }
+        run.check_hierarchy_changes(ctx);
         let widened = std::mem::take(&mut run.widened);
         let mut problems = run.problems;
         if !widened.is_empty() && !ctx.is_cancelled() {
@@ -432,6 +436,11 @@ impl Run<'_> {
 
     /// The type of the parameter `argument` is passed for.
     fn parameter_type(&self, argument: &SyntaxNode) -> Option<Type> {
+        self.parameter(argument).map(|parameter| parameter.ty)
+    }
+
+    /// The parameter `argument` is passed for.
+    fn parameter(&self, argument: &SyntaxNode) -> Option<Parameter> {
         let call = argument.parent()?.parent()?;
         let callee = match call.kind() {
             PHP_MEMBER_CALL | PHP_SCOPED_CALL => {
@@ -448,7 +457,10 @@ impl Run<'_> {
             }
             PHP_OBJECT_CREATION => {
                 let name = phpquery::object_class_name(&call);
-                let resolved = scan::resolver(self.root).resolve(&name);
+                let resolved = match lowercase(&name).as_str() {
+                    "self" | "static" => self.caller_class(&call)?,
+                    _ => scan::resolver(self.root).resolve(&name),
+                };
                 let class = self.class(resolved.trim_matches('\\'))?;
                 self.constructor(&class)?.0
             }
@@ -463,7 +475,7 @@ impl Run<'_> {
                 .get(position)
                 .filter(|parameter| !parameter.flags.has(Flags::VARIADIC))?
         };
-        Some(parameter.ty.clone())
+        Some(parameter.clone())
     }
 
     /// The return type of the function or method `statement` returns from.

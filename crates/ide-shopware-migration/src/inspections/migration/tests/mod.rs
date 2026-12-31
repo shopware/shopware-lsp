@@ -6,6 +6,7 @@ mod arguments;
 mod bc_changes;
 mod calls;
 mod declarations;
+mod hierarchy;
 mod replacements;
 mod rules;
 

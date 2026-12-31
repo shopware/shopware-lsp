@@ -51,7 +51,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.decoration`](#shopwaredecoration) | php | 1 |
 | [`shopware.entity_snapshot`](#shopwareentity_snapshot) | json | 7 |
 | [`shopware.javascript.debug_output`](#shopwarejavascriptdebug_output) | javascript | 1 |
-| [`shopware.migration.announced`](#shopwaremigrationannounced) | php | 12 |
+| [`shopware.migration.announced`](#shopwaremigrationannounced) | php | 13 |
 | [`shopware.migration.api`](#shopwaremigrationapi) | php | 6 |
 | [`shopware.migration.behavior`](#shopwaremigrationbehavior) | php | 12 |
 | [`shopware.migration.cookie_provider`](#shopwaremigrationcookie_provider) | php | 1 |
@@ -1436,7 +1436,7 @@ Languages: javascript. Domain: `shopware`.
 
 ## `shopware.migration.announced`
 
-Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, and return and property types that are widened.
+Calls, property accesses and subclasses that stop working with a change the installed Shopware announces through its BCChange attributes: API becoming internal, final, abstract, readonly or less visible, parameters that are removed, renamed, added or narrowed, return and property types that are widened, and classes that get another parent class.
 
 Languages: php. Domain: `shopware.migrations`.
 
@@ -1444,6 +1444,7 @@ Languages: php. Domain: `shopware.migrations`.
 |---|---|---|
 | `shopware.migration.announced.abstract` | warning | yes |
 | `shopware.migration.announced.final` | warning | yes |
+| `shopware.migration.announced.hierarchy` | warning | yes |
 | `shopware.migration.announced.internal` | warning | yes |
 | `shopware.migration.announced.parameter.removed` | warning | yes |
 | `shopware.migration.announced.parameter.renamed` | warning | yes |
@@ -1465,6 +1466,12 @@ Languages: php. Domain: `shopware.migrations`.
 
 - Fix: Stop extending the class; decorate the service or use its extension points. There is no declaration that works before and after the change.
 - Opt out: Mark the subclass @deprecated tag:<version> when it is removed with the change.
+- Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
+
+### Rule `shopware.migration.announced.hierarchy`
+
+- Fix: Pass, return or store a value that still has the expected type, or accept the class itself. For an EntitySearchResult the quick fix uses getEntities(), which works in every version.
+- Exceptions: Only native types are checked, because PHP does not enforce PHPDoc types. A type that also accepts the class after the change is not reported.
 - Docs: https://github.com/shopware/shopware-lsp/blob/main/docs/shopware-rector-parity.md#announced-changes-bcchange-attributes
 
 ### Rule `shopware.migration.announced.internal`
