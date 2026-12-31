@@ -26,7 +26,7 @@ final class Configuration {
 }
 ",
     );
-    let provider = SymfonyConfigCompletionProvider::new(index);
+    let provider = SymfonyConfigCompletionProvider::new(index, None);
     for (uri, source) in [
         (
             "file:///project/config/packages/app.php",
@@ -66,9 +66,105 @@ fn symfony_config_completion_rejects_nested_ordinary_arrays() {
         let document = document(uri, source);
         let offset = source.rfind("app_").unwrap() + 2;
         assert!(
-            SymfonyConfigCompletionProvider::new(index.clone())
+            SymfonyConfigCompletionProvider::new(index.clone(), None)
                 .get_completions(&ctx(), &request(&document, offset))
                 .is_empty()
         );
     }
+}
+
+const CONFIGURATION: &str = r"<?php
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('shopware');
+        $treeBuilder->getRootNode()->children()
+            ->arrayNode('cache')->children()
+                ->booleanNode('compress')->defaultTrue()->info('Smaller entries')->end()
+                ->booleanNode('cache_compression')->setDeprecated('shopware/core', '6.8.0', 'Use `compress` instead.')->end()
+                ->enumNode('method')->values(['gzip', 'zstd'])->defaultValue('gzip')->end()
+                ->scalarNode('prefix')->defaultValue('sw')->end()
+                ->arrayNode('pools')->arrayPrototype()->children()->scalarNode('name')->end()->end()->end()->end()
+            ->end()->end()
+        ->end();
+        return $treeBuilder;
+    }
+}";
+
+/// Label and inserted text of what completes at the `|`.
+fn complete(source: &str) -> Vec<(String, String)> {
+    let cache = tempdir();
+    let index = config_index(&cache);
+    index_file(index.as_ref(), "/vendor/Configuration.php", CONFIGURATION);
+    let offset = source.find('|').unwrap();
+    let document = document(
+        "file:///project/config/packages/shopware.yaml",
+        &source.replacen('|', "", 1),
+    );
+    SymfonyConfigCompletionProvider::new(index, None)
+        .get_completions(&ctx(), &request(&document, offset))
+        .iter()
+        .map(|item| (item.label.clone(), text_edit(item).new_text))
+        .collect()
+}
+
+fn inserted(source: &str) -> Vec<String> {
+    complete(source).into_iter().map(|(_, text)| text).collect()
+}
+
+#[test]
+fn yaml_options_complete_without_the_ones_already_set() {
+    assert_eq!(
+        inserted("shopware:\n    cache:\n        compress: true\n        |\n"),
+        ["cache_compression: ", "method: ", "pools:", "prefix: "]
+    );
+    assert_eq!(
+        inserted("when@prod:\n    shopware: { cache: { met|: gzip } }\n"),
+        ["cache_compression", "compress", "method", "pools", "prefix"]
+    );
+    assert_eq!(
+        inserted("shopware:\n    cache:\n        pools:\n            - |"),
+        ["name: "]
+    );
+    assert_eq!(
+        inserted("|"),
+        ["imports:", "parameters:", "services:", "shopware:"]
+    );
+    assert!(inserted("other:\n    |").is_empty());
+}
+
+#[test]
+fn yaml_option_values_complete() {
+    let value = |line: &str| inserted(&format!("shopware:\n    cache:\n        {line}\n"));
+    assert_eq!(value("compress: |"), ["false", "true"]);
+    assert_eq!(value("method: |"), ["gzip", "zstd"]);
+    assert_eq!(value("prefix: |"), ["sw"]);
+    assert!(value("pools: |").is_empty());
+}
+
+#[test]
+fn yaml_option_items_describe_the_option() {
+    let cache = tempdir();
+    let index = config_index(&cache);
+    index_file(index.as_ref(), "/vendor/Configuration.php", CONFIGURATION);
+    let source = "shopware:\n    cache:\n        'c'\n";
+    let document = document("file:///project/config/packages/shopware.yaml", source);
+    let items = SymfonyConfigCompletionProvider::new(index, None)
+        .get_completions(&ctx(), &request(&document, source.find("c'").unwrap() + 1));
+    let compress = require_completion(&items, "compress");
+    assert_eq!(compress.detail, "boolean · default true");
+    assert_eq!(
+        compress.documentation.as_ref().unwrap().value,
+        "Smaller entries\n\n- Default: `true`"
+    );
+    // The edit replaces the quotes, so the filter has to start with one.
+    assert_eq!(compress.filter_text, "'compress");
+    let edit = text_edit(compress);
+    assert_eq!(
+        (edit.range.start.character, edit.range.end.character),
+        (8, 11)
+    );
+    let deprecated = require_completion(&items, "cache_compression");
+    assert!(deprecated.deprecated);
+    assert!(deprecated.sort_text > compress.sort_text);
 }

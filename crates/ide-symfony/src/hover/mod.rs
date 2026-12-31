@@ -7,12 +7,14 @@ mod console;
 mod console_helper;
 mod controller;
 mod route;
+mod symfony_config;
 mod translation;
 
 pub use console::ConsoleHoverProvider;
 pub use console_helper::ConsoleHelperHoverProvider;
 pub use controller::ControllerHoverProvider;
 pub use route::RouteHoverProvider;
+pub use symfony_config::SymfonyConfigHoverProvider;
 pub use translation::TranslationHoverProvider;
 // What the hover providers of all domains share.
 #[allow(unused_imports)]

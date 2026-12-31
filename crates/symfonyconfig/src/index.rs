@@ -9,7 +9,7 @@ use swlsp_store::{
 };
 use swlsp_textutil::{eq_ignore_case, lowercase};
 
-use crate::deprecation::DeprecatedOption;
+use crate::options::Options;
 use crate::parser::{Root, roots_in_php};
 
 /// All configuration roots of one file.
@@ -79,19 +79,9 @@ impl Index {
         Ok(seen.into_values().collect())
     }
 
-    /// The deprecated options below the root `name`, one per path.
-    pub fn deprecated_options(&self, name: &str) -> Result<Vec<DeprecatedOption>> {
-        let mut result: Vec<DeprecatedOption> = Vec::new();
-        for option in self
-            .roots(name)?
-            .into_iter()
-            .flat_map(|root| root.deprecated)
-        {
-            if !result.iter().any(|known| known.path == option.path) {
-                result.push(option);
-            }
-        }
-        Ok(result)
+    /// The options of the bundles that declare the root `name`.
+    pub fn options(&self, name: &str) -> Result<Options> {
+        Ok(Options::new(self.roots(name)?))
     }
 
     fn has_path(&self, path: &str) -> bool {

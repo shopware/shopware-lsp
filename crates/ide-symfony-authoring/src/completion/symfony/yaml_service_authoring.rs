@@ -11,6 +11,7 @@ use swlsp_syntax::{LineIndex, TextRange, TextSize};
 
 use super::{lower_ext, request_offset};
 use crate::completion::common::{leading_yaml_indent, protocol_range, text_edit};
+use crate::completion::domain::completes_option;
 use swlsp_textutil::lowercase;
 
 use protocol::CompletionItemKind as Kind;
@@ -77,11 +78,22 @@ const YAML_SERVICE_OPTIONS: &[YamlServiceOption] = &[
 /// Completes Symfony service options, YAML value tags and keywords.
 pub struct YamlServiceAuthoringCompletionProvider {
     project: Option<Arc<Model>>,
+    config: Option<Arc<swlsp_symfonyconfig::Index>>,
 }
 
 impl YamlServiceAuthoringCompletionProvider {
     pub fn new(project: Option<Arc<Model>>) -> Self {
-        Self { project }
+        Self {
+            project,
+            config: None,
+        }
+    }
+
+    /// Leaves the options of bundles and those with a fixed choice to
+    /// [`SymfonyConfigCompletionProvider`](crate::completion::SymfonyConfigCompletionProvider).
+    pub fn with_config(mut self, config: Arc<swlsp_symfonyconfig::Index>) -> Self {
+        self.config = Some(config);
+        self
     }
 }
 
@@ -112,8 +124,13 @@ impl CompletionProvider for YamlServiceAuthoringCompletionProvider {
         let Some(value) = yaml_value_completion_context(source, offset) else {
             return Vec::new();
         };
+        let known = self
+            .config
+            .as_ref()
+            .is_some_and(|config| completes_option(config, &path, source, offset as usize));
         self.yaml_value_items(
             &value,
+            !known,
             line_index,
             yaml_configuration_file(&path),
             yaml_inside_service_arguments(source, offset as usize),
@@ -434,6 +451,7 @@ impl YamlServiceAuthoringCompletionProvider {
     fn yaml_value_items(
         &self,
         context: &ValueContext,
+        general: bool,
         line_index: &LineIndex,
         configuration_file: bool,
         service_arguments: bool,
@@ -449,7 +467,7 @@ impl YamlServiceAuthoringCompletionProvider {
                 ..Default::default()
             });
         };
-        if context.prefix.is_empty() || context.prefix.starts_with('!') {
+        if (general && context.prefix.is_empty()) || context.prefix.starts_with('!') {
             for tag in self.yaml_tags(configuration_file, service_arguments) {
                 add(
                     tag,
@@ -459,7 +477,7 @@ impl YamlServiceAuthoringCompletionProvider {
                 );
             }
         }
-        if context.prefix.is_empty() || !context.prefix.starts_with('!') {
+        if general && !context.prefix.starts_with('!') {
             for (value, detail) in [
                 ("~", "null"),
                 ("null", "null"),

@@ -36,7 +36,7 @@ fn markdown(value: impl Into<String>) -> Option<protocol::MarkupContent> {
 }
 
 /// The byte offset of the request position.
-fn request_offset(request: &CompletionRequest) -> Option<u32> {
+pub(crate) fn request_offset(request: &CompletionRequest) -> Option<u32> {
     let line_index = request.line_index()?;
     Some(line_index.offset_utf16(
         request.params.position.line,

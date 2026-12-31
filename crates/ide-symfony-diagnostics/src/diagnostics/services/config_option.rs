@@ -12,10 +12,12 @@ use swlsp_lsp_protocol::DiagnosticSeverity;
 use swlsp_parser_yaml::query as yaml;
 use swlsp_parser_yaml::syntax::{TK_COMMENT, TK_INDENT, TK_LINE_BREAK, TK_WHITESPACE};
 use swlsp_shopware::SupportedVersions;
-use swlsp_symfonyconfig::{ANY_KEY, DeprecatedOption, Index, root_reference_at};
+use swlsp_symfonyconfig::{
+    ANY_KEY, ConfigOption, Deprecation, Index, is_config_file, root_reference_at, same_key,
+};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
-use super::{deprecated_tags, lower_ext, problem};
+use super::{deprecated_tags, problem};
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 
 const DEPRECATED: &str = "symfony.config.deprecated";
@@ -59,10 +61,6 @@ impl DeclaredAnalyzer for ConfigOptionAnalyzer {
     .exceptions(
         "Reads the setDeprecated() calls of getConfigTreeBuilder() in the installed bundles. Only YAML files in a config directory are checked. Shown as a hint without a fix in an extension that supports Shopware versions older than the installed one.",
     )];
-}
-
-fn is_config_file(uri: &str) -> bool {
-    uri.contains("/config/") && matches!(lower_ext(uri).as_str(), ".yaml" | ".yml")
 }
 
 impl ProblemAnalyzer for ConfigOptionAnalyzer {
@@ -112,30 +110,27 @@ impl ConfigOptionAnalyzer {
         let Some(root) = yaml::pair_key(pair).and_then(|key| root_reference_at(&key)) else {
             return Ok(());
         };
-        let options = self.index.deprecated_options(&root.name)?;
-        if !options.is_empty() {
-            visit_pair(
-                pair,
-                &options.iter().map(|o| (o, &*o.path)).collect::<Vec<_>>(),
-                used,
-            );
+        let options = self.index.options(&root.name)?;
+        let deprecated: Vec<Candidate<'_>> = options
+            .deprecated()
+            .into_iter()
+            .map(|option| (option, &*option.path))
+            .collect();
+        if !deprecated.is_empty() {
+            visit_pair(pair, &deprecated, used);
         }
         Ok(())
     }
 }
 
 /// A deprecated option with the keys that are still to be found.
-type Candidate<'a> = (&'a DeprecatedOption, &'a [String]);
+type Candidate<'a> = (&'a ConfigOption, &'a [String]);
 
 struct UsedOption {
-    option: DeprecatedOption,
+    path: Vec<String>,
+    deprecation: Deprecation,
     pair: SyntaxNode,
     key: SyntaxNode,
-}
-
-/// Symfony accepts `my-option` for `my_option`.
-fn normalized(key: &str) -> String {
-    key.replace('-', "_")
 }
 
 /// Keeps the candidates whose next key is `key`.
@@ -144,7 +139,7 @@ fn enter<'a>(candidates: &[Candidate<'a>], key: Option<&str>) -> Vec<Candidate<'
         .iter()
         .filter_map(|(option, path)| {
             let (next, rest) = path.split_first()?;
-            (next == ANY_KEY || key.is_some_and(|key| normalized(key) == normalized(next)))
+            (next == ANY_KEY || key.is_some_and(|key| same_key(key, next)))
                 .then_some((*option, rest))
         })
         .collect()
@@ -155,10 +150,15 @@ fn visit_pair(pair: &SyntaxNode, candidates: &[Candidate<'_>], used: &mut Vec<Us
         return;
     };
     let candidates = enter(candidates, Some(&yaml::scalar_value(&key)));
-    if let Some((option, _)) = candidates.iter().find(|(_, rest)| rest.is_empty()) {
+    if let Some((path, deprecation)) = candidates
+        .iter()
+        .filter(|(_, rest)| rest.is_empty())
+        .find_map(|(option, _)| Some((&option.path, option.deprecation.as_ref()?)))
+    {
         // What is below goes away with it.
         used.push(UsedOption {
-            option: (*option).clone(),
+            path: path.clone(),
+            deprecation: deprecation.clone(),
             pair: pair.clone(),
             key,
         });
@@ -185,39 +185,34 @@ fn visit_value(value: &SyntaxNode, candidates: &[Candidate<'_>], used: &mut Vec<
 
 impl UsedOption {
     fn problem(self, source: &str, older: bool) -> Problem {
-        let Self { option, pair, key } = self;
-        // Shopware names the version that removes the option, other bundles
-        // the one that deprecated it.
-        let shopware = option.package.starts_with("shopware/");
-        let message = if shopware || option.package.is_empty() {
-            option.message.clone()
-        } else {
-            format!(
-                "Since {} {}: {}",
-                option.package, option.version, option.message
-            )
-        };
+        let Self {
+            path,
+            deprecation,
+            pair,
+            key,
+        } = self;
+        let shopware = deprecation.package.starts_with("shopware/");
         let range = content_range(source, &key);
         let severity = if older {
             DiagnosticSeverity::HINT
         } else {
             DiagnosticSeverity::WARNING
         };
-        let mut result = problem(DEPRECATED, range, message, severity);
+        let mut result = problem(DEPRECATED, range, deprecation.text(), severity);
         result.tags = deprecated_tags();
         result.payload = Some(json!({
-            "option": option.path.join("."),
-            "package": option.package,
-            "version": option.version,
+            "option": path.join("."),
+            "package": deprecation.package,
+            "version": deprecation.version,
         }));
         if older {
             return result;
         }
-        if let Some(name) = &option.replacement {
+        if let Some(name) = &deprecation.replacement {
             let siblings = pair.parent().is_some_and(|mapping| {
                 yaml::pairs(&mapping)
                     .filter_map(|pair| yaml::pair_key(&pair))
-                    .any(|key| normalized(&yaml::scalar_value(&key)) == *name)
+                    .any(|key| same_key(&yaml::scalar_value(&key), name))
             });
             if !siblings {
                 result.fixes.push(rewrite_node_fix(
@@ -230,7 +225,7 @@ impl UsedOption {
             }
             return result;
         }
-        if option.message.contains("no effect")
+        if deprecation.message.contains("no effect")
             && let Some(lines) = own_lines(source, &pair)
         {
             let title = format!("Remove '{}'", &source[range]);
