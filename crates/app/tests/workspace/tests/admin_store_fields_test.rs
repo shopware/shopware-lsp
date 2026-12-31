@@ -44,7 +44,7 @@ Shopware.Component.register('sw-view', {
 });
 ";
 
-struct Editor<'a> {
+pub(super) struct Editor<'a> {
     client: &'a TestClient,
     uri: String,
     source: String,
@@ -52,7 +52,7 @@ struct Editor<'a> {
 }
 
 impl<'a> Editor<'a> {
-    fn open(client: &'a TestClient, path: &std::path::Path, source: String) -> Self {
+    pub(super) fn open(client: &'a TestClient, path: &std::path::Path, source: String) -> Self {
         let uri = file_uri(path);
         client.open(&uri, 1, &source.replace('%', "1"));
         Self {
@@ -64,7 +64,7 @@ impl<'a> Editor<'a> {
     }
 
     /// Puts `code` in place of the `%` and asks for `method` at its `|`.
-    fn ask(&self, method: &str, code: &str) -> Value {
+    pub(super) fn ask(&self, method: &str, code: &str) -> Value {
         let (head, tail) = self.source.split_once('%').unwrap();
         let (left, right) = code.split_once('|').unwrap();
         let before = format!("{head}{left}");
@@ -84,7 +84,7 @@ impl<'a> Editor<'a> {
         )
     }
 
-    fn offers(&self, code: &str, label: &str) -> bool {
+    pub(super) fn offers(&self, code: &str, label: &str) -> bool {
         let result = self.ask("completion", code);
         let items = result.get("items").unwrap_or(&result);
         items
@@ -95,7 +95,7 @@ impl<'a> Editor<'a> {
     }
 
     #[track_caller]
-    fn check(&self, code: &str, present: &str, absent: &str) {
+    pub(super) fn check(&self, code: &str, present: &str, absent: &str) {
         assert!(self.offers(code, present), "{code} misses {present}");
         assert!(!self.offers(code, absent), "{code} offers {absent}");
     }

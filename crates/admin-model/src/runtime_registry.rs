@@ -126,6 +126,7 @@ static SERVICE_IMPLEMENTATION_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| 
         r"(?-u:\b)return\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(",
         r"=>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(",
         r"(?-u:\b)return\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*;",
+        r"=>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*$",
     ]
     .iter()
     .map(|pattern| Regex::new(pattern).expect("valid service implementation pattern"))
@@ -144,10 +145,6 @@ fn property_value_of(object: Option<&SyntaxNode>, name: &str) -> Option<SyntaxNo
     jsquery::property(object?, name).and_then(|property| jsquery::property_value(&property))
 }
 
-fn string_value_of(node: Option<&SyntaxNode>) -> String {
-    node.map(jsquery::string_value).unwrap_or_default()
-}
-
 pub struct AdminRuntimeRegistries {
     pub services: Vec<AdminService>,
     pub stores: Vec<AdminStore>,
@@ -163,7 +160,7 @@ pub fn parse_admin_runtime_all_with_analysis(
     line_index: &LineIndex,
     analysis: &JavaScriptDocumentAnalysis,
 ) -> AdminRuntimeRegistries {
-    let mut services = Vec::new();
+    let mut services = ServiceRegistrations::new(file_path, line_index);
     let mut stores = Vec::new();
     let mut directives = Vec::new();
     let mut filters = Vec::new();
@@ -175,26 +172,9 @@ pub fn parse_admin_runtime_all_with_analysis(
         let method = call_info.method.as_deref().unwrap_or("");
 
         if let Some(kind) = service_registration_kind_parts(name, method) {
-            let name_node = jsquery::string_argument(call, 0);
-            let service_name = string_value_of(name_node.as_ref());
-            if let (false, Some(name_node)) = (service_name.is_empty(), name_node) {
-                let mut service = AdminService {
-                    name: service_name,
-                    kind,
-                    file_path: file_path.to_owned(),
-                    line: node_line(&name_node, line_index),
-                    ..Default::default()
-                };
-                service.implementation_name = service_implementation_name(call);
-                if !service.implementation_name.is_empty()
-                    && let Some(import_path) =
-                        jsquery::import_path(root, &service.implementation_name)
-                    && !import_path.is_empty()
-                {
-                    service.implementation_path = resolve_import_path(file_path, &import_path);
-                }
-                services.push(service);
-            }
+            services.push_call(root, call, kind);
+        } else {
+            services.push_plain_call(call, name);
         }
         if is_store_register_call(name)
             && let Some(store) = parse_store_registration_body(root, call, file_path, line_index)
@@ -257,7 +237,7 @@ pub fn parse_admin_runtime_all_with_analysis(
     );
 
     AdminRuntimeRegistries {
-        services,
+        services: services.finish(root),
         stores,
         store_factory,
         directives,
@@ -271,29 +251,13 @@ pub fn parse_admin_runtime_registries(
     file_path: &str,
     line_index: &LineIndex,
 ) -> (Vec<AdminService>, Vec<AdminStore>) {
-    let mut services = Vec::new();
+    let mut services = ServiceRegistrations::new(file_path, line_index);
     let mut stores = Vec::new();
     for call in jsquery::iter_calls(root, &[]) {
-        if let Some(kind) = service_registration_kind(&call) {
-            let name_node = jsquery::string_argument(&call, 0);
-            let name = string_value_of(name_node.as_ref());
-            if let (false, Some(name_node)) = (name.is_empty(), name_node) {
-                let mut service = AdminService {
-                    name,
-                    kind,
-                    file_path: file_path.to_owned(),
-                    line: node_line(&name_node, line_index),
-                    ..Default::default()
-                };
-                service.implementation_name = service_implementation_name(&call);
-                if !service.implementation_name.is_empty()
-                    && let Some(import_path) =
-                        jsquery::import_path(root, &service.implementation_name)
-                    && !import_path.is_empty()
-                {
-                    service.implementation_path = resolve_import_path(file_path, &import_path);
-                }
-                services.push(service);
+        match service_registration_kind(&call) {
+            Some(kind) => services.push_call(root, &call, kind),
+            None => {
+                services.push_plain_call(&call, &jsquery::call_name(&call).unwrap_or_default());
             }
         }
         if let Some(store) = parse_store_registration(root, &call, file_path, line_index) {
@@ -307,7 +271,7 @@ pub fn parse_admin_runtime_registries(
         line_index,
         &mut stores,
     );
-    (services, stores)
+    (services.finish(root), stores)
 }
 
 pub fn parse_admin_directives(
@@ -470,6 +434,181 @@ fn parse_cms_registration_call(
 
 pub fn preferred_cms_registrations(values: &[AdminCMSRegistration]) -> Vec<AdminCMSRegistration> {
     prefer_runtime_definitions(values, |value| &value.file_path)
+}
+
+/// The service registrations of one file.
+struct ServiceRegistrations<'a> {
+    file_path: &'a str,
+    line_index: &'a LineIndex,
+    services: Vec<AdminService>,
+    helpers: Vec<ServiceHelper>,
+    /// Calls of plain functions with a string, which may be such helpers.
+    plain_calls: Vec<(String, SyntaxNode)>,
+}
+
+/// A function of the file that registers what it is called with:
+/// `registerService('name', Implementation)`.
+struct ServiceHelper {
+    function: String,
+    kind: AdminServiceRegistrationKind,
+    name_argument: usize,
+    implementation: String,
+    implementation_argument: Option<usize>,
+}
+
+impl<'a> ServiceRegistrations<'a> {
+    fn new(file_path: &'a str, line_index: &'a LineIndex) -> Self {
+        Self {
+            file_path,
+            line_index,
+            services: Vec::new(),
+            helpers: Vec::new(),
+            plain_calls: Vec::new(),
+        }
+    }
+
+    fn push_call(
+        &mut self,
+        root: &SyntaxNode,
+        call: &SyntaxNode,
+        kind: AdminServiceRegistrationKind,
+    ) {
+        let Some(name) = jsquery::string_argument(call, 0) else {
+            self.helpers.extend(service_helper(call, kind));
+            return;
+        };
+        let implementation = match inline_service_name(root, call) {
+            Some(inline) => inline,
+            None => variable_class(root, service_implementation_name(call)),
+        };
+        self.push(root, &name, kind, implementation);
+    }
+
+    fn push_plain_call(&mut self, call: &SyntaxNode, name: &str) {
+        if is_static_vue_identifier(name)
+            && name != "require"
+            && jsquery::string_argument(call, 0).is_some()
+        {
+            self.plain_calls.push((name.to_owned(), call.clone()));
+        }
+    }
+
+    fn push(
+        &mut self,
+        root: &SyntaxNode,
+        name: &SyntaxNode,
+        kind: AdminServiceRegistrationKind,
+        implementation_name: String,
+    ) {
+        let service_name = jsquery::string_value(name);
+        if service_name.is_empty() {
+            return;
+        }
+        let mut service = AdminService {
+            name: service_name,
+            kind,
+            file_path: self.file_path.to_owned(),
+            line: node_line(name, self.line_index),
+            implementation_name,
+            ..Default::default()
+        };
+        if !service.implementation_name.is_empty()
+            && let Some(import_path) = jsquery::import_path(root, &service.implementation_name)
+            && !import_path.is_empty()
+        {
+            service.implementation_path = resolve_import_path(self.file_path, &import_path);
+        }
+        self.services.push(service);
+    }
+
+    fn finish(mut self, root: &SyntaxNode) -> Vec<AdminService> {
+        for helper in std::mem::take(&mut self.helpers) {
+            for (function, call) in std::mem::take(&mut self.plain_calls) {
+                let name = jsquery::string_argument(&call, helper.name_argument);
+                let Some(name) = name.filter(|_| function == helper.function) else {
+                    self.plain_calls.push((function, call));
+                    continue;
+                };
+                let implementation = match helper.implementation_argument {
+                    Some(argument) => jsquery::argument_expression(&call, argument)
+                        .and_then(|class| jsquery::identifier_text(&class))
+                        .unwrap_or_default(),
+                    None => helper.implementation.clone(),
+                };
+                self.push(root, &name, helper.kind, implementation);
+            }
+        }
+        self.services.extend(parse_admin_api_services(
+            root,
+            self.file_path,
+            self.line_index,
+        ));
+        self.services
+    }
+}
+
+fn service_helper(call: &SyntaxNode, kind: AdminServiceRegistrationKind) -> Option<ServiceHelper> {
+    let name = jsquery::argument_expression(call, 0)
+        .filter(|name| name.kind() == jssyntax::JS_IDENTIFIER)
+        .and_then(|name| jsquery::identifier_text(&name))?;
+    let (function, name_argument) = call.ancestors().skip(1).find_map(|function| {
+        if !matches!(
+            function.kind(),
+            jssyntax::JS_FUNCTION | jssyntax::JS_ARROW_FUNCTION
+        ) {
+            return None;
+        }
+        let (position, _) = javascript_function_parameter(&function, &name)?;
+        Some((function, position))
+    })?;
+    let named = match function.kind() {
+        jssyntax::JS_FUNCTION => function.clone(),
+        _ => function
+            .parent()
+            .filter(|parent| parent.kind() == jssyntax::JS_VARIABLE_DECLARATION)?,
+    };
+    let implementation = service_implementation_name(call);
+    let implementation_argument =
+        javascript_function_parameter(&function, &implementation).map(|(position, _)| position);
+    Some(ServiceHelper {
+        function: jsquery::identifier_text(&first_direct_identifier(&named)?)?,
+        kind,
+        name_argument,
+        implementation,
+        implementation_argument,
+    })
+}
+
+/// The class of the variable `name` when it is one of the file:
+/// `let service: Service;` or `const service = new Service()`.
+fn variable_class(root: &SyntaxNode, name: String) -> String {
+    if name.is_empty() {
+        return name;
+    }
+    for declaration in jsquery::nodes(root, &[jssyntax::JS_VARIABLE_DECLARATION]) {
+        let binding = first_direct_identifier(&declaration)
+            .filter(|binding| jsquery::identifier_text(binding).as_deref() == Some(&name));
+        let Some(binding) = binding else {
+            continue;
+        };
+        let after = usize::from(binding.text_range().end() - declaration.text_range().start());
+        let text = declaration.text_string();
+        let rest = text[after..].trim_start();
+        let class = if let Some(declared) = rest.strip_prefix(':') {
+            declared.split(['=', ';']).next().unwrap_or_default()
+        } else if let Some(value) = rest.strip_prefix('=') {
+            let value = value.trim_start();
+            let value = value.strip_prefix("new ").unwrap_or(value);
+            value.split_once('(').map_or("", |(class, _)| class)
+        } else {
+            ""
+        };
+        let class = class.trim();
+        if is_static_vue_identifier(class) {
+            return class.to_owned();
+        }
+    }
+    name
 }
 
 pub fn service_implementation_name(call: &SyntaxNode) -> String {

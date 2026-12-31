@@ -396,7 +396,7 @@ pub fn javascript_function_parameter(
     if !is_static_vue_identifier(identifier) {
         return None;
     }
-    let full = function.text_string();
+    let full = javascript_trimmed_node_text(function);
     let text = full.trim();
     let parameters = if function.kind() == jssyntax::JS_ARROW_FUNCTION {
         let value = text.strip_prefix("async").map_or(text, |rest| {

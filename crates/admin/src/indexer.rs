@@ -95,6 +95,8 @@ pub(crate) struct EffectiveComponentCache {
     /// By how many levels of parent templates typed the props, then by name.
     pub components: [HashMap<String, std::sync::Arc<VueComponent>>; PASSED_PROP_LEVELS + 1],
     pub route_hosts: Option<std::sync::Arc<HashMap<String, BTreeSet<String>>>>,
+    /// The types of services by name; `None` for unknown ones.
+    pub services: HashMap<String, Option<ResolvedVueExpressionType>>,
     /// The components as template tags see them.
     pub tags: HashMap<String, std::sync::Arc<VueComponent>>,
     pub epoch: u64,
@@ -278,11 +280,15 @@ impl AdminComponentIndexer {
         line_index: &LineIndex,
     ) {
         let type_file = parse_admin_type_file(file_path, source, Some(line_index));
+        self.store_type_file(prepared, &type_file);
+    }
+
+    fn store_type_file(&self, prepared: &mut PreparedAdminFile, type_file: &AdminTypeFile) {
         let mut items = Vec::new();
         if (!type_file.declarations.is_empty() || !type_file.imports.is_empty())
-            && let Ok(encoded) = self.type_index.encode_for_storage(&type_file)
+            && let Ok(encoded) = self.type_index.encode_for_storage(type_file)
         {
-            items.push((file_path.to_owned(), encoded));
+            items.push((type_file.file_path.clone(), encoded));
         }
         prepared.types = Some(items);
     }
@@ -400,13 +406,12 @@ impl AdminComponentIndexer {
                     && section.language.eq_ignore_ascii_case("ts")
             });
         }
-        if ext == ".ts" || vue_uses_typescript {
-            if ext == ".vue" {
-                let type_source = vue_script_type_source(source, &vue_sections);
-                self.save_type_file(&mut prepared, file_path, &type_source, line_index);
-            } else {
-                self.save_type_file(&mut prepared, file_path, source, line_index);
-            }
+        if ext != ".vue" {
+            let type_file = parse_admin_script_types(file_path, &root, source, line_index);
+            self.store_type_file(&mut prepared, &type_file);
+        } else if vue_uses_typescript {
+            let type_source = vue_script_type_source(source, &vue_sections);
+            self.save_type_file(&mut prepared, file_path, &type_source, line_index);
         }
 
         let analysis = JavaScriptDocumentAnalysis::new_with_source(&root, Some(source));
