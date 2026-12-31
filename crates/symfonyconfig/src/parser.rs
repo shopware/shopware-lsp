@@ -7,6 +7,8 @@ use swlsp_php::NameResolver;
 use swlsp_syntax::{SyntaxNode, TextRange};
 use swlsp_textutil::lowercase;
 
+use crate::deprecation::{DeprecatedOption, deprecated_options};
+
 const TREE_BUILDER_CLASS: &str = "Symfony\\Component\\Config\\Definition\\Builder\\TreeBuilder";
 
 /// A configuration root declared by a bundle's `getConfigTreeBuilder()`.
@@ -17,6 +19,9 @@ pub struct Root {
     pub file: String,
     #[serde(with = "range_serde")]
     pub range: TextRange,
+    /// The options below the root that the bundle deprecates.
+    #[serde(default)]
+    pub deprecated: Vec<DeprecatedOption>,
 }
 
 /// Roots named by `new TreeBuilder('name')` or the legacy `->root('name')`
@@ -26,6 +31,7 @@ pub fn roots_in_php(path: &str, root: &SyntaxNode) -> Vec<Root> {
     if !text.contains("getConfigTreeBuilder") || !text.contains("TreeBuilder") {
         return Vec::new();
     }
+    let deprecates = text.contains("setDeprecated");
     let resolver = NameResolver::new(root);
     let mut result = Vec::new();
     for class in query::classes(root) {
@@ -37,8 +43,15 @@ pub fn roots_in_php(path: &str, root: &SyntaxNode) -> Vec<Root> {
                 continue;
             };
             let class_name = resolver.resolve(&query::class_name(&class));
+            let mut deprecated = if deprecates {
+                deprecated_options(&class)
+            } else {
+                Vec::new()
+            };
+            deprecated.retain(|option| option.path.first() == Some(&name));
             result.push(Root {
                 name,
+                deprecated,
                 class: class_name
                     .strip_prefix('\\')
                     .unwrap_or(&class_name)

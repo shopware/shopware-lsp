@@ -26,6 +26,10 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
         Some(s.require::<swlsp_console::Index>()),
         php(),
     )));
+    add(analyzer(diagnostics::ConfigOptionAnalyzer::new(
+        s.require::<swlsp_symfonyconfig::Index>(),
+        s.value::<swlsp_shopware::SupportedVersions>().clone(),
+    )));
     add(new_invokable_command(php()));
     add(new_request_get(php()));
     add(analyzer(diagnostics::DuplicateAnalyzer::new()));

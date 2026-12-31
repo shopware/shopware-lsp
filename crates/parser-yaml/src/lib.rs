@@ -205,6 +205,7 @@ fn parse_sequence_item(p: &mut Parser<'_>, indent: usize) {
     if p.at(TK_INDENT) {
         consume_indent(p);
     }
+    let dash = p.peek_token().map(|token| token.start);
     p.expect(TK_DASH, VALUE_RECOVERY);
 
     if p.at(TK_LINE_BREAK) {
@@ -223,7 +224,13 @@ fn parse_sequence_item(p: &mut Parser<'_>, indent: usize) {
     }
 
     if line_has_top_level_colon(p) {
-        parse_compact_mapping(p, indent + 2);
+        // The following keys align with the first one, however many spaces
+        // separate it from the dash.
+        let width = match (dash, p.peek_token()) {
+            (Some(dash), Some(key)) => (key.start - dash) as usize,
+            _ => 2,
+        };
+        parse_compact_mapping(p, indent + width);
         p.complete(marker, YAML_SEQUENCE_ITEM);
         return;
     }
@@ -575,6 +582,7 @@ parameters:
         for source in [
             "steps:\n- name: Checkout\n  uses: actions/checkout@v5\n",
             "defaults: &defaults\n  enabled: true\nitems:\n  - !item\n    name: first\n",
+            "items:\n  -   name: first\n      value: 1\n  - name: second\n    value: 2\nafter: 1\n",
             "%YAML 1.2\n---\na: 1\n---\nb: 2\n...\n",
         ] {
             let parse = assert_lossless(source);

@@ -1,5 +1,6 @@
 //! Tests of the services analyzer group.
 
+mod config_option;
 mod container_constant;
 mod controller;
 mod duplicate;
