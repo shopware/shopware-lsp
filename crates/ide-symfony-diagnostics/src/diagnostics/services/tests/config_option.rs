@@ -136,22 +136,79 @@ fn matches_map_entries_and_ignores_other_keys_and_files() {
 other:
     cache: { cache_compression: true }
 shopware:
-    cache_compression: true
+    {|symfony.config.unknown:cache_compression|}: true
     metrics:
         requests: { {|symfony.config.deprecated:unit|}: ms }
         errors:
             '{|symfony.config.deprecated:unit|}': 1
-        unit: { type: counter }
+        unit: { {|symfony.config.unknown:type|}: counter }
 ",
         );
-        assert_eq!(
-            problems[0].message,
-            "Since acme/metrics 2.1: No longer used."
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.message == "Since acme/metrics 2.1: No longer used.")
         );
         check_diagnostics(
             inspection,
             "file:///project/docs/shopware.yaml",
             "shopware: { cache: { cache_compression: true } }",
+        );
+    });
+}
+
+#[test]
+fn an_unknown_option_offers_the_similar_one_that_is_not_set() {
+    with_inspection(SupportedVersions::default(), |inspection| {
+        const BEFORE: &str = "when@prod:
+    shopware:
+        reverse_proxy: {}
+        cache:
+            '{|symfony.config.unknown:comprss|}': true
+";
+        let (doc, problems) = check_diagnostics(inspection, URI, BEFORE);
+        assert_eq!(
+            problems[0].message,
+            "Unknown option \"comprss\" under \"shopware.cache\""
+        );
+        assert_eq!(problems[0].severity, Some(DiagnosticSeverity::WARNING));
+        check_fix(
+            inspection,
+            URI,
+            BEFORE,
+            swlsp_ide::inspections::SUGGESTION_FIX_ID,
+            &doc.source().replace("comprss", "compress"),
+        );
+        let (_, problems) = check_diagnostics(
+            inspection,
+            URI,
+            "shopware:
+    cache: { compress: true, {|symfony.config.unknown:comprss|}: true }
+",
+        );
+        assert!(
+            problems[0]
+                .fixes
+                .iter()
+                .all(|fix| !format!("{fix:?}").contains("\"compress\""))
+        );
+    });
+}
+
+#[test]
+fn accepts_merge_keys_and_names_of_routes() {
+    with_inspection(SupportedVersions::default(), |inspection| {
+        check_diagnostics(
+            inspection,
+            URI,
+            "shopware:
+    cache: { <<: { compress: true } }
+",
+        );
+        check_diagnostics(
+            inspection,
+            "file:///project/config/routes/shopware.yaml",
+            "shopware: { resource: ., type: attribute }",
         );
     });
 }

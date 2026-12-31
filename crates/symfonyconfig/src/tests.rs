@@ -225,14 +225,21 @@ fn resource_files_resolve_relative_paths_and_globs() {
     );
 }
 
-fn deprecated(source: &str) -> Vec<DeprecatedOption> {
+fn options(source: &str) -> Vec<ConfigOption> {
     let file = ParsedFile::new(
         "/project/src/DependencyInjection/Configuration.php",
         source.as_bytes().to_vec(),
     );
     roots_in_php(file.path(), &file.syntax_tree().unwrap().root())
         .into_iter()
-        .flat_map(|root| root.deprecated)
+        .flat_map(|root| root.options.to_vec())
+        .collect()
+}
+
+fn deprecated(source: &str) -> Vec<(ConfigOption, Deprecation)> {
+    options(source)
+        .into_iter()
+        .filter_map(|option| Some((option.clone(), option.deprecation?)))
         .collect()
 }
 
@@ -297,7 +304,7 @@ class Configuration {
     );
     let found: Vec<_> = options
         .iter()
-        .map(|option| (option.path.join("."), option.replacement.as_deref()))
+        .map(|(option, deprecation)| (option.path.join("."), deprecation.replacement.as_deref()))
         .collect();
     assert_eq!(
         found,
@@ -314,10 +321,10 @@ class Configuration {
             ("shopware.telemetry.definitions.*.unit".to_owned(), None),
         ]
     );
-    assert_eq!(options[0].package, "shopware/core");
-    assert_eq!(options[0].version, "6.8.0");
+    assert_eq!(options[0].1.package, "shopware/core");
+    assert_eq!(options[0].1.version, "6.8.0");
     assert_eq!(
-        options[4].message,
+        options[4].1.message,
         "The child node \"deep\" at path \"shopware.cache.nested\" is deprecated."
     );
 }
@@ -344,10 +351,278 @@ class Configuration {
     }
 }"#,
     );
-    let paths: Vec<_> = options.iter().map(|option| option.path.join(".")).collect();
+    let paths: Vec<_> = options
+        .iter()
+        .map(|(option, _)| option.path.join("."))
+        .collect();
     assert_eq!(paths, ["framework.ide", "framework.profiler.collect"]);
     assert_eq!(
-        options[0].message,
+        options[0].1.message,
         "Setting the \"framework.ide\" configuration option is deprecated."
     );
+}
+
+const CONFIGURATION: &str = r#"<?php
+namespace Acme\DependencyInjection;
+use Acme\Strategy;
+use Symfony\Component\Config\Definition\Builder\NodeBuilder;
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    private const FAST = 'fast';
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('acme');
+        $treeBuilder->getRootNode()->fixXmlConfig('server')->children()
+            ->enumNode('mode')
+                ->values(['off', self::FAST, null, 5, Strategy::Slow->value])
+                ->defaultValue('off')
+                ->info('How it\'s ' . 'done')
+                ->isRequired()
+            ->end()
+            ->enumNode('strategy')->values(Strategy::values())->defaultValue(Strategy::Slow->value)->end()
+            ->arrayNode('cache')->canBeEnabled('Turns it on')->children()
+                ->booleanNode('debug')->{$this->toggle()}()->end()
+            ->end()->end()
+            ->arrayNode('limiter')->canBeDisabled()->children()
+                ->arrayNode('limits')->useAttributeAsKey('name')->arrayPrototype()->children()
+                    ->integerNode('amount')->defaultValue(1_000)->end()
+                ->end()->end()->end()
+            ->end()->end()
+            ->arrayNode('servers')->scalarPrototype()->end()->end()
+            ->arrayNode('adapters', 'adapter')->prototype('scalar')->end()->end()
+            ->append($this->retry())
+        ->end();
+        return $treeBuilder;
+    }
+    private function retry() {
+        $root = new NodeBuilder();
+        return $root->arrayNode('retry')->{$this->toggle()}()->children()->floatNode('delay')->end()->end();
+    }
+}
+"#;
+
+#[test]
+fn options_carry_what_the_tree_says_about_them() {
+    let options = options(CONFIGURATION);
+    let found: Vec<_> = options
+        .iter()
+        .map(|option| {
+            format!(
+                "{}: {} = {}",
+                option.path.join("."),
+                option.kind.as_str(),
+                option.default.as_ref().map_or("", OptionDefault::as_str)
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "acme: array = ",
+            "acme.adapters: array = ",
+            "acme.adapters.*: scalar = ",
+            "acme.cache: array = ",
+            "acme.cache.debug: boolean = ",
+            "acme.cache.enabled: boolean = false",
+            "acme.limiter: array = ",
+            "acme.limiter.enabled: boolean = true",
+            "acme.limiter.limits: array = ",
+            "acme.limiter.limits.*: array = ",
+            "acme.limiter.limits.*.amount: integer = 1000",
+            "acme.mode: enum = 'off'",
+            "acme.retry: array = ",
+            "acme.retry.delay: float = ",
+            "acme.retry.enabled: boolean = ",
+            "acme.servers: array = ",
+            "acme.servers.*: scalar = ",
+            "acme.strategy: enum = Strategy::Slow->value",
+        ]
+    );
+    let mode = &options[11];
+    assert_eq!(&CONFIGURATION[mode.range], "mode");
+    assert_eq!(mode.info, "How it's done");
+    assert!(mode.required);
+    assert_eq!(options[5].info, "Turns it on");
+    assert_eq!(mode.yaml_values(None), ["'off'", "null", "5"]);
+
+    let cache = tempfile::tempdir().unwrap();
+    let php = swlsp_php::PhpIndex::open(cache.path(), None).unwrap();
+    for (path, source) in [
+        ("/project/Configuration.php", CONFIGURATION),
+        (
+            "/project/Strategy.php",
+            "<?php namespace Acme; enum Strategy: string { case Slow = 'slow'; case Yes = 'yes'; }",
+        ),
+    ] {
+        php.index(&ParsedFile::from_source(path, source)).unwrap();
+    }
+    assert_eq!(
+        mode.yaml_values(Some(&php)),
+        ["'off'", "fast", "null", "5", "slow"]
+    );
+    assert_eq!(options[17].yaml_values(Some(&php)), ["slow", "'yes'"]);
+}
+
+#[test]
+fn options_are_found_by_the_keys_in_a_config_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Index::new(dir.path(), None).unwrap();
+    index
+        .index(&ParsedFile::from_source("/project/C.php", CONFIGURATION))
+        .unwrap();
+    let options = index.options("acme").unwrap();
+    for (keys, expected) in [
+        ("acme", "acme"),
+        (
+            "acme.limiter.limits.login.amount",
+            "acme.limiter.limits.*.amount",
+        ),
+        // What belongs in the only map may stand above it.
+        ("acme.limiter.login.amount", "acme.limiter.limits.*.amount"),
+        ("acme.servers.-", "acme.servers.*"),
+        ("acme.server", "acme.servers"),
+        ("acme.adapter", "acme.adapters"),
+        ("acme.unknown", ""),
+        ("acme.cache.unknown", ""),
+    ] {
+        let path: KeyPath = keys
+            .split('.')
+            .map(|key| (key != "-").then(|| key.to_owned()))
+            .collect();
+        let found = options
+            .find(&path)
+            .map(|found| found.option.path.join("."))
+            .unwrap_or_default();
+        assert_eq!(found, expected, "{keys}");
+    }
+    index.close().unwrap();
+}
+
+#[test]
+fn unknown_keys_are_told_only_where_the_tree_shows_every_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Index::new(dir.path(), None).unwrap();
+    let source = r#"<?php
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('acme');
+        $root = $treeBuilder->getRootNode();
+        $known = $root->children()->arrayNode('captured');
+        $known->children()->scalarNode('one')->end();
+        $add = function () use ($known) { $known->children()->scalarNode('two')->end(); };
+        $root->children()
+            ->append($this->section())
+            ->arrayNode('extra')->ignoreExtraKeys()->children()->scalarNode('one')->end()->end()->end()
+            ->arrayNode('computed')->children()->scalarNode('one')->end()->scalarNode($this->name)->end()->end()->end()
+            ->arrayNode('foreign')->children()->scalarNode('one')->end()->append(Other::section())->end()->end()
+            ->arrayNode('legacy')
+                ->beforeNormalization()->always()->then(static function ($value) {
+                    if (\array_key_exists('old', $value)) { unset($value['old']); }
+                    return $value;
+                })->end()
+                ->children()->scalarNode('one')->end()->end()
+            ->end()
+            ->arrayNode('rewritten')
+                ->beforeNormalization()->ifArray()->then(static function ($value) {
+                    foreach ($value as $key => $entry) { $value[strtolower($key)] = $entry; }
+                    return $value;
+                })->end()
+                ->children()->scalarNode('one')->end()->end()
+            ->end()
+            ->arrayNode('named')->useAttributeAsKey('id')->arrayPrototype()
+                ->children()->scalarNode('one')->end()->end()
+            ->end()->end()
+            ->arrayNode('any')->end()
+            ->scalarNode('scalar')->end()
+        ->end();
+        $passed = $root->children()->arrayNode('passed');
+        $passed->children()->scalarNode('one')->end();
+        (new Extender())->extend($passed);
+        return $treeBuilder;
+    }
+    private function section() {
+        $node = (new TreeBuilder('section'))->getRootNode();
+        $node->children()->scalarNode('one')->end()->end();
+        return $node;
+    }
+}
+"#;
+    index
+        .index(&ParsedFile::from_source("/project/C.php", source))
+        .unwrap();
+    let options = index.options("acme").unwrap();
+    let choices = |keys: &str| {
+        let mut keys: Vec<&str> = keys.split('.').collect();
+        let key = keys.pop().unwrap();
+        let parent: KeyPath = keys.iter().map(|key| Some((*key).to_owned())).collect();
+        options.choices_instead_of(&parent, key)
+    };
+    assert!(choices("acme.sectoin").unwrap().contains(&"section"));
+    assert_eq!(choices("acme.section.two"), Some(vec!["one"]));
+    assert_eq!(choices("acme.captured.three"), Some(vec!["one", "two"]));
+    assert_eq!(choices("acme.legacy.two"), Some(vec!["one"]));
+    assert_eq!(choices("acme.named.entry.two"), Some(vec!["one"]));
+    for accepted in [
+        "acme.section",
+        "acme.section.one",
+        "acme.extra.two",
+        "acme.computed.two",
+        "acme.foreign.two",
+        "acme.passed.two",
+        "acme.legacy.old",
+        "acme.rewritten.two",
+        "acme.named.entry",
+        "acme.named.entry.id",
+        "acme.any.two",
+        "acme.scalar.two",
+        "acme.missing.two",
+    ] {
+        assert_eq!(choices(accepted), None, "{accepted}");
+    }
+    index.close().unwrap();
+}
+
+#[test]
+fn cursor_finds_the_place_of_what_is_typed() {
+    let key = |path: &str, siblings: &[&str]| Some((path.to_owned(), siblings.join(","), "key"));
+    let item = |path: &str| Some((path.to_owned(), String::new(), "item"));
+    let value = |path: &str| Some((path.to_owned(), String::new(), "value"));
+    for (source, expected) in [
+        ("|", key("", &[])),
+        ("a: 1\n|", key("", &["a"])),
+        ("when@prod:\n    a:\n        |", key("a", &[])),
+        ("a:\n    b: 1\n    c|\n    d: 2\n", key("a", &["b", "d"])),
+        ("a:\n    b: 1\n\n    |\nc: 1\n", key("a", &["b"])),
+        ("a:\r\n    b|\r\n    d: 2\r\n", key("a", &["d"])),
+        ("a: { b: 1, c| }", key("a", &["b"])),
+        ("a: { b: 1, c|: 2 }", key("a", &["b"])),
+        ("a:\n    'b|'\n", key("a", &[])),
+        ("a:\n    - |", item("a.-")),
+        ("a: [b, |]", item("a.-")),
+        ("a:\n    - b: 1\n      |", key("a.-", &["b"])),
+        ("a:\n    b: |\n    c: 1\n", value("a.b")),
+        ("a:\n    b: tr|ue\n", value("a.b")),
+        ("a:\n    b: \"x|\"\n", value("a.b")),
+        ("a: { b: | }", value("a.b")),
+        ("a:\n    # b|", None),
+        ("a:\n    b: |-\n", value("a.b")),
+        ("a:\n    b: some te|xt\n", None),
+    ] {
+        let offset = source.find('|').unwrap();
+        let source = source.replacen('|', "", 1);
+        let found = cursor_at(&source, offset).map(|cursor| {
+            let path: Vec<String> = cursor
+                .path
+                .iter()
+                .map(|key| key.clone().unwrap_or_else(|| "-".to_owned()))
+                .collect();
+            let (siblings, position) = match cursor.position {
+                Position::Value => (String::new(), "value"),
+                Position::Key { item: true, .. } => (String::new(), "item"),
+                Position::Key { siblings, .. } => (siblings.join(","), "key"),
+            };
+            (path.join("."), siblings, position)
+        });
+        assert_eq!(found, expected, "{source:?} at {offset}");
+    }
 }
