@@ -102,7 +102,7 @@ impl Provider {
                 .push(format!("PHPUnit was left as it is: {existing} exists."));
         } else {
             for file in plugin.test_files() {
-                if plugin.exists(BOOTSTRAP) && file.path.ends_with(BOOTSTRAP) {
+                if plugin.exists(BOOTSTRAP) && file.path == plugin.path(BOOTSTRAP) {
                     scaffold
                         .notes
                         .push(format!("{BOOTSTRAP} exists and is used as it is."));
