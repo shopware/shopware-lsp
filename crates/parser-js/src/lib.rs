@@ -612,10 +612,53 @@ fn parse_suffixes(p: &mut P<'_>, mut expression: CompletedMarker) -> CompletedMa
                 parse_arguments(p);
                 expression = p.complete(call, JS_CALL_EXPRESSION);
             }
+            Some(TK_OPERATOR) if at_call_type_arguments(p) => {
+                let call = p.precede(expression);
+                parse_type_parameters(p);
+                parse_arguments(p);
+                expression = p.complete(call, JS_CALL_EXPRESSION);
+            }
             _ => return expression,
         }
     }
 }
+
+/// Whether the `<` right behind an expression opens the type arguments of a
+/// call, as in `reactive<Record<string, Item>>({})`.
+fn at_call_type_arguments(p: &P<'_>) -> bool {
+    let mut depth = Depth::default();
+    let mut tokens = p.remaining_tokens().take(MAX_TYPE_ARGUMENT_TOKENS);
+    if !tokens
+        .next()
+        .is_some_and(|token| token.text == "<" && depth.track(token.kind, token.text))
+    {
+        return false;
+    }
+    let mut tokens = tokens.filter(|token| !token.kind.is_trivia());
+    while !depth.at_top() {
+        let Some(token) = tokens.next() else {
+            return false;
+        };
+        let expected = match token.kind {
+            TK_IDENTIFIER | TK_STRING | TK_NUMBER | TK_DOT | TK_COMMA | TK_COLON | TK_QUESTION
+            | TK_ARROW | TK_OPEN_PAREN | TK_CLOSE_PAREN | TK_OPEN_BRACKET | TK_CLOSE_BRACKET
+            | TK_OPEN_BRACE | TK_CLOSE_BRACE => true,
+            TK_SEMICOLON => depth.curly > 0,
+            TK_KEYWORD => !matches!(token.text, "return" | "const" | "let" | "if" | "await"),
+            TK_OPERATOR => matches!(token.text, "<" | ">" | ">>" | ">>>" | "|" | "&" | "..."),
+            _ => false,
+        };
+        if !expected || !depth.track(token.kind, token.text) {
+            return false;
+        }
+    }
+    tokens
+        .next()
+        .is_some_and(|token| token.kind == TK_OPEN_PAREN)
+}
+
+/// How far type arguments of a call are looked for.
+const MAX_TYPE_ARGUMENT_TOKENS: usize = 400;
 
 fn parse_computed(p: &mut P<'_>) {
     let computed = p.start();
@@ -972,6 +1015,11 @@ fn parse_class_member(p: &mut P<'_>) {
     if p.at(TK_COLON) {
         p.bump();
         parse_type_annotation(p);
+        // The arrow of a function type.
+        while p.at(TK_ARROW) {
+            p.bump();
+            parse_type_annotation(p);
+        }
     }
     if p.at(TK_OPERATOR) && peek_text(p) == "=" {
         p.bump();

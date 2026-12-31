@@ -802,7 +802,9 @@ impl AdminComponentIndexer {
         let files = self.all_admin_type_files(live_files)?;
         let mut matched: Option<(AdminTypeDeclaration, String)> = None;
         for candidate in &files {
-            if let Some(declaration) = admin_type_declaration_named(candidate, name) {
+            if let Some(declaration) = admin_type_declaration_named(candidate, name)
+                .filter(|declaration| !declaration.module_value)
+            {
                 if matched.is_some() {
                     return Ok(None);
                 }

@@ -36,7 +36,7 @@ pub struct AdminTypeImport {
     pub source: String,
 }
 
-/// A structural interface or type alias.
+/// A structural interface, type alias or class.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AdminTypeDeclaration {
@@ -51,6 +51,8 @@ pub struct AdminTypeDeclaration {
     pub interface: bool,
     pub open: bool,
     pub default: bool,
+    /// A class or service only known where it is imported.
+    pub module_value: bool,
     pub call_events: Vec<VueComponentEvent>,
 }
 
@@ -157,6 +159,30 @@ pub fn parse_admin_type_file(
         .extend(parse_shopware_utility_value_declarations(
             file_path, source, line_index,
         ));
+    result
+}
+
+/// The types and services a `.ts` or `.js` file declares. Without any of
+/// them and without registered services the imports are left out, too.
+pub fn parse_admin_script_types(
+    file_path: &str,
+    root: &SyntaxNode,
+    source: &str,
+    line_index: &LineIndex,
+) -> AdminTypeFile {
+    let mut result = if file_path.to_lowercase().ends_with(".ts") {
+        parse_admin_type_file(file_path, source, Some(line_index))
+    } else {
+        AdminTypeFile {
+            file_path: file_path.to_owned(),
+            ..Default::default()
+        }
+    };
+    let values = parse_javascript_value_declarations(root, source, file_path, line_index);
+    if result.imports.is_empty() && (!values.is_empty() || registers_services(source)) {
+        result.imports = parse_admin_type_imports(source);
+    }
+    result.declarations.extend(values);
     result
 }
 

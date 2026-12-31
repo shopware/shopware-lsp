@@ -580,3 +580,31 @@ fn unclosed_interpolations_are_lossless() {
         assert_eq!(parse(source).root().text().to_string(), source);
     }
 }
+
+#[test]
+fn calls_with_type_arguments_are_calls() {
+    let root = parse_clean(
+        "class Service {
+    private cache = reactive<Record<string, Item | null>>({});
+    callback?: (id: string) => void;
+    load() { return this.client.get<{ data: Item[]; total: number }>(url).then((r) => r.data); }
+}
+const smaller = a < b && c > (d);
+const other = first<second || third>(fourth);
+",
+    );
+    let calls: Vec<String> = nodes(&root, JS_CALL_EXPRESSION)
+        .iter()
+        .filter_map(query::call_name)
+        .collect();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[0], "reactive");
+    assert!(calls.contains(&"this.client.get".to_owned()), "{calls:?}");
+    let class_members: Vec<String> = nodes(&root, JS_FUNCTION)[0]
+        .children()
+        .flat_map(|body| body.children())
+        .filter_map(|member| query::property_name(&member))
+        .collect();
+    assert_eq!(class_members, ["cache", "callback", "load"]);
+    assert_eq!(nodes(&root, JS_VARIABLE_DECLARATION).len(), 2);
+}

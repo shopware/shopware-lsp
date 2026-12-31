@@ -105,6 +105,7 @@ mod runtime_context;
 pub mod runtime_registry;
 mod script_setup;
 mod script_setup_helpers;
+mod service_shapes;
 mod shopware_utils_index;
 mod shopware_utils_syntax;
 mod slot_parser;
@@ -182,6 +183,7 @@ pub use runtime_registry::*;
 pub use script_setup::*;
 #[allow(unused_imports)]
 pub use script_setup_helpers::*;
+pub use service_shapes::*;
 #[allow(unused_imports)]
 pub use shopware_utils_index::*;
 pub use shopware_utils_syntax::*;

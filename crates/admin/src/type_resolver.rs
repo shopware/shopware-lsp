@@ -153,6 +153,13 @@ impl VueTypeResolver<'_> {
         if let Some(builtin) = admin_javascript_builtin_shape(value, name, arguments) {
             return Some(Ok(builtin));
         }
+        if name == "ReturnType"
+            && let [function] = arguments
+            && let Some(function) = function.strip_prefix("typeof ")
+        {
+            // A function returning a service is declared as that service.
+            return Some(self.resolve_declaration(value, function.trim(), &[]));
+        }
         if (name == "Pick" || name == "Omit") && arguments.len() == 2 {
             return Some(self.resolve_pick_or_omit(value, name, arguments));
         }

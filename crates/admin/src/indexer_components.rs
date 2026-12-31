@@ -691,6 +691,7 @@ impl AdminComponentIndexer {
         let mut effective = write_lock(&self.effective_cache);
         effective.components = Default::default();
         effective.route_hosts = None;
+        effective.services = HashMap::new();
         effective.tags = HashMap::new();
         effective.epoch += 1;
     }

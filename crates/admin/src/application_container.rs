@@ -1,5 +1,6 @@
 //! Application container resolution on AdminComponentIndexer.
 
+use crate::indexer_components::{read_lock, write_lock};
 use crate::*;
 
 impl AdminComponentIndexer {
@@ -98,4 +99,71 @@ pub(crate) fn application_container_base_members(container_name: &str) -> Vec<Tw
         member("$list", format!("() => (keyof {container_name})[]")),
         member("$register", "(object: unknown) => unknown".to_owned()),
     ]
+}
+
+impl AdminComponentIndexer {
+    /// The type of the service `name` with the file it is written in: what a
+    /// `ServiceContainer` interface declares, or else what is registered.
+    pub(crate) fn service_type(
+        &self,
+        name: &str,
+    ) -> IndexResult<Option<ResolvedVueExpressionType>> {
+        let epoch = {
+            let cache = read_lock(&self.effective_cache);
+            if let Some(known) = cache.services.get(name) {
+                return Ok(known.clone());
+            }
+            cache.epoch
+        };
+        let result = self.find_service_type(name)?;
+        let mut cache = write_lock(&self.effective_cache);
+        if cache.epoch == epoch {
+            cache.services.insert(name.to_owned(), result.clone());
+        }
+        Ok(result)
+    }
+
+    fn find_service_type(&self, name: &str) -> IndexResult<Option<ResolvedVueExpressionType>> {
+        let mut candidates: Vec<(String, String)> = Vec::new();
+        let live_files = self.live_type_file_overlays(&[]);
+        for file in &self.all_admin_type_files(&live_files)? {
+            for declaration in &file.declarations {
+                if declaration.name != "ServiceContainer" || !declaration.interface {
+                    continue;
+                }
+                let declared = declaration
+                    .members
+                    .iter()
+                    .find(|member| member.name == name);
+                if let Some(member) = declared {
+                    candidates.push((member.type_.clone(), file.file_path.clone()));
+                }
+            }
+        }
+        for service in self.get_service(name)? {
+            candidates.push((service.implementation_name, service.file_path));
+        }
+        // `$TSFixMe` and classes from packages say nothing, and plugins
+        // declare only the part of a service they use.
+        let mut result = None;
+        let mut known = 0;
+        for (type_, context_path) in candidates {
+            if type_.is_empty() {
+                continue;
+            }
+            let members = self
+                .resolve_vue_type(&type_, &context_path, &[])?
+                .members
+                .len();
+            if members > known {
+                known = members;
+                result = Some(ResolvedVueExpressionType {
+                    type_,
+                    context_path,
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(result)
+    }
 }
