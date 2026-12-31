@@ -213,3 +213,33 @@ fn a_description_of_the_server_gets_no_symfony_values() {
     );
     assert!(items.is_empty(), "{:?}", labels(&items));
 }
+
+#[test]
+fn yaml_keywords_stay_away_from_options_with_a_fixed_choice() {
+    let cache = tempfile::tempdir().unwrap();
+    let index = Arc::new(swlsp_symfonyconfig::Index::new(cache.path(), None).unwrap());
+    swlsp_indexer::Indexer::index(
+        index.as_ref(),
+        &swlsp_indexer::ParsedFile::from_source(
+            "/vendor/Configuration.php",
+            r"<?php
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder() {
+        $tree = new TreeBuilder('acme');
+        $tree->getRootNode()->children()->booleanNode('on')->end()->scalarNode('name')->end();
+        return $tree;
+    }
+}",
+        ),
+    )
+    .unwrap();
+    let provider = YamlServiceAuthoringCompletionProvider::new(None).with_config(index);
+    let path = "/project/config/packages/acme.yaml";
+    let (_, items) = run(&provider, path, "acme:\n  on: <caret>\n");
+    assert!(items.is_empty(), "{items:?}");
+    let (_, items) = run(&provider, path, "acme:\n  on: !<caret>\n");
+    assert!(items.iter().any(|item| item.label == "!php/const"));
+    let (_, items) = run(&provider, path, "acme:\n  name: <caret>\n");
+    assert!(items.iter().any(|item| item.label == "null"));
+}

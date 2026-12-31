@@ -13,6 +13,8 @@ swlsp-parser-yaml = { path = "../parser-yaml" }
 glob = "0.3"
 swlsp-uriutil = { path = "../uriutil" }
 swlsp-php = { path = "../php" }
+swlsp-php-semantic = { path = "../php-semantic" }
+swlsp-php-types = { path = "../php-types" }
 swlsp-textutil = { path = "../textutil" }
 serde.workspace = true
 

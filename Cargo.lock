@@ -4863,6 +4863,8 @@ dependencies = [
  "swlsp-parser-php",
  "swlsp-parser-yaml",
  "swlsp-php",
+ "swlsp-php-semantic",
+ "swlsp-php-types",
  "swlsp-store",
  "swlsp-syntax",
  "swlsp-textutil",

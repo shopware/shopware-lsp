@@ -193,3 +193,45 @@ fn symfony_config_definition_navigates_to_imported_resource_glob() {
     let uris: Vec<_> = locations.into_iter().map(|location| location.uri).collect();
     assert_eq!(uris, expected);
 }
+
+#[test]
+fn symfony_config_definition_navigates_to_the_option() {
+    let root = tempfile::tempdir().unwrap();
+    let declaration = p(&root.path().join("vendor/Configuration.php"));
+    let declaration_source = "<?php
+use Symfony\\Component\\Config\\Definition\\Builder\\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('acme');
+        $treeBuilder->getRootNode()->children()
+            ->arrayNode('pools')->arrayPrototype()->children()
+                ->scalarNode('default_ttl')->end();
+        return $treeBuilder;
+    }
+}
+";
+    write(Path::new(&declaration), declaration_source);
+    let index = symfony_config_index(root.path());
+    index_file(&*index, &declaration, declaration_source);
+    let provider = SymfonyConfigDefinitionProvider::new(Some(index));
+    let source = "acme:\n    pools:\n        main: { default-ttl: 5, other: 1 }\n";
+    let locations = |file: &str, needle: &str| {
+        let document = document(&file_uri(&p(&root.path().join(file))), source);
+        definitions(
+            &provider,
+            &request_at(&document, index_of(source, needle) + 2),
+        )
+    };
+    for (needle, expected) in [
+        ("default-ttl", "default_ttl"),
+        // An entry of a map leads to the map.
+        ("main", "pools"),
+    ] {
+        let found = locations("config/packages/acme.yaml", needle);
+        assert_eq!(found.len(), 1, "{needle}");
+        assert_eq!(found[0].uri, file_uri(&declaration));
+        assert_eq!(location_text(declaration_source, &found[0]), expected);
+    }
+    assert!(locations("config/packages/acme.yaml", "other").is_empty());
+    assert!(locations("docs/acme.yaml", "default-ttl").is_empty());
+}

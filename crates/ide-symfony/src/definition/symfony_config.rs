@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use swlsp_lsp::{Context, DefinitionRequest, GotoDefinitionProvider};
 use swlsp_lsp_protocol as protocol;
-use swlsp_symfonyconfig::{Index, ResourceReference, RootReference};
-use swlsp_syntax::LineIndex;
+use swlsp_symfonyconfig::{Index, ResourceReference, RootReference, is_config_file, option_key_at};
+use swlsp_syntax::SyntaxNode;
 
-use crate::definition::common::{protocol_range, request_uri};
+use crate::definition::common::{file_range_location, protocol_range, request_uri};
 
 pub struct SymfonyConfigDefinitionProvider {
     index: Option<Arc<Index>>,
@@ -39,17 +39,25 @@ impl SymfonyConfigDefinitionProvider {
                 });
                 continue;
             }
-            let Ok(source) = std::fs::read(&root.file) else {
-                continue;
-            };
-            let lines = LineIndex::new(String::from_utf8_lossy(&source).into_owned());
-            result.push(protocol::Location {
-                uri: swlsp_uriutil::file_uri(&root.file),
-                range: protocol_range(&lines, root.range),
-            });
+            result.extend(file_range_location(&root.file, root.range));
         }
         unique_locations(result)
     }
+}
+
+/// Where a bundle declares the option whose key is at `node`.
+fn option_definition(
+    index: &Index,
+    request: &DefinitionRequest,
+    node: &SyntaxNode,
+) -> Option<protocol::Location> {
+    if !is_config_file(request_uri(request)) {
+        return None;
+    }
+    let (keys, _) = option_key_at(node)?;
+    let options = index.options(keys.first()?.as_deref()?).ok()?;
+    let found = options.find(&keys)?;
+    file_range_location(&found.root.file, found.option.range)
 }
 
 fn resource_definitions(
@@ -105,6 +113,8 @@ impl GotoDefinitionProvider for SymfonyConfigDefinitionProvider {
         if let Some(reference) = swlsp_symfonyconfig::resource_reference_at(node) {
             return resource_definitions(request, &reference);
         }
-        Vec::new()
+        option_definition(index, request, node)
+            .into_iter()
+            .collect()
     }
 }

@@ -1,7 +1,7 @@
 //! Completion for framework domains backed by their own indexes: console,
 //! Doctrine, events, Messenger, environment variables, assets, validation
 //! constraints, feature flags, DAL, system config, theme config, Symfony
-//! configuration roots, HTTP status constants and HttpClient options.
+//! configuration, HTTP status constants and HttpClient options.
 
 mod console;
 mod console_helper;
@@ -15,6 +15,7 @@ pub use console::ConsoleCompletionProvider;
 pub use console_helper::ConsoleHelperCompletionProvider;
 pub use response_constant::ResponseConstantCompletionProvider;
 pub use symfony_config::SymfonyConfigCompletionProvider;
+pub(crate) use symfony_config::completes_option;
 
 use swlsp_lsp_protocol as protocol;
 

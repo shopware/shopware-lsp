@@ -19,10 +19,12 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     )));
     server.completion(Arc::new(SymfonyConfigCompletionProvider::new(
         s.require::<swlsp_symfonyconfig::Index>(),
+        php(),
     )));
-    server.completion(Arc::new(YamlServiceAuthoringCompletionProvider::new(
-        s.php_index().project(),
-    )));
+    server.completion(Arc::new(
+        YamlServiceAuthoringCompletionProvider::new(s.php_index().project())
+            .with_config(s.require::<swlsp_symfonyconfig::Index>()),
+    ));
     server.completion(Arc::new(YamlRouteAuthoringCompletionProvider::new(Some(
         routes.clone(),
     ))));

@@ -82,6 +82,10 @@ fn hovers(server: &Registrar<'_>, s: &Services) {
         Some(services),
         php(),
     )));
+    server.hover(Arc::new(SymfonyConfigHoverProvider::new(
+        s.require::<swlsp_symfonyconfig::Index>(),
+        php(),
+    )));
     server.hover(Arc::new(TranslationHoverProvider::new(
         root(),
         Some(s.require::<swlsp_translation::Index>()),

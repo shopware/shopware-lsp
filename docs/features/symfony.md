@@ -88,6 +88,23 @@ The root keys of bundles complete in YAML and PHP configuration and lead to the
 `getConfigTreeBuilder()` that defines them, also below `when@environment`. Paths in imports
 complete, and Go to Definition opens the file.
 
+In YAML files of a `config` directory, the options below a root key work too, for Shopware,
+Symfony and every other installed bundle with a `getConfigTreeBuilder()`:
+
+- **Option names** complete with their type, default and description. Options that are already
+  set are left out, and deprecated ones come last.
+- **Values** complete for options that are on or off or accept a fixed list, such as
+  `shopware.webhook.failure_strategy`. For other options, the default is offered.
+- **Go to Definition** opens the line in `Configuration.php` that declares the option.
+- **Hover** shows the description, default, accepted values and deprecation.
+
+Options that a bundle declares in `AbstractBundle::configure()` are not read yet.
+
+`symfony.config.unknown` reports options that no installed bundle declares, for example
+`shopware.cahce`. Symfony refuses to start with them. A quick fix offers the option with a
+similar name. Nothing is reported where a bundle accepts any key or changes the keys with its
+own code.
+
 `symfony.config.deprecated` reports YAML options that a bundle has deprecated, such as
 `shopware.cache.cache_compression`. It reads them from the `setDeprecated()` calls of the
 installed bundles. A quick fix renames the option when its replacement stands beside it, or
