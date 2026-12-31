@@ -6,6 +6,7 @@ diagnostics, navigation, code actions and generators as tools.
 
 - [Setup](#setup)
 - [Tools](#tools)
+- [Checking changes](#checking-changes)
 - [Skills and prompts](#skills-and-prompts)
 - [Generating code](#generating-code)
 - [Creating and changing entities](#creating-and-changing-entities)
@@ -40,6 +41,7 @@ its instructions and on standard error (`Shopware MCP inactive: …`).
 
 | Tool | Answers |
 |---|---|
+| `shopware_check_changes` | [What did my changes break?](#checking-changes) |
 | `shopware_diagnostics` | What is wrong in this file or directory? |
 | `shopware_explain_diagnostic` | What does this code mean, and how do I fix or silence it? |
 | `shopware_hover` | What is this? |
@@ -78,6 +80,38 @@ called with `write: true`.
   `shopware-admin://components` and `shopware-admin://component/{name}`.
 - **Hints.** `shopware_diagnostics` uses the project's severity. Request
   `severity: hint` to see hints too.
+
+## Checking changes
+
+`shopware_check_changes` is the check for the end of a task. The server asks agents to
+call it before they finish, in any client. It needs no arguments: it takes every file
+that differs from the last commit, new files included, and also looks at the files that
+refer to what changed. It finds, for example:
+
+- the template that still passes a renamed property to an Administration component,
+- the class that still calls a removed method,
+- the page that links to a renamed route or includes a deleted template,
+- the [generated API service](features/administration.md#keeping-a-service-in-step-with-its-controller)
+  that lacks a new action of its controller.
+
+The answer only lists problems the changes caused. `fixes` has the titles of their quick
+fixes for `shopware_apply_code_action`. Other problems in the same files are counted in
+`earlierProblems`, and `shopware_diagnostics` lists them.
+
+| Argument | Use |
+|---|---|
+| `path` | Only the changes in one directory, such as a plugin. Without it, plugins below `custom/` with a repository of their own are included |
+| `base` | Compare with another revision. `main` also checks the commits of the current branch |
+| `severity`, `maxResults` | As in `shopware_diagnostics` |
+
+Good to know:
+
+- In a changed file, a problem is new when the file did not have it before. In other
+  files, it has to mention something that changed. A problem that names neither is
+  counted as an earlier one.
+- A name that is in more than 60 files, such as `title`, is not followed. `notes` says
+  which names these are.
+- The project needs git. Without it, use `shopware_diagnostics`.
 
 ## Skills and prompts
 

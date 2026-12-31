@@ -143,6 +143,7 @@
     "shopware_admin_components",
     "shopware_admin_module",
     "shopware_apply_code_action",
+    "shopware_check_changes",
     "shopware_code_actions",
     "shopware_dal_entities",
     "shopware_declaration",

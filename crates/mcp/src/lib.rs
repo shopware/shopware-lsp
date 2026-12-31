@@ -10,6 +10,7 @@
 
 mod admin_components;
 mod catalog;
+mod check_changes;
 mod dal_entities;
 mod entity_batch;
 mod extension_points;
@@ -58,6 +59,7 @@ An ordinary scalar field needs kind and propertyName, a relation also targetEnti
 Use one kind=\"hierarchy\" field for native parent/children trees. For variant-style inheritance set inheritanceAware=true and use typed inherited/associationInherited/translationInherited/reverseInheritedProperty values. \
 Use definitionBehavior for aggregate parents and awareness/default/base-field behavior, and definitionMetadata for since/defaults/child defaults/hydrators. \
 A change that loses data is refused; ask the user before you repeat it with allowDestructive=true. The plugin parent directory is usually \"custom/plugins\". Paths may be workspace-relative or absolute, and positions use one-based lines and columns. List a code action before applying it. \
+Before you finish a task that changed files, call shopware_check_changes, fix the problems it returns and call it again; tell the user about those you leave. \
 For Shopware Store submission reviews, start with skill://shopware-store-review/SKILL.md when skills or resources are available. \
 To move decorators of core Store API routes to extension events, follow skill://shopware-route-decorator-migration/SKILL.md.";
 

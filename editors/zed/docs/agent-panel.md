@@ -7,7 +7,7 @@ same index the editor uses.
 
 The extension also registers the server's MCP endpoint as a context server, so
 Zed's Agent Panel gets the same Shopware tools the VS Code extension
-contributes: `shopware_diagnostics`, `shopware_explain_diagnostic`, `shopware_hover`, `shopware_definition`,
+contributes: `shopware_diagnostics`, `shopware_check_changes`, `shopware_explain_diagnostic`, `shopware_hover`, `shopware_definition`,
 `shopware_type_definition`, `shopware_declaration`,
 `shopware_references`, `shopware_workspace_symbols`, `shopware_code_actions`,
 `shopware_apply_code_action`, `shopware_scaffold`, `shopware_scaffold_catalog`,

@@ -12,7 +12,7 @@ pub mod args;
 mod autofix;
 mod baseline;
 mod cache;
-mod dependencies;
+pub mod dependencies;
 #[doc(hidden)]
 pub mod edit;
 mod features_read;

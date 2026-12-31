@@ -13,8 +13,8 @@ use swlsp_lsp_protocol::{
 use swlsp_uriutil::filepath;
 
 use super::{
-    McpRuntime, ToolCall, admin_components, dal_entities, extension_points, output, run_order,
-    scaffold,
+    McpRuntime, ToolCall, admin_components, check_changes, dal_entities, extension_points, output,
+    run_order, scaffold,
 };
 use swlsp_cli_core::features_write::{action_kind, matches_code_action_kind};
 use swlsp_cli_core::session::{
@@ -77,6 +77,7 @@ pub(crate) fn dispatch(
         "shopware_explain_diagnostic" => output(&explain_diagnostic(runtime, decode(arguments)?)?),
         admin_components::LIST_TOOL => admin_components::list(runtime, decode(arguments)?),
         admin_components::GET_TOOL => admin_components::get(runtime, decode(arguments)?),
+        check_changes::TOOL => output(&check_changes::run(runtime, decode(arguments)?)?),
         dal_entities::TOOL => dal_entities::run(runtime, decode(arguments)?),
         extension_points::TOOL => extension_points::run(runtime, decode(arguments)?),
         run_order::TOOL => run_order::run(runtime, decode(arguments)?),
