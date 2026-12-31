@@ -582,7 +582,7 @@ fn the_tag_and_its_controllers_are_completed() {
         |label: &str, old: &str, new: &str| (label.to_owned(), old.to_owned(), new.to_owned());
     let sync = "Swag\\Example\\Controller\\SyncController";
     let acme = "Acme\\Controller\\OtherController";
-    let tag = [item("@admin-api-client", "@adm", "@admin-api-client ")];
+    let tag = [item("@admin-api-client", "@adm", "@admin-api-client")];
     assert_eq!(complete("/**\n * @adm|\n */\n"), tag);
     assert_eq!(complete("// @adm|\n"), tag);
     // Those of the plugin first, and no Store API routes.

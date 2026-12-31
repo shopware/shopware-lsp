@@ -108,7 +108,8 @@ impl CompletionProvider for ClientTagProvider {
                 label: CLIENT_TAG.to_owned(),
                 kind: Some(CompletionItemKind::KEYWORD),
                 detail: "Generate this API service from a PHP controller".to_owned(),
-                text_edit: edit(format!("{CLIENT_TAG} ")),
+                // Without a space: typing it opens the list of controllers.
+                text_edit: edit(CLIENT_TAG.to_owned()),
                 ..Default::default()
             }];
         }
