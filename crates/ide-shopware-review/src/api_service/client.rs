@@ -444,12 +444,10 @@ pub(crate) fn client_update(
             last_end = last.end;
         }
         // Only consecutive methods leave the end of the class behind them.
-        let consecutive = rest
-            .iter()
-            .fold(Some(first.end), |end, range| {
-                end.filter(|end| *end == range.start).map(|_| range.end)
-            })
-            .is_some();
+        let consecutive = std::iter::once(&first)
+            .chain(&rest)
+            .zip(&rest)
+            .all(|(before, after)| before.end == after.start);
         let after = if consecutive { last_end } else { first.end };
         let closes = source[after..].trim_start().starts_with('}');
         let text = match (block.is_empty(), closes) {
