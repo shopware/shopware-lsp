@@ -54,6 +54,19 @@ fn patch_yaml_service_stays_inside_services_root() {
 }
 
 #[test]
+fn patch_yaml_service_follows_the_indentation() {
+    let source = "services:\n    # Defaults\n    _defaults:\n        autowire: true\n";
+    let result =
+        patch_service_configuration("services.yaml", source, "Acme\\DemoDefinition").unwrap();
+    assert_eq!(
+        result,
+        format!(
+            "{source}    Acme\\DemoDefinition:\n        tags:\n            - {{ name: shopware.entity.definition }}\n"
+        )
+    );
+}
+
+#[test]
 fn remove_service_configuration_formats() {
     let definition = "Acme\\Demo\\ExampleDefinition";
     let tests = [
