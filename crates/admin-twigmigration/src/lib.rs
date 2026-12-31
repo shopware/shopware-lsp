@@ -19,7 +19,9 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::lowercase;
 
 pub use html::unescape_string;
-pub use leftovers::{Api, Leftover, is_ghost_variant, leftovers, replaced_value};
+pub use leftovers::{
+    Api, Leftover, duplicate_bindings, is_ghost_variant, leftovers, replaced_value,
+};
 
 /// Why a migration could not be compiled.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -47,6 +49,22 @@ pub type Result<T, E = MigrationError> = std::result::Result<T, E>;
 
 fn unsafe_(reason: impl Into<String>) -> MigrationError {
     MigrationError::Unsafe(reason.into())
+}
+
+/// How the value of `mt-checkbox` is bound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CheckboxModel {
+    /// `v-model:checked`: every release has it, new ones warn about it.
+    #[default]
+    Checked,
+    /// `v-model`, like the other fields.
+    ModelValue,
+}
+
+impl CheckboxModel {
+    /// The first Shopware release whose `mt-checkbox` has the prop
+    /// `modelValue` (Meteor 4.21).
+    pub const MODEL_VALUE_SINCE: (i64, i64, i64) = (6, 7, 5);
 }
 
 /// One shopware-cli Administration Twig migration.
@@ -247,7 +265,13 @@ pub fn rule_for_tag(tag: &str) -> Option<&'static Rule> {
 /// [`MigrationError::Unsafe`] when the legacy API carries behavior for which
 /// the target component has no deterministic equivalent. `path` is the file
 /// or URI of the template.
-pub fn compile(source: &str, node: &SyntaxNode, rule: &Rule, path: &str) -> Result<Vec<Edit>> {
+pub fn compile(
+    source: &str,
+    node: &SyntaxNode,
+    rule: &Rule,
+    path: &str,
+    checkbox: CheckboxModel,
+) -> Result<Vec<Edit>> {
     let Some(tag) = HtmlTag::cast(node.clone()) else {
         return Err(MigrationError::Invalid(format!(
             "compile {}: expected complete HTML tag",
@@ -272,11 +296,11 @@ pub fn compile(source: &str, node: &SyntaxNode, rule: &Rule, path: &str) -> Resu
         return editor.finish();
     }
     editor.rename_tag(rule.target_tag)?;
-    compile_rule(&mut editor, rule.id)?;
+    compile_rule(&mut editor, rule.id, checkbox)?;
     editor.finish()
 }
 
-fn compile_rule(editor: &mut TagEditor<'_>, id: &str) -> Result<()> {
+fn compile_rule(editor: &mut TagEditor<'_>, id: &str, checkbox: CheckboxModel) -> Result<()> {
     match id {
         "alert" => {
             if editor.has_any(&[":variant", "v-bind:variant"]) {
@@ -294,13 +318,16 @@ fn compile_rule(editor: &mut TagEditor<'_>, id: &str) -> Result<()> {
         "button" => migrate_button(editor),
         "card" => migrate_card(editor),
         "checkbox-field" => {
-            editor.rename_many(&[
-                (":value", ":checked"),
-                ("v-model", "v-model:checked"),
-                ("v-model:value", "v-model:checked"),
-                ("@update:value", "@update:checked"),
-                ("partlyChecked", "partial"),
-            ])?;
+            match checkbox {
+                CheckboxModel::Checked => editor.rename_many(&[
+                    (":value", ":checked"),
+                    ("v-model", "v-model:checked"),
+                    ("v-model:value", "v-model:checked"),
+                    ("@update:value", "@update:checked"),
+                ])?,
+                CheckboxModel::ModelValue => migrate_model_value(editor, false)?,
+            }
+            editor.rename_attribute("partlyChecked", "partial")?;
             editor.delete_many(&["id", "ghostValue", "padded"])?;
             editor.migrate_slot_props(&[
                 ("label", SlotPolicy::ToProp),
@@ -413,32 +440,28 @@ fn migrate_button(editor: &mut TagEditor<'_>) -> Result<()> {
 }
 
 fn migrate_router_link(editor: &mut TagEditor<'_>) -> Result<()> {
-    for (name, bound) in [
-        ("router-link", false),
-        (":router-link", true),
-        ("v-bind:router-link", true),
-    ] {
-        let Some(attribute) = editor.attribute(name) else {
-            continue;
-        };
-        if editor.has_any(&["@click", "v-on:click"]) {
-            return Err(unsafe_(
-                "router-link cannot be merged with an existing click handler",
-            ));
-        }
-        let value = match attribute_value(&attribute) {
-            Some(value) if !value.trim().is_empty() => value,
-            _ => return Err(unsafe_("router-link has no migratable value")),
-        };
-        let expression = if bound {
-            value.trim().to_owned()
-        } else {
-            format!("'{}'", escape_javascript_single_quoted(&value))
-        };
-        editor.rename_attribute(name, "@click")?;
-        return editor.set_attribute_value("@click", &format!("$router.push({expression})"));
+    let Some(name) = editor.prop_key("routerlink") else {
+        return Ok(());
+    };
+    let Some(attribute) = editor.attribute(&name) else {
+        return Ok(());
+    };
+    if editor.has_any(&["@click", "v-on:click"]) {
+        return Err(unsafe_(
+            "router-link cannot be merged with an existing click handler",
+        ));
     }
-    Ok(())
+    let value = match attribute_value(&attribute) {
+        Some(value) if !value.trim().is_empty() => value,
+        _ => return Err(unsafe_("router-link has no migratable value")),
+    };
+    let expression = if name.starts_with(':') || name.starts_with("v-bind:") {
+        value.trim().to_owned()
+    } else {
+        format!("'{}'", escape_javascript_single_quoted(&value))
+    };
+    editor.rename_attribute(&name, "@click")?;
+    editor.set_attribute_value("@click", &format!("$router.push({expression})"))
 }
 
 fn migrate_card(editor: &mut TagEditor<'_>) -> Result<()> {
@@ -530,6 +553,35 @@ fn migrate_popover(editor: &mut TagEditor<'_>) -> Result<()> {
     // behavior.
     editor.add(r#":is-opened="true""#, ":is-opened");
     Ok(())
+}
+
+/// What an attribute binds, whichever way it is written, and its modifiers:
+/// `v-bind:modelValue` and `:model-value` are the same.
+fn binding(name: &str) -> (String, Vec<&str>) {
+    let (name, modifiers) = name.split_once('.').unwrap_or((name, ""));
+    let mut modifiers = modifiers.split('.').collect::<Vec<_>>();
+    modifiers.sort_unstable();
+    let short = if let Some(prop) = name.strip_prefix("v-bind:") {
+        format!(":{prop}")
+    } else if let Some(event) = name.strip_prefix("v-on:") {
+        format!("@{event}")
+    } else {
+        name.to_owned()
+    };
+    (short.replace('-', "").to_ascii_lowercase(), modifiers)
+}
+
+/// Whether two attributes have the same value, except for its line breaks.
+fn same_value(left: &HtmlAttribute, right: &HtmlAttribute) -> bool {
+    let words = |attribute| {
+        attribute_value(attribute).map(|value| {
+            value
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+    };
+    words(left) == words(right)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -643,8 +695,21 @@ impl<'s> TagEditor<'s> {
         let Some(attribute) = self.attrs.get(old).cloned() else {
             return Ok(());
         };
-        if self.attrs.contains_key(replacement) {
-            return Err(unsafe_(format!("both {old} and {replacement} are present")));
+        // Templates for several Shopware versions bind the old and the new
+        // name. One of them is enough when both say the same.
+        let (binding, modifiers) = binding(replacement);
+        let mut present = self
+            .attrs
+            .iter()
+            .filter(|(key, _)| *key != old && self::binding(key).0 == binding);
+        if let Some((key, existing)) = present.next() {
+            let same = present.next().is_none()
+                && self::binding(key).1 == modifiers
+                && same_value(existing, &attribute);
+            if !same {
+                return Err(unsafe_(format!("both {old} and {key} are present")));
+            }
+            return self.delete(old);
         }
         if self.added.iter().any(|added| added == replacement) {
             return Err(unsafe_(format!(

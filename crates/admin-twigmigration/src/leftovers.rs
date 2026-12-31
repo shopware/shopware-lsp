@@ -4,11 +4,12 @@
 //! effect any more. Vue does not complain about them.
 
 use swlsp_parser_twig::ast::{AstNode, HtmlAttribute, HtmlTag};
-use swlsp_rewrite::Edit;
+use swlsp_rewrite::{Builder, Edit};
 use swlsp_syntax::{SyntaxNode, TextRange};
 
 use super::{
-    Result, SlotPolicy, TagEditor, attribute_value, migrate_router_link, template_slot_name,
+    CheckboxModel, Result, SlotPolicy, TagEditor, attribute_value, binding, migrate_router_link,
+    same_value, template_slot_name,
 };
 
 /// A part of the component API.
@@ -119,6 +120,7 @@ pub fn is_ghost_variant(tag: &str, value: &str) -> bool {
 pub fn leftovers(
     source: &str,
     node: &SyntaxNode,
+    checkbox: CheckboxModel,
     declares: &dyn Fn(Api<'_>) -> bool,
 ) -> Vec<Leftover> {
     let Some(tag) = HtmlTag::cast(node.clone()) else {
@@ -131,6 +133,7 @@ pub fn leftovers(
         source,
         tag,
         name,
+        checkbox,
         declares,
     };
     let attributes = context.tag.attributes().collect::<Vec<_>>();
@@ -141,10 +144,67 @@ pub fn leftovers(
         .collect()
 }
 
+/// The value bindings that one `mt-*` element has twice. Templates for several
+/// Shopware versions bind the old and the new name of a prop; after a rename,
+/// both are the same, and a listener runs twice.
+pub fn duplicate_bindings(source: &str, node: &SyntaxNode) -> Vec<Leftover> {
+    let Some(tag) = HtmlTag::cast(node.clone()) else {
+        return Vec::new();
+    };
+    let Some(name) = tag.name().filter(|name| name.text().starts_with("mt-")) else {
+        return Vec::new();
+    };
+    let mut first: Vec<(String, String, Vec<String>, HtmlAttribute)> = Vec::new();
+    let mut result = Vec::new();
+    for attribute in tag.attributes() {
+        let Some(token) = attribute.name() else {
+            continue;
+        };
+        let (key, modifiers) = binding(token.text());
+        // A static value and a bound one set the same prop.
+        let label = match key.strip_prefix(':').unwrap_or(&key) {
+            "vmodel" => "v-model",
+            "vmodel:checked" => "v-model:checked",
+            "modelvalue" => "model-value",
+            "checked" => "checked",
+            "@update:modelvalue" => "@update:model-value",
+            "@update:checked" => "@update:checked",
+            _ => continue,
+        };
+        let modifiers = modifiers.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let Some((_, first_key, first_modifiers, existing)) =
+            first.iter().find(|(existing, ..)| existing == label)
+        else {
+            first.push((label.to_owned(), key, modifiers, attribute));
+            continue;
+        };
+        let same =
+            *first_key == key && *first_modifiers == modifiers && same_value(existing, &attribute);
+        let message = format!("{} binds '{label}' twice", name.text());
+        result.push(Leftover {
+            range: token.text_range(),
+            message: if same {
+                message
+            } else {
+                format!("{message} with different values; keep the one the field should use")
+            },
+            edits: same.then(|| delete_attribute(source, &attribute)).flatten(),
+        });
+    }
+    result
+}
+
+fn delete_attribute(source: &str, attribute: &HtmlAttribute) -> Option<Vec<Edit>> {
+    let mut builder = Builder::new(source);
+    builder.delete(attribute.syntax()).ok()?;
+    builder.finish().ok()
+}
+
 struct Leftovers<'a> {
     source: &'a str,
     tag: HtmlTag,
     name: String,
+    checkbox: CheckboxModel,
     declares: &'a dyn Fn(Api<'_>) -> bool,
 }
 
@@ -214,7 +274,11 @@ impl Leftovers<'_> {
         let prefix = if bound { ":" } else { "" };
         match fate {
             Fate::Renamed(new) => {
-                if !(self.declares)(Api::Prop(new)) {
+                let new = match old {
+                    "value" => self.new_value()?.0,
+                    _ => new,
+                };
+                if old != "value" && !(self.declares)(Api::Prop(new)) {
                     return None;
                 }
                 let new = kebab_case(new);
@@ -266,10 +330,14 @@ impl Leftovers<'_> {
         let (_, Fate::Renamed(new)) = old_prop(&self.name, "value")? else {
             return None;
         };
-        (self.declares)(Api::Prop(new)).then_some(match new {
-            "checked" => ("checked", "v-model:checked"),
-            _ => ("model-value", "v-model"),
-        })
+        let has = |prop| (self.declares)(Api::Prop(prop));
+        if new == "checked"
+            && has("checked")
+            && (self.checkbox == CheckboxModel::Checked || !has("modelValue"))
+        {
+            return Some(("checked", "v-model:checked"));
+        }
+        has("modelValue").then_some(("model-value", "v-model"))
     }
 
     fn slots(&self) -> Vec<Leftover> {

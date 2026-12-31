@@ -12,7 +12,9 @@ use swlsp_admin::{
     vue_prop_value_type, vue_slot_reference_for_attribute, vue_static_string_literal,
     vue_types_provably_incompatible,
 };
-use swlsp_admin_twigmigration::{Api, is_ghost_variant, leftovers, replaced_value};
+use swlsp_admin_twigmigration::{
+    Api, CheckboxModel, Leftover, duplicate_bindings, is_ghost_variant, leftovers, replaced_value,
+};
 use swlsp_ide::inspections::{EditPlan, ProblemEditExt};
 use swlsp_lsp::{BoxError, Problem};
 use swlsp_lsp_protocol::{DiagnosticSeverity, DiagnosticTag};
@@ -24,6 +26,7 @@ use swlsp_textutil::lowercase;
 
 use super::analyzer::AdminAnalyzer;
 use super::twig::AdminTwigDiagnosticDocument;
+use super::twig_migration::checkbox_model;
 use super::{payload, string_array, text};
 use crate::diagnostics::common::admin_nearby_suggestions;
 
@@ -164,7 +167,17 @@ impl AdminAnalyzer {
             std::slice::from_ref(&component),
             diagnostics,
         );
-        check_leftovers(content, start_tag, &component, &tag_name, diagnostics);
+        if tag_name.starts_with("mt-") {
+            let checkbox = checkbox_model(&self.versions.minimum_for(&analysis.template_path));
+            check_leftovers(
+                content,
+                start_tag,
+                &component,
+                &tag_name,
+                checkbox,
+                diagnostics,
+            );
+        }
         self.check_resolved_component_props(
             root,
             content,
@@ -1338,40 +1351,55 @@ fn check_static_prop_types(
     }
 }
 
-/// Reports what a `mt-*` tag keeps from the component it replaced.
+/// Reports what a `mt-*` tag keeps from the component it replaced, and values
+/// that it binds twice.
 fn check_leftovers(
     source: &str,
     start_tag: &SyntaxNode,
     component: &VueComponent,
     tag_name: &str,
+    checkbox: CheckboxModel,
     diagnostics: &mut Vec<Problem>,
 ) {
-    // Without props, the declaration of the component is not known.
-    if !tag_name.starts_with("mt-") || component.props.is_empty() {
-        return;
-    }
     let Some(tag) = start_tag.parent() else {
         return;
     };
-    let declares = |api: Api<'_>| match api {
-        Api::Prop(name) => component.component_prop(name).is_some(),
-        Api::Event(name) => component.component_event(name).is_some(),
-        Api::Slot(name) => component.component_slot(name).is_some(),
-    };
-    for leftover in leftovers(source, &tag, &declares) {
+    let mut report = |leftover: Leftover, code: &str, title: String| {
         let mut problem = Problem {
             range: leftover.range,
             message: leftover.message,
             source: "shopware-lsp".into(),
             severity: Some(DiagnosticSeverity::WARNING),
-            id: "admin.component.replaced-api".into(),
+            id: code.into(),
             ..Problem::default()
         };
         if let Some(edits) = leftover.edits {
-            let title = format!("Adapt to {tag_name}");
             problem = problem.with_edit_plan(EditPlan::from_edits(title, source, &edits));
         }
         diagnostics.push(problem);
+    };
+    for duplicate in duplicate_bindings(source, &tag) {
+        report(
+            duplicate,
+            "admin.component.duplicate-binding",
+            "Remove the second binding".to_owned(),
+        );
+    }
+    // Without props, the declaration of the component is not known.
+    if component.props.is_empty() {
+        return;
+    }
+    let declares = |api: Api<'_>| match api {
+        Api::Prop(name) => component.component_prop(name).is_some(),
+        Api::Event(name) => component.component_event(name).is_some(),
+        Api::Slot(name) => component.component_slot(name).is_some(),
+    };
+    for leftover in leftovers(source, &tag, checkbox, &declares) {
+        report(
+            leftover,
+            "admin.component.replaced-api",
+            format!("Adapt to {tag_name}"),
+        );
     }
 }
 

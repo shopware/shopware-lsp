@@ -185,6 +185,13 @@ pub(crate) const ADMIN: &[RuleHelp] = &[
         "",
     ),
     help(
+        "admin.component.duplicate-binding",
+        "Keep one binding. When both are equal, a quick fix removes the second one.",
+        "Only the value of mt-* components is checked: v-model, model-value, checked and their \
+         update events. Different spellings of one name count as the same.",
+        "",
+    ),
+    help(
         "admin.component.missing-required-prop",
         "Pass the prop; a quick fix adds the attribute with a placeholder value.",
         "Not reported when the prop arrives through v-model, or when the tag has a v-bind \

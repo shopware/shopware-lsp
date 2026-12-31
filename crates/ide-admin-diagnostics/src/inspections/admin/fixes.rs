@@ -382,7 +382,18 @@ impl RewriteQuickFix for AdminTwigComponentMigrationFix {
         else {
             return Err("administration Twig component tag is unavailable".into());
         };
-        let edits = twigmigration::compile(fix.document.source(), &tag, rule, &fix.document.uri)?;
+        let checkbox = if payload.checkbox_model_value {
+            twigmigration::CheckboxModel::ModelValue
+        } else {
+            twigmigration::CheckboxModel::Checked
+        };
+        let edits = twigmigration::compile(
+            fix.document.source(),
+            &tag,
+            rule,
+            &fix.document.uri,
+            checkbox,
+        )?;
         Ok(fix.single_document_plan(edits))
     }
 }
