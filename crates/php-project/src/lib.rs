@@ -12,7 +12,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use constraint::constraint_lower_bound;
+pub use constraint::{constraint_allows, constraint_lower_bound};
 pub use paths::{absolute, clean, join};
 
 use composer::{ComposerAutoload, ComposerFile};

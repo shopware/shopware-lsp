@@ -20,6 +20,29 @@ pub fn constraint_lower_bound(constraint: &str) -> Option<Version> {
     Some(Version::new(major.into(), minor.into(), patch.into()))
 }
 
+/// Whether `constraint` allows a release from `from` up to, but without,
+/// `until`. `None` when a part of it is not understood.
+pub fn constraint_allows(constraint: &str, from: Version, until: Version) -> Option<bool> {
+    let (from, until) = (release(from)?, release(until)?);
+    let mut allowed = false;
+    for branch in branches(constraint) {
+        let mut range = Range::parse(branch.trim())?;
+        range.lower = Some(range.lower.map_or(from, |lower| lower.max(from)));
+        range.upper = Some(range.upper.map_or(until, |upper| upper.min(until)));
+        allowed |= range.first()?.is_some();
+    }
+    Some(allowed)
+}
+
+fn release(version: Version) -> Option<Release> {
+    Some([
+        version.major.try_into().ok()?,
+        version.minor.try_into().ok()?,
+        version.patch.try_into().ok()?,
+        0,
+    ])
+}
+
 fn branches(constraint: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(constraint);
     std::iter::from_fn(move || {
@@ -159,6 +182,37 @@ fn next(mut release: Release, precision: usize) -> Option<Release> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_constraint_allows_the_releases_it_overlaps() {
+        let allows = |constraint, minor| {
+            constraint_allows(
+                constraint,
+                Version::new(6, minor, 0),
+                Version::new(6, minor + 1, 0),
+            )
+        };
+        for (constraint, expected) in [
+            ("~6.6.0 || ~6.7.0", [false, true, true]),
+            ("~6.6.0||~6.7.0", [false, true, true]),
+            (">=6.5.8.0 <6.8", [true, true, true]),
+            (">=6.7.0.0 <6.8.0.0", [false, false, true]),
+            ("~6.7", [false, false, true]),
+            ("6.6.*", [false, true, false]),
+            ("v6.7.17.1", [false, false, true]),
+            ("6.5.0 - 6.6.4", [true, true, false]),
+            ("*", [true, true, true]),
+            ("<6.6", [true, false, false]),
+            ("~6.4.0", [false, false, false]),
+        ] {
+            assert_eq!(
+                [5, 6, 7].map(|minor| allows(constraint, minor)),
+                expected.map(Some),
+                "{constraint}"
+            );
+        }
+        assert_eq!(allows("dev-trunk", 7), None);
+    }
 
     #[test]
     fn impossible_branches_do_not_lower_the_minimum() {

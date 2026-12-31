@@ -79,8 +79,10 @@ pub fn patch_tagged_service_configuration(
                 } else {
                     ""
                 };
-                let entry =
-                    format!("{prefix}  {class_name}:\n    tags:\n      - {{ name: {tag} }}\n");
+                let step = yaml_services_indent(source);
+                let entry = format!(
+                    "{prefix}{step}{class_name}:\n{step}{step}tags:\n{step}{step}{step}- {{ name: {tag} }}\n"
+                );
                 format!("{}{entry}{}", &source[..position], &source[position..])
             }
         }
@@ -231,6 +233,18 @@ fn has_yaml_services_root(source: &str) -> bool {
     source
         .split('\n')
         .any(|line| line.trim() == "services:" && is_root_level(line))
+}
+
+/// How far the services are indented, which has to match for a new one.
+fn yaml_services_indent(source: &str) -> &str {
+    source
+        .lines()
+        .skip_while(|line| line.trim() != "services:" || !is_root_level(line))
+        .skip(1)
+        .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+        .map(|line| &line[..line.len() - line.trim_start_matches(' ').len()])
+        .filter(|indent| !indent.is_empty())
+        .unwrap_or("  ")
 }
 
 fn yaml_services_end(source: &str) -> usize {

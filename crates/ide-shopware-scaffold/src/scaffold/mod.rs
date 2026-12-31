@@ -24,6 +24,7 @@ pub(crate) mod paths;
 mod placement;
 mod shopware;
 mod symfony;
+mod test_setup;
 
 pub use entity_schema::*;
 pub use shopware::{ShopwareRequest, ShopwareResponse};

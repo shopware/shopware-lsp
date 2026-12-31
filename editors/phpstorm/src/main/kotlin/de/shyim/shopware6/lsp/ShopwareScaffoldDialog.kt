@@ -29,6 +29,8 @@ internal class ShopwareScaffoldForm(
     initialOptions: JsonObject = JsonObject(),
 ) {
     val name = JBTextField(initialName, 34).apply { emptyText.text = definition.string("namePlaceholder") }
+    /** The server gives a scaffold that takes no name no placeholder. */
+    private val named = definition.string("namePlaceholder").isNotEmpty()
     val fields = linkedMapOf<String, JComponent>()
     private val directoryText = JBTextField(initialDirectory.presentableUrl, 34).apply {
         isEditable = false
@@ -63,8 +65,8 @@ internal class ShopwareScaffoldForm(
                 columns = 48; rows = 2
             })
             .addLabeledComponent("Create in:", JPanel(BorderLayout(8, 0)).apply { add(directoryText); add(browse, BorderLayout.EAST) })
-            .addLabeledComponent("Name:", name)
-            .addSeparator()
+        if (named) builder.addLabeledComponent("Name:", name)
+        if (options.isNotEmpty()) builder.addSeparator()
         for (field in options) {
             val key = field.string("name")
             val initial = initialOptions.get(key) ?: field.get("default")
@@ -85,9 +87,10 @@ internal class ShopwareScaffoldForm(
             if (control is JBCheckBox) builder.addLabeledComponent("", control)
             else builder.addLabeledComponent(field.string("label") + if (field.get("required")?.asBoolean == true) " *:" else ":", control)
         }
-        panel = builder.addComponent(JBLabel("Blank optional fields use the project's defaults.").apply {
+        if (options.isNotEmpty()) builder.addComponent(JBLabel("Blank optional fields use the project's defaults.").apply {
             foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
-        }).panel.apply { border = JBUI.Borders.empty(8); minimumSize = JBUI.size(580, 0) }
+        })
+        panel = builder.panel.apply { border = JBUI.Borders.empty(8); minimumSize = JBUI.size(580, 0) }
         (fields["mode"] as? JComboBox<*>)?.addActionListener { updateEnabled() }
         (fields["target"] as? JTextField)?.document?.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(event: DocumentEvent) { updateEnabled() }
@@ -128,7 +131,7 @@ internal class ShopwareScaffoldForm(
 
     fun validate(): ValidationInfo? {
         if (!directory.isValid || !directory.isDirectory) return ValidationInfo("Choose an existing target directory", directoryText)
-        if (name.text.isBlank()) return if (wasOverride) ValidationInfo("Enter an existing component", fields["target"])
+        if (named && name.text.isBlank()) return if (wasOverride) ValidationInfo("Enter an existing component", fields["target"])
             else ValidationInfo("Enter a name", name)
         for (field in options) {
             val key = field.string("name")

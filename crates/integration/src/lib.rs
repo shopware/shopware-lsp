@@ -319,7 +319,22 @@ pub fn scaffolds() -> Vec<ScaffoldDefinition> {
                 default_field("author", "Author", "string", "Acme"),
                 default_field("license", "License", "string", "MIT"),
                 field("package", "Composer package", "string", false),
+                default_field(
+                    "testSetup",
+                    "Add PHPUnit and a GitHub workflow",
+                    "boolean",
+                    true,
+                ),
             ],
+        ),
+        // Without a placeholder: the plugin has a name.
+        scaffold(
+            "shopware",
+            "test-setup",
+            "Testing and CI Setup",
+            "PHPUnit configuration and GitHub workflow for a plugin; adds only what is missing",
+            "workspace-edit",
+            "",
         ),
         scaffold(
             "shopware",

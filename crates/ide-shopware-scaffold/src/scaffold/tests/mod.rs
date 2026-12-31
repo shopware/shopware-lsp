@@ -3,6 +3,7 @@ mod entity_schema;
 mod entity_spec_completion;
 mod shopware;
 mod symfony;
+mod test_setup;
 
 use std::path::Path;
 

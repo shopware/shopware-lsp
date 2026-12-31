@@ -259,6 +259,35 @@ fn mcp_scaffold_catalog_and_shopware_preview_write() {
 }
 
 #[test]
+fn mcp_scaffold_adds_the_test_setup_without_a_name() {
+    let root = temp_dir();
+    write(
+        &path(root.path(), "custom/plugins/AcmeBlog/composer.json"),
+        r#"{
+    "name": "acme/blog",
+    "type": "shopware-platform-plugin",
+    "extra": {"shopware-plugin-class": "Acme\\Blog\\AcmeBlog"},
+    "autoload": {"psr-4": {"Acme\\Blog\\": "src/"}}
+}
+"#,
+    );
+    let mut client = McpClient::connect(root.path());
+    let created = client.call_ok(
+        "shopware_scaffold",
+        json!({"family": "shopware", "kind": "test-setup", "directory": "custom/plugins/AcmeBlog", "write": true}),
+    );
+    assert_eq!(
+        created["primaryFile"],
+        "custom/plugins/AcmeBlog/phpunit.xml.dist"
+    );
+    assert!(
+        root.path()
+            .join("custom/plugins/AcmeBlog/.github/workflows/ci.yml")
+            .exists()
+    );
+}
+
+#[test]
 fn mcp_admin_api_service_is_created_and_then_extended() {
     let root = temp_dir();
     let plugin = "custom/plugins/SwagExample/src";

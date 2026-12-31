@@ -207,6 +207,7 @@
     "shopware/store-api-route",
     "shopware/storefront-page",
     "shopware/system-config",
+    "shopware/test-setup",
     "symfony/command",
     "symfony/compiler-pass",
     "symfony/controller",

@@ -42,7 +42,8 @@ full.
 - **Parameters:** none
 - **Action:** Returns the protocol version, every client-side command the
   server may emit, and the authoritative Shopware/Symfony scaffold catalog.
-- **Returns:** `{ protocolVersion, clientCommands, scaffolds }`.
+- **Returns:** `{ protocolVersion, clientCommands, scaffolds }`. A scaffold without
+  `namePlaceholder` takes no name.
 
 ### `shopware/commands`
 

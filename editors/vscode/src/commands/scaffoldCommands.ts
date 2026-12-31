@@ -105,6 +105,12 @@ const newFileScaffolds: NewFileScaffoldItem[] = [
     scaffoldKind: 'plugin',
     placeHolder: 'AcmeExample',
   },
+  {
+    label: 'Testing and CI Setup',
+    description: 'PHPUnit and a GitHub workflow for a plugin, only what is missing',
+    backend: 'shopware',
+    scaffoldKind: 'test-setup',
+  },
   {label: 'Administration', kind: vscode.QuickPickItemKind.Separator},
   {
     label: 'Administration Component',
@@ -333,7 +339,8 @@ async function createShopwareNewFile(
   directoryUri: vscode.Uri,
 ): Promise<void> {
   const scaffoldKind = scaffold.scaffoldKind!;
-  const name = await vscode.window.showInputBox({
+  // An entry without a placeholder takes no name.
+  const name = scaffold.placeHolder === undefined ? '' : await vscode.window.showInputBox({
     title: `Shopware: New ${scaffold.label}`,
     prompt: 'Artifact name (letters, digits, dashes, and underscores)',
     placeHolder: scaffold.placeHolder,
@@ -343,11 +350,21 @@ async function createShopwareNewFile(
       ? null
       : 'Start with a letter and use letters, digits, dashes, or underscores',
   });
-  if (!name) {
+  if (name === undefined) {
     return;
   }
 
   const options: Record<string, string | number | boolean> = {};
+  if (scaffoldKind === 'plugin') {
+    const testSetup = await vscode.window.showQuickPick([
+      {label: 'Yes', description: 'PHPUnit and a GitHub workflow', value: true},
+      {label: 'No', description: 'Only the plugin', value: false},
+    ], {title: 'Add Testing and CI Setup?'});
+    if (!testSetup) {
+      return;
+    }
+    options.testSetup = testSetup.value;
+  }
   if (scaffoldKind === 'scheduled-task') {
     const interval = await vscode.window.showInputBox({
       title: 'Scheduled Task Interval',
