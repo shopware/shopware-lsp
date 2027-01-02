@@ -3,6 +3,7 @@ use super::{TestClient, Value, json, with_project, write_file};
 
 const UNKNOWN: &str = "shopware.dal.unknown-write-field";
 const VALUE: &str = "shopware.dal.invalid-write-value";
+const CHOICE: &str = "shopware.dal.invalid-write-choice";
 const DEPRECATED: &str = "shopware.dal.deprecated-write-field";
 
 const PRODUCT: &str = r"<?php namespace App;
@@ -20,6 +21,11 @@ class ProductDefinition extends EntityDefinition {
         new OneToManyAssociationField('gallery', MediaDefinition::class, 'product_id'),
         new JsonField('config', 'config'),
         new TranslatedField('name'),
+        new EnumField('origin', 'origin', Origin::Made),
+        (new StringField('basis', 'basis'))->addFlags(new Choice(['gross', 'net'], true)),
+        (new StringField('kind', 'kind'))->addFlags(new Choice(['simple'])),
+        (new IntField('visibility', 'visibility'))->addFlags(new Choice([10, 30], true)),
+        (new FloatField('ratio', 'ratio'))->addFlags(new Choice([0.5, 1], true)),
     ]);}
     public function getEntityClass(): string {return Item::class;}
     public function getCollectionClass(): string {return ItemList::class;}
@@ -35,19 +41,24 @@ class MediaDefinition extends EntityDefinition {
     ]);}
 }";
 
+const ORIGIN: &str = r"<?php namespace App;
+enum Origin: string { case Made = 'made'; case Changed = 'changed'; }
+class Basis { const NET = 'net'; const OTHER = 'other'; }";
+
 const WRITER: &str = r"<?php namespace App;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 class Reader {
     private const KEY = 'key';
     /** @param EntityRepository<ItemList> $items */
     public function __construct(private readonly EntityRepository $items) {}
-    public function run($context, string $id, $data, int $count, ?bool $flag, int|string $mixed, array $list) {
+    public function run($context, string $id, $data, int $count, ?bool $flag, int|string $mixed, array $list, Origin $origin) {
         $this->items->upsert([['id' => $id, BODY]], $context);
     }
 }";
 
 fn with_rows(test: impl FnOnce(&TestClient, &str, &mut dyn FnMut(&str) -> Vec<Value>)) {
-    let plugins = |root: &std::path::Path| {
+    let files = |root: &std::path::Path| {
+        write_file(root, "src/Origin.php", ORIGIN);
         // The fields are deprecated since Shopware 6.7.
         for (plugin, version) in [("Old", "~6.6.0"), ("New", "~6.7.0")] {
             let composer = json!({
@@ -58,9 +69,9 @@ fn with_rows(test: impl FnOnce(&TestClient, &str, &mut dyn FnMut(&str) -> Vec<Va
             write_file(root, &path, &composer.to_string());
         }
     };
-    with_project("", json!({}), plugins, |client, uri, _| {
-        for (name, source) in [("Product", PRODUCT), ("Media", MEDIA)] {
-            let definition = uri.replace("Reader.php", &format!("{name}Definition.php"));
+    with_project("", json!({}), files, |client, uri, _| {
+        for (name, source) in [("ProductDefinition", PRODUCT), ("MediaDefinition", MEDIA)] {
+            let definition = uri.replace("Reader.php", &format!("{name}.php"));
             client.open(&definition, 1, source);
         }
         let mut version = 1;
@@ -73,7 +84,7 @@ fn with_rows(test: impl FnOnce(&TestClient, &str, &mut dyn FnMut(&str) -> Vec<Va
             );
             let mut found = result["items"].as_array().unwrap().clone();
             found.retain(|d| {
-                [UNKNOWN, VALUE, DEPRECATED]
+                [UNKNOWN, VALUE, CHOICE, DEPRECATED]
                     .iter()
                     .any(|code| d["code"] == *code)
             });
@@ -183,6 +194,10 @@ fn values_are_reported_when_no_possible_type_fits() {
                 "product.productNumber' expects a string, got an object",
             ),
             (
+                "'productNumber' => Origin::Made",
+                "product.productNumber' expects a string, got an object",
+            ),
+            (
                 "'cover' => $id",
                 "product.cover' expects a single associated row, got a string",
             ),
@@ -229,6 +244,62 @@ fn values_are_reported_when_no_possible_type_fits() {
                 "{body}"
             );
         }
+    });
+}
+
+#[test]
+fn enum_and_strict_choice_values_are_checked() {
+    with_rows(|client, uri, check| {
+        let origin = "product.origin' expects one of 'changed', 'made'.";
+        let case = "product.origin' expects one of 'changed', 'made'. Pass the value of the enum, not the case.";
+        let basis = "product.basis' expects one of 'gross', 'net'.";
+        for (body, expected) in [
+            ("'origin' => 'mad'", origin),
+            ("'origin' => 5", origin),
+            ("'origin' => $flag ? 'mad' : 'other'", origin),
+            ("'origin' => Origin::Made", case),
+            ("'origin' => $origin", case),
+            ("'basis' => 'Net'", basis),
+            ("'basis' => Basis::OTHER", basis),
+            (
+                "'visibility' => 20",
+                "product.visibility' expects one of 10, 30.",
+            ),
+            ("'ratio' => 0.7", "product.ratio' expects one of 1, 0.5."),
+            ("'ratio' => '2'", "product.ratio' expects one of 1, 0.5."),
+            // A wrong type has its own rule.
+            (
+                "'basis' => 5",
+                "product.basis' expects a string, got an integer.",
+            ),
+        ] {
+            let found = check(&WRITER.replace("BODY", body));
+            assert_eq!(messages(&found), [format!("Field '{expected}")], "{body}");
+        }
+        for body in [
+            "'origin' => 'made', 'origin' => Origin::Changed->value, 'origin' => $origin->value",
+            "'origin' => null, 'origin' => $id, 'origin' => $mixed, 'origin' => $data",
+            "'basis' => 'net', 'basis' => Basis::NET, 'basis' => '', 'basis' => $id",
+            "'basis' => $flag ? 'net' : 'other', 'kind' => 'other'",
+            "'visibility' => 30, 'visibility' => $count, 'ratio' => 1, 'ratio' => '0.50'",
+        ] {
+            assert_eq!(
+                messages(&check(&WRITER.replace("BODY", body))),
+                [""; 0],
+                "{body}"
+            );
+        }
+        // The values follow an edit of the enum.
+        let source = WRITER.replace("BODY", "'origin' => 'new'");
+        assert_eq!(check(&source).len(), 1);
+        let declaration = uri.replace("Reader.php", "Origin.php");
+        client.open(&declaration, 1, &ORIGIN.replace("'made'", "'new'"));
+        let result = client.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        let items = result["items"].as_array().unwrap();
+        assert!(items.iter().all(|d| d["code"] != CHOICE), "{result}");
     });
 }
 
@@ -280,6 +351,14 @@ fn fixes_correct_the_key_or_the_literal() {
             ("'stock' => '5'", Some("5")),
             ("'stock' => '05'", None),
             ("'stock' => 5.0", None),
+            ("'basis' => 'gros'", Some("'gross'")),
+            ("'basis' => 'other'", None),
+            ("'basis' => Basis::OTHER", None),
+            ("'origin' => 'mad'", Some("'made'")),
+            ("'origin' => Origin::Made", Some("Origin::Made->value")),
+            ("'origin' => $origin", Some("$origin->value")),
+            ("'visibility' => '30'", Some("30")),
+            ("'visibility' => '20'", None),
         ] {
             let found = check(&WRITER.replace("BODY", body));
             assert_eq!(found.len(), 1, "{body}");
@@ -291,7 +370,7 @@ fn fixes_correct_the_key_or_the_literal() {
                 }),
             );
             let title = edit.map(|text| match found[0]["code"].as_str() {
-                Some(VALUE) => format!("Use {text}"),
+                Some(VALUE | CHOICE) => format!("Use {text}"),
                 _ => format!("Replace with '{text}'"),
             });
             // Null without an action.

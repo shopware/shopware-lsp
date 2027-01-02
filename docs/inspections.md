@@ -47,7 +47,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.dal.definition`](#shopwaredaldefinition) | php | 5 |
 | [`shopware.dal.entity`](#shopwaredalentity) | javascript, vue | 1 |
 | [`shopware.dal.field`](#shopwaredalfield) | php, javascript, vue | 3 |
-| [`shopware.dal.write`](#shopwaredalwrite) | php | 4 |
+| [`shopware.dal.write`](#shopwaredalwrite) | php | 5 |
 | [`shopware.decoration`](#shopwaredecoration) | php | 1 |
 | [`shopware.entity_snapshot`](#shopwareentity_snapshot) | json | 7 |
 | [`shopware.javascript.debug_output`](#shopwarejavascriptdebug_output) | javascript | 1 |
@@ -1379,13 +1379,14 @@ Languages: php, javascript, vue. Domain: `shopware.dal`.
 
 ## `shopware.dal.write`
 
-Checks the field names, value types and required fields of entities written through a PHP repository.
+Checks the field names, values and required fields of entities written through a PHP repository.
 
 Languages: php. Domain: `shopware.dal`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
 | `shopware.dal.deprecated-write-field` | warning | yes |
+| `shopware.dal.invalid-write-choice` | warning | yes |
 | `shopware.dal.invalid-write-value` | warning | yes |
 | `shopware.dal.missing-required-field` | warning | yes |
 | `shopware.dal.unknown-write-field` | warning | yes |
@@ -1394,6 +1395,11 @@ Languages: php. Domain: `shopware.dal`.
 
 - Fix: Write the replacement named in the warning; without one, remove the field. The quick fix renames the key when the replacement holds the same kind of value.
 - Exceptions: Reads the Deprecated flag of the entity definitions in the installed Shopware version. Shown as a hint without a fix while the extension supports Shopware versions older than the deprecation, which lack the replacement.
+
+### Rule `shopware.dal.invalid-write-choice`
+
+- Fix: Write one of the values shown in the warning: Shopware rejects any other. An enum field takes the backing value, not the case. The quick fixes correct a close spelling in a quoted string and add ->value to an enum case.
+- Exceptions: Checks enum fields and fields with strict choices, in the same rows as shopware.dal.unknown-write-field. Literals, constants and enum values are followed when their value is known. Reports a value only when every type it can have is wrong. Leaves null, blank strings, choices that Shopware does not enforce and incomplete lists alone.
 
 ### Rule `shopware.dal.invalid-write-value`
 

@@ -143,6 +143,7 @@ impl PhpWriter {
         Some(
             self.catalog
                 .input_revision()?
+                .wrapping_add(self.catalog.options.input_revision())
                 .wrapping_add(self.repositories.input_revision()?),
         )
     }

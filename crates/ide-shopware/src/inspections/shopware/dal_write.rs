@@ -15,7 +15,7 @@ use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt};
 
 use crate::dal_criteria::php::name_context;
 use crate::dal_write::{PhpWriter, Write};
-use crate::diagnostics::{DalWriteAnalyzer, DeclaredAnalyzer};
+use crate::diagnostics::{DalWriteAnalyzer, DeclaredAnalyzer, ProblemAnalyzer};
 use crate::inspections::{BoundInspection, RewriteNodeFix, resolve_anchor};
 
 pub(crate) const ADD_ENTITY_FIELDS: &str = "shopware.dal.add-required-fields";
@@ -26,9 +26,13 @@ pub(crate) fn new_dal_write(analyzer: DalWriteAnalyzer) -> Arc<dyn Inspection> {
     if let Some(writer) = &analyzer.0 {
         fixes.push(Arc::new(InsertFields(writer.clone())));
     }
+    let analyzer: Arc<dyn ProblemAnalyzer> = Arc::new(analyzer);
+    fixes.push(Arc::new(super::choice::CorrectChoice::Filter(
+        analyzer.clone(),
+    )));
     Arc::new(BoundInspection {
         definition: DalWriteAnalyzer::INSPECTION.definition_with_rules(DalWriteAnalyzer::RULES),
-        analyzers: vec![Arc::new(analyzer)],
+        analyzers: vec![analyzer],
         fixes,
         bind: Some(Arc::new(|_, payload| suggestion_bound_fixes(payload))),
     })
