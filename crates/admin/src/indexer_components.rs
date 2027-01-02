@@ -22,6 +22,17 @@ pub struct ComponentOverride {
     pub blocks: Vec<OverrideBlock>,
 }
 
+/// A registration one script owns, and the overrides of the same component
+/// elsewhere.
+#[derive(Clone, Debug, Default)]
+pub struct ScriptComponentOverrides {
+    pub registration: VueComponent,
+    /// `Component.override` registrations with their own definitions.
+    pub others: Vec<VueComponent>,
+    /// `.override.vue` files.
+    pub native: Vec<String>,
+}
+
 fn sort_registrations(components: &mut [VueComponent], by_line: bool) {
     components.sort_by(|left, right| {
         let left_override = left.kind == ComponentRegistrationKind::Override;
@@ -303,6 +314,54 @@ impl AdminComponentIndexer {
             .others
             .sort_by(|left, right| left.template_path.cmp(&right.template_path));
         Ok(Some(result))
+    }
+
+    /// The components registered or defined in the script at `path`, each with
+    /// the overrides other files have for it. Components without one are left
+    /// out.
+    pub fn get_component_overrides_for_script(
+        &self,
+        path: &str,
+    ) -> IndexResult<Vec<ScriptComponentOverrides>> {
+        let normalized_path = normalize_definition_path(path);
+        let in_script = |component: &VueComponent| {
+            normalize_definition_path(&component.file_path) == normalized_path
+                || (!component.definition_path.is_empty()
+                    && normalize_definition_path(&component.definition_path) == normalized_path)
+        };
+        let names: BTreeSet<String> = self
+            .get_all_components_view()?
+            .iter()
+            .filter(|component| in_script(component))
+            .map(|component| component.name.clone())
+            .collect();
+        let mut result = Vec::new();
+        for name in names {
+            let (own, others): (Vec<_>, Vec<_>) = self
+                .get_runtime_component(&name)?
+                .into_iter()
+                .partition(in_script);
+            let mut others: Vec<VueComponent> = others
+                .iter()
+                .filter(|component| component.kind == ComponentRegistrationKind::Override)
+                .map(|component| self.get_component_registration_with_definition(component))
+                .collect::<IndexResult<_>>()?;
+            sort_registrations(&mut others, true);
+            let native: Vec<String> = self.native_overrides(&name)?.into_keys().collect();
+            if others.is_empty() && native.is_empty() {
+                continue;
+            }
+            for registration in own {
+                result.push(ScriptComponentOverrides {
+                    registration: self.component_with_live_vue_document(
+                        self.get_component_registration_with_definition(&registration)?,
+                    )?,
+                    others: others.clone(),
+                    native: native.clone(),
+                });
+            }
+        }
+        Ok(result)
     }
 
     fn override_blocks_of_template(&self, path: &str) -> IndexResult<Vec<OverrideBlock>> {

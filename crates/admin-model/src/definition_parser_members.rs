@@ -33,7 +33,12 @@ pub fn member_definitions<T: MemberDefinitionValue>(
         binding_name: String,
         shorthand: bool,
         deprecated: String,
+        skips_super: bool,
     }
+    let callable = matches!(
+        kind,
+        VueComponentMemberKind::Method | VueComponentMemberKind::Computed
+    );
     let mut locations: HashMap<String, Declaration> = HashMap::new();
     let default_line = property.map_or(0, |property| definition_node_line(line_index, property));
     if let Some(object) = property.and_then(first_object) {
@@ -53,6 +58,7 @@ pub fn member_definitions<T: MemberDefinitionValue>(
                     .trim()
                     .to_owned();
             }
+            let skips_super = callable && skips_super(&child, &name);
             locations.insert(
                 name,
                 Declaration {
@@ -64,6 +70,7 @@ pub fn member_definitions<T: MemberDefinitionValue>(
                     binding_name,
                     shorthand: value.is_none() && child.kind() == jssyntax::JS_PROPERTY,
                     deprecated: javascript_deprecation(&child),
+                    skips_super,
                 },
             );
         }
@@ -98,10 +105,30 @@ pub fn member_definitions<T: MemberDefinitionValue>(
                 .unwrap_or_default(),
             shorthand: location.is_some_and(|location| location.shorthand),
             deprecated,
+            skips_super: location.is_some_and(|location| location.skips_super),
             ..Default::default()
         });
     }
     members
+}
+
+/// Whether the function of a member is written here and never calls
+/// `this.$super` with the name of that member.
+fn skips_super(property: &SyntaxNode, name: &str) -> bool {
+    let written_here = property.descendants().any(|node| {
+        matches!(
+            node.kind(),
+            jssyntax::JS_METHOD | jssyntax::JS_FUNCTION | jssyntax::JS_ARROW_FUNCTION
+        )
+    });
+    written_here
+        && !jsquery::iter_calls(property, &[]).any(|call| {
+            jsquery::call_method_name(&call).as_deref() == Some("$super")
+                // A computed name can be any member.
+                && jsquery::string_argument(&call, 0).is_none_or(|argument| {
+                    super_member_name(&jsquery::string_value(&argument)) == name
+                })
+        })
 }
 
 pub fn component_member_name_range(

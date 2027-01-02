@@ -442,6 +442,9 @@ pub struct VueComponentMember {
     pub element_members: Vec<VueComponentElementMember>,
     /// Declaration context in which `type_` must be resolved.
     pub type_context_path: String,
+    /// A method or computed property known not to call `this.$super` for
+    /// itself, so it replaces what the component had under this name.
+    pub skips_super: bool,
 }
 
 impl VueComponentMember {

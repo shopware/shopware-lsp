@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use swlsp_admin::{
-    AdminComponentIndexer, AdminSourceRange, ComponentOverride, OverrideBlock, TemplateParseResult,
-    TwigBlock, is_vue_override_path, parse_native_blocks, parse_native_extended_blocks,
+    AdminComponentIndexer, ComponentOverride, OverrideBlock, TemplateParseResult, TwigBlock,
+    is_vue_override_path, parse_native_blocks, parse_native_extended_blocks,
     parse_native_override_blocks, parse_template_tree,
 };
 use swlsp_extension::ExtensionIndexer;
@@ -20,9 +20,10 @@ use swlsp_ide::codelens::{
     unique_related_targets,
 };
 use swlsp_lsp::{CodeLensProvider, CodeLensRequest, Context, ProviderResult};
-use swlsp_lsp_protocol::{self as protocol, Position, Range};
+use swlsp_lsp_protocol as protocol;
 use swlsp_syntax::{LineIndex, SyntaxNode};
-use swlsp_uriutil::filepath;
+
+use super::shared::{extension_name, protocol_range};
 
 pub struct AdminBlockCollisionCodeLensProvider {
     components: Arc<AdminComponentIndexer>,
@@ -39,25 +40,6 @@ impl AdminBlockCollisionCodeLensProvider {
             extensions,
         }
     }
-
-    fn extension_name(&self, path: &str) -> ProviderResult<String> {
-        if let Some(extensions) = &self.extensions
-            && let Some(extension) = extensions.find_extension_for_file(path)?
-        {
-            return Ok(extension.name);
-        }
-        Ok(extension_directory(path))
-    }
-}
-
-/// The directory name of an extension whose plugin class is not known.
-fn extension_directory(path: &str) -> String {
-    let path = filepath::to_slash(path);
-    let Some((root, _)) = path.split_once("/Resources/app/administration/") else {
-        return String::new();
-    };
-    let root = root.strip_suffix("/src").unwrap_or(root);
-    root.rsplit('/').next().unwrap_or_default().to_owned()
 }
 
 impl CodeLensProvider for AdminBlockCollisionCodeLensProvider {
@@ -80,11 +62,11 @@ impl CodeLensProvider for AdminBlockCollisionCodeLensProvider {
         else {
             return Ok(Vec::new());
         };
-        let own_extension = self.extension_name(&path)?;
+        let own_extension = extension_name(self.extensions.as_deref(), &path)?;
         let mut others = Vec::new();
         for registration in component.others {
             cancelled(ctx)?;
-            let extension = self.extension_name(&registration.file_path)?;
+            let extension = extension_name(self.extensions.as_deref(), &registration.file_path)?;
             if !extension.is_empty() && extension != own_extension {
                 others.push((extension, registration));
             }
@@ -167,17 +149,4 @@ fn block_lens(
         block_overrides_title(own.map(|own| own.calls_parent), names),
         unique_related_targets(targets),
     ))
-}
-
-fn protocol_range(range: &AdminSourceRange) -> Range {
-    Range {
-        start: Position {
-            line: range.start_line,
-            character: range.start_character,
-        },
-        end: Position {
-            line: range.end_line,
-            character: range.end_character,
-        },
-    }
 }

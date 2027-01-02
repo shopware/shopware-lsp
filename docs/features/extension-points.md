@@ -6,6 +6,7 @@ already?* The server answers both from the source of the installed Shopware.
 - [How do I change this?](#how-do-i-change-this)
 - [Run order](#run-order)
 - [Which extensions change the same block?](#which-extensions-change-the-same-block)
+- [Which extensions change the same Administration component?](#which-extensions-change-the-same-administration-component)
 
 ## How do I change this?
 
@@ -100,3 +101,28 @@ It works in Storefront, document and Administration templates. In the Administra
 compares the `Component.override` templates and `.override.vue` files of one component.
 Every extension in the workspace counts, active or not. The lens says nothing about the
 order, which depends on template priorities, the installed extensions and the theme.
+
+## Which extensions change the same Administration component?
+
+In the script of a `Component.override()`, a code lens names the other extensions that
+override the same component, such as "Also overridden by MolliePayments and SwagPayPal". A
+click opens their overrides. `.override.vue` files count too.
+
+More lenses show where they really meet: above each method, computed property and data field
+that another extension defines under the same name.
+
+| Lens | Meaning |
+|---|---|
+| "Also defined by MolliePayments" | Both define it, and neither is known to drop the other |
+| "Also defined by MolliePayments (without $super)" | MolliePayments does not call `this.$super`, so your code may never run |
+| "Also defined by MolliePayments, no $super here" | Your code does not call `this.$super`, so theirs may never run |
+| "Overridden by MolliePayments" | You are looking at the original component |
+
+- The names also meet when the original component does not have them. Two extensions that both
+  add a method `loadConfig()` get the one of whichever is loaded last.
+- A data field has no `$super`. The last value wins.
+- Hooks such as `created()` and watchers have no lens, because Vue runs all of them. Props and
+  injected services have none either.
+- "without $super" is left out when the function is imported, because its code is not checked.
+- As with blocks, every extension in the workspace counts, and the lens says nothing about the
+  order.

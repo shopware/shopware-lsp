@@ -377,3 +377,205 @@ fn block_lens_covers_the_blocks_of_a_vue_component() {
     let lenses = lenses_for(&provider, &file(CORE, "sw-card.vue"), base);
     assert_eq!(titles(&lenses), ["Overridden by Mine (without parent())"]);
 }
+
+// -- member collisions --
+
+/// Indexes one script per source root and returns the collision lenses of the
+/// first one.
+fn script_lenses(
+    root: &std::path::Path,
+    scripts: &[(&str, &str, &str)],
+) -> Vec<swlsp_lsp_protocol::CodeLens> {
+    let components = Arc::new(AdminComponentIndexer::new(&p(&root.join("cache")), None).unwrap());
+    for (package, file, script) in scripts {
+        let path = root.join(package).join(ADMIN).join(file);
+        write(&path, script);
+        components.index(&parsed(&path, script)).unwrap();
+    }
+    let (package, file, script) = scripts[0];
+    lenses_for(
+        &AdminMemberCollisionCodeLensProvider::new(components, None),
+        &root.join(package).join(ADMIN).join(file),
+        script,
+    )
+}
+
+/// The line and title of every lens.
+fn placed(lenses: &[swlsp_lsp_protocol::CodeLens]) -> Vec<(u32, String)> {
+    lenses
+        .iter()
+        .map(|lens| lens.range.start.line)
+        .zip(titles(lenses))
+        .collect()
+}
+
+const CARD_JS: &str = "Shopware.Component.register('sw-card', {
+    data() {
+        return { isLoading: false };
+    },
+    computed: {
+        title() { return ''; },
+    },
+    methods: {
+        save() {},
+        load() {},
+    },
+});";
+
+const MINE_JS: &str = "Shopware.Component.override('sw-card', {
+    inject: ['repositoryFactory'],
+    data() {
+        return { config: null };
+    },
+    created() {},
+    methods: {
+        save() { return this.$super('save'); },
+        load() { this.$super('save'); },
+        mine() {},
+    },
+});";
+
+const ALPHA_JS: &str = "Shopware.Component.override('sw-card', {
+    inject: ['repositoryFactory'],
+    computed: {
+        config() { return 1; },
+        title: {
+            get() { return this.$super('title.get'); },
+            set(value) {},
+        },
+    },
+    created() {},
+    methods: {
+        save() { /* this.$super('save') */ },
+        load: async function () { await this.$super('load'); },
+    },
+});";
+
+#[test]
+fn member_lens_names_the_other_extensions_defining_it() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let lenses = script_lenses(
+        root,
+        &[
+            (MINE, "index.js", MINE_JS),
+            (CORE, "index.js", CARD_JS),
+            (ALPHA, "index.js", ALPHA_JS),
+            // Another file of the same extension is no collision.
+            (MINE, "other.js", MINE_JS),
+        ],
+    );
+    assert_eq!(
+        placed(&lenses),
+        [
+            (0, "Also overridden by Alpha".to_owned()),
+            (3, "Also defined by Alpha (without $super)".to_owned()),
+            (7, "Also defined by Alpha (without $super)".to_owned()),
+            (8, "Also defined by Alpha, no $super here".to_owned()),
+        ]
+    );
+    let alpha = root.join(ALPHA).join(ADMIN).join("index.js");
+    assert_eq!(targets(&lenses[0]), [target(&alpha, 1)]);
+    assert_eq!(targets(&lenses[1]), [target(&alpha, 4)]);
+    assert_eq!(targets(&lenses[2]), [target(&alpha, 12)]);
+}
+
+#[test]
+fn member_lens_names_the_overrides_of_the_original() {
+    let root = tempfile::tempdir().unwrap();
+    let lenses = script_lenses(
+        root.path(),
+        &[
+            (CORE, "index.js", CARD_JS),
+            (ALPHA, "index.js", ALPHA_JS),
+            // A component of its own changes nothing in the one it extends.
+            (
+                BETA,
+                "index.js",
+                "Shopware.Component.extend('beta-card', 'sw-card', { methods: { load() {} } });",
+            ),
+        ],
+    );
+    assert_eq!(
+        placed(&lenses),
+        [
+            (5, "Overridden by Alpha".to_owned()),
+            (8, "Overridden by Alpha (without $super)".to_owned()),
+            (9, "Overridden by Alpha".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn member_lens_follows_imported_configurations() {
+    let root = tempfile::tempdir().unwrap();
+    let lenses = script_lenses(
+        root.path(),
+        &[
+            (
+                MINE,
+                "sw-card/index.js",
+                "export default {\n    methods: {\n        save() {},\n    },\n};",
+            ),
+            (
+                MINE,
+                "main.js",
+                "Shopware.Component.override('sw-card', () => import('./sw-card'));",
+            ),
+            (
+                ALPHA,
+                "index.ts",
+                "const config = { methods: { save } };\nShopware.Component.override('sw-card', config);",
+            ),
+            (
+                BETA,
+                "sw-card.override.vue",
+                "<template><sw-block extends=\"buy\" /></template>",
+            ),
+        ],
+    );
+    // It is not known what the imported function of Alpha calls.
+    assert_eq!(
+        placed(&lenses),
+        [
+            (0, "Also overridden by Alpha and Beta".to_owned()),
+            (2, "Also defined by Alpha, no $super here".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn member_lens_follows_unsaved_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let components = Arc::new(AdminComponentIndexer::new(&p(&root.join("cache")), None).unwrap());
+    let path = |package: &str| root.join(package).join(ADMIN).join("index.js");
+    let script = |method: &str| {
+        format!("Shopware.Component.override('sw-card', {{ methods: {{ {method}() {{}} }} }});")
+    };
+    for (package, method) in [(MINE, "save"), (ALPHA, "load")] {
+        write(&path(package), &script(method));
+        components
+            .index(&parsed(&path(package), &script(method)))
+            .unwrap();
+    }
+    let provider = AdminMemberCollisionCodeLensProvider::new(components.clone(), None);
+    assert_eq!(
+        titles(&lenses_for(&provider, &path(MINE), &script("save"))),
+        ["Also overridden by Alpha"]
+    );
+    let document = swlsp_lsp::TextDocument::new(p(&path(MINE)), &script("load"), 2);
+    components.update_live_document(
+        &p(&path(MINE)),
+        document.root().as_ref(),
+        document.source(),
+        Some(document.line_index()),
+    );
+    assert_eq!(
+        titles(&lenses_for(&provider, &path(MINE), &script("load"))),
+        [
+            "Also overridden by Alpha",
+            "Also defined by Alpha (without $super), no $super here"
+        ]
+    );
+}

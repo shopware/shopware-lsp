@@ -65,7 +65,9 @@ Product export templates such as `body.xml.twig` keep them.
   `item` and `column` stay typed inside an override.
 - `this.$super('')` completes the methods and computed properties of the original.
 - A code lens names
-  [other extensions that override the same block](extension-points.md#which-extensions-change-the-same-block).
+  [other extensions that override the same block](extension-points.md#which-extensions-change-the-same-block),
+  and those that override the same
+  [component, method, computed property or data field](extension-points.md#which-extensions-change-the-same-administration-component).
 
 **Native blocks** (`<sw-block>`, experimental since Shopware 6.7.16) work beside Twig blocks.
 In an `.override.vue` file, `<sw-block extends="…">` completes the blocks of the component.
