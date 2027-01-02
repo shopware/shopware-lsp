@@ -1,7 +1,9 @@
 //! Rows PHP code writes through a repository: required fields missing from
 //! a created entity, and the name and value of each field.
+mod choice;
 mod fields;
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use swlsp_language::LanguageId;
@@ -13,6 +15,7 @@ use crate::dal_criteria::php::name_context;
 use crate::dal_write::{PhpWriter, Write, has_write_calls};
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 use crate::inspections::ADD_ENTITY_FIELDS;
+use choice::CHOICE;
 use fields::{DEPRECATED, UNKNOWN, VALUE, check_row};
 
 const REQUIRED: RuleSpec = RuleSpec::warning(
@@ -27,12 +30,12 @@ pub(crate) struct DalWriteAnalyzer(pub Option<PhpWriter>);
 impl DeclaredAnalyzer for DalWriteAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec::new(
         "shopware.dal.write",
-        "Checks the field names, value types and required fields of entities written through a PHP repository.",
+        "Checks the field names, values and required fields of entities written through a PHP repository.",
         "shopware.dal",
         &[LanguageId::Php],
         "shopware-lsp",
     );
-    const RULES: &'static [RuleSpec] = &[REQUIRED, UNKNOWN, VALUE, DEPRECATED];
+    const RULES: &'static [RuleSpec] = &[REQUIRED, UNKNOWN, VALUE, CHOICE, DEPRECATED];
 }
 
 impl ProblemAnalyzer for DalWriteAnalyzer {
@@ -60,7 +63,7 @@ impl ProblemAnalyzer for DalWriteAnalyzer {
         };
         // Most calls of these names are not repository writes. Load the
         // names and the definitions only for one with literal rows.
-        let mut inputs = None;
+        let inputs = OnceCell::new();
         let scope = fields::Scope::new(writer, document)?;
         let mut problems = Vec::new();
         for call in root
@@ -71,13 +74,8 @@ impl ProblemAnalyzer for DalWriteAnalyzer {
             let Some(write) = Write::at(&call) else {
                 continue;
             };
-            if inputs.is_none() {
-                let Some(snapshot) = writer.snapshot(ctx) else {
-                    break;
-                };
-                inputs = Some((snapshot, name_context(&root)));
-            }
-            let Some((snapshot, names)) = &inputs else {
+            let loaded = inputs.get_or_init(|| Some((writer.snapshot(ctx)?, name_context(&root))));
+            let Some((snapshot, names)) = loaded else {
                 break;
             };
             let definitions = &snapshot.definitions;

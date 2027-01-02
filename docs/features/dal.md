@@ -50,6 +50,7 @@ Rows passed to `create()`, `upsert()` and `update()` of a repository are checked
 | `shopware.dal.missing-required-field` | A new record without its required fields |
 | `shopware.dal.unknown-write-field` | A key the entity does not have. Shopware ignores it without an error |
 | `shopware.dal.invalid-write-value` | A value of the wrong type, which Shopware rejects |
+| `shopware.dal.invalid-write-choice` | A value that is not one of the field's enum values or strict choices |
 | `shopware.dal.deprecated-write-field` | A field that Shopware will remove, with its replacement. Only a hint while your extension supports versions without the replacement |
 
 ```php
@@ -63,8 +64,8 @@ $propertyGroupRepository->upsert([[
 ```
 
 **Insert missing required fields** adds them. In VS Code, Tab moves through the values. Other
-quick fixes correct a misspelled key, convert a literal such as `1` to `true`, and rename a
-deprecated field.
+quick fixes correct a misspelled key or choice, convert a literal such as `1` to `true`, add
+`->value` to an enum case, and rename a deprecated field.
 
 - Rows in variables are skipped. Associated rows written in place are checked too, but not
   for required fields.
@@ -72,6 +73,7 @@ deprecated field.
   ID can be an update. Rows with spreads or computed keys are skipped.
 - A value is reported only when every type it can have is wrong. Translated fields and fields
   with their own serializer, such as prices and dates, are not checked.
+- Choices count only when Shopware enforces them. Constants and enum values are followed.
 - Unknown names below `extensions` are not reported. They can belong to an extension that is
   not installed.
 

@@ -1,5 +1,6 @@
 //! The name and value of each field in a written row. Associated rows that
 //! are arrays too are checked against the entity they belong to.
+use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -8,6 +9,8 @@ use swlsp_lsp::{BoxError, Context, Problem, RuleSpec, TextDocument};
 use swlsp_lsp_phpanalysis::State;
 use swlsp_parser_php::{query as php, syntax::*};
 use swlsp_php::DocumentTypeExt as _;
+use swlsp_php_resolver::NameContext;
+use swlsp_php_semantic::SymbolKind;
 use swlsp_php_types::{Kind, Type};
 use swlsp_shopware::ResolvedVersion;
 use swlsp_shopware_dal::{Definition, Field, WriteType, association_target, is_numeric_string};
@@ -16,6 +19,8 @@ use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use super::super::dal_field::{deprecated_problem, deprecation_supported, field_problem};
 use super::super::util::{has_errors, warning};
 use crate::dal_criteria::check::{DeprecatedField, UnknownField, closest};
+use crate::dal_criteria::choices::Checks;
+use crate::dal_criteria::php::name_context;
 use crate::dal_write::PhpWriter;
 use crate::diagnostics::common::unwrap_php_parentheses;
 
@@ -39,28 +44,70 @@ pub(super) const DEPRECATED: RuleSpec = RuleSpec::warning(
 .exceptions("Reads the Deprecated flag of the entity definitions in the installed Shopware version. Shown as a hint without a fix while the extension supports Shopware versions older than the deprecation, which lack the replacement.");
 
 pub(super) struct Scope<'a> {
-    document: &'a TextDocument,
+    pub document: &'a TextDocument,
     state: Option<Arc<State>>,
+    pub choices: RefCell<Checks<'a>>,
     /// The oldest Shopware version the code has to run on.
     minimum: ResolvedVersion,
+    names: OnceCell<NameContext>,
 }
 
 impl<'a> Scope<'a> {
-    pub fn new(writer: &PhpWriter, document: &'a TextDocument) -> Result<Self, BoxError> {
+    pub fn new(writer: &'a PhpWriter, document: &'a TextDocument) -> Result<Self, BoxError> {
         Ok(Self {
             document,
             state: swlsp_lsp_phpanalysis::for_document(&writer.repositories.php, document)?,
+            choices: RefCell::new(Checks::new(&writer.catalog.options)),
             minimum: writer.versions.minimum_for_uri(&document.uri),
+            names: OnceCell::new(),
         })
+    }
+
+    pub fn type_of(&self, value: &SyntaxNode) -> Option<Type> {
+        let state = self.state.as_ref()?;
+        let ty = state.document.type_of(value).ty;
+        if ty.is_unknown() {
+            return Some(self.enum_case(state, value).unwrap_or(ty));
+        }
+        Some(ty)
+    }
+
+    /// Inference leaves `Origin::Made` without a type.
+    fn enum_case(&self, state: &State, value: &SyntaxNode) -> Option<Type> {
+        if value.kind() != PHP_MEMBER_ACCESS {
+            return None;
+        }
+        value.child_token_of_kind(TK_SCOPE_RESOLUTION)?;
+        let mut parts = value.children();
+        let (class, case) = (parts.next()?, parts.next()?);
+        if class.kind() != PHP_NAME || case.kind() != PHP_NAME {
+            return None;
+        }
+        let names = self.names.get_or_init(|| {
+            self.document
+                .root()
+                .map_or_else(Default::default, |root| name_context(&root))
+        });
+        let class = names.resolve_class(&php::name_value(&class));
+        let classes = state.snapshot.class_views(&class);
+        let [owner] = classes.as_slice() else {
+            return None;
+        };
+        state
+            .snapshot
+            .member_views(owner.id(), &php::name_value(&case))
+            .iter()
+            .any(|member| member.kind() == SymbolKind::EnumCase)
+            .then(|| Type::named(&class, Vec::new()))
     }
 }
 
 /// Returns the corrections offered for misspelled keys of this row.
-pub(super) fn check_row(
+pub(super) fn check_row<'d>(
     ctx: &Context,
-    scope: &Scope,
-    definitions: &[Definition],
-    definition: &Definition,
+    scope: &Scope<'d>,
+    definitions: &'d [Definition],
+    definition: &'d Definition,
     row: &SyntaxNode,
     problems: &mut Vec<Problem>,
 ) -> Result<Vec<String>, BoxError> {
@@ -141,11 +188,11 @@ fn is_version(definition: &Definition, name: &str) -> bool {
         || (name.ends_with("VersionId") && !definition.reference_versions.is_empty())
 }
 
-fn check_field(
+fn check_field<'d>(
     ctx: &Context,
-    scope: &Scope,
-    definitions: &[Definition],
-    (definition, field): (&Definition, &Field),
+    scope: &Scope<'d>,
+    definitions: &'d [Definition],
+    (definition, field): (&'d Definition, &'d Field),
     (key, value): (&SyntaxNode, &SyntaxNode),
     supplied: impl Fn(&str) -> bool,
     problems: &mut Vec<Problem>,
@@ -167,10 +214,14 @@ fn check_field(
             deprecation_supported(&scope.minimum, deprecation),
         ));
     }
+    if let Some(problem) = super::choice::check(ctx, scope, definition, field, value) {
+        problems.push(problem);
+        return Ok(());
+    }
     let Some(kind) = field.write_type() else {
         return Ok(());
     };
-    if let Some(problem) = check_value(scope, definition, field, kind, value) {
+    if let Some(problem) = check_value(ctx, scope, definition, field, kind, value) {
         problems.push(problem);
         return Ok(());
     }
@@ -209,10 +260,11 @@ fn rows(collection: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
         .filter_map(|item| Some(unwrap_php_parentheses(&php::array_item_value(&item)?)))
 }
 
-fn check_value(
-    scope: &Scope,
+fn check_value<'d>(
+    ctx: &Context,
+    scope: &Scope<'d>,
     definition: &Definition,
-    field: &Field,
+    field: &'d Field,
     kind: WriteType,
     value: &SyntaxNode,
 ) -> Option<Problem> {
@@ -232,6 +284,11 @@ fn check_value(
             .source()
             .get(usize::from(range.start())..usize::from(range.end()))
         && let Some(literal) = replacement(kind, value, text)
+        && scope
+            .choices
+            .borrow_mut()
+            .allowed(ctx, field)
+            .is_none_or(|set| set.allows_integer_text(&literal))
     {
         issue.fixes.push(rewrite_node_fix(
             format!("Use {literal}"),
@@ -271,7 +328,7 @@ fn mismatch(
     if has_errors(scope.document, value.text_range()) {
         return None;
     }
-    let ty = scope.state.as_ref()?.document.type_of(value).ty;
+    let ty = scope.type_of(value)?;
     let actual = rejected(kind, &ty)?;
     Some(problem(definition, field, expected, actual, value))
 }
