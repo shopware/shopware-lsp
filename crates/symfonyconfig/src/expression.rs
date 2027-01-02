@@ -130,7 +130,8 @@ pub(crate) fn file_path(expression: &SyntaxNode, file: &str) -> Option<String> {
         PHP_BINARY_EXPRESSION if php::expression_operator(expression) == "." => {
             let mut parts = expression.children();
             let (base, rest) = (parts.next()?, static_text(&parts.next()?)?);
-            format!("{}{rest}", directory_of(&base, &directory)?)
+            let path = format!("{}{rest}", directory_of(&base, &directory)?);
+            return Some(filepath::clean(&path));
         }
         _ => static_text(expression)?,
     };
