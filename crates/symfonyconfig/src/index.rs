@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -8,15 +8,53 @@ use swlsp_store::{
     TransactionalClearer, TransactionalRemover,
 };
 use swlsp_textutil::{eq_ignore_case, lowercase};
+use swlsp_uriutil::filepath;
 
+use crate::option::ConfigOption;
 use crate::options::Options;
-use crate::parser::{Root, roots_in_php};
+use crate::parser::{Definition, ROOT, Root, definition_in_php, may_declare_options, roots_in_php};
 
-/// All configuration roots of one file.
+/// What one file declares.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub file: String,
     pub roots: Vec<Root>,
+    #[serde(default)]
+    pub definition: Option<Definition>,
+}
+
+const GLOB_OPTIONS: glob::MatchOptions = glob::MatchOptions {
+    case_sensitive: true,
+    require_literal_separator: true,
+    require_literal_leading_dot: false,
+};
+
+/// Adds what `definition` in `file` declares for the root `name`.
+fn merge(options: &mut Vec<ConfigOption>, definition: &Definition, name: &str, file: &str) {
+    let file: Arc<str> = file.into();
+    let mut known: HashMap<Vec<String>, usize> = options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| (option.path.clone(), index))
+        .collect();
+    for option in definition.options.iter() {
+        let mut option = option.clone();
+        if let Some(root) = option.path.first_mut() {
+            name.clone_into(root);
+        }
+        if let Some(deprecation) = &mut option.deprecation {
+            deprecation.message = deprecation.message.replace(ROOT, name);
+        }
+        if let Some(&index) = known.get(&option.path) {
+            let known = &mut options[index];
+            known.open |= option.open;
+            known.extra_keys.append(&mut option.extra_keys);
+            continue;
+        }
+        option.file = Some(file.clone());
+        known.insert(option.path.clone(), options.len());
+        options.push(option);
+    }
 }
 
 type PathSet = Arc<RwLock<HashSet<String>>>;
@@ -81,7 +119,50 @@ impl Index {
 
     /// The options of the bundles that declare the root `name`.
     pub fn options(&self, name: &str) -> Result<Options> {
-        Ok(Options::new(self.roots(name)?))
+        let mut roots = self.roots(name)?;
+        for root in &mut roots {
+            if !root.imports.is_empty() {
+                self.add_imported_options(root)?;
+            }
+        }
+        Ok(Options::new(roots))
+    }
+
+    /// Merges the options of the files that `root` imports into its own.
+    fn add_imported_options(&self, root: &mut Root) -> Result<()> {
+        let records = self.records.get_all_values_view()?;
+        let mut options = root.options.to_vec();
+        let mut seen = HashSet::new();
+        let mut pending = root.imports.clone();
+        while let Some(import) = pending.pop() {
+            if !seen.insert(import.clone()) {
+                continue;
+            }
+            let pattern = import
+                .contains(['*', '?', '['])
+                .then(|| glob::Pattern::new(&import).ok())
+                .flatten();
+            let mut found = false;
+            for record in records.iter() {
+                let imported = match &pattern {
+                    Some(pattern) => pattern.matches_with(&record.file, GLOB_OPTIONS),
+                    None => filepath::same_path(&record.file, &import),
+                };
+                let Some(definition) = record.definition.as_ref().filter(|_| imported) else {
+                    continue;
+                };
+                found = true;
+                pending.extend(definition.imports.iter().cloned());
+                merge(&mut options, definition, &root.name, &record.file);
+            }
+            if !found && let Some(root) = options.first_mut() {
+                // Nobody knows what the file would add.
+                root.open = true;
+            }
+        }
+        options.sort_by(|left, right| left.path.cmp(&right.path));
+        root.options = options.into();
+        Ok(())
     }
 
     fn has_path(&self, path: &str) -> bool {
@@ -126,18 +207,22 @@ impl Index {
         }
         let path = file.path();
         let source = file.source();
-        if !(source.contains("getConfigTreeBuilder") && source.contains("TreeBuilder"))
-            && !self.has_path(path)
-        {
+        let declares = may_declare_options(source);
+        if !declares && !self.has_path(path) {
             return None;
         }
-        let roots = file
+        let (roots, definition) = file
             .syntax_tree()
-            .map(|tree| roots_in_php(path, &tree.root()))
+            .filter(|_| declares)
+            .map(|tree| {
+                let root = tree.root();
+                (roots_in_php(path, &root), definition_in_php(path, &root))
+            })
             .unwrap_or_default();
-        let record = (!roots.is_empty()).then(|| Record {
+        let record = (!roots.is_empty() || definition.is_some()).then(|| Record {
             file: path.to_owned(),
             roots,
+            definition,
         });
         Some(PreparedRecord(record))
     }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use swlsp_lsp::{Context, DefinitionRequest, GotoDefinitionProvider};
 use swlsp_lsp_protocol as protocol;
-use swlsp_symfonyconfig::{Index, ResourceReference, RootReference, is_config_file, option_key_at};
+use swlsp_symfonyconfig::{Index, ResourceReference, RootReference, option_key_at};
 use swlsp_syntax::SyntaxNode;
 
 use crate::definition::common::{file_range_location, protocol_range, request_uri};
@@ -51,13 +51,10 @@ fn option_definition(
     request: &DefinitionRequest,
     node: &SyntaxNode,
 ) -> Option<protocol::Location> {
-    if !is_config_file(request_uri(request)) {
-        return None;
-    }
-    let (keys, _) = option_key_at(node)?;
+    let (keys, _) = option_key_at(request_uri(request), node)?;
     let options = index.options(keys.first()?.as_deref()?).ok()?;
     let found = options.find(&keys)?;
-    file_range_location(&found.root.file, found.option.range)
+    file_range_location(found.file(), found.option.range)
 }
 
 fn resource_definitions(

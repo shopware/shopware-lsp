@@ -252,3 +252,99 @@ fn an_extension_for_older_versions_gets_a_hint_without_a_fix() {
         },
     );
 }
+
+#[test]
+fn checks_the_options_in_php_configuration() {
+    with_inspection(SupportedVersions::default(), |inspection| {
+        for (uri, source, unknown) in [
+            (
+                "file:///project/config/packages/shopware.php",
+                "<?php return ['shopware' => ['cache' => ['{|symfony.config.deprecated:cache_compression|}' => true, {|X:compres|} => 1], ...$more]];",
+                true,
+            ),
+            (
+                "file:///project/config/packages/shopware.php",
+                "<?php return App::config(['when@prod' => ['shopware' => ['{|symfony.config.unknown:cahce|}' => [], NAME => 1, 'cache' => $cache]]]);",
+                false,
+            ),
+            (
+                "file:///project/src/AcmeBundle.php",
+                "<?php class A { function p($c) { $c->prependExtensionConfig('shopware', ['{|symfony.config.unknown:cahce|}' => []]); } }",
+                false,
+            ),
+            (
+                "file:///project/src/services.php",
+                "<?php use X\\ContainerConfigurator; return static function (ContainerConfigurator $c) { $c->extension('shopware', ['metrics' => [['{|symfony.config.deprecated:unit|}' => 1]]]); };",
+                false,
+            ),
+            // Not the configuration of a bundle.
+            (
+                "file:///project/src/other.php",
+                "<?php return ['shopware' => ['cahce' => []]];",
+                false,
+            ),
+            (
+                "file:///project/config/routes.php",
+                "<?php return ['shopware' => ['path' => '/']];",
+                false,
+            ),
+        ] {
+            let source = if unknown {
+                source.replace("{|X:compres|}", "'{|symfony.config.unknown:compres|}'")
+            } else {
+                source.to_owned()
+            };
+            check_diagnostics(inspection, uri, &source);
+        }
+    });
+}
+
+#[test]
+fn fixes_the_options_in_php_configuration() {
+    const PHP: &str = "file:///project/config/packages/shopware.php";
+    with_inspection(SupportedVersions::default(), |inspection| {
+        let before = "<?php
+return App::config([
+    'shopware' => [
+        'cache' => ['{|symfony.config.deprecated:cache_compression|}' => true],
+    ],
+]);
+";
+        let (doc, _) = check_diagnostics(inspection, PHP, before);
+        check_fix(
+            inspection,
+            PHP,
+            before,
+            swlsp_ide::inspections::REWRITE_NODE_FIX_ID,
+            &doc.source().replace("cache_compression", "compress"),
+        );
+        check_fix(
+            inspection,
+            PHP,
+            "<?php
+return App::config([
+    'shopware' => [
+        'reverse_proxy' => [
+            '{|symfony.config.deprecated:purge_all|}' => [
+                'ban_method' => 'BAN',
+            ], // old
+            // All proxies
+            'hosts' => [],
+        ],
+    ],
+]);
+",
+            swlsp_ide::inspections::EDIT_FIX_ID,
+            "<?php
+return App::config([
+    'shopware' => [
+        'reverse_proxy' => [
+            // All proxies
+            'hosts' => [],
+        ],
+    ],
+]);
+",
+        );
+    });
+}

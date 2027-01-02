@@ -1,11 +1,11 @@
-//! Hover for the options in YAML config files.
+//! Hover for the options in config files.
 
 use std::sync::Arc;
 
 use swlsp_lsp::{Context, HoverProvider, HoverRequest, ProviderResult};
 use swlsp_lsp_protocol as protocol;
 use swlsp_php::PhpIndex;
-use swlsp_symfonyconfig::{Index, is_config_file, option_key_at, option_markdown};
+use swlsp_symfonyconfig::{Index, option_key_at, option_markdown};
 
 use crate::hover::{markdown_hover, request_byte_range, request_uri};
 
@@ -26,10 +26,12 @@ impl HoverProvider for SymfonyConfigHoverProvider {
         _ctx: &Context,
         request: &HoverRequest,
     ) -> ProviderResult<Option<protocol::Hover>> {
-        if !is_config_file(request_uri(request)) {
-            return Ok(None);
-        }
-        let Some((keys, range)) = request.node.as_ref().and_then(option_key_at) else {
+        let uri = request_uri(request);
+        let Some((keys, range)) = request
+            .node
+            .as_ref()
+            .and_then(|node| option_key_at(uri, node))
+        else {
             return Ok(None);
         };
         let Some(Some(root)) = keys.first() else {

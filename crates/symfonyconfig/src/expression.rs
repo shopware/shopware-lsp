@@ -2,12 +2,13 @@
 
 use swlsp_parser_php::query as php;
 use swlsp_parser_php::syntax::{
-    PHP_ARRAY, PHP_BINARY_EXPRESSION, PHP_BOOLEAN, PHP_MEMBER_ACCESS, PHP_NAME, PHP_NULL,
-    PHP_NUMBER, PHP_SCOPED_CALL, PHP_STRING, PHP_UNARY_EXPRESSION, TK_SCOPE_RESOLUTION,
+    PHP_ARRAY, PHP_BINARY_EXPRESSION, PHP_BOOLEAN, PHP_FUNCTION_CALL, PHP_MEMBER_ACCESS, PHP_NAME,
+    PHP_NULL, PHP_NUMBER, PHP_SCOPED_CALL, PHP_STRING, PHP_UNARY_EXPRESSION, TK_SCOPE_RESOLUTION,
 };
 use swlsp_php::NameResolver;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt};
 use swlsp_textutil::lowercase;
+use swlsp_uriutil::filepath;
 
 use crate::option::{OptionDefault, OptionValue, yaml_string};
 use crate::parser::static_config_string;
@@ -120,6 +121,43 @@ fn literal(expression: &SyntaxNode) -> Option<String> {
         }
         _ => static_text(expression).map(|text| yaml_string(&text)),
     }
+}
+
+/// The file that `expression` names in the PHP file `file`, relative to it.
+pub(crate) fn file_path(expression: &SyntaxNode, file: &str) -> Option<String> {
+    let directory = filepath::dir(file);
+    let path = match expression.kind() {
+        PHP_BINARY_EXPRESSION if php::expression_operator(expression) == "." => {
+            let mut parts = expression.children();
+            let (base, rest) = (parts.next()?, static_text(&parts.next()?)?);
+            let path = format!("{}{rest}", directory_of(&base, &directory)?);
+            return Some(filepath::clean(&path));
+        }
+        _ => static_text(expression)?,
+    };
+    Some(if filepath::is_abs(&path) {
+        filepath::clean(&path)
+    } else {
+        filepath::join(&[&directory, &path])
+    })
+}
+
+/// `__DIR__`, or `dirname()` of it.
+fn directory_of(expression: &SyntaxNode, directory: &str) -> Option<String> {
+    if expression.kind() == PHP_NAME {
+        return (php::node_text(expression).trim() == "__DIR__").then(|| directory.to_owned());
+    }
+    if expression.kind() != PHP_FUNCTION_CALL
+        || php::call_name(expression).trim_start_matches('\\') != "dirname"
+    {
+        return None;
+    }
+    let levels = match php::argument_expression(expression, 1) {
+        Some(levels) => php::node_text(&levels).trim().parse().ok()?,
+        None => 1_u8,
+    };
+    let inner = directory_of(&php::argument_expression(expression, 0)?, directory)?;
+    Some((0..levels).fold(inner, |path, _| filepath::dir(&path)))
 }
 
 /// The text of a string literal, or of several joined with `.`.

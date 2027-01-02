@@ -610,7 +610,7 @@ fn cursor_finds_the_place_of_what_is_typed() {
     ] {
         let offset = source.find('|').unwrap();
         let source = source.replacen('|', "", 1);
-        let found = cursor_at(&source, offset).map(|cursor| {
+        let found = cursor_at("/project/config/acme.yaml", &source, offset).map(|cursor| {
             let path: Vec<String> = cursor
                 .path
                 .iter()
@@ -620,9 +620,296 @@ fn cursor_finds_the_place_of_what_is_typed() {
                 Position::Value => (String::new(), "value"),
                 Position::Key { item: true, .. } => (String::new(), "item"),
                 Position::Key { siblings, .. } => (siblings.join(","), "key"),
+                Position::Entry { siblings } => (siblings.join(","), "entry"),
+                Position::Root => (String::new(), "root"),
             };
             (path.join("."), siblings, position)
         });
         assert_eq!(found, expected, "{source:?} at {offset}");
+    }
+}
+
+const BUNDLE: &str = r#"<?php
+namespace Acme\Map;
+use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
+final class UXMapBundle extends AbstractBundle {
+    public function configure(DefinitionConfigurator $definition): void {
+        $definition->import('../config/definition.php');
+        $root = $definition->rootNode();
+        $root->children()
+            ->scalarNode('renderer')->defaultNull()->end()
+            ->append($this->cache())
+        ->end();
+    }
+    private function cache() {
+        $node = new ArrayNodeDefinition('cache');
+        $node->children()->integerNode('ttl')->end();
+        return $node;
+    }
+    public function loadExtension(array $config, ContainerConfigurator $container, $builder): void {
+        $container->import('../config/services.php');
+        $container->services()->scalarNode('no_option');
+    }
+}
+"#;
+const DEFINITION: &str = r#"<?php
+namespace Symfony\Component\Config\Definition\Configurator;
+return static function (DefinitionConfigurator $configurator): void {
+    $list = static fn (string $name) => (new ArrayNodeDefinition('patterns'))->scalarPrototype()->end();
+    $session = (new ArrayNodeDefinition('session'))->info('Where it is kept')
+        ->children()->stringNode('store')->setDeprecated('acme/map', '2.0')->end()->end();
+    $add = function (ArrayNodeDefinition $node) { $node->children()->booleanNode('added')->end(); };
+    $add($configurator->rootNode());
+    $configurator->rootNode()->children()
+        ->append($list('patterns'))
+        ->append($session)
+        ->append(new ScalarNodeDefinition('direct'))
+        ->arrayNode('aliases')->{$new ? 'stringPrototype' : 'scalarPrototype'}()->end()->end()
+        ->arrayNode('tools')
+            ->beforeNormalization()->ifArray()->then(static function (array $v): array {
+                $services = $v['services'] ?? $v;
+                return ['services' => $services];
+            })->end()
+            ->children()->arrayNode('services')->end()->end()
+        ->end()
+        ->arrayNode('normalized')
+            ->beforeNormalization()->ifArray()->then($normalizer)->end()
+            ->children()->scalarNode('one')->end()->end()
+        ->end()
+    ->end();
+};
+"#;
+
+fn bundle_index(dir: &tempfile::TempDir, files: &[(&str, &str)]) -> Index {
+    let index = Index::new(dir.path(), None).unwrap();
+    for (path, source) in files {
+        index
+            .index(&ParsedFile::from_source(*path, *source))
+            .unwrap();
+    }
+    index
+}
+
+#[test]
+fn bundles_declare_options_in_configure_and_in_the_files_it_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = bundle_index(
+        &dir,
+        &[
+            ("/vendor/acme/src/UXMapBundle.php", BUNDLE),
+            ("/vendor/acme/config/definition.php", DEFINITION),
+        ],
+    );
+    assert_eq!(index.names().unwrap(), ["ux_map"]);
+    let root = &index.roots("ux_map").unwrap()[0];
+    assert_eq!(root.class, "Acme\\Map\\UXMapBundle");
+    assert_eq!(&BUNDLE[root.range], "configure");
+
+    let options = index.options("ux_map").unwrap();
+    let found = |keys: &str| {
+        let path: KeyPath = keys.split('.').map(|key| Some(key.to_owned())).collect();
+        options.find(&path).map(|found| {
+            (
+                found.option.kind.as_str().to_owned(),
+                found.file().rsplit('/').next().unwrap().to_owned(),
+            )
+        })
+    };
+    let bundle = |kind: &str| Some((kind.to_owned(), "UXMapBundle.php".to_owned()));
+    let imported = |kind: &str| Some((kind.to_owned(), "definition.php".to_owned()));
+    assert_eq!(found("ux_map.renderer"), bundle("scalar"));
+    assert_eq!(found("ux_map.cache.ttl"), bundle("integer"));
+    assert_eq!(found("ux_map.patterns.x"), imported("scalar"));
+    assert_eq!(found("ux_map.session.store"), imported("string"));
+    assert_eq!(found("ux_map.direct"), imported("scalar"));
+    assert_eq!(found("ux_map.added"), imported("boolean"));
+    assert_eq!(found("ux_map.aliases.any"), imported("mixed"));
+    assert_eq!(found("ux_map.no_option"), None);
+    assert_eq!(
+        options.deprecated()[0]
+            .deprecation
+            .as_ref()
+            .unwrap()
+            .message,
+        "The child node \"store\" at path \"ux_map.session\" is deprecated."
+    );
+
+    let root = [Some("ux_map".to_owned())];
+    let choices = options.choices_instead_of(&root, "rendrer").unwrap();
+    assert!(choices.contains(&"renderer") && choices.contains(&"session"));
+    for open in ["tools", "normalized"] {
+        let path = [Some("ux_map".to_owned()), Some(open.to_owned())];
+        assert_eq!(options.choices_instead_of(&path, "other"), None, "{open}");
+    }
+    index.close().unwrap();
+}
+
+#[test]
+fn unread_definition_files_leave_the_root_open() {
+    for (import, known) in [
+        ("'../config/definition.php'", true),
+        ("__DIR__.'/../config/definition.php'", true),
+        ("\\dirname(__DIR__).'/config/definition.php'", true),
+        ("'../config/*.php'", true),
+        ("'../config/other.php'", false),
+        ("$this->file", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = BUNDLE.replace("'../config/definition.php'", import);
+        let index = bundle_index(
+            &dir,
+            &[
+                ("/vendor/acme/src/UXMapBundle.php", source.as_str()),
+                ("/vendor/acme/config/definition.php", DEFINITION),
+            ],
+        );
+        let options = index.options("ux_map").unwrap();
+        let root = [Some("ux_map".to_owned())];
+        assert_eq!(
+            options.choices_instead_of(&root, "other").is_some(),
+            known,
+            "{import}"
+        );
+        index.close().unwrap();
+    }
+}
+
+#[test]
+fn bundle_roots_are_named_like_symfony_names_them() {
+    for (class, body, expected) in [
+        ("AcmeFooBundle extends AbstractBundle", "", Some("acme_foo")),
+        (
+            "DHAuditorBundle extends AbstractBundle",
+            "",
+            Some("dh_auditor"),
+        ),
+        (
+            "AcmeCookies extends AbstractBundle",
+            "",
+            Some("acme_cookies"),
+        ),
+        ("AcmeExtension extends AbstractExtension", "", Some("acme")),
+        (
+            "AcmeBundle extends AbstractBundle",
+            "protected string $extensionAlias = 'other';",
+            Some("other"),
+        ),
+        (
+            "AcmeBundle extends AbstractBundle",
+            "private const ALIAS = 'other'; protected string $extensionAlias = self::ALIAS;",
+            Some("other"),
+        ),
+        (
+            "AcmeExtension extends AbstractExtension",
+            "public function getAlias(): string { return 'other'; }",
+            Some("other"),
+        ),
+        (
+            "AcmeBundle extends AbstractBundle",
+            "public function getContainerExtension() { return new AcmeExtension(); }",
+            None,
+        ),
+        ("AcmeDefinition", "", None),
+    ] {
+        let source = format!(
+            "<?php use Symfony\\Component\\Config\\Definition\\Configurator\\DefinitionConfigurator;
+            class {class} {{ {body} public function configure(DefinitionConfigurator $d): void {{}} }}"
+        );
+        let file = ParsedFile::from_source("/project/A.php", source.as_str());
+        let roots = roots_in_php("/project/A.php", &file.syntax_tree().unwrap().root());
+        let name = roots.first().map(|root| root.name.as_str());
+        assert_eq!(name, expected, "{class} {body}");
+    }
+}
+
+#[test]
+fn php_cursor_finds_the_place_of_what_is_typed() {
+    let found = |path: &str, siblings: &str, position: &'static str| {
+        Some((path.to_owned(), siblings.to_owned(), position))
+    };
+    for (source, expected) in [
+        ("return [|];", found("", "", "entry")),
+        ("return ['|'];", found("", "", "entry")),
+        ("return ['a' => ['b' => 1, '|']];", found("a", "b", "entry")),
+        // Nothing closes the quote, and the comma is missing.
+        (
+            "return ['a' => [\n'|\n'b' => 1]];",
+            found("a", "b", "entry"),
+        ),
+        (
+            "return ['a' => ['c|' => 2, 'b' => 1]];",
+            found("a", "b", "key"),
+        ),
+        (
+            "return ['when@prod' => ['a' => [c|]]];",
+            found("a", "", "entry"),
+        ),
+        ("return ['a' => ['b' => |]];", found("a.b", "", "value")),
+        (
+            "return ['a' => ['b' => 'x|', 'c' => 1]];",
+            found("a.b", "", "value"),
+        ),
+        (
+            "return ['a' => [['b' => tr|ue]]];",
+            found("a.-.b", "", "value"),
+        ),
+        (
+            "return App::config(['a' => ['|']]);",
+            found("a", "", "entry"),
+        ),
+        (
+            "return static function (ContainerConfigurator $c): void { $c->extension('a', ['b' => ['|']]); };",
+            found("a.b", "", "entry"),
+        ),
+        (
+            "$b->prependExtensionConfig('|', []);",
+            found("", "", "root"),
+        ),
+        ("return ['a' => [$|]];", None),
+        ("return ['a' => [Foo::|]];", None),
+        ("return ['a' => [foo(|)]];", None),
+        ("return ['a' => [NAME => ['|']]];", None),
+        ("$x = ['a' => ['|']];", None),
+        ("class A { function b() { return ['a' => ['|']]; } }", None),
+    ] {
+        let source = format!("<?php {source}");
+        let offset = source.find('|').unwrap();
+        let source = source.replacen('|', "", 1);
+        let cursor = cursor_at("/project/config/acme.php", &source, offset).map(|cursor| {
+            let path: Vec<String> = cursor
+                .path
+                .iter()
+                .map(|key| key.clone().unwrap_or_else(|| "-".to_owned()))
+                .collect();
+            let (siblings, position) = match cursor.position {
+                Position::Value => (String::new(), "value"),
+                Position::Root => (String::new(), "root"),
+                Position::Key { siblings, .. } => (siblings.join(","), "key"),
+                Position::Entry { siblings } => (siblings.join(","), "entry"),
+            };
+            (path.join("."), siblings, position)
+        });
+        assert_eq!(cursor, expected, "{source}");
+    }
+    // Outside of a config directory, `return []` can be anything.
+    let source = "<?php return ['a' => ['']];";
+    let offset = source.rfind("''").unwrap() + 1;
+    assert_eq!(cursor_at("/project/src/a.php", source, offset), None);
+}
+
+#[test]
+fn values_are_written_as_php_literals() {
+    for (yaml, expected) in [
+        ("true", "true"),
+        ("null", "null"),
+        ("1000", "1000"),
+        ("fast", "'fast'"),
+        ("'off'", "'off'"),
+        ("'it''s'", r"'it\'s'"),
+        ("/a/b", "'/a/b'"),
+    ] {
+        assert_eq!(php_literal(yaml), expected);
     }
 }

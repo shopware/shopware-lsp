@@ -85,27 +85,36 @@ intended.
 ## Configuration
 
 The root keys of bundles complete in YAML and PHP configuration and lead to the
-`getConfigTreeBuilder()` that defines them, also below `when@environment`. Paths in imports
+`getConfigTreeBuilder()` or `configure()` that defines them, also below `when@environment`. Paths in imports
 complete, and Go to Definition opens the file.
 
-In YAML files of a `config` directory, the options below a root key work too, for Shopware,
-Symfony and every other installed bundle with a `getConfigTreeBuilder()`:
+The options below a root key work too, for Shopware, Symfony and every other installed bundle.
+They are read from `getConfigTreeBuilder()` and from `AbstractBundle::configure()`, including the
+files that it imports with `$definition->import()`. They work in:
+
+- YAML files of a `config` directory
+- PHP files of a `config` directory that return an array
+- the arrays passed to `App::config()`, `$container->extension()`, `prependExtensionConfig()` and
+  `loadFromExtension()` in any PHP file
+
+In these places:
 
 - **Option names** complete with their type, default and description. Options that are already
   set are left out, and deprecated ones come last.
 - **Values** complete for options that are on or off or accept a fixed list, such as
   `shopware.webhook.failure_strategy`. For other options, the default is offered.
-- **Go to Definition** opens the line in `Configuration.php` that declares the option.
+- **Go to Definition** opens the line that declares the option.
 - **Hover** shows the description, default, accepted values and deprecation.
 
-Options that a bundle declares in `AbstractBundle::configure()` are not read yet.
+Config builder classes such as `FrameworkConfig`, whose methods Symfony has deprecated, are not
+read.
 
 `symfony.config.unknown` reports options that no installed bundle declares, for example
 `shopware.cahce`. Symfony refuses to start with them. A quick fix offers the option with a
 similar name. Nothing is reported where a bundle accepts any key or changes the keys with its
-own code.
+own code, or below array keys that PHP code computes.
 
-`symfony.config.deprecated` reports YAML options that a bundle has deprecated, such as
+`symfony.config.deprecated` reports options that a bundle has deprecated, such as
 `shopware.cache.cache_compression`. It reads them from the `setDeprecated()` calls of the
 installed bundles. A quick fix renames the option when its replacement stands beside it, or
 removes the option when it no longer has an effect. In an extension that supports an older

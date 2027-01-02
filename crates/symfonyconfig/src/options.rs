@@ -83,6 +83,11 @@ fn find_in<'a>(root: &'a Root, keys: &[Option<String>]) -> Option<DeclaredOption
 }
 
 impl<'a> DeclaredOption<'a> {
+    /// The file that declares the option.
+    pub fn file(self) -> &'a str {
+        self.option.file.as_deref().unwrap_or(&self.root.file)
+    }
+
     fn with(self, option: &'a ConfigOption) -> Self {
         Self { option, ..self }
     }
