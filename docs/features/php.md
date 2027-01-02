@@ -99,6 +99,24 @@ outer loop. Extract Method is also not available in traits and anonymous classes
 `$result = build(); return $result;` is shown as a hint (`php.uselessVariable`). The quick fix
 returns the expression directly.
 
+### Constants instead of literal values
+
+`$response->getStatusCode() === 200` is shown as a hint (`php.useConstant`). The quick fix
+writes `Response::HTTP_OK` and imports the class. `match`, `switch`, `in_array()` and PHPUnit's
+`assertSame()` and `assertEquals()` are checked too.
+
+HTTP status codes and request methods work without setup, for Symfony and PSR-7 classes. For
+your own methods, name the constants in the PHPDoc:
+
+```php
+/** @return self::STATUS_* */
+public function getStatus(): string
+```
+
+`expectedReturnValues()` in `.phpstorm.meta.php` and methods that return a constant directly
+work as well. In assertions a directly returned constant is ignored, because there the literal
+is what the test checks. Ranges such as `>= 400` are left alone.
+
 ## Moving a class
 
 Move one PHP file in your editor, or use the command line:

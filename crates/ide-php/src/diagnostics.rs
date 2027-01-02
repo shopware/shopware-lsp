@@ -112,6 +112,7 @@ pub(crate) fn register(server: &Registrar<'_>, s: &Services) {
     server.inspection(semantic_inspection(s.require::<PhpFeatures>()));
     server.inspection(crate::inspections::new_php_imports(s.php()));
     server.inspection(Arc::new(crate::inspections::UselessVariable));
+    server.inspection(crate::inspections::new_use_constant(s.php()));
 }
 
 fn semantic_inspection(features: Arc<PhpFeatures>) -> Arc<dyn swlsp_lsp::Inspection> {

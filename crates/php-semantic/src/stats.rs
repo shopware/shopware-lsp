@@ -115,7 +115,9 @@ impl Snapshot {
                             + signature.literal_returns.len()
                                 * size_of::<crate::symbol::LiteralReturn>()
                             + signature.constant_returns.len()
-                                * size_of::<crate::symbol::ConstantReturn>();
+                                * size_of::<crate::symbol::ConstantReturn>()
+                            + signature.documented_constants.len()
+                                * size_of::<crate::symbol::DocumentedConstant>();
                     }
                     if let Some(metadata) = detail.metadata.get() {
                         stats.metadata += 1;

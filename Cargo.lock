@@ -3599,6 +3599,7 @@ dependencies = [
  "swlsp-php",
  "swlsp-php-format",
  "swlsp-php-imports",
+ "swlsp-php-literal",
  "swlsp-php-project",
  "swlsp-php-refactoring",
  "swlsp-php-resolver",

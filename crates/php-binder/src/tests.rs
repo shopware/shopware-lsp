@@ -1377,3 +1377,37 @@ class Entity
     );
     assert!(method.parameters[2].default_value.is_none());
 }
+
+#[test]
+fn documented_return_constants_are_resolved() {
+    let document = bind(
+        "/Job.php",
+        r"<?php
+namespace App;
+use Shared\Level;
+class Job {
+    /**
+     * @return string
+     * @phpstan-return self::STATUS_*|Level::HIGH|null the state
+     */
+    public function status() {}
+    /** @return array<self::STATUS_*> */
+    public function all() {}
+    /** @return self::class */
+    public function type() {}
+}",
+    );
+    let constants = |name| {
+        find(&document, SymbolKind::Method, name)
+            .documented_constants()
+            .iter()
+            .map(|constant| format!("{}::{}", constant.receiver, constant.name))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        constants("status"),
+        ["self::STATUS_*", "Shared\\Level::HIGH"]
+    );
+    assert!(constants("all").is_empty());
+    assert!(constants("type").is_empty());
+}

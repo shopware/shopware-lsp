@@ -99,6 +99,10 @@ fn rich_symbol() -> Symbol {
             range: range(65, 75),
         }],
     );
+    symbol.set_documented_constants(vec![DocumentedConstant {
+        receiver: "self".into(),
+        name: "STATUS_*".into(),
+    }]);
     symbol.set_hierarchy(
         names(&["App\\BaseRepository"]),
         names(&["App\\RepositoryInterface"]),
