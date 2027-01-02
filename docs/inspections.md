@@ -47,7 +47,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 | [`shopware.dal.definition`](#shopwaredaldefinition) | php | 5 |
 | [`shopware.dal.entity`](#shopwaredalentity) | javascript, vue | 1 |
 | [`shopware.dal.field`](#shopwaredalfield) | php, javascript, vue | 3 |
-| [`shopware.dal.write`](#shopwaredalwrite) | php | 1 |
+| [`shopware.dal.write`](#shopwaredalwrite) | php | 4 |
 | [`shopware.decoration`](#shopwaredecoration) | php | 1 |
 | [`shopware.entity_snapshot`](#shopwareentity_snapshot) | json | 7 |
 | [`shopware.javascript.debug_output`](#shopwarejavascriptdebug_output) | javascript | 1 |
@@ -1379,19 +1379,38 @@ Languages: php, javascript, vue. Domain: `shopware.dal`.
 
 ## `shopware.dal.write`
 
-Checks that entities created through a PHP repository have all their required fields.
+Checks the field names, value types and required fields of entities written through a PHP repository.
 
 Languages: php. Domain: `shopware.dal`.
 
 | Code | Default severity | Enabled by default |
 |---|---|---|
+| `shopware.dal.deprecated-write-field` | warning | yes |
+| `shopware.dal.invalid-write-value` | warning | yes |
 | `shopware.dal.missing-required-field` | warning | yes |
+| `shopware.dal.unknown-write-field` | warning | yes |
+
+### Rule `shopware.dal.deprecated-write-field`
+
+- Fix: Write the replacement named in the warning; without one, remove the field. The quick fix renames the key when the replacement holds the same kind of value.
+- Exceptions: Reads the Deprecated flag of the entity definitions in the installed Shopware version. Shown as a hint without a fix while the extension supports Shopware versions older than the deprecation, which lack the replacement.
+
+### Rule `shopware.dal.invalid-write-value`
+
+- Fix: Pass a value of the type named in the warning: Shopware rejects the write, for example when a boolean field gets 1 or an integer field gets '5'. The quick fix converts such a literal.
+- Exceptions: Checks boolean, integer, float and text fields and associations. Reports a value only when every type it can have is wrong. Leaves null, values of unknown type, translated fields and fields with their own serializer alone.
 
 ### Rule `shopware.dal.missing-required-field`
 
 - Fix: Supply the listed fields in the row: Shopware rejects the write without them. An owning association can supply its foreign key. In VS Code, a quick fix inserts the fields and tabs through the values.
 - Exceptions: Checks rows written as array literals directly in EntityRepository::create(), and in upsert() when the row has no ID or a literal null. The entity must be known from the repository's collection type, its service binding or a container get('<entity>.repository'). Honors defaults and inherited values. Skips rows held in variables, rows with spread or computed keys, nested rows and fields a definition adds behind a condition.
 - Opt out: Suppress the warning if an extension supplies the value while writing.
+
+### Rule `shopware.dal.unknown-write-field`
+
+- Fix: Use a field or association of the entity named in the warning: Shopware ignores any other key without an error, so its value is lost. The quick fix corrects the key when there is one close match.
+- Exceptions: Checks rows written as array literals directly in EntityRepository::create(), upsert() and update(), and the associated rows in them. The entity must be known, as for shopware.dal.missing-required-field. Skips computed keys and the names below extensions, which can belong to an extension that is not installed.
+- Opt out: Suppress the warning if the field belongs to an extension that is not installed here, or to another supported Shopware version.
 
 ## `shopware.decoration`
 

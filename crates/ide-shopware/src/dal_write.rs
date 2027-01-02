@@ -14,13 +14,24 @@ use crate::php_repository::RepositoryResolver;
 
 /// Shared prefilter for analysis and refreshes after definition edits.
 pub(crate) fn has_write_calls(source: &str) -> bool {
-    (source.contains("create") || source.contains("upsert")) && source.contains("epository")
+    source.contains("epository")
+        && ["create", "upsert", "update"]
+            .iter()
+            .any(|method| source.contains(method))
 }
 
 #[derive(Clone)]
 pub(crate) struct PhpWriter {
     pub catalog: Arc<Catalog>,
     pub repositories: Arc<RepositoryResolver>,
+    pub versions: swlsp_shopware::SupportedVersions,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Method {
+    Create,
+    Upsert,
+    Update,
 }
 
 /// One row of a `create()` or `upsert()` call. All its keys are known,
@@ -32,17 +43,19 @@ pub(crate) struct Row {
     upsert: bool,
 }
 
-/// A write call with at least one row whose keys are all known.
+/// A write call with at least one row written as an array.
 pub(crate) struct Write {
     receiver: SyntaxNode,
-    pub rows: Vec<Row>,
+    method: Method,
+    pub rows: Vec<SyntaxNode>,
 }
 
 impl Write {
     pub fn at(call: &SyntaxNode) -> Option<Self> {
-        let upsert = match php::call_method_name(call).as_str() {
-            "create" => false,
-            "upsert" => true,
+        let method = match php::call_method_name(call).as_str() {
+            "create" => Method::Create,
+            "upsert" => Method::Upsert,
+            "update" => Method::Update,
             _ => return None,
         };
         let data = unwrap_php_parentheses(&local_call_argument(call, "data", 0)?);
@@ -57,20 +70,26 @@ impl Write {
                     && item.child_token_of_kind(TK_ELLIPSIS).is_none()
             })
             .filter_map(php::array_item_value)
-            .filter_map(|value| Row::new(unwrap_php_parentheses(&value), upsert))
+            .map(|value| unwrap_php_parentheses(&value))
+            .filter(|row| row.kind() == PHP_ARRAY)
             .collect();
         (!rows.is_empty()).then_some(Self {
             receiver: php::call_receiver(call)?,
+            method,
             rows,
         })
+    }
+
+    /// The row when its required fields can be checked: an `update()` never
+    /// inserts, and an unknown key can supply any field.
+    pub fn creation(&self, array: &SyntaxNode) -> Option<Row> {
+        (self.method != Method::Update)
+            .then(|| Row::new(array.clone(), self.method == Method::Upsert))?
     }
 }
 
 impl Row {
     fn new(array: SyntaxNode, upsert: bool) -> Option<Self> {
-        if array.kind() != PHP_ARRAY {
-            return None;
-        }
         let mut keys = BTreeMap::new();
         for item in php::array_items(&array) {
             // A spread or a computed key can supply any field.
@@ -94,9 +113,11 @@ impl Row {
     }
 
     /// `create()` always inserts. An `upsert()` certainly does only when
-    /// Shopware has to generate the ID.
+    /// Shopware has to generate the ID. A correction of a misspelled key
+    /// already tells how to supply that field.
     pub fn missing<'d>(
         &self,
+        corrections: &[String],
         definition: &'d Definition,
         definitions: &'d [Definition],
     ) -> Vec<&'d str> {
@@ -111,7 +132,7 @@ impl Row {
             definition.inheritance_aware && (self.present("parentId") || self.present("parent"));
         definition.missing_create_fields(
             child,
-            |name| self.keys.contains_key(name),
+            |name| self.keys.contains_key(name) || corrections.iter().any(|field| field == name),
             |field| association_target(definitions, field),
         )
     }

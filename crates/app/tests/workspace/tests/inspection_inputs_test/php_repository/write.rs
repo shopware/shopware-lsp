@@ -98,6 +98,11 @@ fn literal_rows_of_a_create_need_every_required_field() {
                 "$this->items->create([['productNumber' => $id, 'parentId' => $id]], $context);",
                 String::new(),
             ),
+            // The correction of the misspelled key supplies the field.
+            (
+                "$this->items->create([['productNumbr' => $id]], $context);",
+                message("'coverId'"),
+            ),
             // An upsert inserts for certain only without an ID.
             (
                 "$this->items->upsert([['active' => true]], $context);",

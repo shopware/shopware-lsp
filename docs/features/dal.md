@@ -43,16 +43,37 @@ Computed paths, runtime properties and keys inside JSON fields are skipped.
 
 ## Writing
 
-`shopware.dal.missing-required-field` warns when a new record lacks required fields:
+Rows passed to `create()`, `upsert()` and `update()` of a repository are checked:
+
+| Rule | Reports |
+|---|---|
+| `shopware.dal.missing-required-field` | A new record without its required fields |
+| `shopware.dal.unknown-write-field` | A key the entity does not have. Shopware ignores it without an error |
+| `shopware.dal.invalid-write-value` | A value of the wrong type, which Shopware rejects |
+| `shopware.dal.deprecated-write-field` | A field that Shopware will remove, with its replacement. Only a hint while your extension supports versions without the replacement |
 
 ```php
 $taxRepository->create([['name' => $name]], $context);  // taxRate and position are missing
+
+$propertyGroupRepository->upsert([[
+    'id' => $id,
+    'sorting_type' => 'numeric',   // unknown: did you mean 'sortingType'?
+    'filterable' => 1,             // expects a boolean, got an integer
+]], $context);
 ```
 
-**Insert missing required fields** adds them. In VS Code, Tab moves through the values.
+**Insert missing required fields** adds them. In VS Code, Tab moves through the values. Other
+quick fixes correct a misspelled key, convert a literal such as `1` to `true`, and rename a
+deprecated field.
 
-- `upsert()` is checked only for rows without an ID, because one with an ID can be an update.
-- Rows in variables, spreads, computed keys and nested rows are skipped.
+- Rows in variables are skipped. Associated rows written in place are checked too, but not
+  for required fields.
+- Required fields are checked in `upsert()` only for rows without an ID, because one with an
+  ID can be an update. Rows with spreads or computed keys are skipped.
+- A value is reported only when every type it can have is wrong. Translated fields and fields
+  with their own serializer, such as prices and dates, are not checked.
+- Unknown names below `extensions` are not reported. They can belong to an extension that is
+  not installed.
 
 ## The main delivery and transaction of an order
 

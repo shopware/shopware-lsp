@@ -1,5 +1,6 @@
 //! One field path and the same live service and PHP inputs across providers.
 mod write;
+mod write_fields;
 
 use super::{TestClient, file_uri, json, write_file};
 use crate::tests::{support::workspace_server, twig_app_script_test::repository::fixture};
@@ -28,6 +29,16 @@ fn with_reader(config: &str, test: impl FnOnce(&TestClient, &str, &str)) {
 }
 
 fn with_reader_options(config: &str, options: Value, test: impl FnOnce(&TestClient, &str, &str)) {
+    with_project(config, options, |_| {}, test);
+}
+
+/// `prepare` adds files that are read when the server starts.
+fn with_project(
+    config: &str,
+    options: Value,
+    prepare: impl FnOnce(&std::path::Path),
+    test: impl FnOnce(&TestClient, &str, &str),
+) {
     let project = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let root = project.path();
@@ -47,6 +58,7 @@ class EntityRepository {
     if !config.is_empty() {
         write_file(root, services, config);
     }
+    prepare(root);
     let server = workspace_server(root, cache.path());
     let client = TestClient::start(&server);
     client.initialize(root, options);
