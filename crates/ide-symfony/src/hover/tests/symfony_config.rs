@@ -52,4 +52,26 @@ How it runs.
     let range = result.range.unwrap();
     assert_eq!((range.start.character, range.end.character), (5, 9));
     assert!(at("fast").is_none(), "a value");
+
+    for (uri, source, shown) in [
+        (
+            "file:///project/config/acme.php",
+            "<?php return ['acme' => ['mode' => 'fast']];",
+            true,
+        ),
+        (
+            "file:///project/src/Acme.php",
+            "<?php $container->prependExtensionConfig('acme', ['mode' => 'fast']);",
+            true,
+        ),
+        (
+            "file:///project/src/Acme.php",
+            "<?php return ['acme' => ['mode' => 'fast']];",
+            false,
+        ),
+    ] {
+        let document = TextDocument::new(uri, source, 1);
+        let request = request_at(document, source.find("mode").unwrap() + 1);
+        assert_eq!(hover(&provider, &request).is_some(), shown, "{source}");
+    }
 }

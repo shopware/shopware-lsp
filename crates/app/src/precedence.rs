@@ -228,6 +228,8 @@ pub const PRECEDENCE: Precedence = Precedence(&[
         &[
             // A literal DAL field path is more specific than PHP's string hover.
             "ide_shopware.DalHoverProvider",
+            // So is a literal option of a bundle.
+            "ide_symfony.SymfonyConfigHoverProvider",
             "phpsemantic.Provider",
             "ide_symfony_components.HttpClientHoverProvider",
             "ide_symfony.ConsoleHelperHoverProvider",

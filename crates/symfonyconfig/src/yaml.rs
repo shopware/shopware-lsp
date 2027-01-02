@@ -3,22 +3,12 @@
 use swlsp_parser_yaml::query as yaml;
 use swlsp_parser_yaml::syntax::{YAML_PAIR, YAML_SCALAR, YAML_SEQUENCE_ITEM};
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
-use swlsp_textutil::lowercase;
-use swlsp_uriutil::filepath;
 
-/// Keys from the root of a bundle downwards, `None` for an item of a list.
-/// `when@env` is left out.
-pub type KeyPath = Vec<Option<String>>;
-
-/// Whether `path` (or URI) is a YAML file below a `config` directory.
-pub fn is_config_file(path: &str) -> bool {
-    filepath::to_slash(path).contains("/config/")
-        && matches!(lowercase(filepath::ext(path)).as_str(), ".yaml" | ".yml")
-}
+use crate::cursor::{Cursor, KeyPath, PLACEHOLDER, Position, word_at};
 
 /// The option key at `node`: its keys, its own included, and its range
 /// without quotes.
-pub fn option_key_at(node: &SyntaxNode) -> Option<(KeyPath, TextRange)> {
+pub(crate) fn option_key_at(node: &SyntaxNode) -> Option<(KeyPath, TextRange)> {
     let key = node
         .ancestors()
         .find(|current| current.kind() == YAML_SCALAR)?;
@@ -60,39 +50,11 @@ fn unquoted(scalar: &SyntaxNode) -> TextRange {
     range
 }
 
-/// What is being typed at a position in a YAML file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cursor {
-    pub position: Position,
-    /// The keys that lead to the mapping, list or value.
-    pub path: KeyPath,
-    /// What is typed so far and what follows it, with its quotes.
-    pub range: TextRange,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Position {
-    /// A key of the mapping at the path.
-    Key {
-        /// The other keys of the mapping.
-        siblings: Vec<String>,
-        /// Whether a colon follows.
-        complete: bool,
-        /// Whether this starts an item of a list, which can be a value too.
-        /// The path ends with that item.
-        item: bool,
-    },
-    /// The value at the path.
-    Value,
-}
-
-const PLACEHOLDER: &str = "swlsp_cursor";
-
 /// Finds what is typed at `offset`. A key without its colon, or nothing at
 /// all on the line, has no place in the tree of the document yet. So the word
 /// is completed to a key or value in a copy, and the tree of that tells where
 /// it belongs.
-pub fn cursor_at(source: &str, offset: usize) -> Option<Cursor> {
+pub(crate) fn cursor_at(source: &str, offset: usize) -> Option<Cursor> {
     if !source.is_char_boundary(offset) {
         return None;
     }
@@ -141,30 +103,4 @@ pub fn cursor_at(source: &str, offset: usize) -> Option<Cursor> {
         },
         range,
     })
-}
-
-/// The word around `offset`, with the quotes around it.
-fn word_at(source: &str, offset: usize) -> (usize, usize) {
-    let part = |char: char| {
-        !char.is_whitespace() && !matches!(char, '"' | '\'' | ',' | '[' | ']' | '{' | '}' | ':')
-    };
-    let mut start = source[..offset]
-        .rfind(|char| !part(char))
-        .map_or(0, |index| {
-            index + source[index..].chars().next().map_or(1, char::len_utf8)
-        });
-    let mut end = source[offset..]
-        .find(|char| !part(char))
-        .map_or(source.len(), |index| offset + index);
-    if let Some(quote) = source[..start]
-        .chars()
-        .next_back()
-        .filter(|char| matches!(char, '"' | '\''))
-    {
-        start -= 1;
-        if source[end..].starts_with(quote) {
-            end += 1;
-        }
-    }
-    (start, end)
 }

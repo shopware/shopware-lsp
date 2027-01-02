@@ -5,20 +5,21 @@
 //! a chain gives the path of every option in it, and the calls made on the
 //! node describe it. Sections built by another method are followed through
 //! `append($this->section())` or through the parameter that receives the root
-//! node.
+//! node. Closures held by a variable work like methods.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use swlsp_parser_php::query as php;
 use swlsp_parser_php::syntax::{
-    PHP_ARROW_FUNCTION, PHP_ASSIGNMENT_EXPRESSION, PHP_CLOSURE, PHP_FOREACH_STATEMENT,
-    PHP_MEMBER_CALL, PHP_OBJECT_CREATION, PHP_PARENTHESIZED, PHP_STRING, PHP_VARIABLE,
+    PHP_ARROW_FUNCTION, PHP_ASSIGNMENT_EXPRESSION, PHP_BINARY_EXPRESSION, PHP_CLOSURE,
+    PHP_FOREACH_STATEMENT, PHP_FUNCTION_CALL, PHP_MEMBER_CALL, PHP_OBJECT_CREATION,
+    PHP_PARENTHESIZED, PHP_STRING, PHP_VARIABLE,
 };
 use swlsp_php::NameResolver;
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange};
 use swlsp_textutil::lowercase;
 
-use crate::expression::{Expressions, static_text};
+use crate::expression::{Expressions, file_path, static_text};
 use crate::option::{ANY_KEY, ConfigOption, Deprecation, NodeKind, OptionDefault};
 
 /// How many variables, parameters and sections are followed for one option.
@@ -36,39 +37,63 @@ enum Frame {
 
 /// The key of a node and where it is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Name {
-    key: String,
-    range: TextRange,
+pub(crate) struct Name {
+    pub key: String,
+    pub range: TextRange,
 }
 
 type Cursor = Vec<Frame>;
 
-/// Every option below the roots of `class`, sorted by path.
-pub(crate) fn options(class: &SyntaxNode, resolver: &NameResolver) -> Vec<ConfigOption> {
+/// The parameter that receives the builder of the whole tree, which has no
+/// name of its own there.
+#[derive(Clone, Debug)]
+pub(crate) struct Configurator {
+    pub function: SyntaxNode,
+    pub position: usize,
+    pub root: Name,
+}
+
+/// What a class or a definition file declares.
+pub(crate) struct Declarations {
+    /// Every option below the roots, sorted by path.
+    pub options: Vec<ConfigOption>,
+    /// The files named in `$definition->import()`, `None` when computed.
+    pub imports: Vec<Option<String>>,
+}
+
+/// Reads the trees built in `scope`, a class or a whole file at `file`.
+pub(crate) fn declarations(
+    scope: &SyntaxNode,
+    resolver: &NameResolver,
+    configurator: Option<Configurator>,
+    file: &str,
+) -> Declarations {
     let mut tree = Tree {
-        expressions: Expressions::new(class, resolver),
+        expressions: Expressions::new(scope, resolver),
+        configurator,
         sections: HashMap::new(),
         parameters: HashMap::new(),
-        own_calls: own_calls(class),
+        functions: Functions::new(scope),
         singulars: Vec::new(),
         open: Vec::new(),
         extra_keys: Vec::new(),
-        methods: php::methods(class)
-            .iter()
-            .map(|method| lowercase(&php::method_name(method)))
-            .collect(),
         options: HashMap::new(),
     };
-    for call in php::calls(class, &[]) {
+    for creation in php::object_creations(scope, &[]) {
+        tree.declare_section(&creation);
+    }
+    let calls = php::calls(scope, &[]);
+    for call in &calls {
         // A chain is replayed once, from its outermost call.
-        if call.kind() == PHP_MEMBER_CALL && !is_receiver(&call) {
-            tree.replay(&call);
+        if call.kind() == PHP_MEMBER_CALL && !is_receiver(call) {
+            tree.replay(call);
         }
     }
-    // Which methods build sections is known only now.
-    for call in php::calls(class, &[]) {
-        tree.find_hidden_options(&call);
+    // Which functions build sections is known only now.
+    for call in &calls {
+        tree.find_hidden_options(call);
     }
+    let imports = tree.imports(&calls, file);
     for path in tree.open {
         if let Some(option) = tree.options.get_mut(&path) {
             option.open = true;
@@ -87,7 +112,10 @@ pub(crate) fn options(class: &SyntaxNode, resolver: &NameResolver) -> Vec<Config
     let mut result: Vec<ConfigOption> = tree.options.into_values().collect();
     result.sort_by(|left, right| left.path.cmp(&right.path));
     fill_replacements(&mut result);
-    result
+    Declarations {
+        options: result,
+        imports,
+    }
 }
 
 /// Whether `call` is made on `$this`.
@@ -102,6 +130,27 @@ fn is_closure(function: &SyntaxNode) -> bool {
     matches!(function.kind(), PHP_CLOSURE | PHP_ARROW_FUNCTION)
 }
 
+/// Whether the closure keeps the whole value under another name, as in
+/// `$services = $value['services'] ?? $value`.
+fn takes_whole_value(closure: &SyntaxNode) -> bool {
+    let Some(parameter) = php::parameters(closure)
+        .next()
+        .filter(|_| is_closure(closure))
+    else {
+        return false;
+    };
+    let name = php::parameter_name(&parameter);
+    php::nodes(closure, &[PHP_VARIABLE]).iter().any(|variable| {
+        php::variable_key(variable) == name
+            && variable.parent().is_some_and(|parent| {
+                parent.children().next().as_ref() != Some(variable)
+                    && (parent.kind() == PHP_ASSIGNMENT_EXPRESSION
+                        || (parent.kind() == PHP_BINARY_EXPRESSION
+                            && php::expression_operator(&parent) == "??"))
+            })
+    })
+}
+
 /// Whether `call` is what another call of the same chain is made on.
 fn is_receiver(call: &SyntaxNode) -> bool {
     call.parent().is_some_and(|parent| {
@@ -111,20 +160,18 @@ fn is_receiver(call: &SyntaxNode) -> bool {
 
 struct Tree<'a> {
     expressions: Expressions<'a>,
-    /// Where the section a method builds is appended, by method name.
-    sections: HashMap<String, Vec<Cursor>>,
-    /// Where the callers pass a parameter from, by method name and position.
-    parameters: HashMap<(String, usize), Vec<Cursor>>,
-    /// The `$this->method()` calls, by lowercase method name.
-    own_calls: HashMap<String, Vec<SyntaxNode>>,
+    configurator: Option<Configurator>,
+    /// Where the section a function builds is appended.
+    sections: HashMap<TextRange, Vec<Cursor>>,
+    /// Where the callers pass a parameter from, by function and position.
+    parameters: HashMap<(TextRange, usize), Vec<Cursor>>,
+    functions: Functions,
     /// The singular names given to options.
     singulars: Vec<(Vec<String>, String)>,
     /// The options that may have more below them than was found.
     open: Vec<Vec<String>>,
     /// Keys accepted below options that are no options themselves.
     extra_keys: Vec<(Vec<String>, Vec<String>)>,
-    /// The lowercase names of the methods of the class.
-    methods: HashSet<String>,
     options: HashMap<Vec<String>, ConfigOption>,
 }
 
@@ -150,6 +197,39 @@ impl Tree<'_> {
                 self.declare(cursor, &method, call);
             }
         }
+    }
+
+    /// Records the node that `new ArrayNodeDefinition('name')` builds.
+    fn declare_section(&mut self, creation: &SyntaxNode) {
+        let class = php::object_class_name(creation);
+        let class = class.rsplit('\\').next().unwrap_or_default();
+        let Some(kind) = class.strip_suffix("NodeDefinition") else {
+            return;
+        };
+        let kind = NodeKind::from_name(&lowercase(kind));
+        for cursor in self.section_cursors(creation, 0) {
+            if let Some((path, range)) = path(&cursor) {
+                self.option(path, kind.clone(), range);
+            }
+        }
+    }
+
+    /// The files that `$definition->import()` reads.
+    fn imports(&mut self, calls: &[SyntaxNode], file: &str) -> Vec<Option<String>> {
+        let mut result = Vec::new();
+        for call in calls {
+            if call.kind() == PHP_MEMBER_CALL
+                && method_name(call) == "import"
+                && let Some(receiver) = php::call_receiver(call)
+                && !self.cursors(&receiver, 0).is_empty()
+            {
+                result.push(
+                    php::argument_expression(call, 0)
+                        .and_then(|resource| file_path(&resource, file)),
+                );
+            }
+        }
+        result
     }
 
     /// Records the node that `call` just entered.
@@ -197,19 +277,30 @@ impl Tree<'_> {
     /// Finds nodes that code outside of this class may add options to.
     fn find_hidden_options(&mut self, call: &SyntaxNode) {
         let method = lowercase(&php::call_method_name(call));
-        let own = is_own_call(call) && self.methods.contains(&method);
+        let own = self.functions.called_by(call).is_some();
         // Older bundles look for the methods of `TreeBuilder` like this.
         let checks = php::call_name(call).trim_start_matches('\\') == "method_exists";
         if own || checks {
             return;
         }
         if call.kind() == PHP_MEMBER_CALL && method == "append" {
+            let Some(receiver) = php::call_receiver(call) else {
+                return;
+            };
+            let cursors = self.cursors(&receiver, 0);
             let known = php::argument_expression(call, 0).is_some_and(|section| {
-                is_own_call(&section) && self.sections.contains_key(&method_name(&section))
+                match self.functions.called_by(&section) {
+                    Some(function) => self.sections.contains_key(&function.text_range()),
+                    None => self.cursors(&section, 0).iter().any(|section| {
+                        cursors.iter().any(|cursor| {
+                            section.len() > cursor.len() && section.starts_with(cursor)
+                        })
+                    }),
+                }
             });
-            if !known && let Some(receiver) = php::call_receiver(call) {
-                for cursor in self.cursors(&receiver, 0) {
-                    self.open_at(&cursor);
+            if !known {
+                for cursor in &cursors {
+                    self.open_at(cursor);
                 }
             }
             return;
@@ -236,8 +327,11 @@ impl Tree<'_> {
                 "ifstring" | "ifnull" | "casttoarray" => return,
                 _ => {}
             }
-            // Loops and array functions can accept any key.
-            let computed = !php::nodes(call, &[PHP_FOREACH_STATEMENT]).is_empty()
+            // Loops, array functions and code elsewhere can accept any key.
+            let computed = php::arguments(call)
+                .filter_map(|argument| argument.children().last())
+                .any(|argument| argument.kind() == PHP_VARIABLE || takes_whole_value(&argument))
+                || !php::nodes(call, &[PHP_FOREACH_STATEMENT]).is_empty()
                 || php::arguments(call)
                     .flat_map(|argument| php::calls(&argument, &[]))
                     .any(|call| {
@@ -410,25 +504,29 @@ impl Tree<'_> {
         }
         let position = php::parameters(function)
             .position(|parameter| php::parameter_name(&parameter).strip_prefix('$') == Some(name));
-        if is_closure(function) {
-            // A parameter can be anything, the others come from outside.
+        let Some(position) = position else {
+            // Only closures see the variables outside.
             let outside = function
                 .parent()
-                .filter(|_| position.is_none())
+                .filter(|_| is_closure(function))
                 .and_then(|parent| php::function_like_at(&parent));
             return outside.map_or_else(Vec::new, |outside| {
                 self.named_cursors(name, function, &outside, depth + 1)
             });
-        }
-        let Some(position) = position else {
-            return Vec::new();
         };
-        let key = (lowercase(&php::method_name(function)), position);
+        if let Some(configurator) = &self.configurator
+            && configurator.function == *function
+            && configurator.position == position
+        {
+            return vec![vec![Frame::Node(Some(configurator.root.clone()))]];
+        }
+        let key = (function.text_range(), position);
         if let Some(known) = self.parameters.get(&key) {
             return known.clone();
         }
         let arguments: Vec<SyntaxNode> = self
-            .calls_of(&key.0)
+            .functions
+            .calls_of(function)
             .iter()
             .filter_map(|call| php::argument_expression(call, position))
             .collect();
@@ -452,40 +550,133 @@ impl Tree<'_> {
         } else {
             return Vec::new();
         };
-        let Some(function) =
-            php::function_like_at(creation).filter(|function| !is_closure(function))
-        else {
+        if let Some(node) = &node {
+            let parents = appended_to(creation);
+            if !parents.is_empty() {
+                return self.sections_below(&parents, node, depth);
+            }
+        }
+        let Some(function) = php::function_like_at(creation) else {
             return Vec::new();
         };
-        let method = lowercase(&php::method_name(&function));
-        if method == "getconfigtreebuilder" {
+        if php::method_name(&function).eq_ignore_ascii_case("getConfigTreeBuilder") {
             // Without a name, the legacy `root('name')` follows.
             return vec![node.into_iter().collect()];
         }
         let Some(node) = node else {
             return Vec::new();
         };
-        if !self.sections.contains_key(&method) {
+        let key = function.text_range();
+        if !self.sections.contains_key(&key) {
             let parents: Vec<SyntaxNode> = self
-                .calls_of(&method)
+                .functions
+                .calls_of(&function)
                 .iter()
-                .filter_map(appended_to)
+                .flat_map(appended_to)
                 .collect();
+            if parents.is_empty() && is_closure(&function) {
+                return Vec::new();
+            }
             let cursors = parents
                 .iter()
                 .flat_map(|parent| self.cursors(parent, depth + 1))
                 .collect();
-            self.sections.insert(method.clone(), cursors);
+            self.sections.insert(key, cursors);
         }
-        self.sections[&method]
+        self.sections[&key]
             .iter()
             .map(|parent| parent.iter().cloned().chain([node.clone()]).collect())
             .collect()
     }
 
-    fn calls_of(&self, method: &str) -> &[SyntaxNode] {
-        self.own_calls.get(method).map_or(&[], Vec::as_slice)
+    fn sections_below(
+        &mut self,
+        parents: &[SyntaxNode],
+        node: &Frame,
+        depth: usize,
+    ) -> Vec<Cursor> {
+        parents
+            .iter()
+            .flat_map(|parent| self.cursors(parent, depth + 1))
+            .map(|parent| parent.into_iter().chain([node.clone()]).collect())
+            .collect()
     }
+}
+
+/// The methods of a class and the closures held by variables, with the calls
+/// made to them.
+struct Functions {
+    /// By lowercase name.
+    methods: HashMap<String, SyntaxNode>,
+    /// By the name of the variable.
+    closures: Vec<(String, SyntaxNode)>,
+    calls: HashMap<TextRange, Vec<SyntaxNode>>,
+}
+
+impl Functions {
+    fn new(scope: &SyntaxNode) -> Self {
+        let mut result = Self {
+            methods: php::methods(scope)
+                .into_iter()
+                .map(|method| (lowercase(&php::method_name(&method)), method))
+                .collect(),
+            closures: php::nodes(scope, &[PHP_CLOSURE, PHP_ARROW_FUNCTION])
+                .into_iter()
+                .filter_map(|closure| Some((assigned_to(&closure)?, closure)))
+                .collect(),
+            calls: HashMap::new(),
+        };
+        for call in php::calls(scope, &[]) {
+            if let Some(function) = result.called_by(&call) {
+                let range = function.text_range();
+                result.calls.entry(range).or_default().push(call);
+            }
+        }
+        result
+    }
+
+    /// The function that `call` runs.
+    fn called_by(&self, call: &SyntaxNode) -> Option<&SyntaxNode> {
+        if is_own_call(call) {
+            return self.methods.get(&method_name(call));
+        }
+        if call.kind() != PHP_FUNCTION_CALL {
+            return None;
+        }
+        let variable = call
+            .children()
+            .next()
+            .filter(|callee| callee.kind() == PHP_VARIABLE)?;
+        let name = php::variable_name(&variable);
+        self.closures
+            .iter()
+            .rfind(|(variable, closure)| {
+                *variable == name
+                    && closure.text_range().end() <= call.text_range().start()
+                    && closure
+                        .parent()
+                        .and_then(|parent| php::function_like_at(&parent))
+                        .is_some_and(|outside| {
+                            outside.text_range().contains_range(call.text_range())
+                        })
+            })
+            .map(|(_, closure)| closure)
+    }
+
+    fn calls_of(&self, function: &SyntaxNode) -> &[SyntaxNode] {
+        self.calls
+            .get(&function.text_range())
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The variable that `expression` is assigned to.
+fn assigned_to(expression: &SyntaxNode) -> Option<String> {
+    let assignment = expression
+        .parent()
+        .filter(|parent| parent.kind() == PHP_ASSIGNMENT_EXPRESSION)?;
+    let target = assignment.children().next()?;
+    (target.kind() == PHP_VARIABLE && target != *expression).then(|| php::variable_name(&target))
 }
 
 fn default(value: OptionDefault) -> Box<dyn FnOnce(&mut ConfigOption)> {
@@ -515,6 +706,10 @@ fn split_chain(expression: &SyntaxNode) -> Option<(SyntaxNode, Vec<SyntaxNode>)>
 fn method_name(call: &SyntaxNode) -> String {
     let name = lowercase(&php::call_method_name(call));
     if name.contains(['$', '(']) {
+        // `->{$new ? 'stringPrototype' : 'scalarPrototype'}()`
+        if name.contains("prototype'") {
+            return "variableprototype".to_owned();
+        }
         return String::new();
     }
     name
@@ -525,7 +720,7 @@ fn advance(cursor: &mut Cursor, method: &str, call: &SyntaxNode) -> bool {
     match method {
         "children" | "validate" | "beforenormalization" => cursor.push(Frame::Builder),
         "end" => return cursor.pop().is_some() && !cursor.is_empty(),
-        "getrootnode" | "getnode" => {}
+        "getrootnode" | "rootnode" | "getnode" => {}
         // The builder of older Symfony versions has no name of its own.
         "root" if cursor.is_empty() => cursor.push(Frame::Node(literal_name(call))),
         "root" => {}
@@ -552,7 +747,7 @@ fn node_kind(method: &str, call: &SyntaxNode) -> Option<NodeKind> {
     if method.is_empty() {
         return Some(NodeKind::Variable);
     }
-    if matches!(method, "getrootnode" | "root") {
+    if matches!(method, "getrootnode" | "rootnode" | "root") {
         return Some(NodeKind::Array);
     }
     if method == "prototype" {
@@ -595,24 +790,48 @@ fn literal_name(call: &SyntaxNode) -> Option<Name> {
     })
 }
 
-/// What the section built by the call `section` is appended to.
-fn appended_to(section: &SyntaxNode) -> Option<SyntaxNode> {
-    let append = section.parent().and_then(|parent| php::call_at(&parent))?;
-    let appended = php::argument_expression(&append, 0)?;
-    (php::call_method_name(&append).eq_ignore_ascii_case("append")
-        && appended.text_range() == section.text_range())
-    .then(|| php::call_receiver(&append))
-    .flatten()
+/// What the chain that starts with `section` is appended to, at once or
+/// through a variable.
+fn appended_to(section: &SyntaxNode) -> Vec<SyntaxNode> {
+    let mut chain = section.clone();
+    while let Some(parent) = chain.parent().filter(|parent| {
+        parent.kind() == PHP_PARENTHESIZED
+            || (parent.kind() == PHP_MEMBER_CALL
+                && php::call_receiver(parent).as_ref() == Some(&chain))
+    }) {
+        chain = parent;
+    }
+    if let Some(receiver) = chain
+        .parent()
+        .and_then(|parent| php::call_at(&parent))
+        .and_then(|call| append_receiver(&call, |section| *section == chain))
+    {
+        return vec![receiver];
+    }
+    let (Some(name), Some(function)) = (assigned_to(&chain), php::function_like_at(&chain)) else {
+        return Vec::new();
+    };
+    php::calls(&function, &[])
+        .iter()
+        .filter(|call| call.text_range().start() >= chain.text_range().end())
+        .filter_map(|call| {
+            append_receiver(call, |section| {
+                section.kind() == PHP_VARIABLE && php::variable_name(section) == name
+            })
+        })
+        .collect()
 }
 
-fn own_calls(class: &SyntaxNode) -> HashMap<String, Vec<SyntaxNode>> {
-    let mut result: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
-    for call in php::calls(class, &[]) {
-        if is_own_call(&call) {
-            result.entry(method_name(&call)).or_default().push(call);
-        }
-    }
-    result
+/// What `call` appends a section to, when `matches` accepts the section.
+fn append_receiver(
+    call: &SyntaxNode,
+    matches: impl FnOnce(&SyntaxNode) -> bool,
+) -> Option<SyntaxNode> {
+    (call.kind() == PHP_MEMBER_CALL
+        && php::call_method_name(call).eq_ignore_ascii_case("append")
+        && php::argument_expression(call, 0).is_some_and(|section| matches(&section)))
+    .then(|| php::call_receiver(call))
+    .flatten()
 }
 
 fn deprecation(call: &SyntaxNode) -> Option<Deprecation> {

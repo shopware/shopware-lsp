@@ -160,6 +160,19 @@ class Child extends Base {
 }
 
 #[test]
+fn no_symbol_stands_for_what_a_closure_contains() {
+    let temp = tempfile::tempdir().unwrap();
+    let idx = PhpIndex::open(temp.path(), None).unwrap();
+    let source = "<?php $run = static function (): void { call('text'); };";
+    let parsed = swlsp_parser_php::parse(source);
+    let document = idx.analyze_tree("/project/run.php", 1, &parsed.tree);
+    let snapshot = idx.semantic_snapshot().with_document(&document);
+    let text = source.find("text").unwrap() as u32;
+    assert!(symbol_at(&document, &snapshot, text).is_none());
+    idx.close().unwrap();
+}
+
+#[test]
 fn name_resolver_uses_namespace_and_imports() {
     let source = "<?php\nnamespace App;\nuse Vendor\\Lib\\Thing as Alias;\nuse Vendor\\{Other};\n";
     let root = swlsp_parser_php::root(source);

@@ -1,5 +1,5 @@
-//! Symfony configuration: the root names in PHP and YAML, and the options and
-//! their values in YAML.
+//! Symfony configuration in YAML and PHP: the root names, and the options and
+//! their values.
 
 use std::sync::Arc;
 
@@ -7,8 +7,8 @@ use swlsp_lsp::{CompletionProvider, CompletionRequest, Context};
 use swlsp_lsp_protocol::{self as protocol, CompletionItemKind};
 use swlsp_php::PhpIndex;
 use swlsp_symfonyconfig::{
-    ConfigOption, Cursor, Index, NodeKind, OptionDefault, Position, cursor_at, is_config_file,
-    option_markdown, same_key,
+    ConfigOption, Cursor, DeclaredOption, Index, NodeKind, OptionDefault, Position, cursor_at,
+    is_config_file, option_markdown, php_literal, same_key,
 };
 
 use super::{item, markdown, strings};
@@ -52,19 +52,36 @@ impl SymfonyConfigCompletionProvider {
             .collect()
     }
 
-    fn yaml_items(&self, request: &CompletionRequest) -> Vec<protocol::CompletionItem> {
+    fn items(&self, path: &str, request: &CompletionRequest) -> Vec<protocol::CompletionItem> {
         let (Some(offset), Some(line_index)) = (request_offset(request), request.line_index())
         else {
             return Vec::new();
         };
         let source = request.source();
-        let Some(cursor) = cursor_at(source, offset as usize) else {
+        let Some(cursor) = cursor_at(path, source, offset as usize) else {
             return Vec::new();
         };
-        let mut items = match &cursor.position {
+        let language = if is_yaml_file(path) {
+            Language::Yaml
+        } else {
+            Language::Php
+        };
+        let typed = match &cursor.position {
             Position::Key {
                 siblings, complete, ..
-            } if cursor.path.is_empty() => {
+            } => Some((siblings, *complete)),
+            Position::Entry { siblings } => Some((siblings, false)),
+            Position::Value | Position::Root => None,
+        };
+        let mut items = match typed {
+            _ if cursor.position == Position::Root => {
+                let mut items = self.root_items();
+                for item in &mut items {
+                    item.insert_text = language.key(&item.label, true, false);
+                }
+                items
+            }
+            Some((siblings, complete)) if cursor.path.is_empty() => {
                 let mut items = self.root_items();
                 items.extend(
                     BUILT_IN_KEYS
@@ -72,14 +89,12 @@ impl SymfonyConfigCompletionProvider {
                         .map(|(name, detail)| item(*name, CompletionItemKind::KEYWORD, *detail)),
                 );
                 items.retain(|item| !siblings.contains(&item.label));
-                if !complete {
-                    for item in &mut items {
-                        item.insert_text = format!("{}:", item.label);
-                    }
+                for item in &mut items {
+                    item.insert_text = language.key(&item.label, complete, true);
                 }
                 items
             }
-            _ => self.option_items(&cursor),
+            _ => self.option_items(&cursor, language),
         };
         // The range covers the quotes around the word, which editors compare
         // with the filter text.
@@ -103,7 +118,7 @@ impl SymfonyConfigCompletionProvider {
         items
     }
 
-    fn option_items(&self, cursor: &Cursor) -> Vec<protocol::CompletionItem> {
+    fn option_items(&self, cursor: &Cursor, language: Language) -> Vec<protocol::CompletionItem> {
         let Some(Some(root)) = cursor.path.first() else {
             return Vec::new();
         };
@@ -113,26 +128,32 @@ impl SymfonyConfigCompletionProvider {
         let Some(parent) = options.find(&cursor.path) else {
             return Vec::new();
         };
-        let Position::Key {
-            siblings,
-            complete,
-            item,
-        } = &cursor.position
-        else {
-            return self.value_items(parent.option);
+        let (siblings, complete, value) = match &cursor.position {
+            Position::Value | Position::Root => return self.value_items(parent.option, language),
+            Position::Key {
+                siblings,
+                complete,
+                item,
+            } => (siblings, *complete, item.then_some(parent)),
+            Position::Entry { siblings } => (siblings, false, parent.entry()),
         };
         let mut items: Vec<_> = parent
             .children()
             .filter(|child| !siblings.iter().any(|key| same_key(key, child.name())))
-            .map(|child| self.key_item(child, *complete))
+            .map(|child| self.key_item(child, complete, language))
             .collect();
-        if *item {
-            items.extend(self.value_items(parent.option));
+        if let Some(DeclaredOption { option, .. }) = value {
+            items.extend(self.value_items(option, language));
         }
         items
     }
 
-    fn key_item(&self, option: &ConfigOption, complete: bool) -> protocol::CompletionItem {
+    fn key_item(
+        &self,
+        option: &ConfigOption,
+        complete: bool,
+        language: Language,
+    ) -> protocol::CompletionItem {
         let mut detail = option.kind.as_str().to_owned();
         if option.required {
             detail.push_str(" · required");
@@ -141,14 +162,9 @@ impl SymfonyConfigCompletionProvider {
             detail.push_str(" · default ");
             detail.push_str(default.as_str());
         }
-        let colon = match option.kind {
-            _ if complete => "",
-            NodeKind::Array => ":",
-            _ => ": ",
-        };
         let documentation = option_markdown(option, &option.yaml_values(self.php.as_ref()));
         protocol::CompletionItem {
-            insert_text: format!("{}{colon}", option.name()),
+            insert_text: language.key(option.name(), complete, option.kind == NodeKind::Array),
             deprecated: option.deprecation.is_some(),
             // Deprecated options come last.
             sort_text: format!(
@@ -161,7 +177,11 @@ impl SymfonyConfigCompletionProvider {
         }
     }
 
-    fn value_items(&self, option: &ConfigOption) -> Vec<protocol::CompletionItem> {
+    fn value_items(
+        &self,
+        option: &ConfigOption,
+        language: Language,
+    ) -> Vec<protocol::CompletionItem> {
         let default = match &option.default {
             Some(OptionDefault::Yaml(value)) => Some(value),
             _ => None,
@@ -183,10 +203,38 @@ impl SymfonyConfigCompletionProvider {
                 protocol::CompletionItem {
                     // The default comes first.
                     sort_text: format!("{}{value}", i32::from(!is_default)),
-                    ..item(value, CompletionItemKind::VALUE, detail)
+                    ..item(language.value(value), CompletionItemKind::VALUE, detail)
                 }
             })
             .collect()
+    }
+}
+
+/// How keys and values are written.
+#[derive(Clone, Copy)]
+enum Language {
+    Yaml,
+    Php,
+}
+
+impl Language {
+    /// The key with what comes before its value, unless that is there
+    /// (`complete`). `nested` tells that a mapping or list follows.
+    fn key(self, name: &str, complete: bool, nested: bool) -> String {
+        match self {
+            Self::Yaml if complete => name.to_owned(),
+            Self::Yaml if nested => format!("{name}:"),
+            Self::Yaml => format!("{name}: "),
+            Self::Php if complete => format!("'{name}'"),
+            Self::Php => format!("'{name}' => "),
+        }
+    }
+
+    fn value(self, yaml: String) -> String {
+        match self {
+            Self::Yaml => yaml,
+            Self::Php => php_literal(&yaml),
+        }
     }
 }
 
@@ -196,7 +244,7 @@ pub(crate) fn completes_option(index: &Index, path: &str, source: &str, offset: 
     if !is_config_file(path) {
         return false;
     }
-    let Some(cursor) = cursor_at(source, offset) else {
+    let Some(cursor) = cursor_at(path, source, offset) else {
         return false;
     };
     let Some(Some(root)) = cursor.path.first() else {
@@ -220,19 +268,7 @@ impl CompletionProvider for SymfonyConfigCompletionProvider {
         let Ok(path) = swlsp_uriutil::path(&request.params.text_document.uri) else {
             return Vec::new();
         };
-        let mut items = if is_config_file(&path) {
-            self.yaml_items(request)
-        } else if !is_yaml_file(&path)
-            && swlsp_uriutil::filepath::to_slash(&path).contains("/config/")
-            && request
-                .node
-                .as_ref()
-                .is_some_and(|node| swlsp_symfonyconfig::root_reference_at(node).is_some())
-        {
-            self.root_items()
-        } else {
-            Vec::new()
-        };
+        let mut items = self.items(&path, request);
         sort_completion_items(&mut items);
         items
     }
