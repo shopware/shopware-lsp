@@ -11,9 +11,10 @@ use swlsp_parser_php::query;
 use swlsp_parser_php::syntax::*;
 use swlsp_php_resolver::{ImportKind, NameContext, parse_use_declaration};
 use swlsp_php_semantic::{
-    Confidence, ConstantArrayItem, ConstantReturn, Document, Flags, ImportTable, LiteralReturn,
-    NodeId, Parameter, Scope, ScopeId, ScopeKind, Str, Symbol, SymbolId, SymbolKind, TypeFact,
-    TypeSource, Visibility, attribute_named, new_symbol_id, node_identity,
+    Confidence, ConstantArrayItem, ConstantReturn, Document, DocumentedConstant, Flags,
+    ImportTable, LiteralReturn, NodeId, Parameter, Scope, ScopeId, ScopeKind, Str, Symbol,
+    SymbolId, SymbolKind, TypeFact, TypeSource, Visibility, attribute_named, new_symbol_id,
+    node_identity,
 };
 use swlsp_php_types::{Kind as TypeKind, Type};
 use swlsp_syntax::rowan::NodeOrToken;
@@ -580,6 +581,16 @@ impl<'s> Builder<'s> {
             bind_assertions(&documentation.assertions, context, &doc_templates),
             literal_returns,
             constant_returns,
+        );
+        symbol.set_documented_constants(
+            documentation
+                .return_constants
+                .iter()
+                .map(|constant| DocumentedConstant {
+                    receiver: constant_receiver(&constant.class, context),
+                    name: Str::from(constant.name.as_str()),
+                })
+                .collect(),
         );
         let symbol_id = symbol.id.clone();
         let symbol_index = self.add_symbol(parent_scope, symbol);
@@ -1229,18 +1240,22 @@ fn return_metadata(
         if receiver.is_empty() || name.is_empty() || eq_ignore_case(name, "class") {
             continue;
         }
-        let lower = lowercase(receiver);
-        let receiver = match lower.as_str() {
-            "self" | "static" | "parent" => lower,
-            _ => context.resolve_class(receiver),
-        };
         constant_result.push(ConstantReturn {
-            receiver: Str::from(receiver),
+            receiver: constant_receiver(receiver, context),
             name: Str::from(name),
             range: value.trimmed(),
         });
     }
     (literal_result, constant_result)
+}
+
+/// The resolved class of a constant, keeping `self`, `static` and `parent`.
+fn constant_receiver(receiver: &str, context: &NameContext) -> Str {
+    let lower = lowercase(receiver);
+    Str::from(match lower.as_str() {
+        "self" | "static" | "parent" => lower,
+        _ => context.resolve_class(receiver),
+    })
 }
 
 fn resolve_native_type(value: &Type, source: &str, context: &NameContext) -> Type {

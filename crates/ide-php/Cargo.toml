@@ -19,6 +19,7 @@ swlsp-parser-json = { path = "../parser-json" }
 swlsp-parser-php = { path = "../parser-php" }
 swlsp-php-format = { path = "../php-format" }
 swlsp-php-imports = { path = "../php-imports" }
+swlsp-php-literal = { path = "../php-literal" }
 swlsp-php-refactoring = { path = "../php-refactoring" }
 swlsp-php-project = { path = "../php-project" }
 swlsp-php-rewrite = { path = "../php-rewrite" }

@@ -24,6 +24,8 @@ pub struct Document {
     pub params: BTreeMap<String, Type>,
     pub param_tags: BTreeMap<String, Vec<String>>,
     pub return_type: Type,
+    /// The class constants the return type names, such as `self::STATUS_*`.
+    pub return_constants: Vec<ConstantPattern>,
     pub vars: BTreeMap<String, Type>,
     pub properties: Vec<Property>,
     pub methods: Vec<Method>,
@@ -42,6 +44,13 @@ pub struct Document {
     pub is_final: bool,
     /// `@abstract` on a declaration that is not abstract yet.
     pub is_abstract: bool,
+}
+
+/// A class constant in a PHPDoc type. `name` may contain one `*`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConstantPattern {
+    pub class: String,
+    pub name: String,
 }
 
 /// A PHPStan/Psalm type alias imported from another class-like declaration.
@@ -137,6 +146,10 @@ fn apply_tag(document: &mut Document, tag: &str, value: &str) {
         "@return" | "@phpstan-return" | "@psalm-return" => {
             let (type_text, _) = split_type_and_description(value);
             document.return_type = parse_type(type_text);
+            let constants = constant_patterns(type_text);
+            if !constants.is_empty() {
+                document.return_constants = constants;
+            }
         }
         "@var" | "@phpstan-var" | "@psalm-var" => {
             let (type_text, name, _) = split_type_and_variable(value);
@@ -227,6 +240,30 @@ fn apply_tag(document: &mut Document, tag: &str, value: &str) {
         "@abstract" => document.is_abstract = true,
         _ => {}
     }
+}
+
+/// The class constants among the members of a plain union. Constants nested
+/// in arrays, shapes or conditional types do not describe the value itself.
+fn constant_patterns(source: &str) -> Vec<ConstantPattern> {
+    if !source.contains("::") || source.contains(['(', '<', '{', '[', '&', '"', '\'']) {
+        return Vec::new();
+    }
+    source
+        .trim()
+        .trim_start_matches('?')
+        .split('|')
+        .filter_map(|member| {
+            let (class, name) = member.trim().split_once("::")?;
+            let valid = !class.is_empty()
+                && !name.is_empty()
+                && !eq_ignore_case(name, "class")
+                && name.matches('*').count() <= 1;
+            valid.then(|| ConstantPattern {
+                class: class.to_owned(),
+                name: name.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn parse_type_import(source: &str) -> Option<(String, TypeImport)> {

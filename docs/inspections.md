@@ -20,6 +20,7 @@ SHOPWARE_LSP_UPDATE_REFERENCE=1 cargo test -p swlsp-app inspection_reference -->
 |---|---|---|
 | [`php.imports`](#phpimports) | php | 1 |
 | [`php.semantic`](#phpsemantic) | php | 18 |
+| [`php.use_constant`](#phpuse_constant) | php | 1 |
 | [`php.useless_variable`](#phpuseless_variable) | php | 1 |
 | [`scss.css_variable`](#scsscss_variable) | scss | 1 |
 | [`scss.extend`](#scssextend) | scss | 1 |
@@ -247,6 +248,22 @@ Languages: php. Domain: `php`.
 
 - Fix: Use a public method or accessor of the class, or widen the member's visibility if the class is yours.
 - Exceptions: Not reported for classes with a matching magic method, and for Closure::bind scopes.
+
+## `php.use_constant`
+
+Suggests class constants for literals compared with a method's result.
+
+Languages: php. Domain: `php`.
+
+| Code | Default severity | Enabled by default |
+|---|---|---|
+| `php.useConstant` | hint | yes |
+
+### Rule `php.useConstant`
+
+- Fix: Compare with the constant instead of its value. The quick fix writes the constant and imports its class.
+- Exceptions: Checked are ===, !==, ==, !=, match arms, switch cases, in_array() with a literal list and PHPUnit's assertSame(), assertEquals() and their negations. The constants of a method come from its PHPDoc (@return self::STATUS_*), from expectedReturnValues() in .phpstorm.meta.php, from return statements such as return self::NAME, and from a built-in list for HTTP status codes and request methods. Return statements are ignored in assertions, where the literal is the expected value of the constant. Not reported: ranges such as >= 400, a value that several constants share, and deprecated or inaccessible constants.
+- Opt out: Disable diagnostics.rules.php.useConstant.
 
 ## `php.useless_variable`
 

@@ -28,9 +28,9 @@ use crate::packed::{
 use crate::references::{PackedReferences, ReferenceBloom, ReferenceRecord, ReferenceView};
 use crate::symbol::{
     Attribute, AttributeArgument, AttributeArrayItem, AttributeValue, AttributeValueKind,
-    ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Parameter, Shared, SignatureExtras,
-    Symbol, SymbolId, SymbolKind, SymbolMetadata, TemplateParameter, TraitAlias, TypeAssertion,
-    Visibility,
+    ConstantArrayItem, ConstantReturn, DocumentedConstant, Flags, LiteralReturn, Parameter, Shared,
+    SignatureExtras, Symbol, SymbolId, SymbolKind, SymbolMetadata, TemplateParameter, TraitAlias,
+    TypeAssertion, Visibility,
 };
 use crate::workspace::{WorkspaceGraphDecoder, WorkspaceGraphLoader};
 
@@ -290,6 +290,11 @@ impl Encoder<'_> {
                     self.string(&constant.receiver);
                     self.string(&constant.name);
                     self.w.range(constant.range);
+                }
+                self.w.len(signature.documented_constants.len());
+                for constant in &signature.documented_constants {
+                    self.string(&constant.receiver);
+                    self.string(&constant.name);
                 }
             }
         }
@@ -1146,12 +1151,21 @@ impl<'a> Decoder<'a, '_> {
                     range: self.r.range()?,
                 });
             }
+            let count = self.r.len("documented constants")?;
+            let mut documented_constants = Vec::with_capacity(count);
+            for _ in 0..count {
+                documented_constants.push(DocumentedConstant {
+                    receiver: self.name()?,
+                    name: self.name()?,
+                });
+            }
             Shared::<SignatureExtras>::new(SignatureExtras {
                 templates,
                 throws,
                 assertions,
                 literal_returns,
                 constant_returns,
+                documented_constants,
             })
         } else {
             Shared::default()

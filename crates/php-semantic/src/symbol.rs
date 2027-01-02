@@ -420,6 +420,14 @@ pub struct ConstantReturn {
     pub range: TextRange,
 }
 
+/// A class constant the PHPDoc return type of a function names. `receiver` is
+/// as in [`ConstantReturn`]; `name` may contain one `*`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DocumentedConstant {
+    pub receiver: Str,
+    pub name: Str,
+}
+
 /// A method adaptation declared by a trait use statement.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TraitAlias {
@@ -449,6 +457,7 @@ pub struct SignatureExtras {
     pub assertions: Vec<TypeAssertion>,
     pub literal_returns: Vec<LiteralReturn>,
     pub constant_returns: Vec<ConstantReturn>,
+    pub documented_constants: Vec<DocumentedConstant>,
 }
 
 impl SignatureExtras {
@@ -458,6 +467,7 @@ impl SignatureExtras {
             && self.assertions.is_empty()
             && self.literal_returns.is_empty()
             && self.constant_returns.is_empty()
+            && self.documented_constants.is_empty()
     }
 }
 
@@ -650,6 +660,13 @@ impl Symbol {
         constant_returns,
         ConstantReturn
     );
+    accessor!(
+        documented_constants,
+        set_documented_constants,
+        signature,
+        documented_constants,
+        DocumentedConstant
+    );
     accessor!(extends, set_extends, hierarchy, extends, Str);
     accessor!(implements, set_implements, hierarchy, implements, Str);
     accessor!(traits, set_traits, hierarchy, traits, Str);
@@ -718,7 +735,8 @@ impl Symbol {
             .update(|metadata| metadata.doc_summary = summary);
     }
 
-    /// Replaces all infrequent function-like collections at once.
+    /// Replaces the infrequent function-like collections at once, except the
+    /// documented constants.
     pub fn set_signature_extras(
         &mut self,
         templates: Vec<TemplateParameter>,
@@ -733,6 +751,7 @@ impl Symbol {
             assertions,
             literal_returns,
             constant_returns,
+            documented_constants: self.documented_constants().to_vec(),
         });
     }
 

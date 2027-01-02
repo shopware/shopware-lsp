@@ -133,6 +133,10 @@ pub(crate) trait CanonSink {
                 constant.receiver = self.identifier(&constant.receiver);
                 constant.name = self.identifier(&constant.name);
             }
+            for constant in &mut value.documented_constants {
+                constant.receiver = self.identifier(&constant.receiver);
+                constant.name = self.identifier(&constant.name);
+            }
             Arc::new(value)
         });
         let metadata = source.metadata.get().map(|metadata| {

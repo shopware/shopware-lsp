@@ -72,8 +72,8 @@ pub use swlsp_php_types::atom::{
 };
 pub use symbol::{
     Attribute, AttributeArgument, AttributeArrayItem, AttributeValue, AttributeValueKind,
-    ConstantArrayItem, ConstantReturn, Flags, LiteralReturn, Parameter, Shared, SideRecord,
-    SignatureExtras, Symbol, SymbolHierarchy, SymbolId, SymbolKind, SymbolMetadata,
+    ConstantArrayItem, ConstantReturn, DocumentedConstant, Flags, LiteralReturn, Parameter, Shared,
+    SideRecord, SignatureExtras, Symbol, SymbolHierarchy, SymbolId, SymbolKind, SymbolMetadata,
     TemplateParameter, TraitAlias, TypeAssertion, Visibility, anonymous_class_name, new_symbol_id,
 };
 pub use view::SymbolView;
