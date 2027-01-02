@@ -19,6 +19,26 @@ pub enum WriteType {
     ToMany,
 }
 
+impl WriteType {
+    /// What the serializer accepts, as part of a message.
+    pub fn expected(self) -> &'static str {
+        match self {
+            Self::ToMany => "a collection of associated rows",
+            Self::ToOne => "a single associated row",
+            Self::Boolean => "a boolean",
+            Self::Integer => "an integer",
+            Self::Numeric => "a number or numeric string",
+            Self::String => "a string",
+        }
+    }
+}
+
+/// FloatField uses PHP's is_numeric. Exclude spellings such as NaN and Inf
+/// accepted by Rust's float parser.
+pub fn is_numeric_string(value: &str) -> bool {
+    value.bytes().any(|byte| byte.is_ascii_digit()) && value.trim_ascii().parse::<f64>().is_ok()
+}
+
 impl Field {
     /// Recognise only known serializers, including equivalent app XML types.
     /// Translated fields, custom serializers and free-form data stay opaque.

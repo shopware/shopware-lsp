@@ -4,7 +4,7 @@ use super::{VALUE, has_errors, warning};
 use serde_json::json;
 use swlsp_ide::inspections::rewrite_node_fix;
 use swlsp_lsp::{Context, Problem, TextDocument};
-use swlsp_shopware_dal::{Definition, Field, WriteType};
+use swlsp_shopware_dal::{Definition, Field, WriteType, is_numeric_string};
 use swlsp_twig::{LiteralProperty, LiteralResolver, LiteralValue, ResolvedLiteral};
 
 pub(super) fn check<'a>(
@@ -56,12 +56,7 @@ pub(super) fn check<'a>(
                 &item,
             ));
         }
-        (WriteType::ToMany, _) => "a collection of associated rows",
-        (WriteType::ToOne, _) => "a single associated row",
-        (WriteType::Boolean, _) => "a boolean",
-        (WriteType::Integer, _) => "an integer",
-        (WriteType::Numeric, _) => "a number or numeric string",
-        (WriteType::String, _) => "a string",
+        _ => kind.expected(),
     };
     let mut issue = problem(definition, field, expected, &literal);
     if literal.range == range
@@ -99,12 +94,9 @@ fn problem(
     issue
 }
 
-// FloatField uses PHP's is_numeric. Leave escapes to Twig and exclude
-// spellings such as NaN and Inf accepted by Rust's float parser.
+// Leave escapes to Twig.
 fn may_be_numeric(value: &str) -> bool {
-    value.contains('\\')
-        || (value.bytes().any(|byte| byte.is_ascii_digit())
-            && value.trim_ascii().parse::<f64>().is_ok())
+    value.contains('\\') || is_numeric_string(value)
 }
 
 fn replacement<'a>(kind: WriteType, value: &'a LiteralValue, text: &str) -> Option<&'a str> {

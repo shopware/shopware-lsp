@@ -6,6 +6,7 @@ use swlsp_lsp::{BoxError, Context, InspectionScope, InspectionSpec, Problem, Tex
 use swlsp_lsp_protocol::{DiagnosticSeverity, DiagnosticTag};
 use swlsp_parser_js::{query as js, syntax::JS_STRING};
 use swlsp_parser_php::syntax::PHP_STRING;
+use swlsp_shopware::ResolvedVersion;
 use swlsp_shopware_dal as dal;
 
 use super::util::warning;
@@ -80,8 +81,19 @@ pub(super) fn field_problem(code: &str, field: UnknownField) -> Problem {
 
 const DEPRECATED: &str = "shopware.dal.deprecated-field";
 
-/// `supported` says whether every Shopware version the code runs on has the
-/// deprecation, and with it the replacement. Until then the field is needed.
+/// Whether every Shopware version the code runs on has the deprecation, and
+/// with it the replacement. Until then the field is needed.
+pub(super) fn deprecation_supported(
+    minimum: &ResolvedVersion,
+    deprecation: &dal::Deprecation,
+) -> bool {
+    !minimum.known
+        || deprecation
+            .since_version()
+            .is_none_or(|(major, minor, patch)| minimum.at_least(major, minor, patch))
+}
+
+/// A hint without a fix unless the deprecation is `supported`.
 pub(super) fn deprecated_problem(code: &str, field: DeprecatedField, supported: bool) -> Problem {
     let kind = if field.association {
         "association"
@@ -244,11 +256,7 @@ impl ProblemAnalyzer for DalFieldAnalyzer {
                 if selected {
                     field.replacement = None;
                 }
-                let supported = !minimum.known
-                    || field
-                        .deprecation
-                        .since_version()
-                        .is_none_or(|(major, minor, patch)| minimum.at_least(major, minor, patch));
+                let supported = deprecation_supported(&minimum, &field.deprecation);
                 deprecated_problem(DEPRECATED, field, supported)
             }));
             match issue {

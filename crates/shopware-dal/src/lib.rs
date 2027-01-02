@@ -15,7 +15,7 @@ pub mod request_criteria;
 mod translation;
 mod write;
 
-pub use write::{CreateRequirement, WriteChoice, WriteOptions, WriteType};
+pub use write::{CreateRequirement, WriteChoice, WriteOptions, WriteType, is_numeric_string};
 
 pub use composed_name::ComposedName;
 pub use context::*;

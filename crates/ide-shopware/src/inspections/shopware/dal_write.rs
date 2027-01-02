@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::json;
+use swlsp_ide::inspections::{SuggestionFix, suggestion_bound_fixes};
 use swlsp_lsp::{
     BoxError, CommandQuickFix, Context, FixContext, FixId, FixPresentation, FixResolution,
     Inspection, QuickFix, TextDocument,
@@ -15,22 +16,21 @@ use swlsp_syntax::{SyntaxElement, SyntaxNode, SyntaxNodeExt};
 use crate::dal_criteria::php::name_context;
 use crate::dal_write::{PhpWriter, Write};
 use crate::diagnostics::{DalWriteAnalyzer, DeclaredAnalyzer};
-use crate::inspections::{BoundInspection, resolve_anchor};
+use crate::inspections::{BoundInspection, RewriteNodeFix, resolve_anchor};
 
 pub(crate) const ADD_ENTITY_FIELDS: &str = "shopware.dal.add-required-fields";
 const TITLE: &str = "Insert missing required fields";
 
 pub(crate) fn new_dal_write(analyzer: DalWriteAnalyzer) -> Arc<dyn Inspection> {
-    let fixes = analyzer
-        .0
-        .iter()
-        .map(|writer| Arc::new(InsertFields(writer.clone())) as Arc<dyn QuickFix>)
-        .collect();
+    let mut fixes: Vec<Arc<dyn QuickFix>> = vec![Arc::new(SuggestionFix), Arc::new(RewriteNodeFix)];
+    if let Some(writer) = &analyzer.0 {
+        fixes.push(Arc::new(InsertFields(writer.clone())));
+    }
     Arc::new(BoundInspection {
         definition: DalWriteAnalyzer::INSPECTION.definition_with_rules(DalWriteAnalyzer::RULES),
         analyzers: vec![Arc::new(analyzer)],
         fixes,
-        bind: None,
+        bind: Some(Arc::new(|_, payload| suggestion_bound_fixes(payload))),
     })
 }
 
@@ -96,8 +96,9 @@ impl CommandQuickFix for InsertFields {
             return Ok(None);
         };
         let fields: RequiredFields = fix.problem_payload()?;
+        let corrections: Vec<String> = fix.fix_payload()?;
         Ok(self
-            .snippet(ctx, &fix.document, &array, &fields)
+            .snippet(ctx, &fix.document, &array, &fields, &corrections)
             .map(|(offset, snippet)| insert_snippet(TITLE, &fix.document, offset, &snippet)))
     }
 }
@@ -109,19 +110,20 @@ impl InsertFields {
         document: &TextDocument,
         array: &SyntaxNode,
         fields: &RequiredFields,
+        corrections: &[String],
     ) -> Option<(u32, String)> {
         // The definition can have changed since the problem was reported.
         let write = array
             .ancestors()
             .filter(|node| node.kind() == PHP_MEMBER_CALL)
             .find_map(|call| Write::at(&call))?;
-        let row = write.rows.iter().find(|row| row.array == *array)?;
+        let row = write.creation(write.rows.iter().find(|row| *row == array)?)?;
         let snapshot = self.0.snapshot(ctx)?;
         let definitions = &snapshot.definitions;
         let names = name_context(&document.root()?);
         let definition = self.0.owner(ctx, document, &names, &write, definitions)?;
         if definition.name != fields.entity
-            || row.missing(definition, definitions) != fields.missing
+            || row.missing(corrections, definition, definitions) != fields.missing
         {
             return None;
         }

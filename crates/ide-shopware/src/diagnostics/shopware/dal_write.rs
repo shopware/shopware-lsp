@@ -1,4 +1,7 @@
-//! Required fields missing from entities created in PHP.
+//! Rows PHP code writes through a repository: required fields missing from
+//! a created entity, and the name and value of each field.
+mod fields;
+
 use std::sync::Arc;
 
 use swlsp_language::LanguageId;
@@ -10,6 +13,7 @@ use crate::dal_criteria::php::name_context;
 use crate::dal_write::{PhpWriter, Write, has_write_calls};
 use crate::diagnostics::{DeclaredAnalyzer, ProblemAnalyzer};
 use crate::inspections::ADD_ENTITY_FIELDS;
+use fields::{DEPRECATED, UNKNOWN, VALUE, check_row};
 
 const REQUIRED: RuleSpec = RuleSpec::warning(
     "shopware.dal.missing-required-field",
@@ -23,12 +27,12 @@ pub(crate) struct DalWriteAnalyzer(pub Option<PhpWriter>);
 impl DeclaredAnalyzer for DalWriteAnalyzer {
     const INSPECTION: InspectionSpec = InspectionSpec::new(
         "shopware.dal.write",
-        "Checks that entities created through a PHP repository have all their required fields.",
+        "Checks the field names, value types and required fields of entities written through a PHP repository.",
         "shopware.dal",
         &[LanguageId::Php],
         "shopware-lsp",
     );
-    const RULES: &'static [RuleSpec] = &[REQUIRED];
+    const RULES: &'static [RuleSpec] = &[REQUIRED, UNKNOWN, VALUE, DEPRECATED];
 }
 
 impl ProblemAnalyzer for DalWriteAnalyzer {
@@ -57,6 +61,7 @@ impl ProblemAnalyzer for DalWriteAnalyzer {
         // Most calls of these names are not repository writes. Load the
         // names and the definitions only for one with literal rows.
         let mut inputs = None;
+        let scope = fields::Scope::new(writer, document)?;
         let mut problems = Vec::new();
         for call in root
             .descendants()
@@ -79,15 +84,20 @@ impl ProblemAnalyzer for DalWriteAnalyzer {
             let Some(definition) = writer.owner(ctx, document, names, &write, definitions) else {
                 continue;
             };
-            for row in &write.rows {
-                if has_errors(document, row.array.text_range()) {
+            for array in &write.rows {
+                if has_errors(document, array.text_range()) {
                     continue;
                 }
-                let missing = row.missing(definition, definitions);
+                let corrections =
+                    check_row(ctx, &scope, definitions, definition, array, &mut problems)?;
+                let Some(row) = write.creation(array) else {
+                    continue;
+                };
+                let missing = row.missing(&corrections, definition, definitions);
                 if let Some(mut problem) =
                     missing_fields(REQUIRED.code, &row.array, definition, &missing)
                 {
-                    problem.fixes.push(bind_fix(ADD_ENTITY_FIELDS, ()));
+                    problem.fixes.push(bind_fix(ADD_ENTITY_FIELDS, corrections));
                     problems.push(problem);
                 }
             }

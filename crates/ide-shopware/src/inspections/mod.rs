@@ -49,6 +49,7 @@ pub(crate) fn register(
             .map(|repositories| crate::dal_write::PhpWriter {
                 catalog: criteria.catalog.clone(),
                 repositories,
+                versions: criteria.versions.clone(),
             }),
     )));
     add(analyzer(diagnostics::DalDefinitionAnalyzer::new(
