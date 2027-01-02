@@ -30,14 +30,6 @@ impl SuperMembers {
     }
 }
 
-/// The member name in the argument of a `this.$super` call.
-pub fn super_member_name(written: &str) -> &str {
-    written
-        .strip_suffix(".get")
-        .or_else(|| written.strip_suffix(".set"))
-        .unwrap_or(written)
-}
-
 impl AdminComponentIndexer {
     /// The override and extend registrations whose configuration `file_path`
     /// owns, in name then line order.

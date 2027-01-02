@@ -134,19 +134,35 @@ const NAMED_EXTENSIONS: usize = 3;
 /// The title of a lens above a block that other extensions override.
 /// `overrides` are their names and whether they call `parent()`. `own` tells
 /// the same about the block below the lens, `None` when it is the original.
-pub fn block_overrides_title(own: Option<bool>, mut overrides: Vec<(bool, &str)>) -> String {
-    // Overrides without parent() first: they must not end up uncounted.
+pub fn block_overrides_title(own: Option<bool>, overrides: Vec<(bool, &str)>) -> String {
+    let verb = if own.is_some() {
+        "Also overridden"
+    } else {
+        "Overridden"
+    };
+    overrides_title(verb, "parent()", own.unwrap_or(true), overrides)
+}
+
+/// `<verb> by <extensions>`, telling which of them, and whether the code below
+/// the lens, do not make the `call` that keeps what was there before.
+pub fn overrides_title(
+    verb: &str,
+    call: &str,
+    own_calls: bool,
+    mut overrides: Vec<(bool, &str)>,
+) -> String {
+    // Overrides without the call first: they must not end up uncounted.
     overrides.sort_unstable();
     let mut seen = HashSet::new();
     overrides.retain(|(_, name)| seen.insert(*name));
     let mut named: Vec<String> = overrides
         .iter()
         .take(NAMED_EXTENSIONS)
-        .map(|(calls_parent, name)| {
-            if *calls_parent {
+        .map(|(calls, name)| {
+            if *calls {
                 (*name).to_owned()
             } else {
-                format!("{name} (without parent())")
+                format!("{name} (without {call})")
             }
         })
         .collect();
@@ -159,10 +175,10 @@ pub fn block_overrides_title(own: Option<bool>, mut overrides: Vec<(bool, &str)>
     } else {
         format!("{} and {last}", named.join(", "))
     };
-    match own {
-        None => format!("Overridden by {list}"),
-        Some(true) => format!("Also overridden by {list}"),
-        Some(false) => format!("Also overridden by {list}, no parent() here"),
+    if own_calls {
+        format!("{verb} by {list}")
+    } else {
+        format!("{verb} by {list}, no {call} here")
     }
 }
 

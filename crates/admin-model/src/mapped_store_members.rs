@@ -43,6 +43,7 @@ pub fn mapped_store_members(
                     source_expression: source
                         .map(|source| format!("{store}.{source}"))
                         .unwrap_or_default(),
+                    skips_super: true,
                     ..Default::default()
                 });
             }

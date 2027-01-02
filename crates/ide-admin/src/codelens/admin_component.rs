@@ -86,15 +86,7 @@ impl AdminComponentCodeLensProvider {
             if !component_source_matches_path(component, path) {
                 continue;
             }
-            let mut line = i64::from(component.line) - 1;
-            if line < 0
-                || (!component.definition_path.is_empty()
-                    && same_path(&component.definition_path, path)
-                    && !same_path(&component.file_path, path))
-            {
-                line = 0;
-            }
-            let line = line as u32;
+            let line = registration_line(component, path);
             let template_path = component_template_path(index, component)?;
             if !template_path.is_empty() && !same_path(&template_path, path) {
                 result.push(related_lens(
@@ -206,6 +198,18 @@ impl AdminComponentCodeLensProvider {
         }
         Ok(result)
     }
+}
+
+/// The zero-based line of a registration, or the first line of the file that
+/// only has its definition.
+pub(super) fn registration_line(component: &VueComponent, path: &str) -> u32 {
+    if !component.definition_path.is_empty()
+        && same_path(&component.definition_path, path)
+        && !same_path(&component.file_path, path)
+    {
+        return 0;
+    }
+    component.line.saturating_sub(1)
 }
 
 fn component_template_path(

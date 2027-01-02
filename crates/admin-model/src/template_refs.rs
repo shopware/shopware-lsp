@@ -82,6 +82,14 @@ pub fn javascript_super_member_at(node: &SyntaxNode) -> Option<SyntaxNode> {
         .flatten()
 }
 
+/// The member name in the argument of a `this.$super` call.
+pub fn super_member_name(written: &str) -> &str {
+    written
+        .strip_suffix(".get")
+        .or_else(|| written.strip_suffix(".set"))
+        .unwrap_or(written)
+}
+
 /// The event name at `offset` in an `$emit('name')` call of a template
 /// expression, with its range.
 pub fn twig_emitted_event_at(
