@@ -480,6 +480,10 @@ pub fn symbol_at(document: &Document, snapshot: &Snapshot, offset: u32) -> Optio
     let mut best_width = u32::MAX;
     for symbol in &document.symbols {
         let mut range = symbol.selection_range;
+        if range.is_empty() && &*symbol.name == "{closure}" {
+            // It has no name to point at, and its whole body is not it.
+            continue;
+        }
         if range.is_empty() {
             range = symbol.range;
         }

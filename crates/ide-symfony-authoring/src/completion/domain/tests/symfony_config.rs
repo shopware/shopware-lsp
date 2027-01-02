@@ -168,3 +168,75 @@ fn yaml_option_items_describe_the_option() {
     assert!(deprecated.deprecated);
     assert!(deprecated.sort_text > compress.sort_text);
 }
+
+#[test]
+fn symfony_config_completion_offers_options_and_values_in_php() {
+    const SOURCE: &str = r"<?php
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+class Configuration {
+    public function getConfigTreeBuilder(): TreeBuilder {
+        $treeBuilder = new TreeBuilder('acme');
+        $treeBuilder->getRootNode()->children()
+            ->arrayNode('cache')->children()->booleanNode('debug')->end()->end()->end()
+            ->enumNode('mode')->values(['fast', 'off', 5])->defaultValue('off')->end()
+            ->arrayNode('levels')->enumPrototype()->values(['low', 'high'])->end()->end()
+        ->end();
+        return $treeBuilder;
+    }
+}";
+    let cache = tempdir();
+    let index = config_index(&cache);
+    index_file(index.as_ref(), "/project/src/Configuration.php", SOURCE);
+    let provider = SymfonyConfigCompletionProvider::new(index, None);
+    let completed = |path: &str, source: &str| {
+        let offset = source.find('|').unwrap();
+        let source = source.replacen('|', "", 1);
+        let document = document(&format!("file:///project/{path}"), &source);
+        let items = provider.get_completions(&ctx(), &request(&document, offset));
+        items
+            .into_iter()
+            .map(|item| item.text_edit.unwrap().new_text)
+            .collect::<Vec<_>>()
+    };
+    let config = "config/packages/acme.php";
+    for (path, source, expected) in [
+        (
+            config,
+            "<?php return App::config(['acme' => ['|', 'mode' => 5]]);",
+            vec!["'cache' => ", "'levels' => "],
+        ),
+        (
+            config,
+            "<?php return App::config(['acme' => ['cache' => ['|' => 1]]]);",
+            vec!["'debug'"],
+        ),
+        (
+            config,
+            "<?php return App::config(['acme' => ['mode' => '|']]);",
+            vec!["'fast'", "'off'", "5"],
+        ),
+        (
+            config,
+            "<?php return ['acme' => ['cache' => ['debug' => |]]];",
+            vec!["false", "true"],
+        ),
+        (
+            config,
+            "<?php return ['acme' => ['levels' => ['low', '|']]];",
+            vec!["'high'", "'low'"],
+        ),
+        (
+            "src/AcmeBundle.php",
+            "<?php $container->prependExtensionConfig('|', []);",
+            vec!["'acme'"],
+        ),
+        (
+            "src/AcmeBundle.php",
+            "<?php $container->prependExtensionConfig('acme', ['mode' => 1, '|']);",
+            vec!["'cache' => ", "'levels' => "],
+        ),
+        ("src/Other.php", "<?php return ['acme' => ['|']];", vec![]),
+    ] {
+        assert_eq!(completed(path, source), expected, "{source}");
+    }
+}

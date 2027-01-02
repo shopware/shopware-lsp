@@ -1,5 +1,7 @@
 //! One option of a bundle configuration.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use swlsp_php::PhpIndex;
 use swlsp_php_semantic::SymbolKind;
@@ -9,7 +11,7 @@ use swlsp_syntax::TextRange;
 /// Any key of a map, or any item of a list.
 pub const ANY_KEY: &str = "*";
 
-/// An option declared in `getConfigTreeBuilder()`.
+/// An option declared in `getConfigTreeBuilder()` or `configure()`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConfigOption {
@@ -32,6 +34,9 @@ pub struct ConfigOption {
     pub extra_keys: Vec<String>,
     /// Whether it may accept more keys than the ones that were found.
     pub open: bool,
+    /// The file that declares it when that is not the one of its root.
+    #[serde(skip)]
+    pub file: Option<Arc<str>>,
 }
 
 impl ConfigOption {

@@ -1,7 +1,5 @@
 use swlsp_parser_php::query as php;
-use swlsp_parser_php::syntax::{
-    PHP_ARGUMENT, PHP_ARRAY, PHP_ARRAY_ITEM, PHP_NAMED_ARGUMENT, PHP_RETURN_STATEMENT, TK_ARROW,
-};
+use swlsp_parser_php::syntax::{PHP_ARRAY, PHP_ARRAY_ITEM, TK_ARROW};
 use swlsp_parser_yaml::query as yaml;
 use swlsp_parser_yaml::syntax::{
     YAML_FLOW_MAPPING, YAML_FLOW_SEQUENCE, YAML_MAPPING, YAML_PAIR, YAML_SCALAR, YAML_SEQUENCE,
@@ -9,6 +7,7 @@ use swlsp_parser_yaml::syntax::{
 use swlsp_syntax::{SyntaxNode, SyntaxNodeExt, TextRange, TextSize};
 
 use crate::parser::static_config_string;
+use crate::php_config::{self, is_config_entries_array, parent_array_item};
 
 /// A top-level configuration key (`framework`, or a key below `when@env`).
 #[derive(Clone, Debug)]
@@ -38,6 +37,13 @@ pub fn resource_reference_at(node: &SyntaxNode) -> Option<ResourceReference> {
 
 fn php_root_reference_at(node: &SyntaxNode) -> Option<RootReference> {
     let literal = php::string_at(node)?;
+    if php_config::extension_call_at(&literal).is_some() {
+        return Some(RootReference {
+            name: static_config_string(&literal).filter(|name| !name.is_empty())?,
+            range: php::string_content_range(&literal),
+            node: literal,
+        });
+    }
     let item = php::array_item_at(&literal)?;
     if !same_node(php::array_item_key(&item).as_ref(), Some(&literal)) {
         return None;
@@ -178,51 +184,11 @@ fn yaml_scalar_content_range(node: &SyntaxNode) -> TextRange {
     range
 }
 
-fn is_config_entries_array(array: &SyntaxNode) -> bool {
-    if is_accepted_config_root_array(Some(array)) {
-        return true;
-    }
-    let Some(when_item) = parent_array_item(array) else {
-        return false;
-    };
-    same_node(php::array_item_value(&when_item).as_ref(), Some(array))
-        && string_node_value(php::array_item_key(&when_item).as_ref()).starts_with("when@")
-        && is_accepted_config_root_array(parent_array(&when_item).as_ref())
-}
-
-/// A `return [...]` outside a class, or the first argument of `config()`.
-fn is_accepted_config_root_array(array: Option<&SyntaxNode>) -> bool {
-    let Some(array) = array.filter(|array| array.kind() == PHP_ARRAY) else {
-        return false;
-    };
-    if let Some(parent) = array.parent()
-        && parent.kind() == PHP_RETURN_STATEMENT
-        && php::class_at(&parent).is_none()
-    {
-        return true;
-    }
-    php::call_at(array).is_some_and(|call| {
-        php::call_method_name(&call).eq_ignore_ascii_case("config")
-            && same_node(php::argument_expression(&call, 0).as_ref(), Some(array))
-    })
-}
-
 fn parent_array(node: &SyntaxNode) -> Option<SyntaxNode> {
     for parent in node.ancestors().skip(1) {
         match parent.kind() {
             PHP_ARRAY => return Some(parent),
             PHP_ARRAY_ITEM => {}
-            _ => break,
-        }
-    }
-    None
-}
-
-fn parent_array_item(node: &SyntaxNode) -> Option<SyntaxNode> {
-    for parent in node.ancestors().skip(1) {
-        match parent.kind() {
-            PHP_ARRAY_ITEM => return Some(parent),
-            PHP_ARGUMENT | PHP_NAMED_ARGUMENT => {}
             _ => break,
         }
     }
